@@ -182,11 +182,18 @@ export function stepIslandPointerHoverState(params: {
   onMain: boolean;
   suppressCollapseUntilMainReturn: boolean;
   pointerInside: boolean;
+  allowOutsideCollapse?: boolean;
 }): {
   nextSuppressCollapse: boolean;
   action: "enter" | "leave" | "hold" | "none";
 } {
-  const { inside, onMain, suppressCollapseUntilMainReturn, pointerInside } = params;
+  const {
+    inside,
+    onMain,
+    suppressCollapseUntilMainReturn,
+    pointerInside,
+    allowOutsideCollapse = false,
+  } = params;
 
   if (suppressCollapseUntilMainReturn) {
     if (onMain) {
@@ -204,7 +211,7 @@ export function stepIslandPointerHoverState(params: {
 
   return {
     nextSuppressCollapse: false,
-    action: pointerInside ? "leave" : "none",
+    action: pointerInside || allowOutsideCollapse ? "leave" : "none",
   };
 }
 

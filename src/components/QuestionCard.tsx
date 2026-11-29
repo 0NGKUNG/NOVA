@@ -8,24 +8,11 @@ import {
   CornerDownLeft,
   ExternalLink,
   HelpCircle,
-  Loader2,
-  Mic,
-  Square,
   X,
 } from "lucide-react";
 import { PendingQuestion } from "../types";
 import { Lang } from "../i18n";
 import { novaApi } from "../lib/novaClient";
-
-interface BrowserSpeechRecognition extends EventTarget {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: ((event: { error: string }) => void) | null;
-  start(): void;
-  stop(): void;
-}
 
 interface QuestionStepDraft {
   selectedIndices: number[];
@@ -36,8 +23,6 @@ interface QuestionStepDraft {
 interface QuestionCardProps {
   pending: PendingQuestion;
   lang: Lang;
-  sttProvider?: "groq" | "gemini" | "openai" | "webspeech";
-  hasCloudSttKey?: boolean;
   compact?: boolean;
 }
 
@@ -68,16 +53,12 @@ export function formatQuestionDraftAnswer(
 export const QuestionCard: React.FC<QuestionCardProps> = ({
   pending,
   lang,
-  sttProvider = "groq",
-  hasCloudSttKey = false,
   compact = false,
 }) => {
   const totalQuestions = Math.max(1, pending.questions.length);
   const [stepIdx, setStepIdx] = useState(0);
   const [collapsed, setCollapsed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [recording, setRecording] = useState(false);
-  const [transcribing, setTranscribing] = useState(false);
 
   const [drafts, setDrafts] = useState<QuestionStepDraft[]>(() =>
     pending.questions.map((q) => ({
@@ -88,9 +69,6 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
   );
 
   const otherInputRef = useRef<HTMLInputElement | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const webSpeechRef = useRef<BrowserSpeechRecognition | null>(null);
 
   useEffect(() => {
     setStepIdx(0);
@@ -219,7 +197,6 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
       setStepIdx(safeIdx + 1);
       return;
     }
-    // Check if any earlier question had an answer; if none, mark full skip
     const anyPriorAnswered = drafts.some((d, idx) => {
       if (idx === safeIdx) return false;
       const q = pending.questions[idx];
@@ -247,97 +224,6 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
       void submitAll({ skipped: true });
     }
   }, [busy, drafts, pending.id, pending.questions, safeIdx, submitAll, totalQuestions, updateCurrentDraft]);
-
-  const toggleVoiceDictation = async () => {
-    if (recording) {
-      setRecording(false);
-      if (webSpeechRef.current) {
-        webSpeechRef.current.stop();
-        webSpeechRef.current = null;
-        return;
-      }
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-        mediaRecorderRef.current.stop();
-      }
-      return;
-    }
-
-    // Focus & select Other input for voice dictation
-    updateCurrentDraft((prev) => ({
-      ...prev,
-      selectedIndices: isMulti ? prev.selectedIndices : [],
-      otherSelected: true,
-    }));
-    otherInputRef.current?.focus();
-
-    const SpeechCtor =
-      (window as unknown as { SpeechRecognition?: new () => BrowserSpeechRecognition })
-        .SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => BrowserSpeechRecognition })
-        .webkitSpeechRecognition;
-
-    if ((sttProvider === "webspeech" || !hasCloudSttKey) && SpeechCtor) {
-      try {
-        const rec = new SpeechCtor();
-        rec.lang = lang === "th" ? "th-TH" : "en-US";
-        rec.continuous = false;
-        rec.interimResults = true;
-        rec.onresult = (ev) => {
-          let combined = "";
-          for (let i = 0; i < ev.results.length; i++) {
-            combined += ev.results[i][0].transcript + " ";
-          }
-          const txt = combined.trim();
-          updateCurrentDraft((prev) => ({
-            ...prev,
-            otherSelected: true,
-            otherText: txt,
-          }));
-        };
-        rec.onerror = () => setRecording(false);
-        rec.start();
-        webSpeechRef.current = rec;
-        setRecording(true);
-        return;
-      } catch {
-        // Fallback to MediaRecorder below
-      }
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream);
-      chunksRef.current = [];
-      mr.ondataavailable = (e) => {
-        if (e.data.size > 0) chunksRef.current.push(e.data);
-      };
-      mr.onstop = async () => {
-        stream.getTracks().forEach((tr) => tr.stop());
-        const blob = new Blob(chunksRef.current, { type: "audio/webm" });
-        setTranscribing(true);
-        try {
-          const res = await novaApi.transcribeAudioBlob(blob, false);
-          if (res.ok && res.text) {
-            updateCurrentDraft((prev) => ({
-              ...prev,
-              selectedIndices: isMulti ? prev.selectedIndices : [],
-              otherSelected: true,
-              otherText: prev.otherText
-                ? `${prev.otherText.trim()} ${res.text!.trim()}`
-                : res.text!.trim(),
-            }));
-          }
-        } finally {
-          setTranscribing(false);
-        }
-      };
-      mr.start();
-      mediaRecorderRef.current = mr;
-      setRecording(true);
-    } catch {
-      setRecording(false);
-    }
-  };
 
   // Keyboard navigation (`1`-`9`, `ArrowLeft`/`ArrowRight`, `Enter`) when not typing inside Other input
   const handleCardKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -389,7 +275,6 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
       tabIndex={0}
       onKeyDown={handleCardKeyDown}
     >
-      {/* HEADER BAR: [? + blue dot + Question Title] ... [<- 1/2 -> | v | x] */}
       <div className="nova-qcard-header">
         <div
           className="nova-qcard-title-row"
@@ -456,166 +341,138 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
       </div>
 
       {!collapsed && (
-        <>
-          {/* NUMBERED OPTIONS LIST */}
-          <div className="nova-qcard-options" role={isMulti ? "group" : "radiogroup"}>
-            {currentQ.options.map((opt, idx) => {
-              const selected = currentDraft.selectedIndices.includes(idx);
-              return (
-                <button
-                  key={`${idx}-${opt}`}
-                  type="button"
-                  role={isMulti ? "checkbox" : "radio"}
-                  aria-checked={selected}
-                  disabled={busy}
-                  className={`nova-qcard-option ${selected ? "is-selected" : ""}`}
-                  onClick={() => selectOption(idx)}
-                  onDoubleClick={() => {
-                    if (!isMulti) {
-                      selectOption(idx);
-                      window.setTimeout(() => handleContinue(), 0);
-                    }
-                  }}
-                >
-                  <span className={`nova-qcard-num ${selected ? "is-selected" : ""}`}>
-                    {isMulti && selected ? <Check size={11} strokeWidth={2.6} /> : idx + 1}
-                  </span>
-                  <span className="nova-qcard-option-text">{opt}</span>
-                </button>
-              );
-            })}
+        <div className="nova-qcard-options" role={isMulti ? "group" : "radiogroup"}>
+          {currentQ.options.map((opt, idx) => {
+            const selected = currentDraft.selectedIndices.includes(idx);
+            return (
+              <button
+                key={`${idx}-${opt}`}
+                type="button"
+                role={isMulti ? "checkbox" : "radio"}
+                aria-checked={selected}
+                disabled={busy}
+                className={`nova-qcard-option ${selected ? "is-selected" : ""}`}
+                onClick={() => selectOption(idx)}
+                onDoubleClick={() => {
+                  if (!isMulti) {
+                    selectOption(idx);
+                    window.setTimeout(() => handleContinue(), 0);
+                  }
+                }}
+              >
+                <span className={`nova-qcard-num ${selected ? "is-selected" : ""}`}>
+                  {isMulti && selected ? <Check size={11} strokeWidth={2.6} /> : idx + 1}
+                </span>
+                <span className="nova-qcard-option-text">{opt}</span>
+              </button>
+            );
+          })}
 
-            {/* FINAL ROW: N+1 Other (write your answer) + Mic + Skip + Continue */}
-            <div
-              className={`nova-qcard-other-row ${
+          <div
+            className={`nova-qcard-other-row ${
+              currentDraft.otherSelected ? "is-selected" : ""
+            }`}
+            onClick={() => {
+              if (!currentDraft.otherSelected) selectOtherRow();
+            }}
+          >
+            <button
+              type="button"
+              className={`nova-qcard-num ${
                 currentDraft.otherSelected ? "is-selected" : ""
               }`}
-              onClick={() => {
-                if (!currentDraft.otherSelected) selectOtherRow();
+              onClick={(e) => {
+                e.stopPropagation();
+                selectOtherRow();
               }}
+            >
+              {isMulti && currentDraft.otherSelected ? (
+                <Check size={11} strokeWidth={2.6} />
+              ) : (
+                otherBadgeNum
+              )}
+            </button>
+
+            <input
+              ref={otherInputRef}
+              type="text"
+              className="nova-qcard-other-input"
+              disabled={busy}
+              value={currentDraft.otherText}
+              placeholder={
+                lang === "th"
+                  ? "อื่นๆ (พิมพ์คำตอบของคุณ)"
+                  : "Other (write your answer)"
+              }
+              onFocus={() => {
+                if (!currentDraft.otherSelected) {
+                  updateCurrentDraft((prev) => ({
+                    ...prev,
+                    selectedIndices: isMulti ? prev.selectedIndices : [],
+                    otherSelected: true,
+                  }));
+                }
+              }}
+              onChange={(e) => {
+                const val = e.target.value;
+                updateCurrentDraft((prev) => ({
+                  ...prev,
+                  selectedIndices:
+                    !isMulti && val.trim().length > 0 ? [] : prev.selectedIndices,
+                  otherSelected: val.trim().length > 0 ? true : prev.otherSelected,
+                  otherText: val,
+                }));
+              }}
+            />
+
+            <div
+              className="nova-qcard-footer-actions"
+              onClick={(e) => e.stopPropagation()}
             >
               <button
                 type="button"
-                className={`nova-qcard-num ${
-                  currentDraft.otherSelected ? "is-selected" : ""
-                }`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  selectOtherRow();
-                }}
+                className="nova-qcard-ide-btn"
+                disabled={busy}
+                onClick={() => void submitAll({ passthroughToIde: true })}
+                title={
+                  lang === "th"
+                    ? "ส่งต่อไปตอบในหน้าต่าง Antigravity IDE"
+                    : "Hand off to Antigravity IDE"
+                }
               >
-                {isMulti && currentDraft.otherSelected ? (
-                  <Check size={11} strokeWidth={2.6} />
-                ) : (
-                  otherBadgeNum
-                )}
+                <ExternalLink size={11} />
+                <span>IDE</span>
               </button>
 
-              <input
-                ref={otherInputRef}
-                type="text"
-                className="nova-qcard-other-input"
+              <button
+                type="button"
+                className="nova-qcard-skip-btn"
                 disabled={busy}
-                value={currentDraft.otherText}
-                placeholder={
-                  lang === "th"
-                    ? "อื่นๆ (พิมพ์คำตอบของคุณ)"
-                    : "Other (write your answer)"
-                }
-                onFocus={() => {
-                  if (!currentDraft.otherSelected) {
-                    updateCurrentDraft((prev) => ({
-                      ...prev,
-                      selectedIndices: isMulti ? prev.selectedIndices : [],
-                      otherSelected: true,
-                    }));
-                  }
-                }}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  updateCurrentDraft((prev) => ({
-                    ...prev,
-                    selectedIndices:
-                      !isMulti && val.trim().length > 0 ? [] : prev.selectedIndices,
-                    otherSelected: val.trim().length > 0 ? true : prev.otherSelected,
-                    otherText: val,
-                  }));
-                }}
-              />
-
-              <div
-                className="nova-qcard-footer-actions"
-                onClick={(e) => e.stopPropagation()}
+                onClick={handleSkipCurrentOrAll}
               >
-                <button
-                  type="button"
-                  className="nova-qcard-ide-btn"
-                  disabled={busy}
-                  onClick={() => void submitAll({ passthroughToIde: true })}
-                  title={
-                    lang === "th"
-                      ? "ส่งต่อไปตอบในหน้าต่าง Antigravity IDE"
-                      : "Hand off to Antigravity IDE"
-                  }
-                >
-                  <ExternalLink size={11} />
-                  <span>IDE</span>
-                </button>
+                {lang === "th" ? "ข้าม" : "Skip"}
+              </button>
 
-                <button
-                  type="button"
-                  className={`nova-qcard-mic-btn ${recording ? "is-recording" : ""}`}
-                  disabled={busy || transcribing}
-                  onClick={() => void toggleVoiceDictation()}
-                  title={
-                    recording
-                      ? lang === "th"
-                        ? "หยุดบันทึกเสียง"
-                        : "Stop dictation"
-                      : lang === "th"
-                        ? "พูดเพื่อพิมพ์คำตอบ"
-                        : "Dictate custom answer"
-                  }
-                >
-                  {transcribing ? (
-                    <Loader2 size={13} className="spin-icon" />
-                  ) : recording ? (
-                    <Square size={11} />
-                  ) : (
-                    <Mic size={13.5} />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  className="nova-qcard-skip-btn"
-                  disabled={busy}
-                  onClick={handleSkipCurrentOrAll}
-                >
-                  {lang === "th" ? "ข้าม" : "Skip"}
-                </button>
-
-                <button
-                  type="button"
-                  className="nova-qcard-continue-btn"
-                  disabled={busy || !currentStepValid}
-                  onClick={handleContinue}
-                >
-                  <span>
-                    {safeIdx + 1 < totalQuestions
-                      ? lang === "th"
-                        ? "ถัดไป"
-                        : "Continue"
-                      : lang === "th"
-                        ? "ส่งคำตอบ"
-                        : "Continue"}
-                  </span>
-                  <CornerDownLeft size={12} />
-                </button>
-              </div>
+              <button
+                type="button"
+                className="nova-qcard-continue-btn"
+                disabled={busy || !currentStepValid}
+                onClick={handleContinue}
+              >
+                <span>
+                  {safeIdx + 1 < totalQuestions
+                    ? lang === "th"
+                      ? "ถัดไป"
+                      : "Continue"
+                    : lang === "th"
+                      ? "ส่งคำตอบ"
+                      : "Continue"}
+                </span>
+                <CornerDownLeft size={12} />
+              </button>
             </div>
           </div>
-        </>
+        </div>
       )}
     </div>
   );

@@ -17,6 +17,27 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, lang }) =>
   const [cmd, setCmd] = useState(approval.commandLine ?? "");
   const [denying, setDenying] = useState(false);
   const [reason, setReason] = useState("");
+  const [resolving, setResolving] = useState(false);
+  const [resolveError, setResolveError] = useState<string | null>(null);
+
+  const resolve = async (
+    decision: "allow" | "deny" | "ask",
+    scope?: "session" | "workspace" | "global",
+    editedCommand?: string,
+    denyReason?: string,
+  ) => {
+    if (resolving) return;
+    setResolving(true);
+    setResolveError(null);
+    try {
+      const result = await novaApi.resolveApproval(approval.id, decision, scope, editedCommand, denyReason);
+      if (!result?.ok) setResolveError(result?.error || (lang === "th" ? "ส่งการตัดสินใจอนุมัติไม่สำเร็จ" : "Approval could not be delivered. The request may have expired."));
+    } catch (error) {
+      setResolveError(error instanceof Error ? error.message : (lang === "th" ? "เชื่อมต่อ NOVA ไม่ได้" : "Could not contact NOVA to resolve approval."));
+    } finally {
+      setResolving(false);
+    }
+  };
 
   return (
     <div className={`nova-approval-card border-risk-${risk.level}`}>
@@ -79,22 +100,25 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, lang }) =>
           value={reason}
           onChange={(e) => setReason(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") novaApi.resolveApproval(approval.id, "deny", undefined, undefined, reason);
+            if (e.key === "Enter") void resolve("deny", undefined, undefined, reason);
           }}
         />
       )}
+
+      {resolveError && <div className="nova-approval-resolve-error" role="alert">{resolveError}</div>}
 
       <div className="nova-approval-actions">
         {editing ? (
           <button
             className="nova-btn nova-btn-allow"
-            onClick={() => novaApi.resolveApproval(approval.id, "allow", undefined, cmd)}
+            disabled={resolving}
+            onClick={() => void resolve("allow", undefined, cmd)}
           >
             <Check size={14} />
             <span>{lang === "th" ? "อนุญาต (แก้แล้ว)" : "Allow Edited"}</span>
           </button>
         ) : (
-          <button className="nova-btn nova-btn-allow" onClick={() => novaApi.resolveApproval(approval.id, "allow")}>
+          <button className="nova-btn nova-btn-allow" disabled={resolving} onClick={() => void resolve("allow")}>
             <Check size={14} />
             <span>{t(lang, "allowOnce")}</span>
           </button>
@@ -109,7 +133,8 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, lang }) =>
 
         <button
           className="nova-btn nova-btn-rule"
-          onClick={() => novaApi.resolveApproval(approval.id, "allow", "session")}
+          disabled={resolving}
+          onClick={() => void resolve("allow", "session")}
           title={
             risk.suggestedRulePattern
               ? `Auto-allow "${risk.suggestedRulePattern}" for this session`
@@ -121,7 +146,8 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, lang }) =>
 
         <button
           className="nova-btn nova-btn-rule"
-          onClick={() => novaApi.resolveApproval(approval.id, "allow", "workspace")}
+          disabled={resolving}
+          onClick={() => void resolve("allow", "workspace")}
           title={
             risk.suggestedRulePattern
               ? `Always allow "${risk.suggestedRulePattern}" in ${approval.workspaceName}`
@@ -131,15 +157,16 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, lang }) =>
           <span>{t(lang, "allowRepo")}</span>
         </button>
 
-        <button className="nova-btn nova-btn-ghost" onClick={() => novaApi.resolveApproval(approval.id, "ask")}>
+        <button className="nova-btn nova-btn-ghost" disabled={resolving} onClick={() => void resolve("ask")}>
           <span>{t(lang, "askTerminal")}</span>
         </button>
 
         <button
           className="nova-btn nova-btn-deny"
+          disabled={resolving}
           onClick={() => {
             if (!denying) setDenying(true);
-            else novaApi.resolveApproval(approval.id, "deny", undefined, undefined, reason);
+            else void resolve("deny", undefined, undefined, reason);
           }}
         >
           <X size={14} />

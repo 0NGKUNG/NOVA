@@ -1,25 +1,7 @@
 export type Lang = "en" | "th";
 
 const STRINGS: Record<string, { en: string; th: string }> = {
-  missionControl: { en: "Workspace", th: "พื้นที่ทำงาน" },
-  missionDescription: {
-    en: "Run AGY CLI coding sessions and handle Antigravity app approvals here.",
-    th: "รันเซสชันเขียนโค้ดผ่าน AGY CLI และจัดการคำขออนุมัติจากแอป Antigravity ที่นี่",
-  },
   readyWhenYouAre: { en: "READY WHEN YOU ARE", th: "พร้อมเมื่อคุณเริ่ม" },
-  nothingRunning: { en: "Nothing running yet", th: "ยังไม่มีเซสชันที่กำลังทำงาน" },
-  connectAntigravityHint: {
-    en: "Install Antigravity hooks to receive app approval requests here; app conversations stay in Antigravity.",
-    th: "ติดตั้ง Antigravity hooks เพื่อรับคำขออนุมัติจากแอปที่นี่ ส่วนบทสนทนาในแอปจะอยู่ใน Antigravity",
-  },
-  setupAntigravity: { en: "Set up Antigravity", th: "ตั้งค่า Antigravity" },
-  quickChat: { en: "Chat", th: "แชต" },
-  voiceSuite: { en: "Voice", th: "เสียง" },
-  devTools: { en: "Tools", th: "เครื่องมือ" },
-  commandPlaceholder: {
-    en: "Search workspaces, approve commands, kill ports, clipboard, or ask NOVA...",
-    th: "ค้นหาโปรเจกต์, อนุมัติคำสั่ง, ปิดพอร์ต, คลิปบอร์ด หรือถาม NOVA...",
-  },
   activeAgents: { en: "active", th: "กำลังทำงาน" },
   waitingApproval: { en: "approval waiting", th: "รออนุมัติ" },
   waitingQuestion: { en: "question waiting", th: "รอคำตอบ" },
@@ -31,28 +13,12 @@ const STRINGS: Record<string, { en: string; th: string }> = {
   askTerminal: { en: "Reply in IDE", th: "ตอบใน IDE" },
   openHub: { en: "Settings", th: "ตั้งค่า" },
   foldIsland: { en: "Fold Island", th: "พับเก็บ" },
-  screenSnip: { en: "Screen Snip", th: "แคปหน้าจอส่ง AI" },
-  clipboardHistory: { en: "Clipboard", th: "ประวัติคลิปบอร์ด" },
-  portsManager: { en: "Localhost Ports", th: "จัดการพอร์ต Localhost" },
-  hardwareMonitor: { en: "Hardware Load", th: "สถานะ CPU / RAM / GPU" },
-  novadoro: { en: "Novadoro Focus", th: "จับเวลาโฟกัส Novadoro" },
-  mediaPill: { en: "Windows Media", th: "ควบคุมเพลง & มีเดีย" },
-  githubPill: { en: "GitHub PRs & CI", th: "GitHub PR & สถานะ CI" },
   hooksAndRules: { en: "Antigravity Hooks & Rules", th: "ตั้งค่า Hook & กฎอนุมัติอัตโนมัติ" },
-  aiAndKeys: { en: "AI Providers & Keys", th: "ตั้งค่าโมเดล AI & คีย์ความปลอดภัย" },
-  bilingualVoice: { en: "Flow Bilingual Voice (EN/TH)", th: "พิมพ์ด้วยเสียง ไทย+อังกฤษ" },
-  meetingNotetaker: { en: "Meeting & Memo Notetaker", th: "สรุปประชุม & บันทึกเสียง" },
-  recapInsights: { en: "Dev Recap & Devlog", th: "สรุปสถิติงาน & ส่งออก Devlog" },
-  mobileAndRemote: { en: "Mobile QR PWA & Telegram", th: "เชื่อมต่อมือถือ QR & Telegram" },
-  appearanceShortcuts: { en: "Appearance, Zones & Hotkeys", th: "ธีม, ตำแหน่งเกาะ & คีย์ลัด" },
-  startDictation: { en: "Hold or Click to Dictate (TH/EN)", th: "คลิกเพื่อพูดพิมพ์ ไทย/อังกฤษ" },
-  stopDictation: { en: "Stop & Transcribe", th: "หยุดและแปลงเสียงเป็นข้อความ" },
-  jumpWindow: { en: "Focus Window", th: "สลับไปหน้าต่างงาน" },
-  launchSession: { en: "Launch Agent Session", th: "เปิดเซสชันเอเจนต์ใหม่" },
-  noActiveSessions: {
-    en: "No NOVA CLI sessions right now — launch a workspace session below. App approval requests will appear here.",
-    th: "ตอนนี้ไม่มีเซสชัน CLI ใน NOVA — เปิดเซสชัน Workspace ด้านล่าง คำขออนุมัติจากแอปจะแสดงที่นี่",
-  },
+  agentsSettings: { en: "Agents", th: "เอเจนต์" },
+  tabAgents: { en: "Agents", th: "เอเจนต์" },
+  alertApprovalTitle: { en: "Approval Needed", th: "ขออนุมัติ" },
+  alertQuestionTitle: { en: "Needs Your Choice", th: "รอเลือกคำตอบ" },
+  openFullIsland: { en: "Open Island", th: "เปิด Island เต็ม" },
 };
 
 export function t(lang: Lang, key: keyof typeof STRINGS | string): string {
