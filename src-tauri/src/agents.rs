@@ -1,35 +1,73 @@
-//! Agent runtime boundary.
+//! Modular CLI Coding Agent Registry & Adapter Contract.
 //!
-//! Workspace sessions carry a provider identity independently from the IDE/app
-//! that may also report activity for the same folder. Provider-specific CLI
-//! launch, streaming, resume, model, and permission behavior belongs behind this
-//! module as additional runtimes are added.
+//! Every CLI coding agent (AGY, Codex CLI, and any future runtime such as Claude Code,
+//! Gemini CLI, or OpenCode) implements `AgentAdapter` in its own submodule and registers
+//! once in `all_adapters()`. The rest of NOVA (snapshot descriptors, Settings -> Agents,
+//! Island composer, usage popover, and prompt dispatcher) interacts exclusively through
+//! this provider-agnostic boundary.
 
 pub mod agy;
+pub mod codex_cli;
 
+use crate::models::{
+    AgentCapabilities, AgentDescriptor, AgentModelOption, AgentPermissionOption,
+    AgentUsageSnapshot,
+};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::Child;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg(windows)]
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Creates a `std::process::Command` configured to never flash a console window on Windows.
+pub fn silent_std_command(program: impl AsRef<OsStr>) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// Creates a `tokio::process::Command` configured to never flash a console window on Windows.
+pub fn silent_tokio_command(program: impl AsRef<OsStr>) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentProvider {
-    /// Antigravity's headless `agy.exe` CLI. This remains the default runtime.
+    /// Antigravity's headless `agy.exe` CLI.
     #[default]
     Agy,
+    /// OpenAI Codex CLI (`codex.exe`).
+    CodexCli,
 }
 
 impl AgentProvider {
     pub fn id(self) -> &'static str {
-        match self {
-            Self::Agy => "agy",
-        }
+        adapter_for(self).id()
     }
 
     pub fn display_name(self) -> &'static str {
-        match self {
-            Self::Agy => "Antigravity CLI",
-        }
+        adapter_for(self).display_name()
+    }
+
+    pub fn capabilities(self) -> AgentCapabilities {
+        adapter_for(self).capabilities()
     }
 
     /// Parses an explicitly requested provider. Unknown values fail closed so
@@ -41,70 +79,187 @@ impl AgentProvider {
             .map(str::to_ascii_lowercase);
         match normalized.as_deref() {
             None | Some("agy") | Some("antigravity") => Ok(Self::Agy),
-            Some(other) => Err(format!(
-                "Agent provider '{other}' is not available yet. Select Antigravity CLI."
-            )),
+            Some("codex") | Some("codex_cli") => Ok(Self::CodexCli),
+            Some(other) => {
+                let supported = all_adapters()
+                    .iter()
+                    .map(|a| a.display_name())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Err(format!(
+                    "Agent provider '{other}' is not supported. Supported agents: {supported}."
+                ))
+            }
         }
+    }
+
+    pub async fn read_usage(self) -> Result<AgentUsageSnapshot, String> {
+        read_usage_cached(self, false).await
+    }
+}
+
+/// Provider-neutral turn launch parameters passed to `AgentAdapter::spawn_turn`.
+pub struct AgentTurnRequest<'a> {
+    pub workspace_dir: &'a Path,
+    pub resume_conversation_id: Option<&'a str>,
+    pub prompt: &'a str,
+    pub mode: &'a str,
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
+    pub skip_permissions: bool,
+    pub sandbox_mode: Option<&'a str>,
+    pub approval_policy: Option<&'a str>,
+    pub images: &'a [PathBuf],
+    pub persistent_stream: bool,
+}
+
+/// Typed, provider-neutral stream event emitted by every `AgentAdapter::parse_stream_line`.
+#[derive(Debug, Clone)]
+pub enum AgentStreamEvent {
+    Init {
+        conversation_id: Option<String>,
+        model: Option<String>,
+    },
+    UserInputAccepted,
+    Reasoning {
+        text: String,
+    },
+    TextDelta {
+        delta: String,
+    },
+    ResponseStarted,
+    ToolStarted {
+        call_id: Option<String>,
+        tool_name: String,
+        summary: String,
+        detail: Option<String>,
+        verb: String,
+        file_path: Option<String>,
+    },
+    ToolCompleted {
+        call_id: Option<String>,
+        tool_name: String,
+        summary: String,
+        detail: Option<String>,
+        status: String, // "done" | "error"
+        file_path: Option<String>,
+    },
+    FileEdited {
+        file_path: String,
+        added_lines: usize,
+        removed_lines: usize,
+        unified_diff: String,
+    },
+    ErrorMessage {
+        message: String,
+    },
+    TurnResult {
+        ok: bool,
+        response: Option<String>,
+        error: Option<String>,
+    },
+}
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Core contract implemented by every CLI coding agent backend.
+pub trait AgentAdapter: Send + Sync {
+    fn provider(&self) -> AgentProvider;
+    fn id(&self) -> &'static str;
+    fn display_name(&self) -> &'static str;
+    fn short_name(&self) -> &'static str;
+    fn icon_path(&self) -> &'static str;
+    fn capabilities(&self) -> AgentCapabilities;
+    fn resolve_cli_path(&self) -> Option<PathBuf>;
+    fn missing_cli_error(&self) -> &'static str;
+    fn list_models(&self, cli_path: Option<&Path>) -> Vec<AgentModelOption>;
+    fn permission_presets(&self) -> Vec<AgentPermissionOption>;
+    fn default_permission_preset(&self) -> &'static str;
+    fn format_prompt_with_images(&self, prompt: &str, images: &[PathBuf]) -> String;
+    fn spawn_turn(&self, cli_path: &Path, req: &AgentTurnRequest<'_>) -> Result<Child, String>;
+    fn parse_stream_line(&self, line: &str) -> Option<AgentStreamEvent>;
+    fn parse_non_json_error(&self, line: &str) -> Option<String>;
+    fn read_usage<'a>(&'a self) -> BoxFuture<'a, Result<AgentUsageSnapshot, String>>;
+}
+
+static REGISTERED_ADAPTERS: [&'static dyn AgentAdapter; 2] =
+    [&agy::AGY_ADAPTER, &codex_cli::CODEX_ADAPTER];
+
+/// Ordered registry of all supported coding agents.
+pub fn all_adapters() -> &'static [&'static dyn AgentAdapter] {
+    &REGISTERED_ADAPTERS
+}
+
+pub fn adapter_for(provider: AgentProvider) -> &'static dyn AgentAdapter {
+    match provider {
+        AgentProvider::Agy => &agy::AGY_ADAPTER,
+        AgentProvider::CodexCli => &codex_cli::CODEX_ADAPTER,
     }
 }
 
 pub fn resolve_cli_path(provider: AgentProvider) -> Option<PathBuf> {
-    match provider {
-        AgentProvider::Agy => agy::resolve_cli_path(),
-    }
+    adapter_for(provider).resolve_cli_path()
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn spawn_turn(
+/// Builds normalized descriptors for every registered agent (cached CLI paths + model catalogs).
+pub fn build_agent_descriptors() -> Vec<AgentDescriptor> {
+    all_adapters()
+        .iter()
+        .map(|adapter| {
+            let cli_path = adapter.resolve_cli_path();
+            let models = adapter.list_models(cli_path.as_deref());
+            AgentDescriptor {
+                id: adapter.provider(),
+                display_name: adapter.display_name().to_string(),
+                short_name: adapter.short_name().to_string(),
+                icon_path: adapter.icon_path().to_string(),
+                available: cli_path.is_some(),
+                cli_path: cli_path.map(|p| p.to_string_lossy().to_string()),
+                capabilities: adapter.capabilities(),
+                models,
+                permission_presets: adapter.permission_presets(),
+                default_permission_preset: adapter.default_permission_preset().to_string(),
+            }
+        })
+        .collect()
+}
+
+struct CachedUsageEntry {
+    snapshot: AgentUsageSnapshot,
+    fetched_at: Instant,
+}
+
+const USAGE_CACHE_TTL: Duration = Duration::from_secs(30);
+
+fn usage_cache() -> &'static Mutex<HashMap<AgentProvider, CachedUsageEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<AgentProvider, CachedUsageEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Reads an agent's rate-limit / usage snapshot with a 30s server-side cache unless `force` is true.
+pub async fn read_usage_cached(
     provider: AgentProvider,
-    cli_path: &Path,
-    workspace_dir: &Path,
-    conversation_id: Option<&str>,
-    prompt: &str,
-    mode: &str,
-    model: Option<&str>,
-    effort: Option<&str>,
-    skip_permissions: bool,
-    persistent_stream: bool,
-) -> Result<Child, String> {
-    match provider {
-        AgentProvider::Agy => agy::spawn_turn(
-            cli_path,
-            workspace_dir,
-            conversation_id,
-            prompt,
-            mode,
-            model,
-            effort,
-            skip_permissions,
-            persistent_stream,
-        ),
-    }
-}
-
-/// Provider capabilities let the UI and dispatcher avoid assuming every CLI
-/// supports AGY's persistent stream, model catalog, or permission semantics.
-#[derive(Debug, Clone, Copy)]
-pub struct AgentCapabilities {
-    pub persistent_stream: bool,
-    pub resume: bool,
-    pub model_selection: bool,
-    pub effort_selection: bool,
-    pub host_permission_controls: bool,
-    pub ide_hook_observation: bool,
-}
-
-impl AgentProvider {
-    pub fn capabilities(self) -> AgentCapabilities {
-        match self {
-            Self::Agy => AgentCapabilities {
-                persistent_stream: true,
-                resume: true,
-                model_selection: true,
-                effort_selection: true,
-                host_permission_controls: true,
-                ide_hook_observation: true,
-            },
+    force: bool,
+) -> Result<AgentUsageSnapshot, String> {
+    if !force {
+        if let Ok(guard) = usage_cache().lock() {
+            if let Some(entry) = guard.get(&provider) {
+                if entry.fetched_at.elapsed() < USAGE_CACHE_TTL {
+                    return Ok(entry.snapshot.clone());
+                }
+            }
         }
     }
+
+    let snapshot = adapter_for(provider).read_usage().await?;
+    if let Ok(mut guard) = usage_cache().lock() {
+        guard.insert(
+            provider,
+            CachedUsageEntry {
+                snapshot: snapshot.clone(),
+                fetched_at: Instant::now(),
+            },
+        );
+    }
+    Ok(snapshot)
 }

@@ -1,93 +1,38 @@
+pub mod dispatch;
+pub mod embed;
+
+pub use dispatch::{DispatchPromptParams, WarmAgyWorker};
+pub use embed::{inject_nova_embed_runtime, normalize_embed_file_path, EmbedTicketEntry};
+
 use crate::agy_hooks::{inspect_antigravity_hooks, nova_data_dir};
-use crate::ai_services::{build_mobile_pairing_info, secret_presence_map, send_telegram_approval_alert};
-use crate::agents::AgentProvider;
+use crate::agents::{build_agent_descriptors, AgentProvider};
 use crate::models::{
-    AccountQuotaInfo, AgentSession, AnalyticsCounters, ApprovalRule, ChatMessage, ChatPersona,
-    ChatThread, ClipboardEntry, FileDiffPreview, FocusGroup, FocusState, HookRelayResponse,
+    AgentSession, AgyHookStatus, ApprovalRule, FileDiffPreview, FocusGroup, HookRelayResponse,
     NormalizedHookEnvelope, NovaSettings, NovaSnapshot, PendingApproval, PendingQuestion,
-    PlanStepItem, QuestionExchange, QuestionItem, RealtimeQuotaState, SessionArtifact,
-    SessionStep, SessionTurn, SubagentNode, TechTerm, VoiceNote, VoiceSnippet,
+    PlanStepItem, QuestionExchange, QuestionItem, SessionArtifact, SessionStep, SessionTurn,
+    SubagentNode, WorkspaceEntry,
 };
 use crate::risk::{assess_tool_risk, build_file_diff_preview};
-use crate::system_tools::{
-    annotate_altgr_conflicts, detect_antigravity_permission_mode, discover_recent_workspaces,
-    kill_owned_child_tree, local_lan_ipv4, read_clipboard_text, resolve_agy_cli_path,
-    save_image_data_url_to_disk,
-};
+use crate::system_tools::{discover_recent_workspaces, kill_owned_child_tree};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use sysinfo::System;
+use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, oneshot};
 
 pub const CORE_PORT: u16 = 47920;
 
-#[derive(Debug, Clone)]
-pub struct AccountUsageHistory {
-    pub minute_requests: std::collections::VecDeque<std::time::Instant>,
-    pub daily_request_count: u32,
-    pub daily_reset_epoch_day: u64,
-    pub total_tokens_today: u64,
-    pub last_429: Option<std::time::Instant>,
-    pub last_probe_status: Option<String>,
-}
-
-impl Default for AccountUsageHistory {
-    fn default() -> Self {
-        Self {
-            minute_requests: std::collections::VecDeque::new(),
-            daily_request_count: 0,
-            daily_reset_epoch_day: chrono::Utc::now().timestamp() as u64 / 86400,
-            total_tokens_today: 0,
-            last_429: None,
-            last_probe_status: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct QuotaTracker {
-    pub main: AccountUsageHistory,
-    pub second: AccountUsageHistory,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct PersistedStore {
+    #[serde(default)]
     settings: NovaSettings,
+    #[serde(default)]
     approval_rules: Vec<ApprovalRule>,
-    threads: Vec<ChatThread>,
-    personas: Vec<ChatPersona>,
-    tech_dictionary: Vec<TechTerm>,
-    voice_snippets: Vec<VoiceSnippet>,
-    voice_notes: Vec<VoiceNote>,
-    focus: FocusState,
-    analytics: AnalyticsCounters,
-}
-
-pub struct WarmAgyWorker {
-    pub pid: u32,
-    pub stdin: Arc<Mutex<std::process::ChildStdin>>,
-    pub mode: String,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    pub workspace_path: String,
-    pub skip_permissions: bool,
-    pub turn_active: bool,
-    pub last_used_at: std::time::Instant,
-}
-
-#[derive(Debug, Clone)]
-pub struct EmbedTicketEntry {
-    pub file_path: String,
-    pub conversation_id: Option<String>,
-    pub embed_id: String,
-    pub inline: bool,
-    pub expires_at: std::time::Instant,
 }
 
 pub struct InnerState {
@@ -102,18 +47,13 @@ pub struct InnerState {
     pub warm_workers: HashMap<String, WarmAgyWorker>,
     pub embed_tickets: HashMap<String, EmbedTicketEntry>,
     pub approval_rules: Vec<ApprovalRule>,
-    pub threads: Vec<ChatThread>,
-    pub personas: Vec<ChatPersona>,
-    pub clipboard_history: Vec<ClipboardEntry>,
-    pub tech_dictionary: Vec<TechTerm>,
-    pub voice_snippets: Vec<VoiceSnippet>,
-    pub voice_notes: Vec<VoiceNote>,
-    pub focus: FocusState,
-    pub analytics: AnalyticsCounters,
-    pub quota_tracker: QuotaTracker,
     pub ipc_token: String,
-    pub pairing_token: String,
-    pub lan_ip: String,
+}
+
+#[derive(Default)]
+struct SnapshotCache {
+    agy_hooks: Option<(bool, AgyHookStatus, Instant)>,
+    recent_workspaces: Option<(Vec<String>, Vec<WorkspaceEntry>, Instant)>,
 }
 
 pub type UiLivenessFn = Arc<dyn Fn() -> oneshot::Receiver<()> + Send + Sync>;
@@ -121,58 +61,9 @@ pub type UiLivenessFn = Arc<dyn Fn() -> oneshot::Receiver<()> + Send + Sync>;
 #[derive(Clone)]
 pub struct AppCore {
     pub inner: Arc<Mutex<InnerState>>,
-    pub sys: Arc<Mutex<System>>,
     pub events_tx: broadcast::Sender<Value>,
     pub ui_liveness: Arc<Mutex<Option<UiLivenessFn>>>,
-}
-
-fn default_personas() -> Vec<ChatPersona> {
-    vec![
-        ChatPersona {
-            id: "architect".into(),
-            name: "NOVA Staff Architect (EN/TH)".into(),
-            icon: "sparkles".into(),
-            system_prompt: "You are NOVA, a sharp, concise Staff Software Engineer & desktop AI copilot. Answer in the user's language (seamless English or Thai ภาษาไทย with exact English technical terms). Prefer actionable code and direct root-cause clarity.".into(),
-        },
-        ChatPersona {
-            id: "debugger".into(),
-            name: "Rapid Debugger".into(),
-            icon: "bug".into(),
-            system_prompt: "You are NOVA Rapid Debugger. Pinpoint the exact root cause, failure line, and minimal safe fix with zero fluff.".into(),
-        },
-        ChatPersona {
-            id: "translator".into(),
-            name: "Bilingual Tech Polisher (TH ⇄ EN)".into(),
-            icon: "languages".into(),
-            system_prompt: "Polish or translate developer messages between Thai (ภาษาไทย) and English while keeping technical identifiers, APIs, and code idioms natural and accurate.".into(),
-        },
-    ]
-}
-
-fn default_tech_dictionary() -> Vec<TechTerm> {
-    vec![
-        TechTerm { spoken: "แอนติกราวิตี้".into(), canonical: "Antigravity".into() },
-        TechTerm { spoken: "เทาริ".into(), canonical: "Tauri v2".into() },
-        TechTerm { spoken: "ไทป์สคริปต์".into(), canonical: "TypeScript".into() },
-        TechTerm { spoken: "รีแอค".into(), canonical: "React".into() },
-        TechTerm { spoken: "พาวเวอร์เชลล์".into(), canonical: "PowerShell".into() },
-        TechTerm { spoken: "กิตฮับ".into(), canonical: "GitHub".into() },
-        TechTerm { spoken: "เวอเซล".into(), canonical: "Vercel".into() },
-        TechTerm { spoken: "ซูพาเบส".into(), canonical: "Supabase".into() },
-    ]
-}
-
-fn default_voice_snippets() -> Vec<VoiceSnippet> {
-    vec![
-        VoiceSnippet {
-            trigger: "nova build check".into(),
-            expansion: "cargo check --workspace && npm run build".into(),
-        },
-        VoiceSnippet {
-            trigger: "เช็คสเตตัส".into(),
-            expansion: "git status -sb && git log -n 3 --oneline".into(),
-        },
-    ]
+    snapshot_cache: Arc<Mutex<SnapshotCache>>,
 }
 
 fn ensure_token_file(filename: &str) -> String {
@@ -585,238 +476,6 @@ fn parse_question_result_answers(content: &str, question_count: usize) -> (Vec<S
     (answers, skipped)
 }
 
-fn percent_decode_path(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let h1 = (bytes[i + 1] as char).to_digit(16);
-            let h2 = (bytes[i + 2] as char).to_digit(16);
-            if let (Some(d1), Some(d2)) = (h1, h2) {
-                out.push(((d1 << 4) | d2) as u8);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).to_string()
-}
-
-pub fn normalize_embed_file_path(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    let without_scheme = if let Some(rest) = trimmed.strip_prefix("file://") {
-        rest
-    } else {
-        trimmed
-    };
-    let before_frag = without_scheme
-        .split('#')
-        .next()
-        .unwrap_or(without_scheme)
-        .split('?')
-        .next()
-        .unwrap_or(without_scheme);
-    let decoded = percent_decode_path(before_frag);
-    let d_bytes = decoded.as_bytes();
-    if d_bytes.len() >= 3 && d_bytes[0] == b'/' && d_bytes[1].is_ascii_alphabetic() && d_bytes[2] == b':' {
-        decoded[1..].to_string()
-    } else if !decoded.starts_with('/') && !(d_bytes.len() >= 2 && d_bytes[0].is_ascii_alphabetic() && d_bytes[1] == b':') && trimmed.starts_with("file://") {
-        format!("/{decoded}")
-    } else {
-        decoded
-    }
-}
-
-fn find_ascii_ci(haystack: &str, needle_lower: &str) -> Option<usize> {
-    let nlen = needle_lower.len();
-    if nlen == 0 || haystack.len() < nlen {
-        return None;
-    }
-    let hbytes = haystack.as_bytes();
-    let nbytes = needle_lower.as_bytes();
-    (0..=hbytes.len() - nlen).find(|&i| {
-        hbytes[i..i + nlen]
-            .iter()
-            .zip(nbytes.iter())
-            .all(|(a, b)| a.to_ascii_lowercase() == *b)
-    })
-}
-
-fn rfind_ascii_ci(haystack: &str, needle_lower: &str) -> Option<usize> {
-    let nlen = needle_lower.len();
-    if nlen == 0 || haystack.len() < nlen {
-        return None;
-    }
-    let hbytes = haystack.as_bytes();
-    let nbytes = needle_lower.as_bytes();
-    (0..=hbytes.len() - nlen).rev().find(|&i| {
-        hbytes[i..i + nlen]
-            .iter()
-            .zip(nbytes.iter())
-            .all(|(a, b)| a.to_ascii_lowercase() == *b)
-    })
-}
-
-pub fn inject_nova_embed_runtime(raw_html: &str, embed_id: &str, inline: bool) -> String {
-    let bg_default = if inline { "transparent" } else { "var(--background)" };
-    let theme_style = format!(
-        r#"<style id="nova-agent-embed-vars">
-:root {{
-  color-scheme: dark;
-  --background: #0d0e12;
-  --content: #111217;
-  --card: #16181f;
-  --sidebar: #111216;
-  --card-border: rgba(255, 255, 255, 0.10);
-  --border: rgba(255, 255, 255, 0.12);
-  --foreground: #eceef2;
-  --muted-foreground: #9ca3af;
-  --placeholder: #6b7280;
-  --code-foreground: #e2e8f0;
-  --primary: #3b82f6;
-  --primary-foreground: #ffffff;
-  --secondary: rgba(255, 255, 255, 0.08);
-  --secondary-foreground: #f4f4f5;
-  --accent: #8b5cf6;
-  --link: #60a5fa;
-  --success: #22c55e;
-  --warning: #f59e0b;
-  --error: #ef4444;
-  --chart-1: #60a5fa;
-  --chart-2: #a78bfa;
-  --chart-3: #34d399;
-  --chart-4: #fbbf24;
-  --chart-5: #f472b6;
-  --chart-6: #38bdf8;
-}}
-html {{
-  margin: 0;
-  padding: 0;
-  height: auto !important;
-  min-height: 0 !important;
-  background: {bg_default};
-}}
-body {{
-  margin: 0;
-  padding: 0;
-  display: flow-root;
-  height: auto !important;
-  min-height: 0 !important;
-  background: {bg_default};
-  color: var(--foreground);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif;
-  font-size: 14px;
-  line-height: 1.5;
-}}
-</style>"#
-    );
-
-    let embed_id_json = serde_json::to_string(embed_id).unwrap_or_else(|_| "\"nova-embed\"".to_string());
-    let bridge_script = format!(
-        r#"<script id="nova-agent-embed-bridge">
-(function() {{
-  var EMBED_ID = {embed_id_json};
-  var lastHeight = 0;
-  var rafId = 0;
-
-  function measureContentHeight() {{
-    var body = document.body;
-    if (!body) return 0;
-    var bodyRect = body.getBoundingClientRect();
-    var h = Math.max(bodyRect.height, body.offsetHeight);
-    var kids = body.children;
-    for (var i = 0; i < kids.length; i++) {{
-      var el = kids[i];
-      if (el.id === "nova-agent-embed-bridge") continue;
-      var r = el.getBoundingClientRect();
-      var span = r.bottom - bodyRect.top;
-      if (span > h) h = span;
-    }}
-    return Math.ceil(h);
-  }}
-
-  function postSize() {{
-    rafId = 0;
-    var h = measureContentHeight();
-    if (h > 0 && Math.abs(h - lastHeight) >= 1) {{
-      lastHeight = h;
-      try {{
-        window.parent.postMessage({{ type: "nova-agent-embed-resize", embedId: EMBED_ID, height: h }}, "*");
-      }} catch (_e) {{}}
-    }}
-  }}
-
-  function scheduleMeasure() {{
-    if (!rafId) {{
-      rafId = window.requestAnimationFrame(postSize);
-    }}
-  }}
-
-  if (typeof ResizeObserver !== "undefined") {{
-    var ro = new ResizeObserver(scheduleMeasure);
-    if (document.body) ro.observe(document.body);
-    window.addEventListener("DOMContentLoaded", function() {{
-      if (document.body) ro.observe(document.body);
-      scheduleMeasure();
-    }});
-  }}
-
-  if (typeof MutationObserver !== "undefined") {{
-    var startMo = function() {{
-      if (!document.body) return;
-      var mo = new MutationObserver(scheduleMeasure);
-      mo.observe(document.body, {{ childList: true, subtree: true, attributes: true }});
-    }};
-    if (document.body) startMo();
-    else window.addEventListener("DOMContentLoaded", startMo);
-  }}
-
-  window.addEventListener("load", scheduleMeasure);
-  window.addEventListener("resize", scheduleMeasure);
-  document.addEventListener("click", function() {{
-    scheduleMeasure();
-    setTimeout(scheduleMeasure, 50);
-  }}, true);
-  document.addEventListener("input", scheduleMeasure, true);
-  document.addEventListener("change", scheduleMeasure, true);
-
-  [30, 100, 260, 600, 1200].forEach(function(ms) {{
-    setTimeout(scheduleMeasure, ms);
-  }});
-  scheduleMeasure();
-}})();
-</script>"#
-    );
-
-    let with_style = if let Some(head_pos) = find_ascii_ci(raw_html, "<head") {
-        if let Some(rel_gt) = raw_html[head_pos..].find('>') {
-            let insert_at = head_pos + rel_gt + 1;
-            format!("{}\n{}{}", &raw_html[..insert_at], theme_style, &raw_html[insert_at..])
-        } else {
-            format!("{theme_style}\n{raw_html}")
-        }
-    } else {
-        format!("{theme_style}\n{raw_html}")
-    };
-
-    if let Some(body_close) = rfind_ascii_ci(&with_style, "</body") {
-        format!(
-            "{}{}\n{}",
-            &with_style[..body_close],
-            bridge_script,
-            &with_style[body_close..]
-        )
-    } else {
-        format!("{with_style}\n{bridge_script}")
-    }
-}
-
 fn extract_artifact_metadata(
     tool_name: &str,
     args: &Value,
@@ -1201,7 +860,6 @@ struct TranscriptInsights {
     diffs: Vec<FileDiffPreview>,
     question_exchanges: Vec<QuestionExchange>,
     artifacts: Vec<SessionArtifact>,
-    detected_ide_permission: Option<String>,
     turns: Vec<SessionTurn>,
 }
 
@@ -1243,26 +901,6 @@ fn auto_summarize_group_steps(steps: &[SessionStep]) -> String {
         first.make_ascii_uppercase();
     }
     joined
-}
-
-fn parse_ide_permission_hint(raw: &str) -> Option<String> {
-    let (_, after) = raw.split_once("<USER_SETTINGS_CHANGE>")?;
-    let body = after
-        .split_once("</USER_SETTINGS_CHANGE>")
-        .map(|(b, _)| b)
-        .unwrap_or(after)
-        .to_ascii_lowercase();
-    if body.contains("turbo") {
-        Some("Turbo".to_string())
-    } else if body.contains("request review") || body.contains("review") {
-        Some("Request Review".to_string())
-    } else if body.contains("auto") {
-        Some("Auto".to_string())
-    } else if body.contains("default") {
-        Some("Default".to_string())
-    } else {
-        None
-    }
 }
 
 fn hook_completion_sound(cli_hook_event: bool) -> Option<&'static str> {
@@ -1410,9 +1048,6 @@ fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsights> {
 
         if step_type == "USER_INPUT" {
             if let Some(c) = obj.get("content").and_then(|v| v.as_str()) {
-                if let Some(perm) = parse_ide_permission_hint(c) {
-                    out.detected_ide_permission = Some(perm);
-                }
                 if source == "USER_EXPLICIT" {
                     out.has_explicit_turn = true;
                     let content_truncated = obj
@@ -2088,12 +1723,6 @@ fn apply_insights_to_session(
         sess.mid_process_note = None;
         changed = true;
     }
-    if let Some(perm) = ins.detected_ide_permission {
-        if sess.detected_ide_permission.as_deref() != Some(perm.as_str()) {
-            sess.detected_ide_permission = Some(perm);
-            changed = true;
-        }
-    }
     if let Some(f) = ins.current_focus {
         if sess.current_focus.as_deref() != Some(f.as_str()) {
             sess.current_focus = Some(f);
@@ -2237,146 +1866,6 @@ fn apply_insights_to_session(
     changed
 }
 
-impl InnerState {
-    pub fn record_ai_request(
-        &mut self,
-        account: &str,
-        tokens: Option<u64>,
-        is_429: bool,
-        error: Option<String>,
-    ) {
-        let history = if account == "second" {
-            &mut self.quota_tracker.second
-        } else {
-            &mut self.quota_tracker.main
-        };
-
-        let now = std::time::Instant::now();
-        let current_day = chrono::Utc::now().timestamp() as u64 / 86400;
-        if history.daily_reset_epoch_day != current_day {
-            history.daily_request_count = 0;
-            history.total_tokens_today = 0;
-            history.daily_reset_epoch_day = current_day;
-        }
-
-        while let Some(front) = history.minute_requests.front() {
-            if now.duration_since(*front).as_secs() > 60 {
-                history.minute_requests.pop_front();
-            } else {
-                break;
-            }
-        }
-
-        history.minute_requests.push_back(now);
-        history.daily_request_count = history.daily_request_count.saturating_add(1);
-        if let Some(toks) = tokens {
-            history.total_tokens_today = history.total_tokens_today.saturating_add(toks);
-        }
-        if is_429 {
-            history.last_429 = Some(now);
-            history.last_probe_status = Some("Quota limit exceeded (429 Too Many Requests)".to_string());
-        } else if let Some(err) = error {
-            history.last_probe_status = Some(err);
-        } else {
-            history.last_probe_status = None;
-        }
-    }
-
-    pub fn compute_quota_state(&self) -> RealtimeQuotaState {
-        let now = std::time::Instant::now();
-        let current_day = chrono::Utc::now().timestamp() as u64 / 86400;
-
-        let compute_for = |account_id: &str, account_name: &str, history: &AccountUsageHistory, has_key: bool| -> AccountQuotaInfo {
-            let model = self.settings.default_chat_model.clone();
-            let provider = self.settings.default_chat_provider.clone();
-
-            let is_pro = model.contains("pro") || model.contains("opus");
-            let (rpm_limit, rpd_limit, tpm_limit, tier) = if !has_key {
-                (0, 0, 0, "Not Configured".to_string())
-            } else if is_pro {
-                (2, 50, 32_000, "Pro (Reasoning Tier)".to_string())
-            } else {
-                (15, 1500, 1_000_000, "Free / Standard Tier".to_string())
-            };
-
-            let rpm_used = history
-                .minute_requests
-                .iter()
-                .filter(|t| now.duration_since(**t).as_secs() <= 60)
-                .count() as u32;
-
-            let rpd_used = if history.daily_reset_epoch_day == current_day {
-                history.daily_request_count
-            } else {
-                0
-            };
-
-            let tokens_today = if history.daily_reset_epoch_day == current_day {
-                history.total_tokens_today
-            } else {
-                0
-            };
-
-            let rpm_pct = if rpm_limit > 0 { (rpm_used as f32 / rpm_limit as f32) * 100.0 } else { 0.0 };
-            let rpd_pct = if rpd_limit > 0 { (rpd_used as f32 / rpd_limit as f32) * 100.0 } else { 0.0 };
-            let percentage_used = rpm_pct.max(rpd_pct).clamp(0.0, 100.0);
-
-            let is_recent_429 = history
-                .last_429
-                .map(|t| now.duration_since(t).as_secs() < 60)
-                .unwrap_or(false);
-
-            let (status, last_error) = if !has_key {
-                ("unconfigured".to_string(), Some("API Key not configured. Add in Settings -> AI & Keys".to_string()))
-            } else if is_recent_429 || (rpm_limit > 0 && rpm_used >= rpm_limit) || (rpd_limit > 0 && rpd_used >= rpd_limit) {
-                ("exceeded".to_string(), Some(format!("Quota limit reached on {account_name}. Switch account!")))
-            } else if percentage_used >= 80.0 {
-                ("warning".to_string(), Some(format!("High usage ({:.0}%). Consider switching account.", percentage_used)))
-            } else {
-                ("healthy".to_string(), None)
-            };
-
-            let oldest_in_window = history.minute_requests.iter().find(|t| now.duration_since(**t).as_secs() <= 60);
-            let reset_in_seconds = oldest_in_window
-                .map(|t| 60u64.saturating_sub(now.duration_since(*t).as_secs()))
-                .unwrap_or(60);
-
-            AccountQuotaInfo {
-                account_id: account_id.to_string(),
-                account_name: account_name.to_string(),
-                provider,
-                model,
-                tier,
-                rpm_limit,
-                rpm_used,
-                rpd_limit,
-                rpd_used,
-                tpm_limit,
-                tpm_used: 0,
-                total_tokens_today: tokens_today,
-                percentage_used,
-                status,
-                reset_in_seconds,
-                last_error,
-                last_updated: chrono::Utc::now().to_rfc3339(),
-            }
-        };
-
-        let has_gemini_main = crate::ai_services::get_secret("gemini").is_some() || std::env::var("GEMINI_API_KEY").is_ok();
-        let has_gemini_second = crate::ai_services::get_secret("gemini_second").is_some() || std::env::var("GEMINI_API_KEY_SECOND").is_ok();
-
-        let main = compute_for("main", &self.settings.main_account_name, &self.quota_tracker.main, has_gemini_main);
-        let second = compute_for("second", &self.settings.second_account_name, &self.quota_tracker.second, has_gemini_second);
-
-        RealtimeQuotaState {
-            main,
-            second,
-            active_account: self.settings.active_account.clone(),
-            active_model: self.settings.default_chat_model.clone(),
-        }
-    }
-}
-
 impl AppCore {
     pub fn new() -> Self {
         let data_dir = nova_data_dir();
@@ -2387,65 +1876,12 @@ impl AppCore {
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
 
-        let mut settings = persisted.settings;
-        if settings.shortcuts.is_empty() {
-            settings = NovaSettings::default();
-        }
-        annotate_altgr_conflicts(&mut settings.shortcuts);
-
-        let personas = if persisted.personas.is_empty() {
-            default_personas()
-        } else {
-            persisted.personas
-        };
-
-        let threads = if persisted.threads.is_empty() {
-            vec![ChatThread {
-                id: "thread-main".into(),
-                title: "NOVA Quick Command Chat".into(),
-                persona_id: "architect".into(),
-                workspace_path: None,
-                messages: vec![ChatMessage {
-                    id: "welcome-1".into(),
-                    role: "assistant".into(),
-                    content: "NOVA Core online. Press `Ctrl+Alt+Space` anytime to search workspaces, inspect diffs, manage localhost ports, capture a screen snip, or chat in English / ภาษาไทย.".into(),
-                    thinking: None,
-                    provider: Some("nova".into()),
-                    model: Some("system".into()),
-                    image_data_url: None,
-                    attached_file: None,
-                    timestamp: chrono::Utc::now().to_rfc3339(),
-                }],
-                updated_at: chrono::Utc::now().to_rfc3339(),
-            }]
-        } else {
-            persisted.threads
-        };
-
-        let tech_dictionary = if persisted.tech_dictionary.is_empty() {
-            default_tech_dictionary()
-        } else {
-            persisted.tech_dictionary
-        };
-
-        let voice_snippets = if persisted.voice_snippets.is_empty() {
-            default_voice_snippets()
-        } else {
-            persisted.voice_snippets
-        };
-
         let ipc_token = ensure_token_file("ipc.token");
-        let pairing_token = ensure_token_file("mobile.token");
-        let lan_ip = local_lan_ipv4();
-
         let (events_tx, _) = broadcast::channel(128);
-        let mut sys = System::new_all();
-        sys.refresh_cpu_usage();
-        sys.refresh_memory();
 
         let core = Self {
             inner: Arc::new(Mutex::new(InnerState {
-                settings,
+                settings: persisted.settings,
                 sessions: Vec::new(),
                 pending_approvals: Vec::new(),
                 pending_questions: Vec::new(),
@@ -2456,26 +1892,55 @@ impl AppCore {
                 warm_workers: HashMap::new(),
                 embed_tickets: HashMap::new(),
                 approval_rules: persisted.approval_rules,
-                threads,
-                personas,
-                clipboard_history: Vec::new(),
-                tech_dictionary,
-                voice_snippets,
-                voice_notes: persisted.voice_notes,
-                focus: persisted.focus,
-                analytics: persisted.analytics,
-                quota_tracker: QuotaTracker::default(),
                 ipc_token,
-                pairing_token,
-                lan_ip,
             })),
-            sys: Arc::new(Mutex::new(sys)),
             events_tx,
             ui_liveness: Arc::new(Mutex::new(None)),
+            snapshot_cache: Arc::new(Mutex::new(SnapshotCache::default())),
         };
 
         core.persist();
         core
+    }
+
+    pub fn invalidate_hooks_cache(&self) {
+        if let Ok(mut cache) = self.snapshot_cache.lock() {
+            cache.agy_hooks = None;
+        }
+    }
+
+    fn cached_agy_hooks(&self, approve_in_island: bool) -> AgyHookStatus {
+        let now = Instant::now();
+        if let Ok(cache) = self.snapshot_cache.lock() {
+            if let Some((flag, ref status, ts)) = cache.agy_hooks {
+                if flag == approve_in_island && now.duration_since(ts) < Duration::from_secs(6) {
+                    return status.clone();
+                }
+            }
+        }
+        let fresh = inspect_antigravity_hooks(approve_in_island);
+        if let Ok(mut cache) = self.snapshot_cache.lock() {
+            cache.agy_hooks = Some((approve_in_island, fresh.clone(), now));
+        }
+        fresh
+    }
+
+    fn cached_recent_workspaces(&self, active_paths: &[String]) -> Vec<WorkspaceEntry> {
+        let now = Instant::now();
+        if let Ok(cache) = self.snapshot_cache.lock() {
+            if let Some((ref prev_paths, ref entries, ts)) = cache.recent_workspaces {
+                if prev_paths.as_slice() == active_paths
+                    && now.duration_since(ts) < Duration::from_secs(15)
+                {
+                    return entries.clone();
+                }
+            }
+        }
+        let fresh = discover_recent_workspaces(active_paths);
+        if let Ok(mut cache) = self.snapshot_cache.lock() {
+            cache.recent_workspaces = Some((active_paths.to_vec(), fresh.clone(), now));
+        }
+        fresh
     }
 
     pub fn persist(&self) {
@@ -2484,13 +1949,6 @@ impl AppCore {
             PersistedStore {
                 settings: guard.settings.clone(),
                 approval_rules: guard.approval_rules.clone(),
-                threads: guard.threads.clone(),
-                personas: guard.personas.clone(),
-                tech_dictionary: guard.tech_dictionary.clone(),
-                voice_snippets: guard.voice_snippets.clone(),
-                voice_notes: guard.voice_notes.clone(),
-                focus: guard.focus.clone(),
-                analytics: guard.analytics.clone(),
             }
         };
         if let Ok(raw) = serde_json::to_string_pretty(&store) {
@@ -2503,65 +1961,81 @@ impl AppCore {
     }
 
     pub fn snapshot(&self) -> NovaSnapshot {
-        let guard = self.inner.lock().unwrap();
-        let agy_hooks = inspect_antigravity_hooks(guard.settings.agy_approve_in_island);
-        let secrets = secret_presence_map();
-        let mobile = build_mobile_pairing_info(
-            guard.settings.remote_lan_enabled,
-            &guard.lan_ip,
-            CORE_PORT,
-            &guard.pairing_token,
-            guard.settings.telegram_enabled,
-        );
+        // Clone lightweight in-memory state first so blocking I/O never holds `self.inner.lock()`.
+        let (
+            settings,
+            mut sessions_out,
+            pending_approvals,
+            pending_questions,
+            approval_rules,
+            active_paths,
+        ) = {
+            let guard = self.inner.lock().unwrap();
+            let active_paths: Vec<String> = guard
+                .sessions
+                .iter()
+                .filter(|session| {
+                    session.runtime_provider.is_some()
+                        || is_nova_cli_session_origin(
+                            session.transcript_path.as_deref(),
+                            session.cli_conversation_id.is_some(),
+                            &session.conversation_id,
+                        )
+                })
+                .map(|s| s.workspace_path.clone())
+                .collect();
+            (
+                guard.settings.clone(),
+                guard.sessions.clone(),
+                guard.pending_approvals.clone(),
+                guard.pending_questions.clone(),
+                guard.approval_rules.clone(),
+                active_paths,
+            )
+        };
 
-        let active_paths: Vec<String> = guard
-            .sessions
+        let agy_hooks = self.cached_agy_hooks(settings.agy_approve_in_island);
+        let recent_workspaces = self.cached_recent_workspaces(&active_paths);
+        let agents = build_agent_descriptors();
+        let agy_cli_available = agents
             .iter()
-            .filter(|session| {
-                is_nova_cli_session_origin(
-                    session.transcript_path.as_deref(),
-                    session.cli_conversation_id.is_some(),
-                    &session.conversation_id,
-                )
+            .any(|a| a.id == AgentProvider::Agy && a.available);
+        let codex_desc = agents.iter().find(|a| a.id == AgentProvider::CodexCli);
+        let codex_cli_available = codex_desc.is_some_and(|a| a.available);
+        let codex_models = codex_desc
+            .map(|a| {
+                a.models
+                    .iter()
+                    .map(|m| crate::models::CodexModelOption {
+                        id: m.id.clone(),
+                        name: m.name.clone(),
+                        supported_efforts: m.supported_efforts.clone(),
+                        default_effort: m
+                            .default_effort
+                            .clone()
+                            .unwrap_or_else(|| "medium".to_string()),
+                    })
+                    .collect()
             })
-            .map(|s| s.workspace_path.clone())
-            .collect();
-        let recent_workspaces = discover_recent_workspaces(&active_paths);
-        let agy_cli_available = resolve_agy_cli_path().is_some();
-        let detected_ide_permission = detect_antigravity_permission_mode(
-            guard.sessions.first().map(|s| s.workspace_path.as_str()),
-        );
-        let mut sessions_out = guard.sessions.clone();
+            .unwrap_or_default();
         for s in &mut sessions_out {
-            if s.detected_ide_permission.is_none() {
-                s.detected_ide_permission = detected_ide_permission.clone();
-            }
             dedup_and_merge_focus_groups(&mut s.focus_groups);
             dedup_session_diffs(&mut s.diffs);
         }
 
         NovaSnapshot {
             version: env!("CARGO_PKG_VERSION").to_string(),
-            settings: guard.settings.clone(),
+            settings,
             sessions: sessions_out,
-            pending_approvals: guard.pending_approvals.clone(),
-            pending_questions: guard.pending_questions.clone(),
-            approval_rules: guard.approval_rules.clone(),
-            threads: guard.threads.clone(),
-            personas: guard.personas.clone(),
-            clipboard_history: guard.clipboard_history.clone(),
-            tech_dictionary: guard.tech_dictionary.clone(),
-            voice_snippets: guard.voice_snippets.clone(),
-            voice_notes: guard.voice_notes.clone(),
-            focus: guard.focus.clone(),
-            analytics: guard.analytics.clone(),
+            pending_approvals,
+            pending_questions,
+            approval_rules,
             agy_hooks,
-            secrets,
-            quota: guard.compute_quota_state(),
-            mobile,
             recent_workspaces,
+            agents,
             agy_cli_available,
-            detected_ide_permission,
+            codex_cli_available,
+            codex_models,
         }
     }
 
@@ -2575,149 +2049,7 @@ impl AppCore {
     }
 
     pub fn start_background_loops(&self) {
-        // 1. Novadoro Focus Timer 1s loop
-        let focus_core = self.clone();
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
-            loop {
-                interval.tick().await;
-                let mut completed_cue = false;
-                let mut changed = false;
-                {
-                    let mut g = focus_core.inner.lock().unwrap();
-                    if g.focus.running {
-                        changed = true;
-                        if g.focus.remaining_sec > 1 {
-                            g.focus.remaining_sec -= 1;
-                        } else {
-                            g.focus.running = false;
-                            g.focus.remaining_sec = 0;
-                            completed_cue = true;
-                            if g.focus.mode == "focus" {
-                                let mins = (g.focus.total_sec / 60).max(1);
-                                g.focus.completed_blocks_today += 1;
-                                g.focus.total_focus_minutes += mins;
-                                g.analytics.focus_minutes += mins;
-                            }
-                        }
-                    }
-                }
-                if completed_cue {
-                    focus_core.persist();
-                    focus_core.broadcast_snapshot(Some("focus_complete"));
-                } else if changed {
-                    let f = focus_core.inner.lock().unwrap().focus.clone();
-                    let _ = focus_core.events_tx.send(json!({
-                        "type": "focus_tick",
-                        "data": f
-                    }));
-                }
-            }
-        });
-
-        // 2. Smart Clipboard History Watcher (every 2.5s)
-        let cb_core = self.clone();
-        tokio::spawn(async move {
-            let mut last_seen = String::new();
-            let mut interval = tokio::time::interval(std::time::Duration::from_millis(2500));
-            loop {
-                interval.tick().await;
-                let Some(text) = tokio::task::spawn_blocking(read_clipboard_text)
-                    .await
-                    .ok()
-                    .flatten()
-                else {
-                    continue;
-                };
-                let trimmed = text.trim();
-                if trimmed.is_empty() || trimmed == last_seen || trimmed.len() > 24_000 {
-                    continue;
-                }
-                last_seen = trimmed.to_string();
-
-                let kind = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-                    "url"
-                } else if trimmed.contains(":\\") || trimmed.starts_with('/') {
-                    "path"
-                } else if trimmed.contains('{')
-                    || trimmed.contains("const ")
-                    || trimmed.contains("fn ")
-                    || trimmed.contains("import ")
-                {
-                    "code"
-                } else {
-                    "text"
-                };
-
-                let preview: String = trimmed.chars().take(140).collect();
-                let mut added = false;
-                {
-                    let mut g = cb_core.inner.lock().unwrap();
-                    if !g.clipboard_history.iter().any(|c| c.content == trimmed) {
-                        g.clipboard_history.insert(
-                            0,
-                            ClipboardEntry {
-                                id: uuid::Uuid::new_v4().to_string(),
-                                kind: kind.to_string(),
-                                content: trimmed.to_string(),
-                                preview,
-                                pinned: false,
-                                timestamp: chrono::Utc::now().to_rfc3339(),
-                            },
-                        );
-                        if g.clipboard_history.len() > 35 {
-                            g.clipboard_history.retain(|c| c.pinned);
-                            while g.clipboard_history.len() > 35 {
-                                g.clipboard_history.pop();
-                            }
-                        }
-                        added = true;
-                    }
-                }
-                if added {
-                    cb_core.broadcast_snapshot(None);
-                }
-            }
-        });
-
-        // 3. Telegram Inline Callback Poller (when enabled)
-        let tg_core = self.clone();
-        tokio::spawn(async move {
-            let mut offset: i64 = 0;
-            let client = reqwest::Client::new();
-            loop {
-                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-                let enabled = tg_core.inner.lock().unwrap().settings.telegram_enabled;
-                if !enabled {
-                    continue;
-                }
-                let Some(token) = crate::ai_services::get_secret("telegram_token") else {
-                    continue;
-                };
-                let url = format!(
-                    "https://api.telegram.org/bot{token}/getUpdates?offset={offset}&timeout=1"
-                );
-                let Ok(resp) = client.get(&url).send().await else {
-                    continue;
-                };
-                let Ok(val) = resp.json::<Value>().await else {
-                    continue;
-                };
-                for item in val["result"].as_array().cloned().unwrap_or_default() {
-                    if let Some(uid) = item["update_id"].as_i64() {
-                        offset = uid + 1;
-                    }
-                    if let Some(cb_data) = item["callback_query"]["data"].as_str() {
-                        if let Some((act, app_id)) = cb_data.split_once(':') {
-                            let decision = if act == "allow" { "allow" } else { "deny" };
-                            let _ = tg_core.resolve_approval(app_id, decision, None, None, None);
-                        }
-                    }
-                }
-            }
-        });
-
-        // 4. Live Transcript Tail Watcher (1.1s, zero cost when file size unchanged)
+        // Live Transcript Tail Watcher (1.1s, zero cost when file size unchanged)
         let tr_core = self.clone();
         tokio::spawn(async move {
             let mut last_sizes: HashMap<String, u64> = HashMap::new();
@@ -2732,6 +2064,9 @@ impl AppCore {
                         .filter(|s| {
                             s.transcript_path.is_none()
                                 && !s.conversation_id.starts_with("pending-")
+                                && s.runtime_provider
+                                    .map(|p| p.capabilities().ide_hook_observation)
+                                    .unwrap_or(true)
                         })
                         .map(|s| {
                             s.cli_conversation_id
@@ -2799,7 +2134,7 @@ impl AppCore {
 
                 let mut any_changed = false;
                 {
-                    let hooks_active = inspect_antigravity_hooks(false).nova_enabled;
+                    let hooks_active = tr_core.cached_agy_hooks(false).nova_enabled;
                     let mut g = tr_core.inner.lock().unwrap();
                     for (cid, ins) in updates {
                         if let Some(sess) =
@@ -2887,16 +2222,14 @@ impl AppCore {
         let is_stop = ev_lower == "stop";
         let has_error = env.error.as_deref().is_some_and(|e| !e.trim().is_empty());
 
-        // Update session Mission Control state + evaluate two-way control & permission gate
+        // Update session Workspace state + evaluate two-way control & permission gate
         let (
             immediate_hook_reply,
             matched_rule_action,
             auto_safe_pass,
             effective_perm_mode,
-            detected_ide_perm,
             guard_critical_in_follow,
             agy_approve_enabled,
-            telegram_enabled,
             risk,
         ) = {
             let mut g = self.inner.lock().unwrap();
@@ -2922,7 +2255,6 @@ impl AppCore {
                 env.command_line.as_deref(),
                 env.target_file.as_deref(),
             );
-            let ide_perm_live = detect_antigravity_permission_mode(Some(&env.workspace_path));
 
             // Reconcile optimistic `pending-*` or linked CLI headless session with its real Antigravity UUID
             let session_pos = g
@@ -2960,17 +2292,18 @@ impl AppCore {
                 }
                 (pos, false)
             } else {
-                g.analytics.total_sessions += 1;
-                *g.analytics
-                    .top_workspaces
-                    .entry(workspace_name.clone())
-                    .or_insert(0) += 1;
                 g.sessions.insert(
                     0,
                     AgentSession {
                         conversation_id: env.conversation_id.clone(),
                         agent: env.agent.clone(),
                         runtime_provider: None,
+                        runtime_sandbox: None,
+                        runtime_approval: None,
+                        runtime_model: None,
+                        runtime_effort: None,
+                        runtime_permission_preset: None,
+                        runtime_mode: None,
                         workspace_path: env.workspace_path.clone(),
                         workspace_name: workspace_name.clone(),
                         git_branch: env.git_branch.clone(),
@@ -2993,7 +2326,6 @@ impl AppCore {
                         bg_running: false,
                         cli_conversation_id: None,
                         last_error: None,
-                        detected_ide_permission: ide_perm_live.clone(),
                         permission_override: None,
                         active_tool: None,
                         steps: Vec::new(),
@@ -3036,9 +2368,6 @@ impl AppCore {
                     "completed" | "error" | "idle"
                 );
                 sess.updated_at = now.clone();
-                if ide_perm_live.is_some() {
-                    sess.detected_ide_permission = ide_perm_live.clone();
-                }
                 if env.git_branch.is_some() {
                     sess.git_branch = env.git_branch.clone();
                 }
@@ -3574,17 +2903,6 @@ impl AppCore {
                 g.bg_pids.remove(&env.conversation_id);
             }
 
-            if env.command_line.is_some() && is_pre_tool {
-                g.analytics.total_commands_inspected += 1;
-            }
-            if let Some(dp) = &effective_diff {
-                if is_post_tool && !has_error {
-                    g.analytics.files_edited += 1;
-                    g.analytics.lines_added += dp.added_lines;
-                    g.analytics.lines_removed += dp.removed_lines;
-                }
-            }
-
             // Evaluate custom Approval Rules
             let candidate_str = env
                 .command_line
@@ -3618,10 +2936,8 @@ impl AppCore {
                 matched_rule_action,
                 auto_safe_pass,
                 effective_perm,
-                ide_perm_live,
                 g.settings.guard_critical_in_follow,
                 g.settings.agy_approve_in_island,
-                g.settings.telegram_enabled,
                 risk,
             )
         };
@@ -3779,7 +3095,6 @@ impl AppCore {
         // 1. Custom Scoped Approval Rules always take top precedence
         if let Some(rule_act) = matched_rule_action {
             if rule_act == "allow" {
-                self.inner.lock().unwrap().analytics.approvals_auto_passed += 1;
                 self.broadcast_snapshot(None);
                 return HookRelayResponse {
                     decision: Some("allow".into()),
@@ -3787,7 +3102,6 @@ impl AppCore {
                     ..Default::default()
                 };
             } else if rule_act == "deny" {
-                self.inner.lock().unwrap().analytics.approvals_denied += 1;
                 self.broadcast_snapshot(Some("denied"));
                 return HookRelayResponse {
                     decision: Some("deny".into()),
@@ -3804,7 +3118,6 @@ impl AppCore {
         } else {
             match mode_norm.as_str() {
                 "turbo" => {
-                    self.inner.lock().unwrap().analytics.approvals_auto_passed += 1;
                     self.broadcast_snapshot(None);
                     return HookRelayResponse {
                         decision: Some("allow".into()),
@@ -3813,7 +3126,6 @@ impl AppCore {
                 }
                 "smart_auto" => {
                     if risk.score < 40 {
-                        self.inner.lock().unwrap().analytics.approvals_auto_passed += 1;
                         self.broadcast_snapshot(None);
                         return HookRelayResponse {
                             decision: Some("allow".into()),
@@ -3824,7 +3136,6 @@ impl AppCore {
                 }
                 "request_review" => {
                     if auto_safe_pass && env.command_line.is_none() {
-                        self.inner.lock().unwrap().analytics.approvals_auto_passed += 1;
                         self.broadcast_snapshot(None);
                         return HookRelayResponse {
                             decision: Some("allow".into()),
@@ -3835,19 +3146,9 @@ impl AppCore {
                         || risk.score >= 25
                         || matches!(tool_name.as_str(), "run_command" | "Bash")
                 }
-                // Default: `"follow_agy"` — instant 0ms passthrough (`"ask"`) so Antigravity IDE's
-                // own Turbo / Auto / Review setting governs without unwanted NOVA popups!
-                // When Antigravity IDE is detected in Turbo mode, NEVER interrupt with a NOVA popup.
-                _ => {
-                    let ide_is_turbo = detected_ide_perm
-                        .as_deref()
-                        .is_some_and(|p| p.eq_ignore_ascii_case("turbo"));
-                    if ide_is_turbo {
-                        false
-                    } else {
-                        guard_critical_in_follow && risk.score >= 90
-                    }
-                }
+                // Default: `"follow_agy"` — instant 0ms passthrough (`"ask"`) so Antigravity
+                // governs execution with its own settings.
+                _ => guard_critical_in_follow && risk.score >= 90,
             }
         };
 
@@ -3861,13 +3162,6 @@ impl AppCore {
 
         let approval_id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel::<HookRelayResponse>();
-
-        let detail_for_tg = env
-            .command_line
-            .clone()
-            .or_else(|| env.target_file.clone())
-            .unwrap_or_else(|| tool_name.clone());
-        let risk_level_for_tg = risk.level.clone();
 
         {
             let mut g = self.inner.lock().unwrap();
@@ -3908,15 +3202,6 @@ impl AppCore {
 
         self.broadcast_snapshot(Some("approval_needed"));
 
-        if telegram_enabled {
-            let aid = approval_id.clone();
-            let wname = workspace_name.clone();
-            let tname = tool_name.clone();
-            tokio::spawn(async move {
-                send_telegram_approval_alert(&aid, &wname, &tname, &detail_for_tg, &risk_level_for_tg).await;
-            });
-        }
-
         match tokio::time::timeout(std::time::Duration::from_secs(108), rx).await {
             Ok(Ok(reply)) => reply,
             _ => {
@@ -3931,6 +3216,12 @@ impl AppCore {
                         .find(|s| s.conversation_id == env.conversation_id)
                     {
                         sess.status = "active".into();
+                        sess.phase = "working".into();
+                        for step in &mut sess.steps {
+                            if step.status == "waiting" {
+                                step.status = "running".into();
+                            }
+                        }
                     }
                 }
                 self.broadcast_snapshot(None);
@@ -3950,7 +3241,20 @@ impl AppCore {
         edited_command: Option<&str>,
         deny_reason: Option<&str>,
     ) -> Result<(), String> {
+        if !matches!(decision, "allow" | "deny" | "ask") {
+            return Err("Invalid approval decision".into());
+        }
+        if let Some(scope) = create_rule_scope {
+            if !matches!(scope, "session" | "workspace" | "global") {
+                return Err("Invalid approval rule scope".into());
+            }
+            if decision == "ask" {
+                return Err("A rule cannot be created when asking the terminal".into());
+            }
+        }
+
         let mut sound_cue = None;
+        let mut delivery_failed = false;
         {
             let mut g = self.inner.lock().unwrap();
             let pos = g
@@ -3959,67 +3263,7 @@ impl AppCore {
                 .position(|p| p.id == approval_id)
                 .ok_or_else(|| "Approval request already settled or expired".to_string())?;
 
-            let pending = g.pending_approvals.remove(pos);
-
-            if let Some(scope) = create_rule_scope {
-                if let Some(pat) = pending
-                    .risk
-                    .suggested_rule_pattern
-                    .clone()
-                    .or_else(|| pending.command_line.clone())
-                {
-                    let scope_target = match scope {
-                        "session" => Some(pending.conversation_id.clone()),
-                        "workspace" => Some(pending.workspace_path.clone()),
-                        _ => None,
-                    };
-                    g.approval_rules.insert(
-                        0,
-                        ApprovalRule {
-                            id: uuid::Uuid::new_v4().to_string(),
-                            action: if decision == "deny" { "deny" } else { "allow" }.into(),
-                            scope: scope.to_string(),
-                            scope_target,
-                            tool_matcher: pending.tool_name.clone(),
-                            pattern: pat.clone(),
-                            label: format!(
-                                "{} `{}` ({})",
-                                if decision == "deny" { "Block" } else { "Allow" },
-                                pat,
-                                scope
-                            ),
-                            created_at: chrono::Utc::now().to_rfc3339(),
-                        },
-                    );
-                }
-            }
-
-            match decision {
-                "allow" => {
-                    g.analytics.approvals_allowed += 1;
-                    sound_cue = Some("approved");
-                }
-                "deny" => {
-                    g.analytics.approvals_denied += 1;
-                    sound_cue = Some("denied");
-                }
-                _ => {}
-            }
-
-            if let Some(sess) = g
-                .sessions
-                .iter_mut()
-                .find(|s| s.conversation_id == pending.conversation_id)
-            {
-                sess.status = "active".into();
-                sess.phase = "working".into();
-                for st in &mut sess.steps {
-                    if st.status == "waiting" {
-                        st.status = if decision == "deny" { "error" } else { "running" }.into();
-                    }
-                }
-            }
-
+            let pending = g.pending_approvals[pos].clone();
             let overwrite_payload = if decision == "allow" {
                 edited_command
                     .map(str::trim)
@@ -4041,19 +3285,109 @@ impl AppCore {
                 None
             };
 
-            if let Some(waiter) = g.approval_waiters.remove(approval_id) {
-                let _ = waiter.send(HookRelayResponse {
-                    decision: Some(decision.to_string()),
-                    reason: final_reason,
-                    overwrite: overwrite_payload,
-                    ..Default::default()
+            // Do not show a successful approval unless the waiting CLI hook actually
+            // receives the response. A timeout can race with a click, and a dropped
+            // oneshot receiver used to be silently treated as an approval.
+            let delivered = g
+                .approval_waiters
+                .remove(approval_id)
+                .is_some_and(|waiter| {
+                    waiter
+                        .send(HookRelayResponse {
+                            decision: Some(decision.to_string()),
+                            reason: final_reason,
+                            overwrite: overwrite_payload,
+                            ..Default::default()
+                        })
+                        .is_ok()
                 });
+
+            g.pending_approvals.remove(pos);
+            if !delivered {
+                if let Some(sess) = g
+                    .sessions
+                    .iter_mut()
+                    .find(|s| s.conversation_id == pending.conversation_id)
+                {
+                    if sess.status == "waiting_approval" {
+                        sess.status = "active".into();
+                        sess.phase = "working".into();
+                        for step in &mut sess.steps {
+                            if step.status == "waiting" {
+                                step.status = "running".into();
+                            }
+                        }
+                    }
+                }
+                delivery_failed = true;
+            } else {
+
+                if let Some(scope) = create_rule_scope {
+                    if let Some(pat) = pending
+                        .risk
+                        .suggested_rule_pattern
+                        .clone()
+                        .or_else(|| pending.command_line.clone())
+                    {
+                        let scope_target = match scope {
+                            "session" => Some(pending.conversation_id.clone()),
+                            "workspace" => Some(pending.workspace_path.clone()),
+                            _ => None,
+                        };
+                        g.approval_rules.insert(
+                            0,
+                            ApprovalRule {
+                                id: uuid::Uuid::new_v4().to_string(),
+                                action: if decision == "deny" { "deny" } else { "allow" }.into(),
+                                scope: scope.to_string(),
+                                scope_target,
+                                tool_matcher: pending.tool_name.clone(),
+                                pattern: pat.clone(),
+                                label: format!(
+                                    "{} `{}` ({})",
+                                    if decision == "deny" { "Block" } else { "Allow" },
+                                    pat,
+                                    scope
+                                ),
+                                created_at: chrono::Utc::now().to_rfc3339(),
+                            },
+                        );
+                    }
+                }
+
+                match decision {
+                    "allow" => {
+                        sound_cue = Some("approved");
+                    }
+                    "deny" => {
+                        sound_cue = Some("denied");
+                    }
+                    _ => {}
+                }
+
+                if let Some(sess) = g
+                    .sessions
+                    .iter_mut()
+                    .find(|s| s.conversation_id == pending.conversation_id)
+                {
+                    sess.status = "active".into();
+                    sess.phase = "working".into();
+                    for st in &mut sess.steps {
+                        if st.status == "waiting" {
+                            st.status = if decision == "deny" { "error" } else { "running" }.into();
+                        }
+                    }
+                }
             }
         }
 
         self.persist();
         self.broadcast_snapshot(sound_cue);
-        Ok(())
+        if delivery_failed {
+            Err("The CLI approval request is no longer waiting; its approval was not delivered.".into())
+        } else {
+            Ok(())
+        }
     }
 
     pub fn resolve_question(
@@ -4167,1278 +3501,6 @@ impl AppCore {
         self.persist();
         self.broadcast_snapshot(sound_cue);
         Ok(())
-    }
-
-    /// Safely reads a Markdown or text artifact file associated with a tracked session or Antigravity brain folder.
-    pub fn read_session_artifact(
-        &self,
-        conversation_id: Option<&str>,
-        file_path: &str,
-    ) -> Result<String, String> {
-        let trimmed = file_path.trim();
-        if trimmed.is_empty() {
-            return Err("Artifact file path is empty".to_string());
-        }
-        let target_path = Path::new(trimmed);
-        let canonical_target = fs::canonicalize(target_path)
-            .map_err(|_| "Artifact file does not exist on disk".to_string())?;
-        if !canonical_target.is_file() {
-            return Err("Path is not a regular file".to_string());
-        }
-
-        let norm_target = normalize_path_key(&canonical_target.to_string_lossy());
-        let is_brain_artifact = norm_target.contains("/.gemini/antigravity/brain/")
-            || norm_target.contains("/.gemini/antigravity-cli/brain/");
-
-        let authorized = is_brain_artifact || {
-            let g = self.inner.lock().unwrap();
-            g.sessions.iter().any(|s| {
-                if let Some(cid) = conversation_id.filter(|c| !c.trim().is_empty()) {
-                    if s.conversation_id != cid
-                        && s.cli_conversation_id.as_deref() != Some(cid)
-                    {
-                        return false;
-                    }
-                }
-                let ws_canon = fs::canonicalize(&s.workspace_path)
-                    .map(|p| normalize_path_key(&p.to_string_lossy()))
-                    .unwrap_or_else(|_| normalize_path_key(&s.workspace_path));
-                if !ws_canon.is_empty() && norm_target.starts_with(&format!("{ws_canon}/")) {
-                    return true;
-                }
-                s.artifacts
-                    .iter()
-                    .chain(s.turns.iter().flat_map(|t| t.artifacts.iter()))
-                    .any(|a| {
-                        fs::canonicalize(&a.path)
-                            .map(|p| normalize_path_key(&p.to_string_lossy()) == norm_target)
-                            .unwrap_or_else(|_| normalize_path_key(&a.path) == norm_target)
-                    })
-            })
-        };
-
-        if !authorized {
-            return Err("File is outside tracked session workspaces and Antigravity artifact directories".to_string());
-        }
-
-        let meta = fs::metadata(&canonical_target).map_err(|e| e.to_string())?;
-        if meta.len() > 512_000 {
-            return Err("Artifact exceeds 512 KB inline preview limit; open in IDE instead".to_string());
-        }
-
-        let content = fs::read_to_string(&canonical_target)
-            .map_err(|e| format!("Failed reading artifact text: {e}"))?;
-        Ok(content)
-    }
-
-    /// Mints (or reuses) a short-lived capability ticket for rendering a validated `.html` artifact
-    /// inside an isolated `sandbox="allow-scripts"` iframe without exposing NOVA's IPC token.
-    pub fn create_embed_ticket(
-        &self,
-        conversation_id: Option<&str>,
-        file_path: &str,
-        embed_id: &str,
-        inline: bool,
-    ) -> Result<String, String> {
-        let clean_path = normalize_embed_file_path(file_path);
-        if clean_path.is_empty() {
-            return Err("Embed file path is empty".to_string());
-        }
-        let ext = Path::new(&clean_path)
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        if ext != "html" && ext != "htm" {
-            return Err("Only .html / .htm artifacts can be rendered in an embed frame".to_string());
-        }
-
-        // Validate authorization, existence, and 512 KB cap immediately
-        let _ = self.read_session_artifact(conversation_id, &clean_path)?;
-
-        let clean_cid = conversation_id
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        let safe_embed_id: String = embed_id
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || matches!(*c, '-' | '_' | ':'))
-            .take(80)
-            .collect();
-        let final_embed_id = if safe_embed_id.is_empty() {
-            "nova-embed".to_string()
-        } else {
-            safe_embed_id
-        };
-
-        let now = std::time::Instant::now();
-        let ttl = std::time::Duration::from_secs(1800);
-        let min_reuse = std::time::Duration::from_secs(120);
-
-        let mut g = self.inner.lock().unwrap();
-        g.embed_tickets.retain(|_, v| v.expires_at > now);
-
-        let norm_req = normalize_path_key(&clean_path);
-        if let Some((existing_tok, entry)) = g.embed_tickets.iter_mut().find(|(_, v)| {
-            normalize_path_key(&v.file_path) == norm_req
-                && v.conversation_id == clean_cid
-                && v.embed_id == final_embed_id
-                && v.inline == inline
-                && v.expires_at.saturating_duration_since(now) > min_reuse
-        }) {
-            entry.expires_at = now + ttl;
-            return Ok(existing_tok.clone());
-        }
-
-        if g.embed_tickets.len() >= 128 {
-            if let Some(oldest_key) = g
-                .embed_tickets
-                .iter()
-                .min_by_key(|(_, v)| v.expires_at)
-                .map(|(k, _)| k.clone())
-            {
-                g.embed_tickets.remove(&oldest_key);
-            }
-        }
-
-        let ticket = format!(
-            "{}{}",
-            uuid::Uuid::new_v4().simple(),
-            uuid::Uuid::new_v4().simple()
-        );
-        g.embed_tickets.insert(
-            ticket.clone(),
-            EmbedTicketEntry {
-                file_path: clean_path,
-                conversation_id: clean_cid,
-                embed_id: final_embed_id,
-                inline,
-                expires_at: now + ttl,
-            },
-        );
-        Ok(ticket)
-    }
-
-    /// Resolves an embed capability ticket and returns the HTML document augmented with Antigravity
-    /// semantic theme CSS variables and an auto-sizing `postMessage` bridge.
-    pub fn render_embed_ticket(&self, ticket: &str) -> Result<String, String> {
-        let trimmed = ticket.trim();
-        if trimmed.len() < 32 || trimmed.len() > 128 || !trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err("Invalid embed ticket".to_string());
-        }
-
-        let entry = {
-            let mut g = self.inner.lock().unwrap();
-            let now = std::time::Instant::now();
-            g.embed_tickets.retain(|_, v| v.expires_at > now);
-            g.embed_tickets
-                .get(trimmed)
-                .cloned()
-                .ok_or_else(|| "Embed ticket expired or not found".to_string())?
-        };
-
-        let raw_html = self.read_session_artifact(entry.conversation_id.as_deref(), &entry.file_path)?;
-        Ok(inject_nova_embed_runtime(&raw_html, &entry.embed_id, entry.inline))
-    }
-
-    /// Finalizes active turn, step states, and session status after a stream result or process exit.
-    fn finalize_session_turn(
-        sess: &mut AgentSession,
-        ok: bool,
-        final_output: Option<&str>,
-        err_msg: Option<String>,
-        now_done: &str,
-    ) {
-        if let Some(out) = final_output.map(str::trim).filter(|s| !s.is_empty()) {
-            sess.latest_output = Some(truncate_chars(out, 8_500));
-        }
-        sess.bg_running = false;
-        sess.active_tool = None;
-        sess.mid_process_note = None;
-        sess.updated_at = now_done.to_string();
-
-        for st in &mut sess.steps {
-            if st.status == "running" {
-                st.status = if ok { "done" } else { "error" }.into();
-            }
-        }
-        for fg in &mut sess.focus_groups {
-            if fg.ended_at.is_none() {
-                fg.ended_at = Some(now_done.to_string());
-            }
-            for st in &mut fg.steps {
-                if st.status == "running" {
-                    st.status = if ok { "done" } else { "error" }.into();
-                }
-            }
-        }
-        for sa in &mut sess.subagents {
-            sa.status = if ok { "completed" } else { "error" }.into();
-        }
-        snapshot_logs_into_latest_turn(sess);
-        if let Some(turn) = sess.turns.iter_mut().rfind(|t| t.is_active) {
-            turn.is_active = false;
-            turn.completed_at = Some(now_done.to_string());
-            if sess.latest_output.is_some() {
-                turn.assistant_output = sess.latest_output.clone();
-            }
-            if sess.latest_thinking.is_some() {
-                turn.thinking = sess.latest_thinking.clone();
-            }
-            if sess.model_name.is_some() {
-                turn.model_name = sess.model_name.clone();
-            }
-        }
-        if ok {
-            sess.status = "completed".into();
-            sess.phase = "done".into();
-            sess.last_error = None;
-        } else if sess.status != "completed" {
-            sess.status = "error".into();
-            sess.phase = "error".into();
-            if let Some(err) = err_msg.filter(|s| !s.trim().is_empty()) {
-                if err.to_ascii_lowercase().contains("trajectory not found") {
-                    sess.cli_conversation_id = None;
-                }
-                sess.last_error = Some(truncate_chars(&err, 500));
-            }
-        }
-    }
-
-    /// Sends a prompt to an active session (live hook injection), warm stream worker, or new headless `agy.exe` worker.
-    pub fn dispatch_agent_prompt(
-        &self,
-        workspace_path: &str,
-        conversation_id: Option<&str>,
-        prompt: &str,
-        mode: Option<&str>,
-        model: Option<&str>,
-        effort: Option<&str>,
-        requested_provider: Option<&str>,
-        image_data_url: Option<&str>,
-        images: Option<&[(String, Option<String>)]>,
-    ) -> Result<Value, String> {
-        let mut final_prompt = prompt.trim().to_string();
-        let mut saved_paths: Vec<PathBuf> = Vec::new();
-
-        if let Some(list) = images {
-            for (durl, name_hint) in list.iter().take(8) {
-                let trimmed = durl.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                if let Some(p) = save_image_data_url_to_disk(trimmed, name_hint.as_deref()) {
-                    saved_paths.push(p);
-                }
-            }
-        }
-        if saved_paths.is_empty() {
-            if let Some(durl) = image_data_url.map(str::trim).filter(|s| !s.is_empty()) {
-                if let Some(p) = save_image_data_url_to_disk(durl, None) {
-                    saved_paths.push(p);
-                }
-            }
-        }
-
-        if saved_paths.len() == 1 {
-            let sp = saved_paths[0].to_string_lossy();
-            if final_prompt.is_empty() {
-                final_prompt = format!(
-                    "Inspect the attached screenshot at `{sp}` using read_file and fix any visual or UI issue you find."
-                );
-            } else {
-                final_prompt = format!(
-                    "{final_prompt}\n\n[Attached Screenshot: `{sp}` — inspect this image file with read_file]"
-                );
-            }
-        } else if saved_paths.len() > 1 {
-            let bullets = saved_paths
-                .iter()
-                .map(|p| format!("- `{}`", p.to_string_lossy()))
-                .collect::<Vec<_>>()
-                .join("\n");
-            if final_prompt.is_empty() {
-                final_prompt = format!(
-                    "Inspect the attached images using read_file and address what they show:\n{bullets}"
-                );
-            } else {
-                final_prompt = format!(
-                    "{final_prompt}\n\n[Attached Images — inspect each image file with read_file:\n{bullets}]"
-                );
-            }
-        }
-
-        if final_prompt.is_empty() {
-            return Err("Prompt cannot be empty".to_string());
-        }
-        if final_prompt.len() > 20_000 {
-            return Err("Prompt exceeds maximum length (20,000 chars)".to_string());
-        }
-
-        // 1. If targeting an active/running session, queue for live hook injection (`PostInvocation` / `Stop`)
-        if let Some(cid) = conversation_id.map(str::trim).filter(|s| !s.is_empty()) {
-            let mut queued_live = false;
-            {
-                let mut g = self.inner.lock().unwrap();
-                if let Some(sess) = g.sessions.iter_mut().find(|s| s.conversation_id == cid) {
-                    if sess.status == "active" || sess.status == "waiting_approval" {
-                        sess.queued_messages.push(final_prompt.clone());
-                        sess.updated_at = chrono::Utc::now().to_rfc3339();
-                        queued_live = true;
-                    }
-                }
-            }
-            if queued_live {
-                self.broadcast_snapshot(Some("step"));
-                return Ok(json!({
-                    "ok": true,
-                    "delivery": "queued_hook",
-                    "conversationId": cid
-                }));
-            }
-        }
-
-        // 2. Resolve the runtime attached to this chat (or the requested default).
-        // The session's `agent` field separately identifies app/IDE-observed activity.
-        let runtime_provider = {
-            let g = self.inner.lock().unwrap();
-            let existing_provider = conversation_id.and_then(|cid| {
-                g.sessions
-                    .iter()
-                    .find(|s| s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid))
-                    .and_then(|s| s.runtime_provider)
-            });
-            match existing_provider {
-                Some(provider) => provider,
-                None => AgentProvider::parse(requested_provider)?,
-            }
-        };
-        let agent_cli = crate::agents::resolve_cli_path(runtime_provider).ok_or_else(|| {
-            match runtime_provider {
-                AgentProvider::Agy => "Antigravity CLI (agy.exe) not found in %LOCALAPPDATA%\\agy\\bin".to_string(),
-            }
-        })?;
-
-        let resolved_ws = {
-            let g = self.inner.lock().unwrap();
-            if !workspace_path.trim().is_empty() {
-                workspace_path.trim().to_string()
-            } else if let Some(cid) = conversation_id {
-                g.sessions
-                    .iter()
-                    .find(|s| s.conversation_id == cid)
-                    .map(|s| s.workspace_path.clone())
-                    .unwrap_or_default()
-            } else {
-                g.sessions
-                    .first()
-                    .map(|s| s.workspace_path.clone())
-                    .unwrap_or_default()
-            }
-        };
-
-        let dir_buf = if resolved_ws.is_empty() {
-            std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-        } else {
-            PathBuf::from(&resolved_ws)
-        };
-        if !dir_buf.is_dir() {
-            return Err(format!("Workspace directory does not exist: {}", dir_buf.display()));
-        }
-        let clean_ws = dir_buf.to_string_lossy().to_string();
-        let ws_name = dir_buf
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| clean_ws.clone());
-
-        let (effective_perm, resume_cli_cid, ide_handoff_context) = {
-            let g = self.inner.lock().unwrap();
-            let target_sess = conversation_id.and_then(|cid| {
-                g.sessions
-                    .iter()
-                    .find(|s| s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid))
-            });
-            let perm = target_sess
-                .and_then(|s| s.permission_override.clone())
-                .unwrap_or_else(|| g.settings.permission_mode.clone());
-
-            // IMPORTANT: `agy.exe --conversation <id>` ONLY recognizes trajectories created by `agy.exe`,
-            // NOT Antigravity Desktop/IDE conversation UUIDs (which fail with `not_found: trajectory not found`).
-            // So we resume ONLY via `cli_conversation_id`; for an idle IDE session with no linked CLI session yet,
-            // we launch a fresh workspace CLI session carrying concise context from the last IDE turn, then link it!
-            let cli_cid = target_sess.and_then(|s| s.cli_conversation_id.clone());
-            let handoff_ctx = if target_sess.is_some() && cli_cid.is_none() {
-                target_sess.map(|s| {
-                    let prev_q = s.last_user_input.as_deref().unwrap_or("").trim();
-                    let prev_a = s
-                        .latest_output
-                        .as_deref()
-                        .map(|o| truncate_chars(o.trim(), 700))
-                        .unwrap_or_default();
-                    if prev_q.is_empty() && prev_a.is_empty() {
-                        String::new()
-                    } else {
-                        format!(
-                            "<NOVA_HANDOFF_CONTEXT>\nWorkspace: `{}`\nLast user request: {}\nLast assistant summary: {}\n</NOVA_HANDOFF_CONTEXT>\n\n",
-                            s.workspace_name,
-                            truncate_chars(prev_q, 400),
-                            prev_a
-                        )
-                    }
-                })
-            } else {
-                None
-            };
-            (perm, cli_cid, handoff_ctx)
-        };
-
-        let ide_perm_live = detect_antigravity_permission_mode(Some(&clean_ws));
-        let ide_is_turbo = ide_perm_live
-            .as_deref()
-            .is_some_and(|p| p.eq_ignore_ascii_case("turbo"));
-
-        let agy_mode = mode.unwrap_or("auto");
-        let skip_perms = effective_perm.eq_ignore_ascii_case("turbo")
-            || (effective_perm.eq_ignore_ascii_case("follow_agy") && (ide_is_turbo || agy_mode == "auto"));
-
-        let req_model: Option<String> = model
-            .map(str::trim)
-            .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("auto"))
-            .map(str::to_string);
-        let req_effort: Option<String> = effort
-            .map(str::trim)
-            .filter(|e| matches!(*e, "low" | "medium" | "high" | "xhigh" | "max"))
-            .map(str::to_string);
-        let requested_display_model = req_model.as_deref().and_then(humanize_model_name);
-
-        let prompt_for_agy = match ide_handoff_context.as_deref().filter(|s| !s.is_empty()) {
-            Some(ctx) => format!("{ctx}{final_prompt}"),
-            None => final_prompt.clone(),
-        };
-        let ndjson_line = format!(
-            "{}\n",
-            serde_json::to_string(&json!({
-                "event": "user",
-                "message": { "content": prompt_for_agy }
-            }))
-            .map_err(|e| format!("Failed serializing stream-json prompt: {e}"))?
-        );
-
-        let now = chrono::Utc::now().to_rfc3339();
-        let summary_prompt = clean_user_prompt(&final_prompt)
-            .unwrap_or_else(|| truncate_chars(&final_prompt, 16_000));
-
-        // 1b. Reuse an idle compatible persistent stream-json worker (`Turn 2+` in ~3-6s!)
-        let mut stale_worker_pids: Vec<u32> = Vec::new();
-        let warm_candidate: Option<(String, String, u32, Arc<Mutex<std::process::ChildStdin>>)> = {
-            let mut g = self.inner.lock().unwrap();
-            let canonical = conversation_id
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .and_then(|cid| {
-                    g.sessions
-                        .iter()
-                        .find(|s| {
-                            s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid)
-                        })
-                        .map(|s| s.conversation_id.clone())
-                });
-
-            if let Some(ref canon) = canonical {
-                let wk_key = if g.warm_workers.contains_key(canon) {
-                    Some(canon.clone())
-                } else {
-                    resume_cli_cid
-                        .as_ref()
-                        .filter(|c| g.warm_workers.contains_key(*c))
-                        .cloned()
-                };
-                if let Some(key) = wk_key {
-                    let compatible = g.warm_workers.get(&key).is_some_and(|w| {
-                        let same_ws = normalize_path_key(&w.workspace_path)
-                            == normalize_path_key(&clean_ws);
-                        let model_ok = match req_model.as_deref() {
-                            None => true,
-                            Some(rm) => w.model.as_deref() == Some(rm),
-                        };
-                        let effort_ok = match req_effort.as_deref() {
-                            None => true,
-                            Some(re) => {
-                                w.model
-                                    .as_deref()
-                                    .is_some_and(crate::system_tools::model_slug_has_effort_suffix)
-                                    || w.effort.as_deref() == Some(re)
-                            }
-                        };
-                        !w.turn_active
-                            && same_ws
-                            && w.mode == agy_mode
-                            && w.skip_permissions == skip_perms
-                            && model_ok
-                            && effort_ok
-                    });
-                    if compatible {
-                        if let Some(w) = g.warm_workers.get_mut(&key) {
-                            w.turn_active = true;
-                            w.last_used_at = std::time::Instant::now();
-                            let w_pid = w.pid;
-                            let w_stdin = w.stdin.clone();
-                            g.bg_pids.insert(canon.clone(), w_pid);
-                            if let Some(sess) =
-                                g.sessions.iter_mut().find(|s| s.conversation_id == *canon)
-                            {
-                                snapshot_logs_into_latest_turn(sess);
-                                sess.status = "active".into();
-                                sess.phase = "thinking".into();
-                                sess.bg_running = true;
-                                sess.runtime_provider = Some(runtime_provider);
-                                sess.stop_requested = false;
-                                sess.last_user_input = Some(summary_prompt.clone());
-                                for prev_turn in &mut sess.turns {
-                                    prev_turn.is_active = false;
-                                }
-                                sess.turns.push(SessionTurn {
-                                    id: format!("turn-{}", sess.turns.len() + 1),
-                                    user_prompt: summary_prompt.clone(),
-                                    assistant_output: None,
-                                    thinking: None,
-                                    model_name: requested_display_model
-                                        .clone()
-                                        .or_else(|| sess.model_name.clone()),
-                                    tool_calls_count: 0,
-                                    files_touched_count: 0,
-                                    focus_groups: Vec::new(),
-                                    diffs: Vec::new(),
-                                    question_exchanges: Vec::new(),
-                                    artifacts: Vec::new(),
-                                    started_at: Some(now.clone()),
-                                    completed_at: None,
-                                    is_active: true,
-                                });
-                                sess.latest_output = None;
-                                sess.last_error = None;
-                                sess.mid_process_note = Some("Warm session — reasoning…".into());
-                                sess.current_focus = None;
-                                if ide_perm_live.is_some() {
-                                    sess.detected_ide_permission = ide_perm_live.clone();
-                                }
-                                sess.plan_steps.clear();
-                                sess.focus_groups.clear();
-                                sess.question_exchanges.clear();
-                                sess.artifacts.clear();
-                                sess.steps.clear();
-                                sess.diffs.clear();
-                                sess.updated_at = now.clone();
-                            }
-                            Some((canon.clone(), key, w_pid, w_stdin))
-                        } else {
-                            None
-                        }
-                    } else {
-                        if let Some(old_w) = g.warm_workers.remove(&key) {
-                            g.bg_pids.remove(&key);
-                            g.bg_pids.remove(canon);
-                            stale_worker_pids.push(old_w.pid);
-                        }
-                        None
-                    }
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        };
-
-        for old_pid in stale_worker_pids {
-            let _ = kill_owned_child_tree(old_pid);
-        }
-
-        if let Some((canonical_cid, worker_key, w_pid, w_stdin)) = warm_candidate {
-            let write_ok = {
-                let mut pipe = w_stdin.lock().unwrap();
-                pipe.write_all(ndjson_line.as_bytes()).is_ok() && pipe.flush().is_ok()
-            };
-            if write_ok {
-                self.broadcast_snapshot(Some("step"));
-                return Ok(json!({
-                    "ok": true,
-                    "delivery": "warm_agy_stream",
-                    "conversationId": canonical_cid,
-                    "pid": w_pid
-                }));
-            }
-            // Broken pipe on warm worker: clean up and fall through to respawn cleanly.
-            let dead_pid = {
-                let mut g = self.inner.lock().unwrap();
-                g.bg_pids.remove(&worker_key);
-                g.bg_pids.remove(&canonical_cid);
-                if let Some(sess) = g
-                    .sessions
-                    .iter_mut()
-                    .find(|s| s.conversation_id == canonical_cid)
-                {
-                    if sess
-                        .turns
-                        .last()
-                        .is_some_and(|t| t.is_active && t.assistant_output.is_none())
-                    {
-                        sess.turns.pop();
-                    }
-                }
-                g.warm_workers.remove(&worker_key).map(|w| w.pid)
-            };
-            if let Some(dp) = dead_pid {
-                let _ = kill_owned_child_tree(dp);
-            }
-        }
-
-        // Cap warm workers to max 4 idle processes before spawning a new one
-        let evicted_pids: Vec<u32> = {
-            let mut g = self.inner.lock().unwrap();
-            let mut evicted = Vec::new();
-            while g.warm_workers.len() >= 4 {
-                let oldest_idle = g
-                    .warm_workers
-                    .iter()
-                    .filter(|(_, w)| !w.turn_active)
-                    .min_by_key(|(_, w)| w.last_used_at)
-                    .map(|(k, _)| k.clone());
-                let Some(ev_key) = oldest_idle else {
-                    break;
-                };
-                if let Some(old_w) = g.warm_workers.remove(&ev_key) {
-                    g.bg_pids.remove(&ev_key);
-                    evicted.push(old_w.pid);
-                }
-            }
-            evicted
-        };
-        for ev_pid in evicted_pids {
-            let _ = kill_owned_child_tree(ev_pid);
-        }
-
-        let mut child = crate::agents::spawn_turn(
-            runtime_provider,
-            &agent_cli,
-            &dir_buf,
-            resume_cli_cid.as_deref(),
-            &prompt_for_agy,
-            agy_mode,
-            req_model.as_deref(),
-            req_effort.as_deref(),
-            skip_perms,
-            true,
-        )?;
-        let pid = child.id();
-        let Some(mut child_stdin) = child.stdin.take() else {
-            let _ = kill_owned_child_tree(pid);
-            return Err("Failed to capture stdin for persistent agy.exe worker".to_string());
-        };
-        if child_stdin.write_all(ndjson_line.as_bytes()).is_err() || child_stdin.flush().is_err() {
-            let _ = kill_owned_child_tree(pid);
-            return Err("Failed writing initial prompt to persistent agy.exe stdin".to_string());
-        }
-        let worker_stdin = Arc::new(Mutex::new(child_stdin));
-        let child_stdout = child.stdout.take();
-        let child_stderr = child.stderr.take();
-
-        let tracked_cid = {
-            let mut g = self.inner.lock().unwrap();
-            let existing_cid = conversation_id
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .and_then(|cid| {
-                    g.sessions
-                        .iter()
-                        .find(|s| {
-                            s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid)
-                        })
-                        .map(|s| s.conversation_id.clone())
-                });
-
-            let resolved_cid = if let Some(canonical) = existing_cid {
-                if let Some(sess) = g
-                    .sessions
-                    .iter_mut()
-                    .find(|s| s.conversation_id == canonical)
-                {
-                    snapshot_logs_into_latest_turn(sess);
-                    sess.status = "active".into();
-                    sess.phase = "thinking".into();
-                    sess.bg_running = true;
-                    sess.runtime_provider = Some(runtime_provider);
-                    sess.stop_requested = false;
-                    sess.last_user_input = Some(summary_prompt.clone());
-                    if let Some(m) = requested_display_model.clone() {
-                        sess.model_name = Some(m);
-                    }
-                    for prev_turn in &mut sess.turns {
-                        prev_turn.is_active = false;
-                    }
-                    sess.turns.push(SessionTurn {
-                        id: format!("turn-{}", sess.turns.len() + 1),
-                        user_prompt: summary_prompt.clone(),
-                        assistant_output: None,
-                        thinking: None,
-                        model_name: requested_display_model
-                            .clone()
-                            .or_else(|| sess.model_name.clone()),
-                        tool_calls_count: 0,
-                        files_touched_count: 0,
-                        focus_groups: Vec::new(),
-                        diffs: Vec::new(),
-                        question_exchanges: Vec::new(),
-                        artifacts: Vec::new(),
-                        started_at: Some(now.clone()),
-                        completed_at: None,
-                        is_active: true,
-                    });
-                    sess.latest_output = None;
-                    sess.last_error = None;
-                    sess.mid_process_note = Some("Starting Antigravity CLI…".into());
-                    sess.current_focus = None;
-                    if ide_perm_live.is_some() {
-                        sess.detected_ide_permission = ide_perm_live.clone();
-                    }
-                    sess.plan_steps.clear();
-                    sess.focus_groups.clear();
-                    sess.question_exchanges.clear();
-                    sess.artifacts.clear();
-                    sess.steps.clear();
-                    sess.diffs.clear();
-                    sess.updated_at = now.clone();
-                }
-                canonical
-            } else {
-                let pending_id = format!("pending-{}", uuid::Uuid::new_v4().simple());
-                g.sessions.insert(
-                    0,
-                    AgentSession {
-                        conversation_id: pending_id.clone(),
-                        agent: "antigravity".into(),
-                        runtime_provider: Some(runtime_provider),
-                        workspace_path: clean_ws.clone(),
-                        workspace_name: ws_name,
-                        git_branch: detect_git_branch_for_dir(&clean_ws),
-                        model_name: requested_display_model.clone(),
-                        last_user_input: Some(summary_prompt.clone()),
-                        status: "active".into(),
-                        phase: "thinking".into(),
-                        current_focus: None,
-                        mid_process_note: Some("Starting Antigravity CLI…".into()),
-                        latest_thinking: None,
-                        latest_output: None,
-                        plan_steps: Vec::new(),
-                        focus_groups: Vec::new(),
-                        question_exchanges: Vec::new(),
-                        artifacts: Vec::new(),
-                        turns: vec![SessionTurn {
-                            id: "turn-1".into(),
-                            user_prompt: summary_prompt,
-                            assistant_output: None,
-                            thinking: None,
-                            model_name: requested_display_model.clone(),
-                            tool_calls_count: 0,
-                            files_touched_count: 0,
-                            focus_groups: Vec::new(),
-                            diffs: Vec::new(),
-                            question_exchanges: Vec::new(),
-                            artifacts: Vec::new(),
-                            started_at: Some(now.clone()),
-                            completed_at: None,
-                            is_active: true,
-                        }],
-                        transcript_path: None,
-                        queued_messages: Vec::new(),
-                        stop_requested: false,
-                        bg_running: true,
-                        cli_conversation_id: None,
-                        last_error: None,
-                        detected_ide_permission: ide_perm_live.clone(),
-                        permission_override: None,
-                        active_tool: None,
-                        steps: Vec::new(),
-                        diffs: Vec::new(),
-                        subagents: Vec::new(),
-                        process_chain: Vec::new(),
-                        started_at: now.clone(),
-                        updated_at: now,
-                        commands_count: 0,
-                        files_touched_count: 0,
-                    },
-                );
-                pending_id
-            };
-
-            g.bg_pids.insert(resolved_cid.clone(), pid);
-            g.warm_workers.insert(
-                resolved_cid.clone(),
-                WarmAgyWorker {
-                    pid,
-                    stdin: worker_stdin.clone(),
-                    mode: agy_mode.to_string(),
-                    model: req_model,
-                    effort: req_effort,
-                    workspace_path: clean_ws,
-                    skip_permissions: skip_perms,
-                    turn_active: true,
-                    last_used_at: std::time::Instant::now(),
-                },
-            );
-            resolved_cid
-        };
-
-        self.broadcast_snapshot(Some("step"));
-
-        // Drain stderr on a dedicated lightweight thread so pipe never blocks
-        let stderr_lines: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-        let stderr_buf_clone = stderr_lines.clone();
-        let stderr_handle = std::thread::spawn(move || {
-            if let Some(err_stream) = child_stderr {
-                for line in BufReader::new(err_stream).lines().map_while(Result::ok) {
-                    let trimmed = line.trim().to_string();
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    let mut buf = stderr_buf_clone.lock().unwrap();
-                    if buf.len() < 64 {
-                        buf.push(trimmed);
-                    }
-                }
-            }
-        });
-
-        // Stream NDJSON events from persistent `agy.exe --input-format stream-json --output-format stream-json`
-        let reaper_core = self.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut active_cid = tracked_cid;
-            let mut streamed_text = String::new();
-            let mut captured_stdout_err: Option<String> = None;
-            let mut last_broadcast = std::time::Instant::now();
-
-            if let Some(out_stream) = child_stdout {
-                for line in BufReader::new(out_stream).lines().map_while(Result::ok) {
-                    let trimmed = line.trim();
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    if !trimmed.starts_with('{') {
-                        if let Some(rest) = trimmed.strip_prefix("AGY_ERROR:") {
-                            if let Ok(v) = serde_json::from_str::<Value>(rest.trim()) {
-                                if let Some(se) = v.get("short_error").and_then(|s| s.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
-                                    captured_stdout_err = Some(se.to_string());
-                                }
-                            }
-                        } else if let Some(rest) = trimmed.strip_prefix("error:") {
-                            let msg = rest.trim();
-                            if !msg.is_empty() && captured_stdout_err.is_none() {
-                                captured_stdout_err = Some(msg.to_string());
-                            }
-                        }
-                        continue;
-                    }
-                    let Ok(ev) = serde_json::from_str::<Value>(trimmed) else {
-                        continue;
-                    };
-                    let ev_kind = ev.get("event").and_then(|v| v.as_str()).unwrap_or("");
-                    let mut should_broadcast = false;
-
-                    match ev_kind {
-                        "init" => {
-                            let cli_cid = ev
-                                .get("conversation_id")
-                                .and_then(|v| v.as_str())
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                                .map(str::to_string);
-                            let init_model = ev
-                                .get("init")
-                                .and_then(|i| i.get("model"))
-                                .or_else(|| ev.get("model"))
-                                .and_then(|v| v.as_str())
-                                .and_then(humanize_model_name);
-                            let mut g = reaper_core.inner.lock().unwrap();
-                            let pid_cid = g
-                                .bg_pids
-                                .iter()
-                                .find(|(_, &p)| p == pid)
-                                .map(|(k, _)| k.clone())
-                                .or_else(|| {
-                                    g.warm_workers
-                                        .iter()
-                                        .find(|(_, w)| w.pid == pid)
-                                        .map(|(k, _)| k.clone())
-                                });
-                            let mut promoted_pair: Option<(String, String)> = None;
-                            if let Some(sess) = g.sessions.iter_mut().find(|s| {
-                                s.conversation_id == active_cid
-                                    || pid_cid.as_deref() == Some(s.conversation_id.as_str())
-                                    || cli_cid.as_deref().is_some_and(|c| {
-                                        s.conversation_id == c
-                                            || s.cli_conversation_id.as_deref() == Some(c)
-                                    })
-                            }) {
-                                if let Some(ref cid_val) = cli_cid {
-                                    sess.cli_conversation_id = Some(cid_val.clone());
-                                    if sess.conversation_id.starts_with("pending-") {
-                                        let old = sess.conversation_id.clone();
-                                        sess.conversation_id = cid_val.clone();
-                                        promoted_pair = Some((old, cid_val.clone()));
-                                    }
-                                }
-                                active_cid = sess.conversation_id.clone();
-                                if let Some(m) = init_model {
-                                    sess.model_name = Some(m.clone());
-                                    if let Some(t) = sess.turns.iter_mut().rfind(|t| t.is_active) {
-                                        t.model_name = Some(m);
-                                    }
-                                }
-                                if sess.transcript_path.is_none() {
-                                    sess.transcript_path = discover_transcript_path(
-                                        &sess.conversation_id,
-                                        None,
-                                        &Value::Null,
-                                    )
-                                    .or_else(|| {
-                                        cli_cid.as_deref().and_then(|c| {
-                                            discover_transcript_path(c, None, &Value::Null)
-                                        })
-                                    });
-                                }
-                                sess.mid_process_note =
-                                    Some("Connected — preparing prompt…".into());
-                                sess.updated_at = chrono::Utc::now().to_rfc3339();
-                                should_broadcast = true;
-                            }
-                            if let Some((old, new_id)) = promoted_pair {
-                                if let Some(p) = g.bg_pids.remove(&old) {
-                                    g.bg_pids.insert(new_id.clone(), p);
-                                }
-                                if let Some(w) = g.warm_workers.remove(&old) {
-                                    g.warm_workers.insert(new_id, w);
-                                }
-                            }
-                        }
-                        "step_update" => {
-                            if let Some(su) = ev.get("step_update") {
-                                let step_type = su
-                                    .get("step_type")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("");
-                                let delta = su
-                                    .get("text_delta")
-                                    .or_else(|| su.get("delta"))
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("");
-                                let tool_name = su
-                                    .get("tool_name")
-                                    .or_else(|| su.get("name"))
-                                    .and_then(|v| v.as_str())
-                                    .map(str::trim)
-                                    .filter(|s| !s.is_empty());
-                                let mut g = reaper_core.inner.lock().unwrap();
-                                let pid_cid = g
-                                    .bg_pids
-                                    .iter()
-                                    .find(|(_, &p)| p == pid)
-                                    .map(|(k, _)| k.clone());
-                                if let Some(sess) = g.sessions.iter_mut().find(|s| {
-                                    s.conversation_id == active_cid
-                                        || pid_cid.as_deref() == Some(s.conversation_id.as_str())
-                                }) {
-                                    active_cid = sess.conversation_id.clone();
-                                    if !delta.is_empty() {
-                                        streamed_text.push_str(delta);
-                                        let truncated = truncate_chars(streamed_text.trim(), 8_500);
-                                        sess.latest_output = Some(truncated.clone());
-                                        if let Some(t) = sess.turns.iter_mut().rfind(|t| t.is_active) {
-                                            t.assistant_output = Some(truncated);
-                                        }
-                                        sess.phase = "working".into();
-                                        sess.mid_process_note = None;
-                                        sess.updated_at = chrono::Utc::now().to_rfc3339();
-                                        if last_broadcast.elapsed().as_millis() >= 120 {
-                                            should_broadcast = true;
-                                        }
-                                    } else {
-                                        match step_type {
-                                            "user_input" => {
-                                                sess.phase = "thinking".into();
-                                                sess.mid_process_note =
-                                                    Some("Prompt accepted — reasoning…".into());
-                                                sess.updated_at = chrono::Utc::now().to_rfc3339();
-                                                should_broadcast = true;
-                                            }
-                                            "tool" => {
-                                                sess.phase = "working".into();
-                                                if let Some(tname) = tool_name {
-                                                    sess.active_tool = Some(tname.to_string());
-                                                    sess.mid_process_note =
-                                                        Some(format!("Running {tname}…"));
-                                                } else {
-                                                    sess.mid_process_note =
-                                                        Some("Running tool…".into());
-                                                }
-                                                sess.updated_at = chrono::Utc::now().to_rfc3339();
-                                                should_broadcast = true;
-                                            }
-                                            "agent_response" if streamed_text.is_empty() => {
-                                                sess.phase = "working".into();
-                                                sess.mid_process_note =
-                                                    Some("Generating response…".into());
-                                                sess.updated_at = chrono::Utc::now().to_rfc3339();
-                                                should_broadcast = true;
-                                            }
-                                            "error_message" => {
-                                                sess.phase = "error".into();
-                                                sess.mid_process_note =
-                                                    Some("Finalizing error details…".into());
-                                                sess.updated_at = chrono::Utc::now().to_rfc3339();
-                                                should_broadcast = true;
-                                            }
-                                            _ => {}
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        "result" => {
-                            if let Some(res) = ev.get("result") {
-                                let status_str = res
-                                    .get("status")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("");
-                                let resp_str = res
-                                    .get("response")
-                                    .and_then(|v| v.as_str())
-                                    .map(str::trim)
-                                    .filter(|s| !s.is_empty());
-                                let err_str = res
-                                    .get("error")
-                                    .and_then(|v| v.as_str())
-                                    .map(str::trim)
-                                    .filter(|s| !s.is_empty());
-
-                                let turn_ok = status_str.eq_ignore_ascii_case("SUCCESS")
-                                    || (resp_str.is_some() && err_str.is_none());
-                                let err_for_turn = err_str
-                                    .map(str::to_string)
-                                    .or_else(|| {
-                                        (!turn_ok)
-                                            .then(|| captured_stdout_err.clone())
-                                            .flatten()
-                                    })
-                                    .or_else(|| {
-                                        (!turn_ok).then(|| {
-                                            "Antigravity CLI returned an error.".to_string()
-                                        })
-                                    });
-                                let fallback_stream = (!streamed_text.trim().is_empty())
-                                    .then(|| streamed_text.trim().to_string());
-                                let final_out =
-                                    resp_str.map(str::to_string).or(fallback_stream);
-                                let now_done = chrono::Utc::now().to_rfc3339();
-
-                                let mut tp_to_backfill: Option<String> = None;
-                                {
-                                    let mut g = reaper_core.inner.lock().unwrap();
-                                    let pid_cid = g
-                                        .bg_pids
-                                        .iter()
-                                        .find(|(_, &p)| p == pid)
-                                        .map(|(k, _)| k.clone());
-                                    if let Some(sess) = g.sessions.iter_mut().find(|s| {
-                                        s.conversation_id == active_cid
-                                            || pid_cid.as_deref() == Some(s.conversation_id.as_str())
-                                    }) {
-                                        active_cid = sess.conversation_id.clone();
-                                        Self::finalize_session_turn(
-                                            sess,
-                                            turn_ok,
-                                            final_out.as_deref(),
-                                            err_for_turn.clone(),
-                                            &now_done,
-                                        );
-                                        if sess.transcript_path.is_none() {
-                                            sess.transcript_path = discover_transcript_path(
-                                                &sess.conversation_id,
-                                                None,
-                                                &Value::Null,
-                                            )
-                                            .or_else(|| {
-                                                sess.cli_conversation_id.as_deref().and_then(|c| {
-                                                    discover_transcript_path(c, None, &Value::Null)
-                                                })
-                                            });
-                                        }
-                                        tp_to_backfill = sess.transcript_path.clone();
-                                    }
-                                    if turn_ok {
-                                        if let Some(w) = g.warm_workers.get_mut(&active_cid) {
-                                            w.turn_active = false;
-                                            w.last_used_at = std::time::Instant::now();
-                                        }
-                                    } else {
-                                        // `agy.exe` shuts down on error results, so evict the worker handle right away.
-                                        g.warm_workers.remove(&active_cid);
-                                        g.warm_workers.retain(|_, w| w.pid != pid);
-                                        g.bg_pids.remove(&active_cid);
-                                        g.bg_pids.retain(|_, &mut p| p != pid);
-                                    }
-                                }
-
-                                reaper_core.persist();
-                                reaper_core.broadcast_snapshot(Some(if turn_ok {
-                                    "ready"
-                                } else {
-                                    "denied"
-                                }));
-
-                                if let Some(tp) = tp_to_backfill {
-                                    let bf_core = reaper_core.clone();
-                                    let bf_cid = active_cid.clone();
-                                    tokio::spawn(async move {
-                                        tokio::time::sleep(std::time::Duration::from_millis(180))
-                                            .await;
-                                        if let Ok(Some(ins)) = tokio::task::spawn_blocking(move || {
-                                            read_transcript_insights(&tp)
-                                        })
-                                        .await
-                                        {
-                                            let mut changed = false;
-                                            {
-                                                let mut g = bf_core.inner.lock().unwrap();
-                                                if let Some(sess) =
-                                                    g.sessions.iter_mut().find(|s| {
-                                                        s.conversation_id == bf_cid
-                                                            || s.cli_conversation_id.as_deref()
-                                                                == Some(bf_cid.as_str())
-                                                    })
-                                                {
-                                                    changed =
-                                                        apply_insights_to_session(sess, ins, true);
-                                                }
-                                            }
-                                            if changed {
-                                                bf_core.broadcast_snapshot(None);
-                                            }
-                                        }
-                                    });
-                                }
-
-                                // Reset per-turn buffers and keep reading stdout for subsequent warm turns.
-                                streamed_text.clear();
-                                captured_stdout_err = None;
-                                last_broadcast = std::time::Instant::now();
-                            }
-                        }
-                        _ => {}
-                    }
-
-                    if should_broadcast {
-                        last_broadcast = std::time::Instant::now();
-                        reaper_core.broadcast_snapshot(None);
-                    }
-                }
-            }
-
-            let exit_ok = child.wait().map(|s| s.success()).unwrap_or(false);
-            let _ = stderr_handle.join();
-
-            let captured_stderr_err = {
-                let buf = stderr_lines.lock().unwrap();
-                buf.iter()
-                    .rev()
-                    .find(|l| !l.to_ascii_lowercase().starts_with("warning:"))
-                    .or_else(|| buf.last())
-                    .cloned()
-            };
-
-            let final_ok = exit_ok;
-            let now_done = chrono::Utc::now().to_rfc3339();
-            let mut changed = false;
-            {
-                let mut g = reaper_core.inner.lock().unwrap();
-                let matching_cid = g
-                    .bg_pids
-                    .iter()
-                    .find(|(_, &p)| p == pid)
-                    .map(|(k, _)| k.clone())
-                    .or_else(|| {
-                        g.warm_workers
-                            .iter()
-                            .find(|(_, w)| w.pid == pid)
-                            .map(|(k, _)| k.clone())
-                    })
-                    .unwrap_or_else(|| active_cid.clone());
-                g.bg_pids.remove(&matching_cid);
-                g.warm_workers.remove(&matching_cid);
-                g.bg_pids.retain(|_, &mut p| p != pid);
-                g.warm_workers.retain(|_, w| w.pid != pid);
-
-                if let Some(sess) = g
-                    .sessions
-                    .iter_mut()
-                    .find(|s| s.conversation_id == matching_cid || s.conversation_id == active_cid)
-                {
-                    // Only finalize on process exit if a turn was actually still running without a `result` event.
-                    if sess.bg_running {
-                        let fallback_out = (!streamed_text.trim().is_empty())
-                            .then(|| streamed_text.trim().to_string());
-                        let err_msg = if final_ok {
-                            None
-                        } else {
-                            Some(
-                                captured_stdout_err
-                                    .or(captured_stderr_err)
-                                    .unwrap_or_else(|| "Antigravity CLI exited with an error.".into()),
-                            )
-                        };
-                        Self::finalize_session_turn(
-                            sess,
-                            final_ok,
-                            fallback_out.as_deref(),
-                            err_msg,
-                            &now_done,
-                        );
-                        changed = true;
-                    }
-                }
-            }
-            if changed {
-                reaper_core.persist();
-                reaper_core.broadcast_snapshot(Some(if final_ok { "ready" } else { "denied" }));
-            }
-        });
-
-        Ok(json!({
-            "ok": true,
-            "delivery": "headless_agy",
-            "pid": pid
-        }))
-    }
-
-    /// Gracefully terminates all warm persistent `agy.exe` worker processes and background PIDs.
-    pub fn shutdown_warm_workers(&self) {
-        let mut pids: Vec<u32> = Vec::new();
-        {
-            let mut g = self.inner.lock().unwrap();
-            for (_, w) in g.warm_workers.drain() {
-                if !pids.contains(&w.pid) {
-                    pids.push(w.pid);
-                }
-            }
-            for (_, p) in g.bg_pids.drain() {
-                if !pids.contains(&p) {
-                    pids.push(p);
-                }
-            }
-        }
-        for pid in pids {
-            let _ = kill_owned_child_tree(pid);
-        }
     }
 
     /// Halts an active session via hook termination + pending approval denial + owned headless PID kill.
@@ -5618,64 +3680,6 @@ impl AppCore {
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| file_path.to_string());
         Ok(format!("Reverted edit in {base}"))
-    }
-
-    pub fn generate_devlog_markdown(&self) -> String {
-        let g = self.inner.lock().unwrap();
-        let date = chrono::Local::now().format("%Y-%m-%d %H:%M");
-        let mut md = format!(
-            "# NOVA Personal Dev & Focus Recap ({date})\n\n\
-             ## Summary Metrics\n\
-             - **Agent Sessions Tracked:** {}\n\
-             - **Commands Inspected:** {} (Allowed: {}, Auto-Passed: {}, Denied: {})\n\
-             - **Files Edited:** {} (`+{}` / `-{}` lines)\n\
-             - **Focus Time (Novadoro):** {} mins ({} blocks today)\n\
-             - **Voice Dictations:** {} ({} words)\n\n",
-            g.analytics.total_sessions,
-            g.analytics.total_commands_inspected,
-            g.analytics.approvals_allowed,
-            g.analytics.approvals_auto_passed,
-            g.analytics.approvals_denied,
-            g.analytics.files_edited,
-            g.analytics.lines_added,
-            g.analytics.lines_removed,
-            g.analytics.focus_minutes,
-            g.focus.completed_blocks_today,
-            g.analytics.dictations_count,
-            g.analytics.dictated_words,
-        );
-
-        if !g.sessions.is_empty() {
-            md.push_str("## Recent Workspaces\n");
-            for s in g.sessions.iter().take(8) {
-                md.push_str(&format!(
-                    "- **{}** (`{}`) — {} commands, {} file edits, status: `{}`\n",
-                    s.workspace_name,
-                    s.git_branch.as_deref().unwrap_or("main"),
-                    s.commands_count,
-                    s.files_touched_count,
-                    s.status
-                ));
-            }
-            md.push('\n');
-        }
-
-        if !g.voice_notes.is_empty() {
-            md.push_str("## Voice & Meeting Notes\n");
-            for n in g.voice_notes.iter().take(5) {
-                md.push_str(&format!("### {}\n{}\n", n.title, n.summary));
-                for item in &n.action_items {
-                    md.push_str(&format!(
-                        "- [{}] {}\n",
-                        if item.done { "x" } else { " " },
-                        item.text
-                    ));
-                }
-                md.push('\n');
-            }
-        }
-
-        md
     }
 }
 
@@ -5862,6 +3866,12 @@ mod tests {
             conversation_id: "c1".into(),
             agent: "antigravity".into(),
             runtime_provider: Some(AgentProvider::Agy),
+            runtime_sandbox: None,
+            runtime_approval: None,
+            runtime_model: None,
+            runtime_effort: None,
+            runtime_permission_preset: None,
+            runtime_mode: None,
             workspace_path: "c:\\repo".into(),
             workspace_name: "repo".into(),
             git_branch: None,
@@ -5917,7 +3927,6 @@ mod tests {
             bg_running: true,
             cli_conversation_id: None,
             last_error: None,
-            detected_ide_permission: None,
             permission_override: None,
             active_tool: None,
             steps: Vec::new(),
@@ -6095,5 +4104,50 @@ mod tests {
         let body_end_idx = out.rfind("</body>").unwrap();
         assert!(style_idx < title_idx, "theme defaults must precede widget head tags");
         assert!(script_idx < body_end_idx, "resize bridge must precede </body>");
+    }
+
+    #[test]
+    fn agent_adapters_isolate_image_prompts_and_emit_typed_stream_events() {
+        use crate::agents::{adapter_for, AgentProvider, AgentStreamEvent};
+        use std::path::PathBuf;
+
+        let img = vec![PathBuf::from(r"C:\temp\shot.png")];
+
+        let agy = adapter_for(AgentProvider::Agy);
+        let agy_prompt = agy.format_prompt_with_images("Fix header", &img);
+        assert!(agy_prompt.contains("read_file"), "AGY must include read_file hint");
+
+        let codex = adapter_for(AgentProvider::CodexCli);
+        let codex_prompt = codex.format_prompt_with_images("Fix header", &img);
+        assert_eq!(
+            codex_prompt, "Fix header",
+            "Codex CLI uses native --image flags and must never receive AGY read_file prompt text"
+        );
+
+        let cmd_start = codex
+            .parse_stream_line(r#"{"type":"item.started","item":{"id":"cmd_1","type":"command_execution","command":"cargo test"}}"#)
+            .expect("must parse command start");
+        assert!(matches!(
+            cmd_start,
+            AgentStreamEvent::ToolStarted { ref tool_name, .. } if tool_name == "run_command"
+        ));
+
+        let cmd_done = codex
+            .parse_stream_line(r#"{"type":"item.completed","item":{"id":"cmd_1","type":"command_execution","command":"cargo test","exit_code":0,"aggregated_output":"ok"}}"#)
+            .expect("must parse command completion");
+        assert!(matches!(
+            cmd_done,
+            AgentStreamEvent::ToolCompleted { ref status, .. } if status == "done"
+        ));
+    }
+
+    #[test]
+    fn agent_registry_descriptors_expose_all_registered_agents() {
+        let descriptors = crate::agents::build_agent_descriptors();
+        assert!(descriptors.iter().any(|d| d.id == AgentProvider::Agy));
+        assert!(descriptors.iter().any(|d| d.id == AgentProvider::CodexCli));
+        let agy = descriptors.iter().find(|d| d.id == AgentProvider::Agy).unwrap();
+        assert!(!agy.models.is_empty(), "AGY descriptor must carry its model catalog");
+        assert!(!agy.permission_presets.is_empty());
     }
 }

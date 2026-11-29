@@ -1,6 +1,5 @@
 pub mod agy_hooks;
 pub mod agents;
-pub mod ai_services;
 pub mod models;
 pub mod risk;
 pub mod server;
@@ -9,14 +8,14 @@ pub mod system_tools;
 
 use serde::{Deserialize, Serialize};
 use state::AppCore;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize,
-    State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
 };
 
 /// Constant transparent stage size so NOVA never resizes its Win32/WebView2 swapchain
@@ -62,8 +61,6 @@ pub struct IslandStageState {
     pub last_exp_seq: AtomicU64,
     pub win_origin: Mutex<CachedWindowOrigin>,
     pub ignoring: AtomicBool,
-    pub last_zone: Mutex<String>,
-    pub last_monitor: AtomicUsize,
 }
 
 pub fn hit_test_island_stage(
@@ -74,9 +71,7 @@ pub fn hit_test_island_stage(
     is_expanded: bool,
 ) -> (bool, bool) {
     // Strictly match ONLY the exact rendered island silhouette (`main_rect`) whether folded or
-    // expanded — zero top/bottom bezel cushion and zero horizontal padding! Extending the folded
-    // hit-rect into the 8px gap above `main_rect.y` caused an expand/collapse oscillation loop
-    // because `is_expanded = true` immediately excluded `y < main_rect.y`.
+    // expanded — zero top/bottom bezel cushion and zero horizontal padding!
     let on_main = main_rect.w > 0.0
         && main_rect.h > 0.0
         && lx >= main_rect.x
@@ -96,34 +91,14 @@ pub fn hit_test_island_stage(
 }
 
 impl IslandStageState {
-    pub fn new(zone: String, monitor_index: usize) -> Self {
+    pub fn new() -> Self {
         let init_w = 176.0;
         let init_h = 38.0;
-        let init_rect = match zone.as_str() {
-            "top-left" => IslandHitRect {
-                x: 16.0,
-                y: 8.0,
-                w: init_w,
-                h: init_h,
-            },
-            "top-right" => IslandHitRect {
-                x: STAGE_W - init_w - 16.0,
-                y: 8.0,
-                w: init_w,
-                h: init_h,
-            },
-            "bottom-dock" => IslandHitRect {
-                x: (STAGE_W - init_w) * 0.5,
-                y: STAGE_H - init_h - 14.0,
-                w: init_w,
-                h: init_h,
-            },
-            _ => IslandHitRect {
-                x: (STAGE_W - init_w) * 0.5,
-                y: 8.0,
-                w: init_w,
-                h: init_h,
-            },
+        let init_rect = IslandHitRect {
+            x: (STAGE_W - init_w) * 0.5,
+            y: 8.0,
+            w: init_w,
+            h: init_h,
         };
 
         Self {
@@ -139,8 +114,6 @@ impl IslandStageState {
                 scale: 1.0,
             }),
             ignoring: AtomicBool::new(true),
-            last_zone: Mutex::new(zone),
-            last_monitor: AtomicUsize::new(monitor_index),
         }
     }
 }
@@ -186,10 +159,6 @@ fn show_island_no_activate(app: &AppHandle, stage: &Arc<IslandStageState>) {
     let Some(win) = app.get_webview_window("island") else {
         return;
     };
-    // MUST call `win.show()` so `tao::WindowState` sets `WindowFlags::VISIBLE = true` and `wry`
-    // sets `ICoreWebView2Controller::SetIsVisible(true)`. Showing only via raw `SetWindowPos`
-    // leaves `WindowFlags::VISIBLE == false`, causing `tao` to execute `ShowWindow(hwnd, SW_HIDE)`
-    // the moment `set_ignore_cursor_events(false)` runs on hover!
     let _ = win.show();
     #[cfg(windows)]
     {
@@ -252,10 +221,10 @@ fn island_live_fullscreen(_win: Option<&WebviewWindow>) -> bool {
     false
 }
 
-/// Adaptive zero-overhead Win32 cursor hit-tester (mirrors Coucou's `island.rs` architecture):
-/// Keeps the transparent 900×620 window 100% click-through (`WS_EX_TRANSPARENT`) everywhere
-/// outside the live animated pill/island silhouette (`rect ± margin`), so the OS window never
-/// needs to resize on expand or collapse.
+/// Adaptive zero-overhead Win32 cursor hit-tester:
+/// Keeps the transparent 900×690 window 100% click-through (`WS_EX_TRANSPARENT`) everywhere
+/// outside the live animated pill/island silhouette (`rect` + open popover `extra_rects`),
+/// so the OS window never needs to resize on expand or collapse.
 fn spawn_island_hit_tester(app: AppHandle, stage: Arc<IslandStageState>) {
     std::thread::spawn(move || {
         let mut was_inside: Option<bool> = None;
@@ -267,11 +236,12 @@ fn spawn_island_hit_tester(app: AppHandle, stage: Arc<IslandStageState>) {
         let mut last_pointer_emit = Instant::now();
         let mut last_phys: (f64, f64) = (f64::MIN, f64::MIN);
         let mut last_cursor_move = Instant::now();
+        let mut cached_fullscreen = false;
+        let mut last_fullscreen_check = Instant::now() - Duration::from_secs(5);
 
         loop {
             std::thread::sleep(Duration::from_millis(sleep_ms));
 
-            // Sync window physical origin on first tick and regularly in case of display/DPI/drag updates
             ticks = ticks.wrapping_add(1);
             if ticks == 1 || ticks % 20 == 0 {
                 if let Some(win) = app.get_webview_window("island") {
@@ -324,7 +294,6 @@ fn spawn_island_hit_tester(app: AppHandle, stage: Arc<IslandStageState>) {
                     && ly >= r.y - NEAR_ZONE_PX
                     && ly <= r.y + r.h + NEAR_ZONE_PX);
 
-            // Euclidean distance from cursor to the silhouette rect → 0..1 magnetic proximity
             let dx = if lx < r.x {
                 r.x - lx
             } else if lx > r.x + r.w {
@@ -362,18 +331,13 @@ fn spawn_island_hit_tester(app: AppHandle, stage: Arc<IslandStageState>) {
                 }
             }
 
-            // Pointer transitions can be swallowed while Windows toggles the
-            // transparent stage's click-through style. Send a fast hover heartbeat
-            // whenever the cursor is inside so the UI always recovers within <90ms.
             let hover_heartbeat_ms = if is_exp { 240 } else { 90 };
-            let folded_hover_sync =
-                on_island && last_folded_hover_sync.elapsed() >= Duration::from_millis(hover_heartbeat_ms);
+            let folded_hover_sync = on_island
+                && last_folded_hover_sync.elapsed() >= Duration::from_millis(hover_heartbeat_ms);
             if folded_hover_sync {
                 last_folded_hover_sync = Instant::now();
             }
 
-            // Stream cursor coordinates across the screen whenever the pointer moves
-            // (60 Hz near the island for responsive glint/proximity, 30 Hz far away).
             let emit_interval = if on_island || near_island {
                 Duration::from_millis(16)
             } else {
@@ -399,10 +363,15 @@ fn spawn_island_hit_tester(app: AppHandle, stage: Arc<IslandStageState>) {
                 || magnet_transition
             {
                 let island_win = app.get_webview_window("island");
-                let fullscreen = if on_island || near_island {
-                    island_live_fullscreen(island_win.as_ref())
+                let fullscreen = if on_island
+                    || near_island
+                    || last_fullscreen_check.elapsed() >= Duration::from_millis(450)
+                {
+                    cached_fullscreen = island_live_fullscreen(island_win.as_ref());
+                    last_fullscreen_check = Instant::now();
+                    cached_fullscreen
                 } else {
-                    false
+                    cached_fullscreen
                 };
                 if let Some(win) = island_win {
                     let _ = win.emit(
@@ -416,30 +385,6 @@ fn spawn_island_hit_tester(app: AppHandle, stage: Arc<IslandStageState>) {
                             proximity,
                         },
                     );
-                }
-
-                // Also feed the Detached Desktop Orb window if visible
-                if pointer_tracking {
-                    if let Some(orb_win) = app.get_webview_window("orb") {
-                        if orb_win.is_visible().unwrap_or(false) {
-                            if let Ok(orb_pos) = orb_win.outer_position() {
-                                let orb_scale = orb_win.scale_factor().unwrap_or(1.0).max(0.25);
-                                let ox = (cx - orb_pos.x as f64) / orb_scale;
-                                let oy = (cy - orb_pos.y as f64) / orb_scale;
-                                let _ = orb_win.emit(
-                                    "nova-island-pointer",
-                                    IslandPointerEvent {
-                                        inside: false,
-                                        on_main: false,
-                                        fullscreen: false,
-                                        x: ox,
-                                        y: oy,
-                                        proximity: 0.0,
-                                    },
-                                );
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -517,44 +462,16 @@ async fn set_island_rect(
 fn place_stage_window(
     app: &AppHandle,
     stage: &Arc<IslandStageState>,
-    zone: &str,
-    monitor_index: usize,
     show: bool,
 ) -> Result<(), String> {
     let Some(win) = app.get_webview_window("island") else {
         return Ok(());
     };
 
-    if zone == "free" {
-        let scale = win.scale_factor().unwrap_or(1.0).max(0.25);
-        let pw = (((STAGE_W * scale).round() as i32) + 1) & !1;
-        let ph = (STAGE_H * scale).round() as i32;
-        if let Ok(pos) = win.outer_position() {
-            atomic_set_window_bounds(&win, pos.x, pos.y, pw, ph, show);
-            if show {
-                stage.is_revealed.store(true, Ordering::SeqCst);
-                let _ = win.show();
-            }
-            *stage.win_origin.lock().unwrap() = CachedWindowOrigin {
-                px: pos.x as f64,
-                py: pos.y as f64,
-                scale,
-            };
-        } else {
-            let _ = win.set_size(LogicalSize::new(STAGE_W, STAGE_H));
-            if show {
-                stage.is_revealed.store(true, Ordering::SeqCst);
-                let _ = win.show();
-            }
-        }
-        return Ok(());
-    }
-
-    let monitors = win.available_monitors().map_err(|e| e.to_string())?;
-    let mon = monitors
-        .get(monitor_index)
-        .or_else(|| monitors.first())
-        .cloned();
+    let mon = win
+        .primary_monitor()
+        .map_err(|e| e.to_string())?
+        .or_else(|| win.available_monitors().ok().and_then(|m| m.into_iter().next()));
 
     let Some(mon) = mon else {
         return Ok(());
@@ -575,25 +492,10 @@ fn place_stage_window(
 
     let pw = (((STAGE_W * scale).round() as i32) + 1) & !1;
     let ph = (STAGE_H * scale).round() as i32;
-    let pad_edge = (8.0 * scale).round() as i32;
     let pad_top = (2.0 * scale).round() as i32 + top_inset;
-    let pad_bottom_dock = (46.0 * scale).round() as i32;
 
-    let (px, py) = match zone {
-        "top-left" => (mon_pos.x + pad_edge, mon_pos.y + pad_top),
-        "top-right" => (
-            mon_pos.x + (mon_size.width as i32) - pw - pad_edge,
-            mon_pos.y + pad_top,
-        ),
-        "bottom-dock" => (
-            mon_pos.x + ((mon_size.width as i32) - pw) / 2,
-            mon_pos.y + (mon_size.height as i32) - ph - pad_bottom_dock,
-        ),
-        _ => (
-            mon_pos.x + ((mon_size.width as i32) - pw) / 2,
-            mon_pos.y + pad_top,
-        ),
-    };
+    let px = mon_pos.x + ((mon_size.width as i32) - pw) / 2;
+    let py = mon_pos.y + pad_top;
 
     *stage.win_origin.lock().unwrap() = CachedWindowOrigin {
         px: px as f64,
@@ -610,82 +512,41 @@ fn place_stage_window(
 }
 
 #[tauri::command]
-async fn apply_snap_zone(
-    app: AppHandle,
+async fn set_island_expanded(
     stage: State<'_, Arc<IslandStageState>>,
-    zone: Option<String>,
-    monitor_index: Option<usize>,
-    expanded: Option<bool>,
-    _folded_w: Option<f64>,
-    _folded_h: Option<f64>,
+    expanded: bool,
     seq: Option<u64>,
 ) -> Result<(), String> {
-    if let Some(exp) = expanded {
-        let mut accept_exp = true;
-        if let Some(incoming_seq) = seq {
-            let mut cur = stage.last_exp_seq.load(Ordering::Acquire);
-            loop {
-                if incoming_seq < cur {
-                    accept_exp = false;
-                    break;
-                }
-                match stage.last_exp_seq.compare_exchange_weak(
-                    cur,
-                    incoming_seq,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                ) {
-                    Ok(_) => break,
-                    Err(actual) => cur = actual,
-                }
+    let mut accept_exp = true;
+    if let Some(incoming_seq) = seq {
+        let mut cur = stage.last_exp_seq.load(Ordering::Acquire);
+        loop {
+            if incoming_seq < cur {
+                accept_exp = false;
+                break;
             }
-        }
-        if accept_exp {
-            stage.is_expanded.store(exp, Ordering::Relaxed);
-            if !exp {
-                stage.extra_rects.lock().unwrap().clear();
+            match stage.last_exp_seq.compare_exchange_weak(
+                cur,
+                incoming_seq,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(actual) => cur = actual,
             }
         }
     }
-
-    let mut zone_or_mon_changed = false;
-    let resolved_zone = if let Some(z) = zone {
-        let mut prev = stage.last_zone.lock().unwrap();
-        if *prev != z {
-            *prev = z.clone();
-            zone_or_mon_changed = true;
+    if accept_exp {
+        stage.is_expanded.store(expanded, Ordering::Relaxed);
+        if !expanded {
+            stage.extra_rects.lock().unwrap().clear();
         }
-        z
-    } else {
-        stage.last_zone.lock().unwrap().clone()
-    };
-
-    let resolved_mon = if let Some(mi) = monitor_index {
-        let prev = stage.last_monitor.swap(mi, Ordering::Relaxed);
-        if prev != mi {
-            zone_or_mon_changed = true;
-        }
-        mi
-    } else {
-        stage.last_monitor.load(Ordering::Relaxed)
-    };
-
-    // Only call SetWindowPos when the monitor or snapZone actually changes — NEVER on expand/collapse!
-    if zone_or_mon_changed || expanded.is_none() {
-        let already_visible = stage.is_revealed.load(Ordering::SeqCst)
-            || app
-                .get_webview_window("island")
-                .and_then(|w| w.is_visible().ok())
-                .unwrap_or(false);
-        place_stage_window(&app, &stage, &resolved_zone, resolved_mon, already_visible)?;
     }
-
     Ok(())
 }
 
 static IS_QUITTING: AtomicBool = AtomicBool::new(false);
 static HUB_CREATING: AtomicBool = AtomicBool::new(false);
-static ORB_CREATING: AtomicBool = AtomicBool::new(false);
 
 struct FlagResetGuard<'a>(&'a AtomicBool);
 impl Drop for FlagResetGuard<'_> {
@@ -739,80 +600,33 @@ fn bring_window_to_front(win: &WebviewWindow) {
     let _ = win.set_focus();
 }
 
-/// Builds or toggles the Detached Orb window OFF the Win32 main thread so WebView2
-/// `CreateCoreWebView2Controller` never deadlocks the Windows event loop.
-async fn set_or_create_detached_orb(app: AppHandle, visible: bool) -> Result<(), String> {
-    if let Some(orb_win) = app.get_webview_window("orb") {
-        if visible {
-            let _ = orb_win.show();
-            let _ = orb_win.set_focus();
-        } else {
-            let _ = orb_win.hide();
-        }
-        return Ok(());
-    }
-
-    if !visible {
-        return Ok(());
-    }
-
-    if ORB_CREATING.swap(true, Ordering::SeqCst) {
-        return Ok(());
-    }
-    let _guard = FlagResetGuard(&ORB_CREATING);
-
-    let app_for_build = app.clone();
-    let orb = tokio::task::spawn_blocking(move || {
-        WebviewWindowBuilder::new(
-            &app_for_build,
-            "orb",
-            WebviewUrl::App("index.html?surface=orb".into()),
-        )
-        .title("NOVA Orb")
-        .inner_size(240.0, 110.0)
-        .resizable(false)
-        .decorations(false)
-        .transparent(true)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .visible(true)
-        .build()
-        .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-
-    if let Ok(Some(primary)) = orb.primary_monitor() {
-        let scale = primary.scale_factor();
-        let size = primary.size();
-        let mw = (size.width as f64) / scale;
-        let mh = (size.height as f64) / scale;
-        let _ = orb.set_position(LogicalPosition::new(mw - 268.0, mh - 176.0));
-    }
-    Ok(())
-}
-
-fn spawn_toggle_detached_orb(app: AppHandle, visible: bool) {
-    tauri::async_runtime::spawn(async move {
-        let _ = set_or_create_detached_orb(app, visible).await;
-    });
-}
-
-#[tauri::command]
-async fn toggle_detached_orb(app: AppHandle, visible: bool) -> Result<(), String> {
-    set_or_create_detached_orb(app, visible).await
-}
-
 #[tauri::command]
 fn get_ipc_token(core: State<'_, AppCore>) -> String {
     core.inner.lock().unwrap().ipc_token.clone()
 }
 
 #[tauri::command]
-fn focus_island_window(app: AppHandle, stage: State<'_, Arc<IslandStageState>>) -> Result<(), String> {
+fn focus_island_window(
+    app: AppHandle,
+    stage: State<'_, Arc<IslandStageState>>,
+) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("island") {
-        stage.ignoring.store(false, Ordering::Relaxed);
-        let _ = win.set_ignore_cursor_events(false);
+        if island_live_fullscreen(Some(&win)) {
+            return Ok(());
+        }
+        if let Some((cx, cy)) = cursor_physical() {
+            let origin = *stage.win_origin.lock().unwrap();
+            let lx = (cx - origin.px) / origin.scale;
+            let ly = (cy - origin.py) / origin.scale;
+            let r = *stage.rect.lock().unwrap();
+            let extras = stage.extra_rects.lock().unwrap();
+            let is_exp = stage.is_expanded.load(Ordering::Relaxed);
+            let (inside, _) = hit_test_island_stage(lx, ly, r, &extras, is_exp);
+            if inside {
+                stage.ignoring.store(false, Ordering::Relaxed);
+                let _ = win.set_ignore_cursor_events(false);
+            }
+        }
         #[cfg(windows)]
         {
             use windows::Win32::Foundation::HWND;
@@ -829,7 +643,7 @@ fn focus_island_window(app: AppHandle, stage: State<'_, Arc<IslandStageState>>) 
     Ok(())
 }
 
-/// Creates or focuses the NOVA Command Hub window OFF the Win32 main thread.
+/// Creates or focuses the NOVA Settings window OFF the Win32 main thread.
 /// Calling `WebviewWindowBuilder::build()` on the main thread deadlocks WebView2 on Windows.
 async fn show_or_create_hub_window(app: AppHandle) -> Result<(), String> {
     if let Some(hub) = app.get_webview_window("hub") {
@@ -891,18 +705,6 @@ async fn show_hub_window(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn replay_island_intro(
-    app: AppHandle,
-    stage: State<'_, Arc<IslandStageState>>,
-) -> Result<(), String> {
-    show_island_no_activate(&app, &stage);
-    if let Some(win) = app.get_webview_window("island") {
-        let _ = win.emit("nova-replay-intro", ());
-    }
-    Ok(())
-}
-
-#[tauri::command]
 fn reveal_island_window(
     app: AppHandle,
     stage: State<'_, Arc<IslandStageState>>,
@@ -953,8 +755,6 @@ enum WakeOutcome {
     ExistingUnresponsive,
 }
 
-/// If NOVA is already running on localhost:47920, grant Win32 foreground permission, wake the
-/// existing Island + Hub, and verify the UI event loop responded cleanly on an interactive desktop.
 fn try_wake_existing_instance() -> WakeOutcome {
     use std::io::{Read, Write};
     use std::net::{SocketAddr, TcpStream};
@@ -1030,8 +830,6 @@ pub fn run() {
         return;
     }
 
-    // Keep the unfocused always-on-top Dynamic Island WebView2 overlay free from Chromium's
-    // background timer throttling and autoplay suspension so hover audio/springs fire instantly.
     #[cfg(windows)]
     {
         const LOW_LATENCY_FLAGS: &str = "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling";
@@ -1042,8 +840,6 @@ pub fn run() {
         std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", merged);
     }
 
-    // Fast single-instance wake BEFORE initializing AppCore (avoids state.json clobbering
-    // and avoids Windows 127.0.0.1 vs 0.0.0.0 dual-bind collisions).
     match try_wake_existing_instance() {
         WakeOutcome::WokeExisting => return,
         WakeOutcome::ExistingUnresponsive => terminate_unresponsive_nova_instances(),
@@ -1051,14 +847,8 @@ pub fn run() {
     }
 
     let core = AppCore::new();
-    let bind_all = core.inner.lock().unwrap().settings.remote_lan_enabled;
-    let bind_addr = if bind_all {
-        std::net::SocketAddr::from(([0, 0, 0, 0], state::CORE_PORT))
-    } else {
-        std::net::SocketAddr::from(([127, 0, 0, 1], state::CORE_PORT))
-    };
+    let bind_addr = std::net::SocketAddr::from(([127, 0, 0, 1], state::CORE_PORT));
 
-    // Kernel-atomic single-instance lock BEFORE initializing WebView2
     let prebound_listener = match std::net::TcpListener::bind(bind_addr) {
         Ok(l) => l,
         Err(_) => {
@@ -1074,31 +864,20 @@ pub fn run() {
     };
     let prebound_slot = Arc::new(Mutex::new(Some(prebound_listener)));
     let _ = agy_hooks::sync_hook_binary();
-    std::thread::spawn(agy_hooks::sync_start_menu_shortcut);
 
-    let boot_zone = core.inner.lock().unwrap().settings.snap_zone.clone();
-    let boot_mon = core.inner.lock().unwrap().settings.monitor_index;
-    let boot_orb = core.inner.lock().unwrap().settings.detached_orb_visible;
-    let stage_state = Arc::new(IslandStageState::new(boot_zone.clone(), boot_mon));
+    let stage_state = Arc::new(IslandStageState::new());
 
     tauri::Builder::default()
         .manage(core.clone())
         .manage(stage_state.clone())
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec!["--minimized"]),
-        ))
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             set_island_passthrough,
             set_island_rect,
-            apply_snap_zone,
-            toggle_detached_orb,
+            set_island_expanded,
             get_ipc_token,
             focus_island_window,
             show_hub_window,
-            replay_island_intro,
             reveal_island_window,
         ])
         .setup(move |app| {
@@ -1118,9 +897,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 while let Ok(ev) = wake_rx.recv().await {
                     if ev.get("type").and_then(|v| v.as_str()) == Some("window_wake") {
-                        let zone = wake_stage.last_zone.lock().unwrap().clone();
-                        let mon = wake_stage.last_monitor.load(Ordering::Relaxed);
-                        let _ = place_stage_window(&wake_handle, &wake_stage, &zone, mon, true);
+                        let _ = place_stage_window(&wake_handle, &wake_stage, true);
                         show_island_no_activate(&wake_handle, &wake_stage);
                     }
                 }
@@ -1136,9 +913,7 @@ pub fn run() {
             if let Some(win) = handle.get_webview_window("island") {
                 let _ = win.set_ignore_cursor_events(true);
             }
-            // Position stage while STILL HIDDEN so uninitialized WebView2 never flashes a 900x690 black box!
-            // IslandSurface calls `reveal_island_window` right after painting its first transparent frame.
-            let _ = place_stage_window(&handle, &stage_state, &boot_zone, boot_mon, false);
+            let _ = place_stage_window(&handle, &stage_state, false);
             let fallback_reveal = handle.clone();
             let fallback_stage = stage_state.clone();
             tauri::async_runtime::spawn(async move {
@@ -1149,35 +924,23 @@ pub fn run() {
             });
             spawn_island_hit_tester(handle.clone(), stage_state.clone());
 
-            if boot_orb {
-                spawn_toggle_detached_orb(handle.clone(), true);
-            }
-
             if std::env::args().any(|a| a == "--hub" || a == "--settings") {
                 spawn_show_hub_window(handle.clone());
             }
 
-            // Build Windows System Tray Menu
+            // Minimal Windows System Tray Menu
             let open_hub =
                 MenuItem::with_id(app, "open_hub", "Open NOVA Settings", true, None::<&str>)?;
             let toggle_island =
                 MenuItem::with_id(app, "toggle_island", "Show Dynamic Island", true, None::<&str>)?;
-            let detach_orb = MenuItem::with_id(
-                app,
-                "detach_orb",
-                "Toggle Desktop Floating Orb",
-                true,
-                None::<&str>,
-            )?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit = MenuItem::with_id(app, "quit", "Quit NOVA", true, None::<&str>)?;
-            let menu =
-                Menu::with_items(app, &[&open_hub, &toggle_island, &detach_orb, &sep, &quit])?;
+            let menu = Menu::with_items(app, &[&open_hub, &toggle_island, &sep, &quit])?;
 
             if let Some(icon) = app.default_window_icon().cloned() {
                 let _tray = TrayIconBuilder::new()
                     .icon(icon)
-                    .tooltip("NOVA — AI Agent Mission Control")
+                    .tooltip("NOVA")
                     .menu(&menu)
                     .on_menu_event(|app, ev| match ev.id().as_ref() {
                         "open_hub" => {
@@ -1185,13 +948,6 @@ pub fn run() {
                         }
                         "toggle_island" => {
                             show_island_no_activate(app, &app.state::<Arc<IslandStageState>>());
-                        }
-                        "detach_orb" => {
-                            let vis = app
-                                .get_webview_window("orb")
-                                .and_then(|w| w.is_visible().ok())
-                                .unwrap_or(false);
-                            spawn_toggle_detached_orb(app.clone(), !vis);
                         }
                         "quit" => {
                             IS_QUITTING.store(true, Ordering::SeqCst);
@@ -1254,34 +1010,27 @@ mod island_hit_tests {
             w: 254.0,
             h: 196.0,
         };
-        // Inside main island
         assert_eq!(
             hit_test_island_stage(200.0, 100.0, main, &[modal], true),
             (true, true)
         );
-        // Inside modal below main island
         assert_eq!(
             hit_test_island_stage(700.0, 290.0, main, &[modal], true),
             (true, false)
         );
-        // Empty desktop area below left side of main island (outside modal!) must NOT count as inside
         assert_eq!(
             hit_test_island_stage(250.0, 290.0, main, &[modal], true),
             (false, false)
         );
-        // Below modal must NOT count as inside
         assert_eq!(
             hit_test_island_stage(700.0, 410.0, main, &[modal], true),
             (false, false)
         );
-        // When folded, extra rects are ignored
         assert_eq!(
             hit_test_island_stage(700.0, 290.0, main, &[modal], false),
             (false, false)
         );
 
-        // When folded at top of screen (`y = 8`), the gap above `y = 8` (and beside `x..x+w`
-        // or below `y+h`) is OUTSIDE the island and MUST NOT trigger hover or expand/collapse loops!
         let folded_pill = IslandHitRect {
             x: 362.0,
             y: 8.0,

@@ -7,6 +7,10 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
+    watch: {
+      // Never watch Rust build outputs or crate dirs (avoids Windows EBUSY locks while Cargo links nova.exe)
+      ignored: ["**/target/**", "**/src-tauri/**", "**/hook/**"],
+    },
     proxy: {
       "/api": {
         target: "http://127.0.0.1:47920",
