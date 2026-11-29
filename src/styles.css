@@ -116,8 +116,8 @@ html[data-surface="island"] {
   justify-content: space-between;
   flex: 1 1 auto;
   min-width: 0;
-  gap: 12px;
-  font-size: 12px;
+  gap: 11px;
+  font-size: 11.5px;
   font-weight: 560;
   letter-spacing: -0.005em;
   line-height: 1.15;
@@ -154,15 +154,15 @@ html[data-surface="island"] {
   }
 }
 
-/* Aura-matched Dynamic Island Waveform Bars (22px slot mirrors left 24px Orb for dead-center text) */
+/* Aura-matched Dynamic Island Waveform Bars (20px slot mirrors left 22px Nova for dead-center text) */
 .nova-pill-waveform {
-  width: 22px;
-  height: 20px;
+  width: 20px;
+  height: 18px;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2.5px;
+  gap: 2.2px;
 }
 .nova-pill-waveform > i {
   display: block;
@@ -450,7 +450,7 @@ html[data-surface="island"] {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  max-height: 520px;
+  max-height: 440px;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
@@ -1484,9 +1484,9 @@ select:focus-visible,
   top: 0;
   left: 0;
   z-index: 2;
-  width: 168px;
-  height: 38px;
-  border-radius: 19px;
+  width: 166px;
+  height: 34px;
+  border-radius: 17px;
   overflow: hidden;
   contain: strict;
   pointer-events: auto;
@@ -1545,7 +1545,7 @@ select:focus-visible,
   left: 0;
   z-index: 3;
   width: max-content;
-  height: 36px;
+  height: 32px;
   contain: layout style paint;
   display: flex;
   align-items: center;
@@ -1566,8 +1566,8 @@ select:focus-visible,
 
 .nova-pill-orb-slot {
   position: relative;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -1586,10 +1586,10 @@ select:focus-visible,
 .nova-pill-measure {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 10px;
   width: 100%;
   height: 100%;
-  padding: 0 9px 0 8px;
+  padding: 0 8px 0 7px;
   white-space: nowrap;
   box-sizing: border-box;
 }
@@ -1989,7 +1989,7 @@ select:focus-visible,
   gap: 14px;
   min-width: 0;
   width: 100%;
-  max-height: 330px;
+  max-height: 290px;
   overflow-y: auto;
   overflow-x: hidden;
   scroll-behavior: smooth;
@@ -2400,7 +2400,7 @@ select:focus-visible,
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: 152px;
+  max-width: 280px;
   height: 28px;
   padding: 0 8px;
   overflow: hidden;
@@ -2425,6 +2425,8 @@ select:focus-visible,
 }
 
 .agy-model-trigger > span {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2977,7 +2979,7 @@ select:focus-visible,
   justify-content: center;
   gap: 6px;
   height: 28px;
-  max-width: 112px;
+  max-width: 150px;
   padding: 0 8px;
   overflow: hidden;
   color: #c9c8ce;

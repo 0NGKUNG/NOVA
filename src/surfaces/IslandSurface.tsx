@@ -55,15 +55,15 @@ interface IslandSurfaceProps {
 type IslandTabId = "agents";
 type IslandSurfaceMode = "workspace" | "alert";
 
-const PILL_HEIGHT = 38;
-const PILL_RADIUS = 19;
-const ALERT_WIDTH = 560;
-const EXPANDED_WIDTH = 840;
-const EXPANDED_RADIUS = 26;
-const MIN_PILL_WIDTH = 176;
-const PILL_BREATHING_EXTRA_PX = 22;
-const MAX_PILL_WIDTH = 380;
-const MAX_EXPANDED_HEIGHT = 626;
+const PILL_HEIGHT = 34;
+const PILL_RADIUS = 17;
+const ALERT_WIDTH = 540;
+const EXPANDED_WIDTH = 760;
+const EXPANDED_RADIUS = 24;
+const MIN_PILL_WIDTH = 166;
+const PILL_BREATHING_EXTRA_PX = 20;
+const MAX_PILL_WIDTH = 360;
+const MAX_EXPANDED_HEIGHT = 540;
 const SHADOW_BASE_W = 880;
 const SHADOW_BASE_H = 520;
 
@@ -141,8 +141,8 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const lastRectPushMsRef = useRef<number>(0);
   const foldTimerRef = useRef<number | null>(null);
 
-  const pillWidthRef = useRef<number>(176);
-  const expandedHeightRef = useRef<number>(280);
+  const pillWidthRef = useRef<number>(MIN_PILL_WIDTH);
+  const expandedHeightRef = useRef<number>(240);
   const expandedRef = useRef<boolean>(embeddedPreview);
   const startupIntroPlayedRef = useRef(false);
   const pillHoveredRef = useRef<boolean>(false);
@@ -170,10 +170,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   suppressFullscreenRef.current = Boolean(settings.suppressFullscreen && liveFullscreenRef.current);
 
   const widthTrackRef = useRef<TrackedValue>(
-    new TrackedValue(embeddedPreview ? EXPANDED_WIDTH : 176)
+    new TrackedValue(embeddedPreview ? EXPANDED_WIDTH : MIN_PILL_WIDTH)
   );
   const heightTrackRef = useRef<TrackedValue>(
-    new TrackedValue(embeddedPreview ? 280 : PILL_HEIGHT)
+    new TrackedValue(embeddedPreview ? 240 : PILL_HEIGHT)
   );
   const radiusTrackRef = useRef<TrackedValue>(
     new TrackedValue(embeddedPreview ? EXPANDED_RADIUS : PILL_RADIUS)
@@ -1632,13 +1632,13 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
               pillNovaWakeRef.current?.();
 
               const heroSize = 94 * popScale;
-              const curSize = heroSize + (24 - heroSize) * eDock;
+              const curSize = heroSize + (22 - heroSize) * eDock;
               const novaScale = Math.max(0.05, curSize / 96);
 
-              // Natural Nova center inside the 1px-bordered shell when pillLayer transform is 0,0:
-              // x = curShellX + 1 (border) + 8 (padding-left) + 12 (slot/2) = curShellX + 21
-              // y = pillY + 1 (border) + 18 (36px inner height / 2) = pillY + 19 (= pillY + pillH * 0.5)
-              const naturalNovaX = curShellX + 21;
+              // Natural Nova center inside the 1px-bordered 34px pill when pillLayer transform is 0,0:
+              // x = curShellX + 1 (border) + 7 (padding-left) + 11 (22px slot / 2) = curShellX + 19
+              // y = pillY + 1 (border) + 16 (32px inner height / 2) = pillY + 17 (= pillY + pillH * 0.5)
+              const naturalNovaX = curShellX + 19;
               const naturalNovaY = pillY + pillH * 0.5;
               const targetDockX = centerX + (naturalNovaX - centerX) * eUnfurl;
               const targetDockY = naturalNovaY;
@@ -1712,7 +1712,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
             <div className="nova-pill-orb-slot">
               <Nova
                 state={novaState}
-                size={supernovaIntro.active ? 96 : 24}
+                size={supernovaIntro.active ? 96 : 22}
                 renderScale={2}
                 soundEnabled={settings.soundEnabled}
                 activeRef={pillNovaActiveRef}
