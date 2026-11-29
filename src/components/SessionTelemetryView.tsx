@@ -1614,7 +1614,7 @@ export const SessionTelemetryView: React.FC<SessionTelemetryViewProps> = ({
                     />
                   )}
 
-                  {/* 4c. Inline error detail if a headless CLI turn failed */}
+                  {/* 4c. Keep CLI errors visible even if the agent retries and later succeeds. */}
                   {errorText && (
                     <div className="ide-error-box">
                       <XCircle size={12} />

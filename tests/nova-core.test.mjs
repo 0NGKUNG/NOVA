@@ -69,10 +69,16 @@ test("Two-way control: routes exist and relay emits Antigravity hook contracts",
   for (const k of ["injectSteps", "terminationBehavior", "overwrite", "\"continue\""]) {
     assert.ok(hookRs.includes(k), `hook relay missing ${k}`);
   }
-  const stateRs = fs.readFileSync(path.resolve("src-tauri/src/state.rs"), "utf8");
+  const stateRs = [
+    "src-tauri/src/state.rs",
+    "src-tauri/src/state/dispatch.rs",
+    "src-tauri/src/agents.rs",
+  ]
+    .map((p) => fs.readFileSync(path.resolve(p), "utf8"))
+    .join("\n");
   assert.ok(stateRs.includes("follow_agy"), "permission modes must be implemented");
   assert.ok(stateRs.includes("NOVA_HANDOFF_CONTEXT"), "structured handoff context wrapper must be used");
-  assert.ok(stateRs.includes("CREATE_NO_WINDOW") || fs.readFileSync(path.resolve("src-tauri/src/system_tools.rs"), "utf8").includes("CREATE_NO_WINDOW"));
+  assert.ok(stateRs.includes("CREATE_NO_WINDOW"));
 
   const telemetryTsx = fs.readFileSync(path.resolve("src/components/SessionTelemetryView.tsx"), "utf8");
   const stylesCss = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
@@ -126,7 +132,7 @@ test("Live NOVA Core enforces token auth and blocks cross-site Origin attacks", 
   });
   assert.equal(csrfAttempt.status, 403, "External browser Origin must be blocked with 403");
 
-  // 4. Legitimate local IPC token from trusted Tauri origin succeeds & never leaks raw secrets
+  // 4. Legitimate local IPC token from trusted Tauri origin succeeds with slimmed snapshot shape
   const validSnap = await fetch("http://127.0.0.1:47920/api/snapshot", {
     headers: {
       Origin: "http://tauri.localhost",
@@ -135,8 +141,9 @@ test("Live NOVA Core enforces token auth and blocks cross-site Origin attacks", 
   });
   assert.equal(validSnap.status, 200, "Trusted Tauri origin + valid IPC token must succeed");
   const snapData = await validSnap.json();
-  for (const val of Object.values(snapData.secrets)) {
-    assert.equal(typeof val, "boolean", "Secret map must only expose boolean presence flags");
+  assert.equal(typeof snapData.settings, "object", "Snapshot must expose settings");
+  for (const removedKey of ["secrets", "quota", "mobile", "threads", "focus", "voiceNotes", "analytics", "clipboardHistory", "personas"]) {
+    assert.equal(removedKey in snapData, false, `Removed field ${removedKey} must not exist in NovaSnapshot`);
   }
 });
 
@@ -173,9 +180,10 @@ test("Window creation never runs WebviewWindowBuilder::build on the Win32 main t
     libRs.includes("async fn show_hub_window"),
     "show_hub_window Tauri command must be async so it never blocks the Win32 UI thread"
   );
-  assert.ok(
-    libRs.includes("async fn toggle_detached_orb"),
-    "toggle_detached_orb Tauri command must be async so it never blocks the Win32 UI thread"
+  assert.equal(
+    libRs.includes("toggle_detached_orb"),
+    false,
+    "Removed detached orb command must not exist in lib.rs"
   );
   assert.ok(
     libRs.includes("spawn_blocking"),
@@ -189,17 +197,22 @@ test("Window creation never runs WebviewWindowBuilder::build on the Win32 main t
 });
 
 test("Headless agy uses persistent stream-json, safe model/effort pairing, and CLI transcript discovery", () => {
-  const sysTools = fs.readFileSync(path.resolve("src-tauri/src/system_tools.rs"), "utf8");
+  const agyAdapter = fs.readFileSync(path.resolve("src-tauri/src/agents/agy.rs"), "utf8");
   assert.ok(
-    sysTools.includes("model_slug_has_effort_suffix"),
-    "spawn_headless_agy_turn must guard against passing --effort with suffixed model slugs"
+    agyAdapter.includes("model_slug_has_effort_suffix"),
+    "AgyAdapter::spawn_turn must guard against passing --effort with suffixed model slugs"
   );
   assert.ok(
-    sysTools.includes("--input-format"),
-    "spawn_headless_agy_turn must support --input-format stream-json for persistent warm turns"
+    agyAdapter.includes("--input-format"),
+    "AgyAdapter::spawn_turn must support --input-format stream-json for persistent warm turns"
   );
 
-  const stateRs = fs.readFileSync(path.resolve("src-tauri/src/state.rs"), "utf8");
+  const stateRs = [
+    "src-tauri/src/state.rs",
+    "src-tauri/src/state/dispatch.rs",
+  ]
+    .map((p) => fs.readFileSync(path.resolve(p), "utf8"))
+    .join("\n");
   assert.ok(
     stateRs.includes("WarmAgyWorker"),
     "AppCore must keep persistent warm agy workers across follow-up turns"
@@ -213,10 +226,13 @@ test("Headless agy uses persistent stream-json, safe model/effort pairing, and C
     "Transcript polling must not overwrite live streamed output with None while running"
   );
 
-  const cockpitTsx = fs.readFileSync(path.resolve("src/components/SessionCockpit.tsx"), "utf8");
+  const registryTs = fs.readFileSync(path.resolve("src/agents/registry.ts"), "utf8");
+  const agentsSettingsTsx = fs.readFileSync(path.resolve("src/components/AgentsSettingsSection.tsx"), "utf8");
   assert.ok(
-    cockpitTsx.includes("gemini-4-carbon-low"),
-    "NewRunBar must default to fast gemini-4-carbon-low instead of slow High thinking CLI default"
+    registryTs.includes("resolveDefaultAgentProvider") &&
+      registryTs.includes("resolveInitialComposerState") &&
+      agentsSettingsTsx.includes("defaultModelMode"),
+    "Agent defaults and model strategy must be modular and configurable via Settings -> Agents"
   );
 
   const telemetryTsx = fs.readFileSync(path.resolve("src/components/SessionTelemetryView.tsx"), "utf8");
@@ -269,6 +285,16 @@ test("Dynamic Island hover uses critically damped zero-bounce spring, smooth col
     stylesCss.includes(".nova-island-shadow") && stylesCss.includes("contain: strict"),
     "Island shell must use strict CSS containment and GPU-scaled shadow quad instead of per-frame box-shadow blur repaints"
   );
+  assert.equal(
+    stylesCss.includes(".is-supernova-intro .nova-pill-measure"),
+    false,
+    "Supernova intro must keep resting flex layout on .nova-pill-measure so text and waveform never jump on handoff"
+  );
+  assert.ok(
+    islandTsx.includes("const innerPillW = Math.max(0, pillW - 2);") &&
+      islandTsx.includes("pillLayer.style.width = `${innerPillW.toFixed(2)}px`;"),
+    "Supernova intro must size pillLayer to the exact resting inner pill width so the final intro frame matches post-intro text and waveform positions"
+  );
 
   const soundTs = fs.readFileSync(path.resolve("src/lib/soundEngine.ts"), "utf8");
   const supernovaTsx = fs.readFileSync(
@@ -316,25 +342,32 @@ test("Step logs expand inline diffs, jump to workspace+line in IDE, preserve pas
 
 test("Interactive ask_question card, Artifact review cards, and live hook resolution work end-to-end", async (t) => {
   const questionCardSrc = fs.readFileSync(path.resolve("src/components/QuestionCard.tsx"), "utf8");
+  const alertSurfaceSrc = fs.readFileSync(path.resolve("src/components/AlertNotificationSurface.tsx"), "utf8");
   const islandSrc = fs.readFileSync(path.resolve("src/surfaces/IslandSurface.tsx"), "utf8");
   const hubSrc = fs.readFileSync(path.resolve("src/surfaces/HubSurface.tsx"), "utf8");
-  const mobileSrc = fs.readFileSync(path.resolve("src/surfaces/MobilePwaSurface.tsx"), "utf8");
   const telemetrySrc = fs.readFileSync(path.resolve("src/components/SessionTelemetryView.tsx"), "utf8");
   const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
 
   assert.ok(
     questionCardSrc.includes("nova-qcard-pager") &&
       questionCardSrc.includes("Other (write your answer)") &&
-      questionCardSrc.includes("nova-qcard-mic-btn") &&
+      !questionCardSrc.includes("nova-qcard-mic-btn") &&
       questionCardSrc.includes("nova-qcard-skip-btn") &&
       questionCardSrc.includes("nova-qcard-continue-btn"),
-    "QuestionCard must support multi-question stepper, numbered options, Other input, mic dictation, Skip, and Continue"
+    "QuestionCard must support multi-question stepper, numbered options, Other input, Skip, and Continue without voice mic dictation"
   );
   assert.ok(
-    islandSrc.includes("<QuestionCard") &&
-      hubSrc.includes("<QuestionCard") &&
-      mobileSrc.includes("<QuestionCard"),
-    "QuestionCard must be wired across Dynamic Island, Hub, and Mobile PWA surfaces"
+    alertSurfaceSrc.includes("<QuestionCard") &&
+      alertSurfaceSrc.includes("<ApprovalCard") &&
+      islandSrc.includes("<AlertNotificationSurface") &&
+      !islandSrc.includes("<QuestionCard") &&
+      !islandSrc.includes("<ApprovalCard"),
+    "Approvals and AI questions must render in the dedicated AlertNotificationSurface separate from the Agents workspace tab"
+  );
+  assert.ok(
+    !hubSrc.includes("<IslandSurface") &&
+      !hubSrc.includes("<SessionCockpit"),
+    "Settings window (HubSurface) must stay settings-only without embedding live Island tools"
   );
   assert.ok(
     telemetrySrc.includes("AnsweredQuestionExchangeCard") &&
@@ -346,6 +379,12 @@ test("Interactive ask_question card, Artifact review cards, and live hook resolu
     serverRs.includes("/questions/resolve") && serverRs.includes("/workspace/read-artifact"),
     "Backend server must expose /api/questions/resolve and /api/workspace/read-artifact"
   );
+
+  // Only run mutating live-IPC hook tests when explicitly opted in so running `npm test`
+  // never pops open the user's running desktop NOVA Island or plays notification sounds.
+  if (process.env.NOVA_RUN_LIVE_HOOK_TESTS !== "1") {
+    return;
+  }
 
   let healthOk = false;
   try {
@@ -436,4 +475,58 @@ test("Interactive ask_question card, Artifact review cards, and live hook resolu
   assert.equal(hookReply.decision, "deny");
   assert.match(hookReply.reason, /A1: \(Recommended\) Aura Waveform Bars/);
   assert.match(hookReply.reason, /A2: Apple Blur-Glide/);
+});
+
+test("Removed features are completely deleted front-to-back (files, routes, Cargo deps, capabilities)", () => {
+  for (const deletedPath of [
+    "src-tauri/src/ai_services.rs",
+    "src/components/VoiceRecorderPanel.tsx",
+    "src/components/NovaOrb.tsx",
+    "src/surfaces/DetachedOrbSurface.tsx",
+    "src/surfaces/MobilePwaSurface.tsx",
+    "tests/account-quota-selector.test.mjs",
+  ]) {
+    assert.equal(fs.existsSync(path.resolve(deletedPath)), false, `${deletedPath} must stay deleted`);
+  }
+
+  assert.equal(fs.existsSync(path.resolve("src/components/Nova.tsx")), true, "Nova mascot component must exist");
+
+  const cargoToml = fs.readFileSync(path.resolve("src-tauri/Cargo.toml"), "utf8");
+  for (const removedDep of ["tauri-plugin-autostart", "tauri-plugin-global-shortcut", "reqwest", "keyring", "qrcode"]) {
+    assert.equal(cargoToml.includes(removedDep), false, `Removed dependency ${removedDep} must not exist in Cargo.toml`);
+  }
+
+  const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
+  for (const removedRoute of [
+    "/chat/send",
+    "/voice/transcribe",
+    "/voice/paste",
+    "/voice/notes",
+    "/ports",
+    "/telemetry",
+    "/focus/",
+    "/media",
+    "/github",
+    "/quota",
+    "/secrets/",
+    "/account/switch",
+    "/recap/devlog",
+    "0.0.0.0",
+  ]) {
+    assert.equal(serverRs.includes(removedRoute), false, `Removed route/binding ${removedRoute} must not exist in server.rs`);
+  }
+
+  const cap = JSON.parse(fs.readFileSync(path.resolve("src-tauri/capabilities/default.json"), "utf8"));
+  assert.deepEqual(cap.windows, ["island", "hub"]);
+  assert.equal(cap.permissions.includes("autostart:default"), false);
+  assert.equal(cap.permissions.includes("global-shortcut:default"), false);
+
+  const composerSrc = fs.readFileSync(path.resolve("src/components/AgentComposer.tsx"), "utf8");
+  const sysToolsSrc = fs.readFileSync(path.resolve("src-tauri/src/system_tools.rs"), "utf8");
+  assert.equal(composerSrc.includes("perm-ide"), false, "IDE permission badge must be removed");
+  assert.equal(
+    sysToolsSrc.includes("detect_antigravity_permission_mode"),
+    false,
+    "Backend IDE permission scraper must be removed"
+  );
 });

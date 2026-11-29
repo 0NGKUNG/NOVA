@@ -143,6 +143,19 @@ test("Hover area equals ONLY main island when closed, and exact (main island U m
   });
 });
 
+test("Model and effort panels remain hoverable when effort extends below the model panel", async () => {
+  const { buildPopoverExtraRects, hitTestIslandRegions } = await loadIslandHoverModule();
+  const mainRect = { x: 30, y: 8, w: 840, h: 188 };
+  const modelPanel = { x: 70, y: 43, w: 236, h: 347 };
+  const effortPanel = { x: 309, y: 282, w: 168, h: 206 };
+  const extras = buildPopoverExtraRects(mainRect, [modelPanel, effortPanel], 2);
+
+  assert.equal(hitTestIslandRegions(170, 320, mainRect, extras, true).inside, true);
+  assert.equal(hitTestIslandRegions(308, 320, mainRect, extras, true).inside, true);
+  assert.equal(hitTestIslandRegions(350, 470, mainRect, extras, true).inside, true);
+  assert.equal(hitTestIslandRegions(500, 470, mainRect, extras, true).inside, false);
+});
+
 test("Selecting modal option outside main island disables collapse until mouse returns to main island, then acts normal", async () => {
   const {
     buildPopoverExtraRects,
@@ -265,9 +278,38 @@ test("Selecting modal option when cursor is ALREADY inside main island keeps col
   assert.deepEqual(stepOut, { nextSuppressCollapse: false, action: "leave" });
 });
 
-test("IslandSurface and SessionCockpit wire multi-rect hit-testing without legacy bounding-box or ghost-rect bugs", () => {
+test("Programmatically opened urgent island collapses cleanly once urgent items clear while cursor stays outside", async () => {
+  const { stepIslandPointerHoverState } = await loadIslandHoverModule();
+
+  // Cursor was never inside (pointerInside: false), urgent items are still pending -> stays open
+  assert.deepEqual(
+    stepIslandPointerHoverState({
+      inside: false,
+      onMain: false,
+      suppressCollapseUntilMainReturn: false,
+      pointerInside: false,
+      allowOutsideCollapse: false,
+    }),
+    { nextSuppressCollapse: false, action: "none" }
+  );
+
+  // Once urgent items clear while cursor is still outside -> triggers leave instead of deadlocking
+  assert.deepEqual(
+    stepIslandPointerHoverState({
+      inside: false,
+      onMain: false,
+      suppressCollapseUntilMainReturn: false,
+      pointerInside: false,
+      allowOutsideCollapse: true,
+    }),
+    { nextSuppressCollapse: false, action: "leave" }
+  );
+});
+
+test("IslandSurface and modular popover components wire multi-rect hit-testing without legacy bounding-box or ghost-rect bugs", () => {
   const islandSrc = fs.readFileSync(path.resolve("src/surfaces/IslandSurface.tsx"), "utf8");
-  const cockpitSrc = fs.readFileSync(path.resolve("src/components/SessionCockpit.tsx"), "utf8");
+  const popoverSrc = fs.readFileSync(path.resolve("src/components/IslandPopover.tsx"), "utf8");
+  const composerSrc = fs.readFileSync(path.resolve("src/components/AgentComposer.tsx"), "utf8");
   const libRs = fs.readFileSync(path.resolve("src-tauri/src/lib.rs"), "utf8");
 
   assert.equal(
@@ -282,9 +324,13 @@ test("IslandSurface and SessionCockpit wire multi-rect hit-testing without legac
     "IslandSurface must track multi-rect popover regions and post-selection main-island return"
   );
   assert.ok(
-    cockpitSrc.includes("computePopoverPlacement") &&
-      cockpitSrc.includes("notifyIslandPopoverSelect"),
-    "SessionCockpit popovers must use upward-first placement and emit explicit option-select events"
+    popoverSrc.includes("computePopoverPlacement") &&
+      composerSrc.includes("notifyIslandPopoverSelect"),
+    "Modular popovers must use upward-first placement and emit explicit option-select events"
+  );
+  assert.ok(
+    islandSrc.includes("openedByUrgentRef"),
+    "IslandSurface must track urgent-triggered auto-open so it auto-collapses when urgent items clear"
   );
   assert.ok(
     libRs.includes("extra_rects") &&
@@ -327,4 +373,74 @@ test("IslandSurface and SessionCockpit wire multi-rect hit-testing without legac
     false,
     "hit_test_island_stage must not extend hover detection into the top gap above the island"
   );
+
+  // Verify reload/HMR-safe monotonic IPC sequence counters so reloaded WebViews never get
+  // expanded hit-rects silently dropped by Rust's last_rect_seq / last_exp_seq guard
+  const clientSrc = fs.readFileSync(path.resolve("src/lib/novaClient.ts"), "utf8");
+  assert.ok(
+    clientSrc.includes("createReloadSafeSeqBase") &&
+      !clientSrc.includes("let nextIslandRectSeq = 1;") &&
+      !clientSrc.includes("let nextIslandExpSeq = 1;"),
+    "novaClient must seed island IPC sequence numbers from a reload-safe monotonic floor so WebView reloads never drop expanded hit-rects"
+  );
+  assert.ok(
+    islandSrc.includes("if (!supernovaActiveRef.current) return;"),
+    "Supernova onIntroFrame must bail out immediately if the user already opened the expanded Island"
+  );
+});
+
+test("Agent usage grouping nests each usage window strictly under its own model group heading", async () => {
+  const tsPath = path.resolve("src/agents/registry.ts");
+  const source = fs.readFileSync(tsPath, "utf8");
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
+    },
+  });
+  const dataUrl = `data:text/javascript;base64,${Buffer.from(
+    transpiled.outputText,
+    "utf8"
+  ).toString("base64")}`;
+  const { groupUsageWindows, encodeModelSelection, decodeModelSelection } = await import(dataUrl);
+
+  const grouped = groupUsageWindows([
+    { id: "g-w", name: "Weekly Limit Remaining", group: "GEMINI MODELS", window: "weekly", remainingPercent: 51 },
+    { id: "g-5h", name: "Five Hour Limit Remaining", group: "GEMINI MODELS", window: "5h", remainingPercent: 100 },
+    { id: "c-w", name: "Weekly Limit Remaining", group: "CLAUDE AND GPT MODELS", window: "weekly", remainingPercent: 100 },
+    { id: "c-5h", name: "Five Hour Limit Remaining", group: "CLAUDE AND GPT MODELS", window: "5h", remainingPercent: 100 },
+  ]);
+
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].group, "GEMINI MODELS");
+  assert.deepEqual(grouped[0].windows.map((w) => w.id), ["g-w", "g-5h"]);
+  assert.equal(grouped[1].group, "CLAUDE AND GPT MODELS");
+  assert.deepEqual(grouped[1].windows.map((w) => w.id), ["c-w", "c-5h"]);
+
+  // Verify slug-encoded (AGY) vs flag-separated (Codex) model+effort round-tripping
+  const agyDesc = {
+    id: "agy",
+    models: [{ id: "gemini-4-carbon", name: "4 Carbon", supportedEfforts: ["low", "medium"], defaultEffort: "low", effortInSlug: true }],
+  };
+  assert.deepEqual(encodeModelSelection(agyDesc, "gemini-4-carbon", "low"), {
+    model: "gemini-4-carbon-low",
+    effort: null,
+  });
+  assert.deepEqual(decodeModelSelection(agyDesc, "gemini-4-carbon-medium", null), {
+    modelId: "gemini-4-carbon",
+    effort: "medium",
+  });
+
+  const codexDesc = {
+    id: "codex_cli",
+    models: [{ id: "gpt-5.4", name: "GPT-5.4", supportedEfforts: ["low", "medium", "high"], defaultEffort: "medium", effortInSlug: false }],
+  };
+  assert.deepEqual(encodeModelSelection(codexDesc, "gpt-5.4", "high"), {
+    model: "gpt-5.4",
+    effort: "high",
+  });
+  assert.deepEqual(decodeModelSelection(codexDesc, "gpt-5.4", "high"), {
+    modelId: "gpt-5.4",
+    effort: "high",
+  });
 });
