@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import {
   BellRing,
   Bot,
-  CheckSquare,
+  Check,
   ChevronDown,
   ExternalLink,
   FolderGit2,
@@ -1960,6 +1960,9 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                               role="menu"
                               aria-label={lang === "th" ? "เลือกโปรเจกต์" : "Choose project"}
                             >
+                              <div className="nova-popover-heading">
+                                {lang === "th" ? "โปรเจกต์" : "Projects"}
+                              </div>
                               {projectPaths.map((path) => {
                                 const label =
                                   snapshot.recentWorkspaces?.find(
@@ -1990,9 +1993,11 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                                         selectWorkspaceForMission(path);
                                       }}
                                     >
-                                      <FolderGit2 size={13} />
+                                      <FolderGit2 size={12} />
                                       <span>{label}</span>
-                                      {selected && <CheckSquare size={12} />}
+                                      {selected && (
+                                        <Check size={12} className="nova-project-menu-check" />
+                                      )}
                                     </button>
                                     <button
                                       type="button"
