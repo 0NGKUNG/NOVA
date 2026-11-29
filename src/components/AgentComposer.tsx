@@ -607,11 +607,8 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       : "Current model";
 
   const triggerFallbackLabel =
-    !isNewChat && session?.modelName
-      ? session.modelName
-          .replace(/^gemini-/i, "")
-          .replace(/^claude-/i, "")
-          .slice(0, 20)
+    !isNewChat && session?.modelName?.trim()
+      ? session.modelName.trim()
       : defaultModelOptionLabel;
 
   const placeholder = isNewChat

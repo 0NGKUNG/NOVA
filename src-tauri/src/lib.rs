@@ -92,8 +92,8 @@ pub fn hit_test_island_stage(
 
 impl IslandStageState {
     pub fn new() -> Self {
-        let init_w = 176.0;
-        let init_h = 38.0;
+        let init_w = 166.0;
+        let init_h = 34.0;
         let init_rect = IslandHitRect {
             x: (STAGE_W - init_w) * 0.5,
             y: 8.0,

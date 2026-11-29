@@ -301,11 +301,8 @@ export function formatModelTriggerLabel(
     }
     return opt.name;
   }
-  const compact = modelId
-    .replace(/^gemini-/i, "")
-    .replace(/^claude-/i, "")
-    .slice(0, 22);
-  return effort ? `${compact} · ${formatEffortShort(effort)}` : compact;
+  const cleanModel = modelId.trim();
+  return effort ? `${cleanModel} · ${formatEffortShort(effort)}` : cleanModel;
 }
 
 export function formatLocalizedPermission(
