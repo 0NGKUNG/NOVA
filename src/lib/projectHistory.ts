@@ -1,5 +1,11 @@
-const RECENT_PROJECTS_KEY = "nova_recent_project_paths";
+const RECENT_PROJECTS_KEY = "nova_recent_projects_v2";
 const MAX_RECENT_PROJECTS = 4;
+
+export function workspaceLabelFromPath(rawPath: string): string {
+  const cleaned = rawPath.trim().replace(/[\\/]+$/, "");
+  if (!cleaned) return "";
+  return cleaned.split(/[\\/]/).filter(Boolean).pop() || cleaned;
+}
 
 function normalizeRecentPaths(paths: unknown[]): string[] {
   const recent: string[] = [];
@@ -27,14 +33,6 @@ export function rememberRecentProjectPath(path: string): string[] {
   const normalized = path.trim();
   if (!normalized) return getRecentProjectPaths();
   const recent = normalizeRecentPaths([normalized, ...getRecentProjectPaths()]);
-  try {
-    localStorage.setItem(RECENT_PROJECTS_KEY, JSON.stringify(recent));
-  } catch {}
-  return recent;
-}
-
-export function forgetRecentProjectPath(path: string): string[] {
-  const recent = normalizeRecentPaths(getRecentProjectPaths().filter((entry) => entry.toLowerCase() !== path.toLowerCase()));
   try {
     localStorage.setItem(RECENT_PROJECTS_KEY, JSON.stringify(recent));
   } catch {}

@@ -1,18 +1,9 @@
 import {
+  AgentProvider,
+  AgentUsageSnapshot,
   ApprovalRule,
-  AgyQuotaSnapshot,
-  FocusState,
-  GitHubOverview,
-  HardwareTelemetry,
-  MediaStatus,
   NovaSettings,
   NovaSnapshot,
-  PortProcessInfo,
-  RealtimeQuotaState,
-  TechTerm,
-  TodoItem,
-  VoiceNote,
-  VoiceSnippet,
 } from "../types";
 import { playNovaCue, SoundCue } from "./soundEngine";
 
@@ -43,8 +34,33 @@ let cachedInvoke: InvokeFn | null = null;
 let cachedListen: ListenFn | null = null;
 let coreLoadPromise: Promise<InvokeFn | null> | null = null;
 let eventLoadPromise: Promise<ListenFn | null> | null = null;
-let nextIslandRectSeq = 1;
-let nextIslandExpSeq = 1;
+function createReloadSafeSeqBase(storageKey: string): number {
+  const clockBase = Date.now() * 1000;
+  if (typeof window === "undefined") return clockBase;
+  try {
+    const prev = Number(window.sessionStorage.getItem(storageKey) || "0");
+    const next = Number.isFinite(prev) && prev >= clockBase ? prev + 1000 : clockBase;
+    window.sessionStorage.setItem(storageKey, String(next));
+    return next;
+  } catch {
+    return clockBase;
+  }
+}
+
+let nextIslandRectSeq = createReloadSafeSeqBase("nova_island_rect_seq_base");
+let nextIslandExpSeq = createReloadSafeSeqBase("nova_island_exp_seq_base");
+
+function bumpSeq(current: number, storageKey: string): number {
+  const next = current + 1;
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage.setItem(storageKey, String(next));
+    } catch {
+      // ignore
+    }
+  }
+  return next;
+}
 
 function getTauriInvoke(): Promise<InvokeFn | null> {
   if (cachedInvoke) return Promise.resolve(cachedInvoke);
@@ -82,13 +98,11 @@ if (typeof window !== "undefined" && isTauriRuntime()) {
 export function getApiBase(): string {
   if (typeof window === "undefined") return "http://127.0.0.1:47920";
   const { protocol, hostname, port } = window.location;
-  // When running inside Tauri production protocol (`tauri://localhost` or `http://tauri.localhost`)
   if (hostname === "tauri.localhost" || protocol === "tauri:") {
     return "http://127.0.0.1:47920";
   }
-  // When accessed via Vite dev server (:1420) or direct Core port (:47920) or LAN Mobile PWA
   if (port === "1420") {
-    return ""; // Vite proxy forwards /api and /ws
+    return "";
   }
   return `${protocol}//${hostname}:${port || "47920"}`;
 }
@@ -109,7 +123,6 @@ async function resolveAuthToken(forceRefresh = false): Promise<string> {
     return urlToken;
   }
 
-  // Inside Tauri desktop windows, always prefer the live IPC token over potentially stale localStorage
   if (isTauriRuntime()) {
     if (!pendingTokenPromise) {
       pendingTokenPromise = getTauriInvoke()
@@ -199,12 +212,6 @@ async function getJson<T>(path: string): Promise<T> {
 
 export const novaApi = {
   fetchSnapshot: () => getJson<NovaSnapshot>("/api/snapshot"),
-  fetchTelemetry: () => getJson<HardwareTelemetry>("/api/telemetry"),
-  fetchPorts: () => getJson<PortProcessInfo[]>("/api/ports"),
-  killPortPid: (pid: number) => postJson<{ ok: boolean; message?: string; error?: string }>("/api/ports/kill", { pid }),
-  fetchMedia: () => getJson<MediaStatus>("/api/media"),
-  controlMedia: (action: "toggle" | "next" | "prev") => postJson<{ ok: boolean; status?: MediaStatus }>("/api/media/control", { action }),
-  fetchGitHub: () => getJson<GitHubOverview>("/api/github"),
 
   resolveApproval: (
     approvalId: string,
@@ -213,7 +220,7 @@ export const novaApi = {
     editedCommand?: string,
     denyReason?: string
   ) =>
-    postJson("/api/approvals/resolve", {
+    postJson<{ ok: boolean; error?: string }>("/api/approvals/resolve", {
       approvalId,
       decision,
       createRuleScope,
@@ -226,8 +233,7 @@ export const novaApi = {
     answers?: string[];
     skipped?: boolean;
     passthroughToIde?: boolean;
-  }) =>
-    postJson<{ ok: boolean; error?: string }>("/api/questions/resolve", payload),
+  }) => postJson<{ ok: boolean; error?: string }>("/api/questions/resolve", payload),
 
   readArtifact: (filePath: string, conversationId?: string | null) =>
     postJson<{ ok: boolean; content?: string; error?: string }>("/api/workspace/read-artifact", {
@@ -252,8 +258,11 @@ export const novaApi = {
     prompt: string;
     mode?: "auto" | "accept-edits" | "plan";
     model?: string | null;
-    effort?: string;
-    agentProvider?: "agy" | "claude_code" | "codex_cli";
+    effort?: string | null;
+    agentProvider?: AgentProvider;
+    permissionPreset?: string;
+    sandboxMode?: "read-only" | "workspace-write" | "danger-full-access";
+    approvalPolicy?: "on-request" | "never" | "approve-for-me";
     imageDataUrl?: string | null;
     images?: Array<{ dataUrl: string; name?: string }>;
   }) =>
@@ -276,111 +285,43 @@ export const novaApi = {
 
   addRule: (rule: Partial<ApprovalRule>) => postJson("/api/rules/add", rule),
   deleteRule: (id: string) => postJson("/api/rules/delete", { id }),
+  saveSettings: (settings: NovaSettings) => postJson("/api/settings", settings),
 
-  saveSettings: async (settings: NovaSettings) => {
-    const out = await postJson("/api/settings", settings);
-    if (isTauriRuntime()) {
-      try {
-        const invoke = cachedInvoke ?? (await getTauriInvoke());
-        if (invoke) {
-          await invoke("apply_snap_zone", {
-            zone: settings.snapZone,
-            monitorIndex: settings.monitorIndex,
-          });
-          await invoke("toggle_detached_orb", { visible: settings.detachedOrbVisible });
-        }
-      } catch {
-        // Ignore outside Tauri window
-      }
-    }
-    return out;
-  },
-
-  setSecret: (name: string, value: string) => postJson<{ ok: boolean; error?: string }>("/api/secrets/set", { name, value }),
-  switchAccount: (account: "main" | "second" | string) =>
-    postJson<{ ok: boolean; activeAccount: string }>("/api/account/switch", { account }),
-  getQuota: () => getJson<RealtimeQuotaState>("/api/quota"),
-  refreshQuota: () => postJson<RealtimeQuotaState>("/api/quota/refresh", {}),
-  refreshAgyQuota: () => postJson<{ ok: boolean; quota?: AgyQuotaSnapshot; updatedAt?: string; error?: string }>("/api/agy/quota/refresh", {}),
+  refreshAgentUsage: (provider: AgentProvider, force = false) =>
+    postJson<{ ok: boolean; usage?: AgentUsageSnapshot; updatedAt?: string; error?: string }>(
+      "/api/agent-usage/refresh",
+      { provider, force }
+    ),
   applyAntigravityHooks: (action: "install" | "uninstall" | "disable_coucou" | "enable_coucou") =>
-    postJson<{ ok: boolean; backupPath?: string; error?: string }>("/api/hooks/antigravity", { action }),
+    postJson<{ ok: boolean; backupPath?: string; error?: string }>("/api/hooks/antigravity", {
+      action,
+    }),
 
-  sendChat: (payload: {
-    threadId: string;
-    content: string;
-    workspacePath?: string;
-    provider?: string;
-    model?: string;
-    personaId?: string;
-    imageDataUrl?: string | null;
-    attachedFile?: string | null;
-  }) => postJson<{ ok: boolean; reply?: string; error?: string }>("/api/chat/send", payload),
-
-  newChatThread: (personaId?: string, workspacePath?: string) =>
-    postJson<{ ok: boolean; threadId: string }>("/api/chat/new", { personaId, workspacePath }),
-  deleteChatThread: (id: string) => postJson("/api/chat/delete", { id }),
-
-  captureScreenSnip: () => postJson<{ ok: boolean; dataUrl?: string; error?: string }>("/api/context/snip", {}),
+  captureScreenSnip: () =>
+    postJson<{ ok: boolean; dataUrl?: string; error?: string }>("/api/context/snip", {}),
   readClipboardImage: () =>
-    postJson<{ ok: boolean; dataUrl?: string; name?: string; error?: string }>("/api/context/clipboard-image", {}),
+    postJson<{ ok: boolean; dataUrl?: string; name?: string; error?: string }>(
+      "/api/context/clipboard-image",
+      {}
+    ),
   copyToClipboard: (text: string) => postJson("/api/context/clipboard-copy", { text }),
-  toggleClipboardPin: (id: string) => postJson("/api/context/clipboard-pin", { id }),
 
-  focusSessionWindow: (conversationId: string) => postJson("/api/workspace/focus", { conversationId }),
+  focusSessionWindow: (conversationId: string) =>
+    postJson("/api/workspace/focus", { conversationId }),
   openInEditor: (filePath: string, line?: number, editor?: string, workspacePath?: string) =>
     postJson("/api/workspace/open-editor", { filePath, line, editor, workspacePath }),
   launchSession: (workspacePath: string, agentCli: string, initialPrompt?: string) =>
     postJson("/api/workspace/launch", { workspacePath, agentCli, initialPrompt }),
   openExternalUrl: (url: string) => postJson("/api/workspace/open-url", { url }),
 
-  controlFocusTimer: (action: "start" | "pause" | "reset" | "set_mode", mode?: string, goal?: string) =>
-    postJson("/api/focus/control", { action, mode, goal }),
-  saveTodos: (todos: TodoItem[]) => postJson("/api/focus/todos", todos),
-  saveScratchpad: (text: string) => postJson("/api/focus/scratchpad", { text }),
-
-  transcribeAudioBlob: async (blob: Blob, autoPaste: boolean) => {
-    const token = await resolveAuthToken();
-    const form = new FormData();
-    form.append("file", blob, "dictation.webm");
-    form.append("autoPaste", String(autoPaste));
-    const res = await fetch(`${getApiBase()}/api/voice/transcribe`, {
-      method: "POST",
-      headers: token ? { "X-Nova-Token": token } : undefined,
-      body: form,
-    });
-    return (await res.json()) as { ok: boolean; text?: string; raw?: string; error?: string };
-  },
-  processVoiceText: (rawText: string, autoPaste: boolean) =>
-    postJson<{ ok: boolean; text: string }>("/api/voice/process-text", { rawText, autoPaste }),
-  saveVoiceNote: (title: string, mode: "meeting" | "memo", transcript: string, durationSec: number) =>
-    postJson<{ ok: boolean; note: VoiceNote }>("/api/voice/save-note", { title, mode, transcript, durationSec }),
-  toggleVoiceNoteAction: (noteId: string, actionId: string) =>
-    postJson("/api/voice/toggle-action", { noteId, actionId }),
-  saveDictionary: (terms: TechTerm[]) => postJson("/api/voice/dictionary", terms),
-  saveSnippets: (snippets: VoiceSnippet[]) => postJson("/api/voice/snippets", snippets),
-
-  exportDevlogMarkdown: () => getJson<{ ok: boolean; markdown: string }>("/api/recap/devlog"),
-
-  setIslandExpanded: async (
-    expanded: boolean,
-    zone: string,
-    monitorIndex: number,
-    foldedW?: number,
-    foldedH?: number
-  ) => {
+  setIslandExpanded: async (expanded: boolean) => {
     if (!isTauriRuntime()) return;
-    const seq = nextIslandExpSeq++;
+    nextIslandExpSeq = bumpSeq(nextIslandExpSeq, "nova_island_exp_seq_base");
+    const seq = nextIslandExpSeq;
     try {
       const invoke = cachedInvoke ?? (await getTauriInvoke());
       if (invoke) {
-        await invoke("apply_snap_zone", {
-          zone,
-          monitorIndex,
-          expanded,
-          foldedW,
-          foldedH,
-          seq,
-        });
+        await invoke("set_island_expanded", { expanded, seq });
       }
     } catch {
       // ignore
@@ -395,7 +336,8 @@ export const novaApi = {
     expanded?: boolean
   ): void => {
     if (!isTauriRuntime()) return;
-    const seq = nextIslandRectSeq++;
+    nextIslandRectSeq = bumpSeq(nextIslandRectSeq, "nova_island_rect_seq_base");
+    const seq = nextIslandRectSeq;
     const args = { x, y, w, h, expanded, extraRects: extraRects ?? [], seq };
     if (cachedInvoke) {
       void cachedInvoke("set_island_rect", args).catch(() => {});
@@ -473,40 +415,10 @@ export const novaApi = {
     }
     window.open("/?surface=hub", "_blank");
   },
-  replayLaunchIntro: async () => {
-    window.dispatchEvent(new CustomEvent("nova-replay-intro"));
-    if (!isTauriRuntime()) return;
-    try {
-      const invoke = cachedInvoke ?? (await getTauriInvoke());
-      if (invoke) await invoke("replay_island_intro");
-    } catch {
-      // ignore
-    }
-  },
-  onReplayIntro: async (handler: () => void): Promise<() => void> => {
-    const domListener = () => handler();
-    window.addEventListener("nova-replay-intro", domListener);
-    let tauriUnlisten: (() => void) | undefined;
-    if (isTauriRuntime()) {
-      try {
-        const listen = cachedListen ?? (await getTauriListen());
-        if (listen) {
-          tauriUnlisten = await listen("nova-replay-intro", () => handler());
-        }
-      } catch {
-        // ignore
-      }
-    }
-    return () => {
-      window.removeEventListener("nova-replay-intro", domListener);
-      tauriUnlisten?.();
-    };
-  },
 };
 
 export function connectNovaRealtime(handlers: {
   onSnapshot: (snap: NovaSnapshot) => void;
-  onFocusTick: (focus: FocusState) => void;
 }) {
   let ws: WebSocket | null = null;
   let closed = false;
@@ -529,8 +441,6 @@ export function connectNovaRealtime(handlers: {
             if (msg.sound) {
               playNovaCue(msg.sound as SoundCue, soundEnabledRef);
             }
-          } else if (msg.type === "focus_tick" && msg.data) {
-            handlers.onFocusTick(msg.data as FocusState);
           }
         } catch {
           // ignore malformed frame
