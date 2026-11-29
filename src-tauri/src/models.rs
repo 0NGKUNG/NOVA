@@ -59,176 +59,103 @@ fn default_true() -> bool {
     true
 }
 
-fn default_active_account() -> String {
-    "main".to_string()
+fn default_language() -> String {
+    "en".to_string()
 }
 
-fn default_main_account_name() -> String {
-    "Main Account".to_string()
+fn default_agent_provider_setting() -> String {
+    "last_used".to_string()
 }
 
-fn default_second_account_name() -> String {
-    "Second Account".to_string()
-}
-
-fn default_startup_intro() -> String {
-    "cinematic".to_string()
+fn default_model_mode() -> String {
+    "last_used".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ShortcutBinding {
-    pub id: String,
-    pub label: String,
-    pub accelerator: String,
+pub struct AgentDefaultConfig {
+    #[serde(default = "default_true")]
     pub enabled: bool,
-    pub altgr_conflict: Option<String>,
+    /// "cli_default" | "last_used" | "pinned"
+    #[serde(default = "default_model_mode")]
+    pub default_model_mode: String,
+    #[serde(default)]
+    pub default_model: Option<String>,
+    #[serde(default)]
+    pub default_effort: Option<String>,
+    #[serde(default)]
+    pub default_permission: Option<String>,
+    #[serde(default)]
+    pub default_mode: Option<String>,
+    #[serde(default)]
+    pub last_used_model: Option<String>,
+    #[serde(default)]
+    pub last_used_effort: Option<String>,
+    #[serde(default)]
+    pub last_used_permission: Option<String>,
+    #[serde(default)]
+    pub last_used_mode: Option<String>,
+}
+
+impl Default for AgentDefaultConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            default_model_mode: default_model_mode(),
+            default_model: None,
+            default_effort: None,
+            default_permission: None,
+            default_mode: None,
+            last_used_model: None,
+            last_used_effort: None,
+            last_used_permission: None,
+            last_used_mode: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NovaSettings {
-    pub theme: String,        // "obsidian" | "acrylic" | "tactical"
-    pub aura: String,         // "cyan" | "amber" | "violet" | "emerald"
-    pub avatar_mode: String,  // "orb" | "hud"
-    #[serde(default = "default_startup_intro")]
-    pub startup_intro: String, // "cinematic" | "minimal" | "off"
-    pub snap_zone: String,    // "top-center" | "top-left" | "top-right" | "bottom-dock" | "free"
-    pub monitor_index: usize,
-    pub follow_active_monitor: bool,
-    pub dwell_ms: u64,
     #[serde(default)]
     pub island_collapse_delay_ms: u64,
+    #[serde(default = "default_true")]
     pub suppress_fullscreen: bool,
+    #[serde(default = "default_true")]
     pub sound_enabled: bool,
-    pub custom_sounds_dir: String,
-    pub language: String,     // "en" | "th"
+    #[serde(default = "default_language")]
+    pub language: String, // "en" | "th"
     #[serde(default = "default_permission_mode")]
     pub permission_mode: String, // "follow_agy" | "turbo" | "smart_auto" | "request_review"
     #[serde(default = "default_true")]
     pub guard_critical_in_follow: bool,
+    #[serde(default = "default_true")]
     pub auto_approve_safe_reads: bool,
+    #[serde(default = "default_true")]
     pub agy_approve_in_island: bool,
-    pub stt_provider: String, // "groq" | "gemini" | "openai" | "webspeech"
-    pub bilingual_cleanup: bool,
-    pub default_chat_provider: String, // "cli-antigravity" | "gemini" | "anthropic" | "openai" | "groq" | "openrouter" | "ollama" | "lmstudio"
-    pub default_chat_model: String,
-    #[serde(default = "default_active_account")]
-    pub active_account: String, // "main" | "second"
-    #[serde(default = "default_main_account_name")]
-    pub main_account_name: String,
-    #[serde(default = "default_second_account_name")]
-    pub second_account_name: String,
-    pub ollama_url: String,
-    pub lmstudio_url: String,
-    pub remote_lan_enabled: bool,
-    pub telegram_enabled: bool,
-    pub detached_orb_visible: bool,
-    pub autostart: bool,
-    pub shortcuts: Vec<ShortcutBinding>,
+    /// Default CLI coding agent for new Workspace chats: "last_used" | "agy" | "codex_cli" | ...
+    #[serde(default = "default_agent_provider_setting")]
+    pub default_agent_provider: String,
+    #[serde(default)]
+    pub last_used_agent_provider: Option<String>,
+    #[serde(default)]
+    pub agent_configs: std::collections::BTreeMap<String, AgentDefaultConfig>,
 }
 
 impl Default for NovaSettings {
     fn default() -> Self {
-        let sounds_dir = std::env::var("APPDATA")
-            .map(|p| format!("{p}\\NOVA\\sounds"))
-            .unwrap_or_else(|_| "sounds".to_string());
         Self {
-            theme: "obsidian".to_string(),
-            aura: "violet".to_string(),
-            avatar_mode: "orb".to_string(),
-            startup_intro: default_startup_intro(),
-            snap_zone: "top-center".to_string(),
-            monitor_index: 0,
-            follow_active_monitor: false,
-            dwell_ms: 100,
             island_collapse_delay_ms: 0,
             suppress_fullscreen: true,
             sound_enabled: true,
-            custom_sounds_dir: sounds_dir,
-            language: "en".to_string(),
+            language: default_language(),
             permission_mode: default_permission_mode(),
             guard_critical_in_follow: true,
             auto_approve_safe_reads: true,
             agy_approve_in_island: true,
-            stt_provider: "groq".to_string(),
-            bilingual_cleanup: true,
-            default_chat_provider: "gemini".to_string(),
-            default_chat_model: "gemini-3.8-flash".to_string(),
-            active_account: "main".to_string(),
-            main_account_name: "Main Account".to_string(),
-            second_account_name: "Second Account".to_string(),
-            ollama_url: "http://127.0.0.1:11434".to_string(),
-            lmstudio_url: "http://127.0.0.1:1234".to_string(),
-            remote_lan_enabled: false,
-            telegram_enabled: false,
-            detached_orb_visible: false,
-            autostart: false,
-            shortcuts: vec![
-                ShortcutBinding {
-                    id: "commandPalette".into(),
-                    label: "Open Command Bar & Island".into(),
-                    accelerator: "Ctrl+Alt+Space".into(),
-                    enabled: true,
-                    altgr_conflict: None,
-                },
-                ShortcutBinding {
-                    id: "jumpApproval".into(),
-                    label: "Focus Waiting Approval".into(),
-                    accelerator: "Ctrl+Alt+A".into(),
-                    enabled: true,
-                    altgr_conflict: None,
-                },
-                ShortcutBinding {
-                    id: "jumpTerminal".into(),
-                    label: "Jump to Session Window".into(),
-                    accelerator: "Ctrl+Alt+T".into(),
-                    enabled: true,
-                    altgr_conflict: None,
-                },
-                ShortcutBinding {
-                    id: "visionSnip".into(),
-                    label: "Capture Screen for Vision Chat".into(),
-                    accelerator: "Ctrl+Alt+X".into(),
-                    enabled: true,
-                    altgr_conflict: None,
-                },
-                ShortcutBinding {
-                    id: "selectedTextAction".into(),
-                    label: "Selected-Text AI Quick Action".into(),
-                    accelerator: "Ctrl+Alt+Q".into(),
-                    enabled: true,
-                    altgr_conflict: None,
-                },
-                ShortcutBinding {
-                    id: "voiceDictate".into(),
-                    label: "Push-to-Talk Bilingual Dictation".into(),
-                    accelerator: "Ctrl+Alt+V".into(),
-                    enabled: true,
-                    altgr_conflict: None,
-                },
-                ShortcutBinding {
-                    id: "voiceCommand".into(),
-                    label: "Push-to-Talk NOVA Voice Command".into(),
-                    accelerator: "Ctrl+Alt+C".into(),
-                    enabled: true,
-                    altgr_conflict: None,
-                },
-                ShortcutBinding {
-                    id: "toggleOrb".into(),
-                    label: "Detach / Dock Desktop Orb".into(),
-                    accelerator: "Ctrl+Alt+D".into(),
-                    enabled: true,
-                    altgr_conflict: None,
-                },
-                ShortcutBinding {
-                    id: "muteToggle".into(),
-                    label: "Mute / Unmute NOVA Sounds".into(),
-                    accelerator: "Ctrl+Alt+S".into(),
-                    enabled: true,
-                    altgr_conflict: None,
-                },
-            ],
+            default_agent_provider: default_agent_provider_setting(),
+            last_used_agent_provider: None,
+            agent_configs: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -412,6 +339,24 @@ pub struct AgentSession {
     /// observed app activity rather than a NOVA-managed CLI session.
     #[serde(default)]
     pub runtime_provider: Option<crate::agents::AgentProvider>,
+    /// Codex's sandbox mode, persisted when its CLI thread is created.
+    #[serde(default)]
+    pub runtime_sandbox: Option<String>,
+    /// Codex's approval policy, persisted alongside its sandbox for this chat.
+    #[serde(default)]
+    pub runtime_approval: Option<String>,
+    /// Last model override for this session; `None` uses the CLI's default.
+    #[serde(default)]
+    pub runtime_model: Option<String>,
+    /// Last reasoning effort override for this session.
+    #[serde(default)]
+    pub runtime_effort: Option<String>,
+    /// Provider-specific permission preset (e.g. Codex "ask"|"smart"|"review"|"full_access").
+    #[serde(default)]
+    pub runtime_permission_preset: Option<String>,
+    /// Provider-specific execution mode (e.g. AGY "auto"|"accept-edits"|"plan").
+    #[serde(default)]
+    pub runtime_mode: Option<String>,
     pub workspace_path: String,
     pub workspace_name: String,
     pub git_branch: Option<String>,
@@ -450,8 +395,6 @@ pub struct AgentSession {
     pub cli_conversation_id: Option<String>,
     #[serde(default)]
     pub last_error: Option<String>,
-    #[serde(default)]
-    pub detected_ide_permission: Option<String>,
     #[serde(default)]
     pub permission_override: Option<String>,
     pub active_tool: Option<String>,
@@ -499,243 +442,6 @@ pub struct ApprovalRule {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ChatMessage {
-    pub id: String,
-    pub role: String, // "user" | "assistant" | "system"
-    pub content: String,
-    pub thinking: Option<String>,
-    pub provider: Option<String>,
-    pub model: Option<String>,
-    pub image_data_url: Option<String>,
-    pub attached_file: Option<String>,
-    pub timestamp: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatPersona {
-    pub id: String,
-    pub name: String,
-    pub icon: String,
-    pub system_prompt: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatThread {
-    pub id: String,
-    pub title: String,
-    pub persona_id: String,
-    #[serde(default)]
-    pub workspace_path: Option<String>,
-    pub messages: Vec<ChatMessage>,
-    pub updated_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ClipboardEntry {
-    pub id: String,
-    pub kind: String, // "text" | "code" | "path" | "url"
-    pub content: String,
-    pub preview: String,
-    pub pinned: bool,
-    pub timestamp: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TechTerm {
-    pub spoken: String,
-    pub canonical: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VoiceSnippet {
-    pub trigger: String,
-    pub expansion: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ActionItem {
-    pub id: String,
-    pub text: String,
-    pub done: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VoiceNote {
-    pub id: String,
-    pub title: String,
-    pub mode: String, // "meeting" | "memo" | "dictation"
-    pub language: String,
-    pub raw_transcript: String,
-    pub summary: String,
-    pub action_items: Vec<ActionItem>,
-    pub duration_sec: u64,
-    pub word_count: usize,
-    pub created_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PortProcessInfo {
-    pub port: u16,
-    pub proto: String,
-    pub local_address: String,
-    pub pid: u32,
-    pub process_name: String,
-    pub framework_hint: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GpuTelemetry {
-    pub name: String,
-    pub load_percent: f32,
-    pub vram_used_mb: u64,
-    pub vram_total_mb: u64,
-    pub temp_c: Option<u32>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TopProcessInfo {
-    pub pid: u32,
-    pub name: String,
-    pub cpu_percent: f32,
-    pub memory_mb: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HardwareTelemetry {
-    pub cpu_percent: f32,
-    pub cpu_brand: String,
-    pub core_count: usize,
-    pub ram_used_gb: f32,
-    pub ram_total_gb: f32,
-    pub ram_percent: f32,
-    pub gpu: Option<GpuTelemetry>,
-    pub top_processes: Vec<TopProcessInfo>,
-    pub fullscreen_active: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MediaStatus {
-    pub active: bool,
-    pub playing: bool,
-    pub title: String,
-    pub artist: String,
-    pub source_app: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitHubPullItem {
-    pub number: u64,
-    pub title: String,
-    pub repo: String,
-    pub url: String,
-    pub state: String,
-    pub draft: bool,
-    pub updated_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitHubWorkflowItem {
-    pub id: u64,
-    pub name: String,
-    pub repo: String,
-    pub status: String,
-    pub conclusion: Option<String>,
-    pub branch: String,
-    pub url: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitHubOverview {
-    pub connected: bool,
-    pub username: Option<String>,
-    pub avatar_url: Option<String>,
-    pub my_prs: Vec<GitHubPullItem>,
-    pub review_requests: Vec<GitHubPullItem>,
-    pub recent_runs: Vec<GitHubWorkflowItem>,
-    pub fetched_at: Option<String>,
-    pub error: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TodoItem {
-    pub id: String,
-    pub text: String,
-    pub completed: bool,
-    pub created_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FocusState {
-    pub running: bool,
-    pub mode: String, // "focus" | "short_break" | "long_break"
-    pub remaining_sec: u64,
-    pub total_sec: u64,
-    pub current_goal: String,
-    pub completed_blocks_today: usize,
-    pub total_focus_minutes: u64,
-    pub todos: Vec<TodoItem>,
-    pub scratchpad_markdown: String,
-}
-
-impl Default for FocusState {
-    fn default() -> Self {
-        Self {
-            running: false,
-            mode: "focus".to_string(),
-            remaining_sec: 25 * 60,
-            total_sec: 25 * 60,
-            current_goal: "Deep Focus Sprint".to_string(),
-            completed_blocks_today: 0,
-            total_focus_minutes: 0,
-            todos: vec![
-                TodoItem {
-                    id: "todo-1".into(),
-                    text: "Connect Antigravity hooks in NOVA Settings".into(),
-                    completed: false,
-                    created_at: chrono::Utc::now().to_rfc3339(),
-                },
-            ],
-            scratchpad_markdown: "# Quick Scratchpad\n- Drop ideas, commands, or bilingual notes here...\n".to_string(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct AnalyticsCounters {
-    pub total_sessions: usize,
-    pub total_commands_inspected: usize,
-    pub approvals_allowed: usize,
-    pub approvals_denied: usize,
-    pub approvals_auto_passed: usize,
-    pub files_edited: usize,
-    pub lines_added: usize,
-    pub lines_removed: usize,
-    pub dictations_count: usize,
-    pub dictated_words: usize,
-    pub focus_minutes: u64,
-    pub top_workspaces: std::collections::HashMap<String, usize>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct AgyHookStatus {
     pub hooks_json_path: String,
     pub hook_binary_path: String,
@@ -750,67 +456,102 @@ pub struct AgyHookStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MobilePairingInfo {
-    pub enabled: bool,
-    pub lan_ip: String,
-    pub port: u16,
-    pub mobile_url: String,
-    pub pairing_token: String,
-    pub qr_svg: String,
-    pub telegram_configured: bool,
-    pub telegram_enabled: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SecretPresenceMap {
-    pub gemini: bool,
-    pub gemini_second: bool,
-    pub anthropic: bool,
-    pub openai: bool,
-    pub groq: bool,
-    pub openrouter: bool,
-    pub github: bool,
-    pub telegram_token: bool,
-    pub telegram_chat_id: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountQuotaInfo {
-    pub account_id: String, // "main" | "second"
-    pub account_name: String,
-    pub provider: String,
-    pub model: String,
-    pub tier: String,
-    pub rpm_limit: u32,
-    pub rpm_used: u32,
-    pub rpd_limit: u32,
-    pub rpd_used: u32,
-    pub tpm_limit: u64,
-    pub tpm_used: u64,
-    pub total_tokens_today: u64,
-    pub percentage_used: f32,
-    pub status: String, // "healthy" | "warning" | "exceeded" | "unconfigured"
-    pub reset_in_seconds: u64,
-    pub last_error: Option<String>,
-    pub last_updated: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct RealtimeQuotaState {
-    pub main: AccountQuotaInfo,
-    pub second: AccountQuotaInfo,
-    pub active_account: String,
-    pub active_model: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct WorkspaceEntry {
     pub name: String,
     pub path: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCapabilities {
+    pub persistent_stream: bool,
+    pub resume: bool,
+    pub model_selection: bool,
+    pub effort_selection: bool,
+    pub modes: bool,
+    pub host_permission_controls: bool,
+    pub ide_hook_observation: bool,
+    pub image_attachments: bool,
+    pub usage_tracking: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentModelOption {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub hint: Option<String>,
+    #[serde(default)]
+    pub supported_efforts: Vec<String>,
+    #[serde(default)]
+    pub default_effort: Option<String>,
+    /// When true, the CLI model slug encodes effort as `<id>-<effort>` (e.g. AGY).
+    /// When false, effort is passed via a separate effort flag/config (e.g. Codex).
+    #[serde(default)]
+    pub effort_in_slug: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentPermissionOption {
+    pub id: String,
+    pub label: String,
+    pub hint: String,
+    #[serde(default)]
+    pub label_th: Option<String>,
+    #[serde(default)]
+    pub hint_th: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentDescriptor {
+    pub id: crate::agents::AgentProvider,
+    pub display_name: String,
+    pub short_name: String,
+    pub icon_path: String,
+    pub available: bool,
+    #[serde(default)]
+    pub cli_path: Option<String>,
+    pub capabilities: AgentCapabilities,
+    #[serde(default)]
+    pub models: Vec<AgentModelOption>,
+    #[serde(default)]
+    pub permission_presets: Vec<AgentPermissionOption>,
+    #[serde(default)]
+    pub default_permission_preset: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexModelOption {
+    pub id: String,
+    pub name: String,
+    pub supported_efforts: Vec<String>,
+    pub default_effort: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentUsageWindow {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub window: Option<String>,
+    pub remaining_percent: u8,
+    #[serde(default)]
+    pub resets_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentUsageSnapshot {
+    pub provider: crate::agents::AgentProvider,
+    pub windows: Vec<AgentUsageWindow>,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -823,23 +564,16 @@ pub struct NovaSnapshot {
     #[serde(default)]
     pub pending_questions: Vec<PendingQuestion>,
     pub approval_rules: Vec<ApprovalRule>,
-    pub threads: Vec<ChatThread>,
-    pub personas: Vec<ChatPersona>,
-    pub clipboard_history: Vec<ClipboardEntry>,
-    pub tech_dictionary: Vec<TechTerm>,
-    pub voice_snippets: Vec<VoiceSnippet>,
-    pub voice_notes: Vec<VoiceNote>,
-    pub focus: FocusState,
-    pub analytics: AnalyticsCounters,
     pub agy_hooks: AgyHookStatus,
-    pub secrets: SecretPresenceMap,
-    #[serde(default)]
-    pub quota: RealtimeQuotaState,
-    pub mobile: MobilePairingInfo,
     #[serde(default)]
     pub recent_workspaces: Vec<WorkspaceEntry>,
+    /// Unified registry of all supported CLI coding agents, their availability, models, and capabilities.
+    #[serde(default)]
+    pub agents: Vec<AgentDescriptor>,
     #[serde(default)]
     pub agy_cli_available: bool,
     #[serde(default)]
-    pub detected_ide_permission: Option<String>,
+    pub codex_cli_available: bool,
+    #[serde(default)]
+    pub codex_models: Vec<CodexModelOption>,
 }
