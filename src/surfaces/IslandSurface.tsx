@@ -325,6 +325,31 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     return () => window.removeEventListener(ISLAND_HOVER_REGION_EVENT, syncPopoverHitRegion);
   }, [getSettledMainIslandRect, pushHitRectIfNeeded]);
 
+  const applyProximityBorder = useCallback(() => {
+    const shell = shellRef.current;
+    if (!shell || supernovaActiveRef.current) return;
+    if (expandedRef.current || embeddedPreview) {
+      if (shell.style.borderColor) shell.style.borderColor = "";
+      return;
+    }
+    const prox = clamp(proximityRef.current, 0, 1);
+    if (prox <= 0.004) {
+      if (shell.style.borderColor) shell.style.borderColor = "";
+      return;
+    }
+    // Smoothstep ramp: zero-slope onset at the outer edge, luminous finish approaching touch.
+    const eased = prox * prox * (3 - 2 * prox);
+    if (pendingCountRef.current > 0) {
+      const alpha = 0.58 + eased * 0.34;
+      shell.style.borderColor = `rgba(251, 191, 36, ${alpha.toFixed(3)})`;
+    } else {
+      const rCh = Math.round(255 - eased * 32);
+      const gCh = Math.round(255 - eased * 42);
+      const alpha = 0.13 + eased * 0.23;
+      shell.style.borderColor = `rgba(${rCh}, ${gCh}, 255, ${alpha.toFixed(3)})`;
+    }
+  }, [embeddedPreview]);
+
   const applyFrameStyles = useCallback(
     (stillMoving = false) => {
       const shell = shellRef.current;
@@ -360,6 +385,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       shell.style.borderRadius = `${r.toFixed(2)}px`;
       if (shell.style.opacity) shell.style.opacity = "";
       if (shell.style.pointerEvents) shell.style.pointerEvents = "";
+      applyProximityBorder();
       if (!embeddedPreview) {
         shell.style.transform =
           wakeScale > 1.0005
@@ -467,7 +493,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         pushHitRectIfNeeded(sRx, sRy, settleW, settleH, true);
       }
     },
-    [computeZoneRect, embeddedPreview, getMaxExpandedWidth, pushHitRectIfNeeded]
+    [applyProximityBorder, computeZoneRect, embeddedPreview, getMaxExpandedWidth, pushHitRectIfNeeded]
   );
 
   const ensurePhysicsLoop = useCallback(() => {
@@ -708,9 +734,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     pointerInsideRef.current = false;
 
     if (!expandedRef.current) {
-      if (pillHoveredRef.current) {
+      if (pillHoveredRef.current || proximityRef.current !== 0) {
         pillHoveredRef.current = false;
         proximityRef.current = 0;
+        applyProximityBorder();
         syncDomShellFlags();
       }
       return;
@@ -724,7 +751,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       if (pointerInsideRef.current) return;
       closeIsland();
     }, Math.max(collapseDelayMsRef.current, sendTransitionHoldMs));
-  }, [closeIsland, syncDomShellFlags]);
+  }, [applyProximityBorder, closeIsland, syncDomShellFlags]);
 
   useEffect(
     () =>
@@ -1166,13 +1193,12 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     ) {
       const nextProx = clamp(proximity, 0, 1);
       const nextNear = nextProx > 0.12;
-      const gatedProx = nextNear ? nextProx : 0;
       if (
-        Math.abs(gatedProx - proximityRef.current) > 0.012 ||
-        (gatedProx === 0 && proximityRef.current !== 0)
+        Math.abs(nextProx - proximityRef.current) > 0.004 ||
+        (nextProx === 0 && proximityRef.current !== 0)
       ) {
-        proximityRef.current = gatedProx;
-        applyFrameStyles(false);
+        proximityRef.current = nextProx;
+        applyProximityBorder();
       }
       if (nextNear !== pillHoveredRef.current) {
         if (nextNear) warmNovaAudio(soundEnabledRef.current);
