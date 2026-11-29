@@ -6,8 +6,6 @@ interface SupernovaIntroOverlayProps {
   runKey: number;
   soundEnabled: boolean;
   getPillMetrics: () => { x: number; y: number; w: number; h: number };
-  isBottomDock: boolean;
-  idleLabel: string;
   onIntroFrame?: (frame: {
     elapsed: number;
     centerX: number;
@@ -16,9 +14,7 @@ interface SupernovaIntroOverlayProps {
     pillY: number;
     pillW: number;
     pillH: number;
-    bottom: boolean;
   }) => void;
-  onDockUnfurlProgress?: (capsuleAlpha: number) => void;
   onComplete: () => void;
 }
 
@@ -106,18 +102,15 @@ export const SupernovaIntroOverlay: React.FC<SupernovaIntroOverlayProps> = ({
   runKey,
   soundEnabled,
   getPillMetrics,
-  isBottomDock,
-  idleLabel,
   onIntroFrame,
-  onDockUnfurlProgress,
   onComplete,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const geomRef = useRef({ getPillMetrics, isBottomDock, idleLabel, soundEnabled });
-  geomRef.current = { getPillMetrics, isBottomDock, idleLabel, soundEnabled };
+  const geomRef = useRef({ getPillMetrics, soundEnabled });
+  geomRef.current = { getPillMetrics, soundEnabled };
 
-  const callbacksRef = useRef({ onIntroFrame, onDockUnfurlProgress, onComplete });
-  callbacksRef.current = { onIntroFrame, onDockUnfurlProgress, onComplete };
+  const callbacksRef = useRef({ onIntroFrame, onComplete });
+  callbacksRef.current = { onIntroFrame, onComplete };
 
   useEffect(() => {
     if (!active) return;
@@ -127,7 +120,6 @@ export const SupernovaIntroOverlay: React.FC<SupernovaIntroOverlayProps> = ({
     if (!ctx) return;
 
     let rafId = 0;
-    let warmupFrames = 0;
     let startMs = 0;
     let audioStarted = false;
     let finishedNaturally = false;
@@ -143,19 +135,15 @@ export const SupernovaIntroOverlay: React.FC<SupernovaIntroOverlayProps> = ({
     window.addEventListener("resize", onWinResize);
 
     const step = (now: number) => {
-      // Wait 2 rAF frames so WebView2 swapchain & DWM composition are 100% live before t=0!
-      if (warmupFrames < 2) {
-        warmupFrames += 1;
-        rafId = window.requestAnimationFrame(step);
-        return;
-      }
       if (!audioStarted) {
         audioStarted = true;
         startMs = now;
         playSupernovaBootAudio(geomRef.current.soundEnabled);
       }
 
-      const dpr = Math.max(2, window.devicePixelRatio || 1);
+      // Cap the startup canvas at 2x. Forcing 2x on low-DPI displays needlessly quadrupled
+      // pixel work, while high-DPI displays could push this full-stage particle canvas above 2x.
+      const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
       const W = stageW;
       const H = stageH;
       if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
@@ -167,15 +155,11 @@ export const SupernovaIntroOverlay: React.FC<SupernovaIntroOverlayProps> = ({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
 
-      const {
-        getPillMetrics: readMetrics,
-        isBottomDock: bottom,
-        idleLabel: label,
-      } = geomRef.current;
+      const { getPillMetrics: readMetrics } = geomRef.current;
       const { x: pX, y: pY, w: pW, h: pH } = readMetrics();
 
       const cx = pX + pW * 0.5;
-      const heroY = bottom ? Math.max(120, pY - 120) : Math.min(H - 120, pY + pH * 0.5 + 118);
+      const heroY = Math.min(H - 120, pY + pH * 0.5 + 118);
 
       const elapsed = (now - startMs) / 1000;
       callbacksRef.current.onIntroFrame?.({
@@ -186,7 +170,6 @@ export const SupernovaIntroOverlay: React.FC<SupernovaIntroOverlayProps> = ({
         pillY: pY,
         pillW: pW,
         pillH: pH,
-        bottom,
       });
 
       // This canvas only paints the surrounding ignition light and particles.
@@ -302,7 +285,6 @@ export const SupernovaIntroOverlay: React.FC<SupernovaIntroOverlayProps> = ({
         rafId = window.requestAnimationFrame(step);
       } else {
         finishedNaturally = true;
-        callbacksRef.current.onDockUnfurlProgress?.(1);
         callbacksRef.current.onComplete();
       }
     };
