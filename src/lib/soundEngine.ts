@@ -5,9 +5,9 @@ export type SoundCue =
   | "approval_needed"
   | "approved"
   | "denied"
-  | "focus_complete"
   | "island_open"
-  | "island_close";
+  | "island_close"
+  | "nova_boop";
 
 interface PartialNote {
   freq: number;
@@ -36,12 +36,6 @@ const CUE_RECIPES: Record<SoundCue, PartialNote[]> = {
     { freq: 349.23, start: 0, dur: 0.12, peak: 0.065, type: "sawtooth" },
     { freq: 261.63, start: 0.09, dur: 0.2, peak: 0.06, type: "triangle" },
   ],
-  focus_complete: [
-    { freq: 523.25, start: 0, dur: 0.16, peak: 0.07, type: "sine" },
-    { freq: 659.25, start: 0.1, dur: 0.16, peak: 0.07, type: "sine" },
-    { freq: 783.99, start: 0.2, dur: 0.16, peak: 0.07, type: "sine" },
-    { freq: 1046.5, start: 0.3, dur: 0.35, peak: 0.085, type: "triangle" },
-  ],
   island_open: [
     { freq: 392.0, start: 0, dur: 0.105, peak: 0.045, type: "sine" },
     { freq: 587.33, start: 0.026, dur: 0.14, peak: 0.05, type: "sine" },
@@ -49,6 +43,10 @@ const CUE_RECIPES: Record<SoundCue, PartialNote[]> = {
   island_close: [
     { freq: 493.88, start: 0, dur: 0.095, peak: 0.042, type: "sine" },
     { freq: 329.63, start: 0.024, dur: 0.13, peak: 0.038, type: "sine" },
+  ],
+  nova_boop: [
+    { freq: 466.16, start: 0, dur: 0.095, peak: 0.038, type: "sine" },
+    { freq: 698.46, start: 0.052, dur: 0.19, peak: 0.042, type: "sine" },
   ],
 };
 
@@ -196,9 +194,88 @@ function buildDockHoverBuffer(ac: AudioContext, direction: "open" | "close"): Au
   return buf;
 }
 
+// Pre-bakes a soft, playful cosmic chirp in NOVA's Ab-Lydian signature palette (Bb4 -> C5 bounce + F5 frosted bell)
+function buildNovaBoopBuffer(ac: AudioContext): AudioBuffer {
+  const sr = ac.sampleRate;
+  const totalSec = 0.28;
+  const len = Math.max(1, Math.ceil(totalSec * sr));
+  const buf = ac.createBuffer(2, len, sr);
+  const outL = buf.getChannelData(0);
+  const outR = buf.getChannelData(1);
+  const wetSend = new Float32Array(len);
+
+  const addTone = (opts: {
+    f0: number;
+    f1: number;
+    start: number;
+    attack: number;
+    dur: number;
+    peak: number;
+    pan: number;
+    wet: number;
+  }) => {
+    const { f0, f1, start, attack, dur, peak, pan, wet } = opts;
+    const sIdx = Math.max(0, Math.floor(start * sr));
+    const eIdx = Math.min(len, Math.ceil((start + dur) * sr));
+    const decaySpan = Math.max(0.01, dur - attack);
+    const panAngle = ((pan + 1) * Math.PI) / 4;
+    const gainL = Math.cos(panAngle);
+    const gainR = Math.sin(panAngle);
+    let phase = 0;
+
+    for (let i = sIdx; i < eIdx; i++) {
+      const t = (i - sIdx) / sr;
+      const prog = t / dur;
+      const freq = f0 * Math.pow(f1 / f0, prog);
+      let env: number;
+      if (t < attack) {
+        env = peak * 0.5 * (1 - Math.cos(Math.PI * (t / attack)));
+      } else {
+        env = peak * Math.pow(0.0014, (t - attack) / decaySpan);
+      }
+      const rem = dur - t;
+      if (rem < 0.008) env *= Math.max(0, rem / 0.008);
+
+      const sample = Math.sin(phase * Math.PI * 2) * env;
+      outL[i] += sample * gainL;
+      outR[i] += sample * gainR;
+      if (wet > 0) wetSend[i] += sample * wet;
+      phase += freq / sr;
+      if (phase >= 1) phase -= 1;
+    }
+  };
+
+  // Gentle upward tactile boop (Bb4 -> C5) + warm frosted-glass harmonic (F5 + faint F6 sparkle)
+  addTone({ f0: 466.16, f1: 523.25, start: 0, attack: 0.006, dur: 0.095, peak: 0.036, pan: -0.1, wet: 0.14 });
+  addTone({ f0: 698.46, f1: 710.0, start: 0.048, attack: 0.008, dur: 0.195, peak: 0.04, pan: 0.12, wet: 0.24 });
+  addTone({ f0: 1396.91, f1: 1396.91, start: 0.052, attack: 0.006, dur: 0.11, peak: 0.009, pan: 0.16, wet: 0.2 });
+
+  const rc = 1 / (2 * Math.PI * 2200);
+  const dt = 1 / sr;
+  const alpha = dt / (rc + dt);
+  let lp = 0;
+  for (let i = 0; i < len; i++) {
+    lp += alpha * (wetSend[i] - lp);
+    wetSend[i] = lp;
+  }
+  const delayL = Math.floor(0.022 * sr);
+  const delayR = Math.floor(0.034 * sr);
+  const endFadeSamples = Math.max(1, Math.floor(0.04 * sr));
+  for (let i = 0; i < len; i++) {
+    const tailFade = i > len - endFadeSamples ? (len - i) / endFadeSamples : 1;
+    if (i >= delayL) outL[i] += wetSend[i - delayL] * tailFade;
+    if (i >= delayR) outR[i] += wetSend[i - delayR] * tailFade;
+    outL[i] *= tailFade;
+    outR[i] *= tailFade;
+  }
+
+  return buf;
+}
+
 function buildCueBuffer(ac: AudioContext, cue: SoundCue): AudioBuffer {
   if (cue === "island_open") return buildDockHoverBuffer(ac, "open");
   if (cue === "island_close") return buildDockHoverBuffer(ac, "close");
+  if (cue === "nova_boop") return buildNovaBoopBuffer(ac);
 
   const notes = CUE_RECIPES[cue];
   const sr = ac.sampleRate;
@@ -242,7 +319,8 @@ function buildCueBuffer(ac: AudioContext, cue: SoundCue): AudioBuffer {
 }
 
 function ensureBuffers(ac: AudioContext) {
-  if (cachedSampleRate === ac.sampleRate && bufferCache.size === 8) return;
+  const cueCount = Object.keys(CUE_RECIPES).length;
+  if (cachedSampleRate === ac.sampleRate && bufferCache.size === cueCount) return;
   bufferCache.clear();
   cachedSampleRate = ac.sampleRate;
   cachedCosmicNoise = null;

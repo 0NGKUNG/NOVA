@@ -1,10 +1,10 @@
 import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { isTauriRuntime, novaApi } from "../lib/novaClient";
+import { playNovaCue } from "../lib/soundEngine";
 
-export type OrbState = "idle" | "active" | "alert" | "listening";
-export type OrbAura = "cyan" | "amber" | "violet" | "emerald";
+export type NovaState = "idle" | "active" | "alert";
 
-export interface NovaOrbIntroPose {
+export interface NovaIntroPose {
   active: boolean;
   yaw: number;
   pitch: number;
@@ -17,30 +17,32 @@ export interface NovaOrbIntroPose {
   blendToLive: number;
 }
 
-interface NovaOrbProps {
-  mode: "orb" | "hud";
-  aura: OrbAura;
-  state: OrbState;
+interface NovaProps {
+  state: NovaState;
   size?: number;
   renderScale?: number;
-  activeCount?: number;
   paused?: boolean;
+  soundEnabled?: boolean;
   activeRef?: React.MutableRefObject<boolean>;
   wakeRef?: React.MutableRefObject<(() => void) | null>;
   morphingRef?: React.MutableRefObject<boolean>;
-  introPoseRef?: React.MutableRefObject<NovaOrbIntroPose | null>;
+  introPoseRef?: React.MutableRefObject<NovaIntroPose | null>;
 }
 
-const AURA_COLORS: Record<OrbAura, { primary: string; secondary: string; rgb: [number, number, number] }> = {
-  cyan: { primary: "#22d3ee", secondary: "#818cf8", rgb: [34, 211, 238] },
-  amber: { primary: "#fbbf24", secondary: "#f97316", rgb: [251, 191, 36] },
-  violet: { primary: "#a78bfa", secondary: "#f472b6", rgb: [167, 139, 250] },
-  emerald: { primary: "#34d399", secondary: "#2dd4bf", rgb: [52, 211, 153] },
-};
+const VIOLET_RGB: [number, number, number] = [167, 139, 250];
+const ALERT_RGB: [number, number, number] = [251, 191, 36];
 
-// Coucou spherical eye constants (yaw spacing & base upward pitch in radians)
+// Spherical eye constants (yaw spacing & base upward pitch in radians)
 const EYE_SP = 0.34;
 const EYE_P = 0.06;
+const BOOP_DURATION_MS = 960;
+
+const SPARKLE_SEEDS = [
+  { angle: -0.78, dist: 0.445, delay: 0.06, dur: 0.44, r: 0.056 },
+  { angle: -2.28, dist: 0.455, delay: 0.11, dur: 0.42, r: 0.048 },
+  { angle: 0.62, dist: 0.44, delay: 0.16, dur: 0.4, r: 0.044 },
+  { angle: 2.38, dist: 0.45, delay: 0.09, dur: 0.45, r: 0.05 },
+];
 
 function drawRoundedPill(
   ctx: CanvasRenderingContext2D,
@@ -59,29 +61,53 @@ function drawRoundedPill(
   ctx.closePath();
 }
 
-export const NovaOrb: React.FC<NovaOrbProps> = ({
-  mode,
-  aura,
+function drawTinyStar(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  outerR: number,
+  alpha: number
+) {
+  if (alpha <= 0.02 || outerR <= 0.4) return;
+  const innerR = outerR * 0.32;
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    const r = i % 2 === 0 ? outerR : innerR;
+    const px = x + Math.cos(a) * r;
+    const py = y + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+export const Nova: React.FC<NovaProps> = ({
   state,
   size = 34,
   renderScale = 1,
-  activeCount = 0,
   paused = false,
+  soundEnabled = true,
   activeRef,
   wakeRef,
   morphingRef,
   introPoseRef,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const stateRef = useRef<OrbState>(state);
-  const auraRef = useRef<OrbAura>(aura);
+  const stateRef = useRef<NovaState>(state);
   const pausedRef = useRef<boolean>(paused);
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
   const resumeRenderRef = useRef<(() => void) | null>(null);
   stateRef.current = state;
-  auraRef.current = aura;
   pausedRef.current = paused;
+  soundEnabledRef.current = soundEnabled;
 
-  const isOrbPaused = () => pausedRef.current || (activeRef ? !activeRef.current : false);
+  const isPaused = () => pausedRef.current || (activeRef ? !activeRef.current : false);
 
   useEffect(() => {
     if (!paused && (!activeRef || activeRef.current) && resumeRenderRef.current) {
@@ -89,7 +115,7 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
     }
   }, [paused, activeRef]);
 
-  // Persistent gaze, blink, and orbital phase across state/aura/size changes so handoffs never jump
+  // Persistent gaze, blink, orbital phase, and click reaction state across re-renders
   const gazeRef = useRef({
     lookX: 0,
     lookY: 0,
@@ -99,27 +125,31 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
     pitch: 0,
     phase: 0,
     moonPhase: 0,
+    orbitBurstVel: 0,
     wanderX: 0,
     wanderY: 0,
     nextWanderMs: 0,
     blinkStartMs: 0,
     doubleBlinkAtMs: 0,
     nextBlinkMs: 0,
-    squintStartMs: 0,
+    boopStartMs: 0,
+    boopSeedAngle: 0,
   });
-  const orbitBurstStartRef = useRef(0);
 
-  const handleOrbClick = () => {
+  const handleNovaClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    e.stopPropagation();
+    if (introPoseRef?.current?.active) return;
+
     const nowMs = performance.now();
-    gazeRef.current.squintStartMs = nowMs;
-    // Don't restart a burst mid-flight; that would jump the moon's phase.
-    if (orbitBurstStartRef.current <= 0 || nowMs - orbitBurstStartRef.current >= 5000) {
-      orbitBurstStartRef.current = nowMs;
-    }
+    const g = gazeRef.current;
+    g.boopStartMs = nowMs;
+    g.boopSeedAngle += 1.15;
+    g.orbitBurstVel = Math.min(g.orbitBurstVel + 21.5, 34);
+    playNovaCue("nova_boop", soundEnabledRef.current);
+    resumeRenderRef.current?.();
   };
 
   useLayoutEffect(() => {
-    if (mode !== "orb") return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -160,10 +190,8 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
     }
 
     const updateGaze = (clientX: number, clientY: number) => {
-      if (isOrbPaused()) return;
+      if (isPaused()) return;
       const nowMs = performance.now();
-      // Never call getBoundingClientRect() while the island shell is actively morphing,
-      // as reading layout after style.width/height writes forces a synchronous Blink reflow.
       if ((!hasCachedCenter || nowMs - lastRectSync > 1800) && !morphingRef?.current) {
         syncCanvasCenter(nowMs);
       }
@@ -173,7 +201,6 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
       const dx = clientX - centerX;
       const dy = clientY - centerY;
 
-      // Coucou's exact `Math.tanh` distance curve (`lookX` right +, `lookY` up +)
       g.lookX = Math.tanh(dx / 240);
       g.lookY = -Math.tanh(dy / 190);
       g.hasPointer = true;
@@ -206,7 +233,6 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
       }
       if (g.blinkStartMs <= 0) return 1;
       const elapsed = nowMs - g.blinkStartMs;
-      // Coucou blink timing: 70ms close to 0.06, 130ms ease-out open back to 1.0
       if (elapsed < 70) {
         const t = elapsed / 70;
         const ease = t * t * (3 - 2 * t);
@@ -223,10 +249,7 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
 
     const drawFrame = (advanceTime: boolean) => {
       const curState = stateRef.current;
-      const curAura = auraRef.current;
-      const palette =
-        curState === "alert" ? AURA_COLORS.amber : AURA_COLORS[curAura] ?? AURA_COLORS.cyan;
-      const [r, green, b] = palette.rgb;
+      const [r, green, b] = curState === "alert" ? ALERT_RGB : VIOLET_RGB;
 
       const nowMs = performance.now();
       const dtMs = advanceTime ? Math.min(40, Math.max(1, nowMs - lastFrame)) : 0;
@@ -234,18 +257,17 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
       lastFrame = nowMs;
 
       const motionRate =
-        curState === "alert"
-          ? 0.0014
-          : curState === "listening"
-          ? 0.0012
-          : curState === "active"
-          ? 0.0009
-          : 0.00022;
+        curState === "alert" ? 0.0014 : curState === "active" ? 0.0009 : 0.00022;
       g.phase += dtMs * motionRate;
-      g.moonPhase += dtMs * (curState === "idle" ? 0.0002 : curState === "active" ? 0.0004 : 0.0005);
+      const baseOrbitRate = curState === "idle" ? 0.0002 : curState === "active" ? 0.0004 : 0.0005;
+      g.moonPhase += dtMs * baseOrbitRate;
 
-      // Keep tracking the cursor continuously across all states (including idle!).
-      // Only drift into gentle autonomous glances if the mouse hasn't moved for >8s.
+      if (g.orbitBurstVel > 0.01 && dtSec > 0) {
+        g.moonPhase += g.orbitBurstVel * dtSec;
+        g.orbitBurstVel *= Math.exp(-3.4 * dtSec);
+        if (g.orbitBurstVel < 0.02) g.orbitBurstVel = 0;
+      }
+
       const pointerRestingLong = !g.hasPointer || nowMs - g.lastMoveMs > 8500;
       if (pointerRestingLong && nowMs >= g.nextWanderMs) {
         g.wanderX = (Math.random() * 2 - 1) * 0.55;
@@ -256,7 +278,6 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
       const activeLookX = pointerRestingLong ? g.wanderX : g.lookX;
       const activeLookY = pointerRestingLong ? g.wanderY : g.lookY;
 
-      // Coucou spherical target angles & exponential smoothing (`1 - 0.0025^dt`)
       const tgYaw = activeLookX * 0.68;
       const tgPitch = activeLookY * 0.54;
       const kLook = dtSec > 0 ? 1 - Math.pow(0.0025, dtSec) : 0;
@@ -264,27 +285,96 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
       g.pitch += (tgPitch - g.pitch) * kLook;
 
       const blinkOpen = computeBlinkOpen(nowMs);
-      const squintElapsed = nowMs - g.squintStartMs;
-      let clickSquintOpen = 1;
-      if (g.squintStartMs > 0 && squintElapsed < 520) {
-        clickSquintOpen = 1 - 0.84 * Math.sin(Math.PI * (squintElapsed / 520));
-      } else if (g.squintStartMs > 0) {
-        g.squintStartMs = 0;
-      }
-      const liveEyeOpen = Math.min(blinkOpen, clickSquintOpen);
 
       const intro = introPoseRef?.current;
       const inIntro = Boolean(intro?.active);
+
+      // Cute Hop + Happy ^^ Smile + Comet Orbit click choreography
+      let boopElapsed = -1;
+      if (!inIntro && g.boopStartMs > 0) {
+        boopElapsed = nowMs - g.boopStartMs;
+        if (boopElapsed >= BOOP_DURATION_MS) {
+          g.boopStartMs = 0;
+          boopElapsed = -1;
+        }
+      }
+      const boopP = boopElapsed >= 0 ? Math.min(1, boopElapsed / BOOP_DURATION_MS) : 0;
+
+      let hopY = 0;
+      let coreScaleX = 1;
+      let coreScaleY = 1;
+      let clickSmile = 0;
+      let clickBlinkDip = 1;
+      let clickGlow = 0;
+      let clickRingBump = 0;
+      let pulseRingP = -1;
+
+      if (boopElapsed >= 0) {
+        // 1) Squash-and-stretch hop (0..640ms), safely contained inside the canvas
+        if (boopElapsed < 90) {
+          const u = boopElapsed / 90;
+          const s = Math.sin(u * Math.PI * 0.5);
+          hopY = size * 0.026 * s;
+          coreScaleX = 1 + 0.13 * s;
+          coreScaleY = 1 - 0.13 * s;
+        } else if (boopElapsed < 270) {
+          const u = (boopElapsed - 90) / 180;
+          const ease = 1 - Math.pow(1 - u, 3);
+          const peak = Math.sin(u * Math.PI);
+          hopY = size * (0.026 * (1 - ease) - 0.088 * peak);
+          coreScaleX = 1 + 0.13 * (1 - ease) - 0.09 * peak;
+          coreScaleY = 1 - 0.13 * (1 - ease) + 0.095 * peak;
+        } else if (boopElapsed < 450) {
+          const u = (boopElapsed - 270) / 180;
+          const settle = Math.sin(u * Math.PI);
+          hopY = size * 0.022 * settle;
+          coreScaleX = 1 + 0.06 * settle;
+          coreScaleY = 1 - 0.06 * settle;
+        } else if (boopElapsed < 620) {
+          const u = (boopElapsed - 450) / 170;
+          const micro = Math.sin(u * Math.PI);
+          hopY = -size * 0.016 * micro;
+          coreScaleX = 1 - 0.022 * micro;
+          coreScaleY = 1 + 0.022 * micro;
+        }
+
+        // 2) Happy ^^ smile with organic blink-in & blink-out
+        if (boopElapsed < 55) {
+          clickBlinkDip = 1 - 0.85 * (boopElapsed / 55);
+        } else if (boopElapsed < 680) {
+          clickSmile = 1;
+        } else if (boopElapsed < 760) {
+          clickBlinkDip = 0.15 + 0.85 * ((boopElapsed - 680) / 80);
+        }
+
+        // 3) Aura glow boost, ring breath, & expanding shockwave pulse
+        if (boopElapsed < 620) {
+          clickGlow = Math.sin((boopElapsed / 620) * Math.PI) * 0.56;
+          clickRingBump = Math.sin((boopElapsed / 620) * Math.PI) * 0.065;
+        }
+        if (boopElapsed < 560) {
+          pulseRingP = boopElapsed / 560;
+        }
+      }
+
+      const clickTrail = !inIntro ? Math.min(1, g.orbitBurstVel / 18) : 0;
+      const liveEyeOpen = Math.min(blinkOpen, clickBlinkDip);
+
       const blend = inIntro ? Math.max(0, Math.min(1, intro!.blendToLive)) : 1;
-      const drawYaw = inIntro ? intro!.yaw * (1 - blend) + g.yaw * blend : g.yaw;
-      const drawPitch = inIntro ? intro!.pitch * (1 - blend) + g.pitch * blend : g.pitch;
+      const smileCenterPull = clickSmile > 0.5 ? 0.55 : 0;
+      const liveYaw = g.yaw * (1 - smileCenterPull);
+      const livePitch = g.pitch * (1 - smileCenterPull) + (clickSmile > 0.5 ? 0.09 : 0);
+
+      const drawYaw = inIntro ? intro!.yaw * (1 - blend) + liveYaw * blend : liveYaw;
+      const drawPitch = inIntro ? intro!.pitch * (1 - blend) + livePitch * blend : livePitch;
       const eyeOpen = inIntro ? intro!.eyeOpen * (1 - blend) + liveEyeOpen * blend : liveEyeOpen;
-      const happySmile = inIntro ? intro!.happySmile * (1 - blend) : 0;
-      const ringScale = inIntro ? intro!.ringScale * (1 - blend) + blend : 1;
-      const glowBoost = inIntro ? intro!.glowBoost * (1 - blend) : 0;
-      const moonTrail = inIntro ? intro!.moonTrail * (1 - blend) : 0;
+      const happySmile = inIntro ? intro!.happySmile * (1 - blend) : clickSmile;
+      const ringScale = inIntro
+        ? intro!.ringScale * (1 - blend) + blend
+        : 1 + clickRingBump;
+      const glowBoost = inIntro ? intro!.glowBoost * (1 - blend) : clickGlow;
+      const moonTrail = inIntro ? intro!.moonTrail * (1 - blend) : clickTrail;
       if (inIntro) {
-        // Keep persistent moonPhase synced to the intro's orbital sweep so handoff has zero phase jump
         g.moonPhase = intro!.moonAngle;
       }
 
@@ -293,7 +383,6 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
       const cy = size / 2;
       const baseR = size * 0.34;
 
-      // Ambient aura halo (cached per aura/size at rest; boosted during Supernova awakening)
       const gradKey = `${r},${green},${b},${size}`;
       if (!cachedHalo || cachedGradientKey !== gradKey) {
         const halo = ctx.createRadialGradient(cx, cy, baseR * 0.15, cx, cy, size * 0.49);
@@ -305,8 +394,14 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
       }
       if (glowBoost > 0.01) {
         const boostHalo = ctx.createRadialGradient(cx, cy, baseR * 0.1, cx, cy, size * 0.5);
-        boostHalo.addColorStop(0, `rgba(${r}, ${green}, ${b}, ${Math.min(0.72, 0.3 + glowBoost * 0.38)})`);
-        boostHalo.addColorStop(0.68, `rgba(${r}, ${green}, ${b}, ${Math.min(0.28, 0.08 + glowBoost * 0.14)})`);
+        boostHalo.addColorStop(
+          0,
+          `rgba(${r}, ${green}, ${b}, ${Math.min(0.72, 0.3 + glowBoost * 0.38)})`
+        );
+        boostHalo.addColorStop(
+          0.68,
+          `rgba(${r}, ${green}, ${b}, ${Math.min(0.28, 0.08 + glowBoost * 0.14)})`
+        );
         boostHalo.addColorStop(1, `rgba(${r}, ${green}, ${b}, 0)`);
         ctx.fillStyle = boostHalo;
       } else {
@@ -316,27 +411,46 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
       ctx.arc(cx, cy, size * 0.49, 0, Math.PI * 2);
       ctx.fill();
 
-      // Orbital ring
+      // Expanding soft aura ripple on click (stays cleanly inside 0.485 * size)
+      if (pulseRingP >= 0 && pulseRingP < 1) {
+        const easeOut = 1 - Math.pow(1 - pulseRingP, 3);
+        const rippleR = baseR * 0.96 + (size * 0.485 - baseR * 0.96) * easeOut;
+        const rippleAlpha = (1 - pulseRingP) * (1 - pulseRingP) * 0.72;
+        ctx.strokeStyle = `rgba(${r}, ${green}, ${b}, ${rippleAlpha})`;
+        ctx.lineWidth = Math.max(0.9, size * 0.042 * (1 - pulseRingP * 0.55));
+        ctx.beginPath();
+        ctx.arc(cx, cy, rippleR, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
       const ringRadius = baseR * 1.17 * ringScale;
-      ctx.strokeStyle = `rgba(${r}, ${green}, ${b}, ${inIntro ? 0.68 : 0.56})`;
-      ctx.lineWidth = Math.max(1, size * 0.035);
+      const ringAlpha = inIntro
+        ? 0.68 * (1 - blend) + 0.56 * blend
+        : 0.56 + clickGlow * 0.42;
+      ctx.strokeStyle = `rgba(${r}, ${green}, ${b}, ${Math.min(0.96, ringAlpha)})`;
+      ctx.lineWidth = Math.max(1, size * 0.042);
       ctx.beginPath();
       ctx.arc(cx, cy, ringRadius, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Solid purple core
-      const pulse = inIntro
-        ? 1
-        : curState === "idle"
-        ? 1 + 0.006 * Math.sin(g.phase)
-        : 1 + 0.025 * Math.sin(g.phase * 1.8);
+      const livePulse =
+        curState === "idle"
+          ? 1 + 0.006 * Math.sin(g.phase)
+          : 1 + 0.025 * Math.sin(g.phase * 1.8);
+      const pulse = inIntro ? 1 * (1 - blend) + livePulse * blend : livePulse;
       const coreR = baseR * 0.94 * pulse;
+
+      // Apply squash-and-stretch hop transform to Nova's body & face
+      ctx.save();
+      ctx.translate(cx, cy + hopY);
+      ctx.scale(coreScaleX, coreScaleY);
+      ctx.translate(-cx, -cy);
+
       ctx.fillStyle = "#a78bfa";
       ctx.beginPath();
       ctx.arc(cx, cy, coreR, 0, Math.PI * 2);
       ctx.fill();
 
-      // Coucou-style 3D spherical eyes (plus happy ^_^ crescent smile during Supernova greeting!)
       ctx.save();
       ctx.beginPath();
       ctx.arc(cx, cy, coreR, 0, Math.PI * 2);
@@ -355,7 +469,6 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
 
         const ex = cx + Math.sin(eyeYaw) * cp * (coreR * 0.86);
         const ey = cy - Math.sin(eyePitch) * (coreR * 0.84);
-        // 3D perspective foreshortening near the sphere's limb
         const fx = Math.max(0.24, Math.cos(eyeYaw));
         const fy = Math.max(0.28, cp);
         const hh = Math.max(eyeH * eyeOpen, eyeW * 0.34);
@@ -364,6 +477,14 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
         ctx.translate(ex, ey);
         ctx.scale(fx, fy);
         if (happySmile > 0.5) {
+          // Subtle rosy-lavender cheek glint on happy click
+          if (clickSmile > 0.5) {
+            ctx.fillStyle = "rgba(244, 180, 255, 0.34)";
+            ctx.beginPath();
+            ctx.ellipse(sd * eyeW * 0.65, eyeH * 0.42, eyeW * 0.62, eyeW * 0.32, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "rgba(3, 5, 12, 0.94)";
+          }
           ctx.lineWidth = Math.max(1.3, eyeW * 0.82);
           ctx.lineCap = "round";
           ctx.beginPath();
@@ -376,27 +497,38 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
         ctx.restore();
       }
       ctx.restore();
+      ctx.restore();
 
-      // Orbiting moon along the ring (with luminous comet trail during Supernova sweep)
-      const burstElapsed = nowMs - orbitBurstStartRef.current;
-      const burstProgress = Math.max(0, Math.min(1, burstElapsed / 5000));
-      const easedBurst = burstProgress * burstProgress * (3 - 2 * burstProgress);
-      const bonusOrbit =
-        !inIntro && orbitBurstStartRef.current > 0 && burstProgress < 1
-          ? Math.PI * 2 * easedBurst
-          : 0;
-      const visibleMoonPhase = g.moonPhase + bonusOrbit;
+      // Tiny starlight sparkles twinkling around the ring on click
+      if (boopElapsed >= 0 && boopP < 0.72) {
+        for (const sp of SPARKLE_SEEDS) {
+          const localP = (boopP - sp.delay) / sp.dur;
+          if (localP <= 0 || localP >= 1) continue;
+          const env = Math.sin(localP * Math.PI);
+          const a = sp.angle + g.boopSeedAngle;
+          const dist = size * (sp.dist - 0.03 * (1 - localP));
+          drawTinyStar(
+            ctx,
+            cx + Math.cos(a) * dist,
+            cy + Math.sin(a) * dist,
+            Math.max(1.1, size * sp.r * env),
+            env * 0.92
+          );
+        }
+      }
+
+      const visibleMoonPhase = g.moonPhase;
 
       if (moonTrail > 0.02) {
-        const steps = 9;
+        const steps = 10;
         for (let k = 1; k <= steps; k++) {
-          const ta = visibleMoonPhase - k * 0.1 * moonTrail;
-          ctx.fillStyle = `rgba(221, 214, 254, ${(1 - k / (steps + 1)) * 0.45 * moonTrail})`;
+          const ta = visibleMoonPhase - k * 0.11 * moonTrail;
+          ctx.fillStyle = `rgba(221, 214, 254, ${(1 - k / (steps + 1)) * 0.52 * moonTrail})`;
           ctx.beginPath();
           ctx.arc(
             cx + Math.cos(ta) * ringRadius,
             cy + Math.sin(ta) * ringRadius,
-            Math.max(0.55, size * 0.036 * (1 - k / (steps + 2))),
+            Math.max(0.55, size * 0.038 * (1 - k / (steps + 2))),
             0,
             Math.PI * 2
           );
@@ -406,9 +538,9 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
 
       const moonX = cx + Math.cos(visibleMoonPhase) * ringRadius;
       const moonY = cy + Math.sin(visibleMoonPhase) * ringRadius;
-      ctx.fillStyle = "rgba(255, 255, 255, 0.2)";
+      ctx.fillStyle = `rgba(255, 255, 255, ${0.2 + moonTrail * 0.22})`;
       ctx.beginPath();
-      ctx.arc(moonX, moonY, Math.max(1.9, size * 0.085), 0, Math.PI * 2);
+      ctx.arc(moonX, moonY, Math.max(1.9, size * (0.085 + moonTrail * 0.022)), 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
       ctx.beginPath();
@@ -417,7 +549,7 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
     };
 
     const render = () => {
-      if (isOrbPaused()) {
+      if (isPaused()) {
         rafId = 0;
         return;
       }
@@ -425,13 +557,10 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
       rafId = requestAnimationFrame(render);
     };
 
-    // Synchronously paint Frame 0 BEFORE browser paint so:
-    // 1. Switching size (96 -> 24) at intro completion never flashes a blank or unscaled canvas.
-    // 2. Paused orbs (e.g. expanded topbar 28px orb) are pre-rendered in GPU memory before first hover!
     drawFrame(false);
 
     const wake = () => {
-      if (!rafId && !isOrbPaused()) {
+      if (!rafId && !isPaused()) {
         lastFrame = performance.now();
         rafId = requestAnimationFrame(render);
       }
@@ -439,7 +568,7 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
     resumeRenderRef.current = wake;
     if (wakeRef) wakeRef.current = wake;
 
-    if (!isOrbPaused()) {
+    if (!isPaused()) {
       rafId = requestAnimationFrame(render);
     }
     return () => {
@@ -450,28 +579,14 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
       window.removeEventListener("resize", onResize);
       unlistenPointer?.();
     };
-  }, [mode, renderScale, size]);
-
-  if (mode === "hud") {
-    const palette = state === "alert" ? AURA_COLORS.amber : AURA_COLORS[aura] ?? AURA_COLORS.cyan;
-    return (
-      <div
-        className={`nova-hud-glyph state-${state}`}
-        style={{ borderColor: palette.primary, color: palette.primary }}
-        title="NOVA Pro HUD Mode"
-      >
-        <span className="nova-hud-dot" style={{ backgroundColor: palette.primary }} />
-        <span className="nova-hud-tag">NV</span>
-        {activeCount > 0 && <span className="nova-hud-count">{activeCount}</span>}
-      </div>
-    );
-  }
+  }, [renderScale, size]);
 
   return (
     <canvas
       ref={canvasRef}
       style={{ width: size, height: size, cursor: "pointer", flexShrink: 0 }}
-      onClick={handleOrbClick}
+      onClick={handleNovaClick}
+      aria-label="Nova"
     />
   );
 };
