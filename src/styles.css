@@ -1495,7 +1495,7 @@ select:focus-visible,
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
   will-change: transform;
-  transition: border-color 140ms ease;
+  transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .nova-island-shell.is-morphing {
@@ -1515,10 +1515,6 @@ select:focus-visible,
 
 .nova-island-shell.is-folded {
   cursor: default;
-}
-
-.nova-island-shell.is-prewake {
-  border-color: rgba(255, 255, 255, 0.22);
 }
 
 .nova-island-shell.is-expanded {
