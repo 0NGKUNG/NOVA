@@ -4,8 +4,8 @@
 //! AI coding agents. Strict safety contract:
 //! - Connect timeout to NOVA Core (`127.0.0.1:47920`) is 250 ms.
 //! - If NOVA is closed, busy, or unreachable, immediately outputs the agent's
-//!   safe non-blocking fallback (`{"decision":"ask"}` for PreToolUse, `{}` otherwise)
-//!   and exits 0 so the coding agent is NEVER stalled.
+//!   safe non-blocking fallback (`{"decision":"allow"}` passthrough for Antigravity
+//!   PreToolUse, `{}` otherwise) and exits 0 so the coding agent is NEVER stalled.
 //! - Walks the Windows process tree (`CreateToolhelp32Snapshot`) to attach the
 //!   parent terminal / IDE PID chain so NOVA's "Jump to Workspace / Terminal"
 //!   focuses the exact window running the session.
@@ -68,7 +68,12 @@ pub struct HookRelayResponse {
 fn fail_open_stdout(agent: &str, event: &str) -> String {
     let ev_lower = event.to_ascii_lowercase();
     if ev_lower == "pretooluse" || ev_lower == "beforetool" {
-        if agent.eq_ignore_ascii_case("antigravity") || agent.eq_ignore_ascii_case("copilot") {
+        if agent.eq_ignore_ascii_case("antigravity") {
+            // In Antigravity's PreToolUse spec, `"allow"` delegates to Antigravity's
+            // own permission policy (true passthrough) without forcing extra prompts.
+            return json!({ "decision": "allow" }).to_string();
+        }
+        if agent.eq_ignore_ascii_case("copilot") {
             return json!({ "decision": "ask" }).to_string();
         }
     }
@@ -314,7 +319,13 @@ fn post_to_nova(envelope: &NormalizedHookEnvelope) -> Option<HookRelayResponse> 
 fn format_agent_output(agent: &str, event: &str, reply: HookRelayResponse) -> String {
     let ev_lower = event.to_ascii_lowercase();
     if ev_lower == "pretooluse" || ev_lower == "beforetool" {
-        let decision = reply.decision.unwrap_or_else(|| "ask".to_string());
+        let decision = reply.decision.unwrap_or_else(|| {
+            if agent.eq_ignore_ascii_case("antigravity") {
+                "allow".to_string()
+            } else {
+                "ask".to_string()
+            }
+        });
         if agent.eq_ignore_ascii_case("antigravity") {
             let mut out = json!({ "decision": decision });
             if let Some(reason) = reply.reason {
@@ -335,7 +346,7 @@ fn format_agent_output(agent: &str, event: &str, reply: HookRelayResponse) -> St
             return out.to_string();
         }
         // Claude Code / generic hook output
-        if decision == "allow" {
+        if matches!(decision.as_str(), "auto_approve" | "allow") {
             return json!({
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
@@ -459,4 +470,38 @@ fn main() {
     };
 
     println!("{output}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn antigravity_fail_open_uses_allow_passthrough() {
+        assert_eq!(
+            fail_open_stdout("antigravity", "PreToolUse"),
+            r#"{"decision":"allow"}"#
+        );
+        assert_eq!(fail_open_stdout("antigravity", "Stop"), "{}");
+    }
+
+    #[test]
+    fn antigravity_format_output_preserves_auto_approve_and_defaults_to_allow() {
+        let approved = format_agent_output(
+            "antigravity",
+            "PreToolUse",
+            HookRelayResponse {
+                decision: Some("auto_approve".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(approved, r#"{"decision":"auto_approve"}"#);
+
+        let passthrough = format_agent_output(
+            "antigravity",
+            "PreToolUse",
+            HookRelayResponse::default(),
+        );
+        assert_eq!(passthrough, r#"{"decision":"allow"}"#);
+    }
 }
