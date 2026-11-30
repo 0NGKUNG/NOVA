@@ -39,7 +39,7 @@ test("nova-hook.exe fails open within <300ms when NOVA Core is offline", () => {
   });
   const elapsedMs = performance.now() - start;
   const parsed = JSON.parse(stdout.trim());
-  assert.equal(parsed.decision, "ask");
+  assert.equal(parsed.decision, "allow", "Offline Antigravity PreToolUse fail-open must use true passthrough ('allow')");
   assert.ok(elapsedMs < 1500, `Expected fast fail-open, got ${elapsedMs.toFixed(0)}ms`);
 });
 
@@ -73,10 +73,12 @@ test("Two-way control: routes exist and relay emits Antigravity hook contracts",
     "src-tauri/src/state.rs",
     "src-tauri/src/state/dispatch.rs",
     "src-tauri/src/agents.rs",
+    "src-tauri/src/agents/agy.rs",
   ]
     .map((p) => fs.readFileSync(path.resolve(p), "utf8"))
     .join("\n");
-  assert.ok(stateRs.includes("follow_agy"), "permission modes must be implemented");
+  assert.ok(stateRs.includes("auto_approve"), "Antigravity PreToolUse must emit auto_approve when NOVA approves");
+  assert.ok(stateRs.includes("set_session_permission_preset"), "CLI sessions must use decoupled per-session permission presets");
   assert.ok(stateRs.includes("NOVA_HANDOFF_CONTEXT"), "structured handoff context wrapper must be used");
   assert.ok(stateRs.includes("CREATE_NO_WINDOW"));
 
@@ -484,6 +486,7 @@ test("Removed features are completely deleted front-to-back (files, routes, Carg
     "src/components/NovaOrb.tsx",
     "src/surfaces/DetachedOrbSurface.tsx",
     "src/surfaces/MobilePwaSurface.tsx",
+    "src/i18n.ts",
     "tests/account-quota-selector.test.mjs",
   ]) {
     assert.equal(fs.existsSync(path.resolve(deletedPath)), false, `${deletedPath} must stay deleted`);
@@ -523,7 +526,40 @@ test("Removed features are completely deleted front-to-back (files, routes, Carg
 
   const composerSrc = fs.readFileSync(path.resolve("src/components/AgentComposer.tsx"), "utf8");
   const sysToolsSrc = fs.readFileSync(path.resolve("src-tauri/src/system_tools.rs"), "utf8");
+  const approvalCardSrc = fs.readFileSync(path.resolve("src/components/ApprovalCard.tsx"), "utf8");
+  const questionCardSrc = fs.readFileSync(path.resolve("src/components/QuestionCard.tsx"), "utf8");
   assert.equal(composerSrc.includes("perm-ide"), false, "IDE permission badge must be removed");
+  assert.equal(composerSrc.includes("PermissionPill"), false, "Legacy global PermissionPill must be removed in favor of unified per-agent presets");
+  assert.equal(composerSrc.includes("cockpit-mode-select"), false, "Hidden AGY Run Mode dropdown must be removed");
+  assert.ok(approvalCardSrc.includes("!approval.isHeadlessCli"), "Headless CLI approval cards must hide App passthrough button");
+  assert.ok(approvalCardSrc.includes("approval.supportsCommandEdit !== false"), "ACP approval cards must hide unsupported Edit command button");
+  assert.ok(questionCardSrc.includes("!pending.isHeadlessCli"), "Headless CLI question cards must hide App passthrough button");
+  assert.equal(fs.existsSync(path.resolve("src-tauri/src/agents/acp.rs")), true, "Reusable ACP client must exist");
+  assert.equal(fs.existsSync(path.resolve("src-tauri/src/state/acp_dispatch.rs")), true, "Native ACP session dispatcher must exist");
+  assert.equal(fs.existsSync(path.resolve("src-tauri/src/agy_admin.rs")), true, "AGY CLI workspace admin & skill preloader module must exist");
+  assert.equal(fs.existsSync(path.resolve("src/components/ContextMeterPopover.tsx")), true, "Context window meter popover must exist");
+  assert.equal(fs.existsSync(path.resolve("src/components/PastCliHistoryPopover.tsx")), true, "Past CLI history popover must exist");
+  assert.equal(fs.existsSync(path.resolve("src/components/AgyWorkspaceAdminSection.tsx")), true, "AGY CLI Workspace Hub admin panel must exist");
+  assert.ok(serverRs.includes("/agent/sessions"), "Past CLI sessions endpoint must exist");
+  assert.ok(serverRs.includes("/workspace/files"), "Workspace file mention search endpoint must exist");
+  assert.ok(serverRs.includes("/workspace/exec"), "Inline workspace shell endpoint must exist");
+  assert.ok(serverRs.includes("/agy/admin"), "AGY admin overview endpoint must exist");
+  assert.ok(
+    serverRs.includes("/agy/login/start") &&
+      serverRs.includes("/agy/login/complete") &&
+      serverRs.includes("/agy/login/cancel"),
+    "Guided 2-step AGY ACP login endpoints must exist"
+  );
+  assert.ok(serverRs.includes("/agy/workers/reset"), "AGY warm worker reset endpoint must exist");
+  assert.ok(fs.existsSync(path.resolve("src/components/NovaSwitch.tsx")), "Reusable Obsidian NovaSwitch / SettingRow / StatusBanner components must exist");
+  assert.ok(composerSrc.includes("NOVA_CLIENT_COMMANDS"), "Composer must include NOVA native client slash commands");
+  const hubSurfaceSrc = fs.readFileSync(path.resolve("src/surfaces/HubSurface.tsx"), "utf8");
+  assert.ok(
+    hubSurfaceSrc.includes("detectedAppPreset") &&
+      hubSurfaceSrc.includes("appCompletionSoundEnabled") &&
+      hubSurfaceSrc.includes("showAppActivityInPill"),
+    "HubSurface must expose Phase 3 companion preset badge and opt-in toggles"
+  );
   assert.equal(
     sysToolsSrc.includes("detect_antigravity_permission_mode"),
     false,

@@ -11,8 +11,7 @@ import {
   Settings,
   X,
 } from "lucide-react";
-import { NovaSnapshot } from "../types";
-import { Lang, t } from "../i18n";
+import { AgentSession, NovaSnapshot } from "../types";
 import { isTauriRuntime, novaApi } from "../lib/novaClient";
 import { getRecentProjectPaths, rememberRecentProjectPath } from "../lib/projectHistory";
 import { listenForNativeDialogState, withNativeDialog } from "../lib/nativeDialog";
@@ -44,6 +43,7 @@ import { SupernovaIntroOverlay } from "../components/SupernovaIntroOverlay";
 import { AlertNotificationSurface } from "../components/AlertNotificationSurface";
 import { SessionTelemetryView } from "../components/SessionTelemetryView";
 import { NewRunBar, SessionCockpit } from "../components/SessionCockpit";
+import { PastCliHistoryPopover } from "../components/PastCliHistoryPopover";
 import { getAgentDescriptor, isNovaCliSession } from "../agents/registry";
 import { ProjectSelectHero } from "../components/ProjectSelectHero";
 
@@ -74,7 +74,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const { settings, sessions, pendingApprovals } = snapshot;
   const pendingQuestions = snapshot.pendingQuestions ?? [];
   const totalUrgentCount = pendingApprovals.length + pendingQuestions.length;
-  const lang: Lang = settings.language;
 
   const [activeTab, setActiveTab] = useState<IslandTabId>("agents");
   const [islandMode, setIslandMode] = useState<IslandSurfaceMode>("workspace");
@@ -193,37 +192,69 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     [cliSessions]
   );
 
+  // Optional read-only Desktop App activity indicator (#15) — never enters NOVA CLI tabs
+  const activeAppSession = useMemo(() => {
+    if (!settings.showAppActivityInPill) return null;
+    const now = Date.now();
+    return (
+      sessions.find((s) => {
+        if (isNovaCliSession(s)) return false;
+        if (s.status !== "active" && s.status !== "waiting_approval") return false;
+        const ts = Date.parse(s.updatedAt);
+        return Number.isNaN(ts) || now - ts < 5 * 60_000;
+      }) ?? null
+    );
+  }, [sessions, settings.showAppActivityInPill]);
+
   const novaState: NovaState =
-    totalUrgentCount > 0 ? "alert" : activeAgentCount > 0 ? "active" : "idle";
+    totalUrgentCount > 0
+      ? "alert"
+      : activeAgentCount > 0 || activeAppSession
+        ? "active"
+        : "idle";
 
   const liveClosedStatus = useMemo(() => {
     if (pendingQuestions.length > 0) {
       return {
         cls: "closed-alert-text",
-        text: `${pendingQuestions.length} ${t(lang, "waitingQuestion")}`,
+        text: `${pendingQuestions.length} question waiting`,
       };
     }
     if (pendingApprovals.length > 0) {
       return {
         cls: "closed-alert-text",
-        text: `${pendingApprovals.length} ${t(lang, "waitingApproval")}`,
+        text: `${pendingApprovals.length} approval waiting`,
       };
     }
     if (activeAgentCount > 0) {
       const live = cliSessions.find(
         (s) => s.status === "active" || s.status === "waiting_approval"
       );
-      let label = `${activeAgentCount} ${t(lang, "activeAgents")}`;
+      let label = `${activeAgentCount} active`;
       if (live?.phase === "thinking") {
-        label = lang === "th" ? "กำลังคิด…" : "Thinking…";
+        label = "Thinking…";
       } else if (live?.activeTool) {
         label =
           live.activeTool.length > 30 ? `${live.activeTool.slice(0, 30)}…` : live.activeTool;
       }
       return { cls: "closed-active-text", text: label };
     }
-    return { cls: "closed-idle-text", text: t(lang, "idleReady") };
-  }, [activeAgentCount, cliSessions, lang, pendingApprovals.length, pendingQuestions.length]);
+    if (activeAppSession) {
+      const rawDetail =
+        activeAppSession.activeTool ||
+        activeAppSession.workspaceName ||
+        "Running…";
+      const clipped = rawDetail.length > 24 ? `${rawDetail.slice(0, 24)}…` : rawDetail;
+      return { cls: "closed-active-text", text: `App · ${clipped}` };
+    }
+    return { cls: "closed-idle-text", text: "NOVA Ready" };
+  }, [
+    activeAgentCount,
+    activeAppSession,
+    cliSessions,
+    pendingApprovals.length,
+    pendingQuestions.length,
+  ]);
 
   const [displayedClosedStatus, setDisplayedClosedStatus] = useState(liveClosedStatus);
   const [pillAwaitingExpand, setPillAwaitingExpand] = useState(false);
@@ -1495,6 +1526,20 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     }
   };
 
+  const handleResumePastSession = (resumed: AgentSession) => {
+    const nextHidden = hiddenChatIds.filter(
+      (id) => id !== resumed.conversationId && id !== resumed.cliConversationId
+    );
+    if (nextHidden.length !== hiddenChatIds.length) {
+      setHiddenChatIds(nextHidden);
+      try {
+        localStorage.setItem("nova_hidden_chat_tabs", JSON.stringify(nextHidden));
+      } catch {}
+    }
+    setIsNewChatDraft(false);
+    setSelectedSessionId(resumed.conversationId);
+  };
+
   const addProjectFromFolder = async () => {
     setProjectMenuOpen(false);
     try {
@@ -1503,7 +1548,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         open({
           directory: true,
           multiple: false,
-          title: lang === "th" ? "เลือกโฟลเดอร์โปรเจกต์" : "Select project folder",
+          title: "Select project folder",
         })
       );
       if (typeof selected === "string") selectWorkspaceForMission(selected);
@@ -1784,7 +1829,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                 pendingQuestions={pendingQuestions}
                 pendingApprovals={pendingApprovals}
                 cliSessions={cliSessions}
-                lang={lang}
                 soundEnabled={settings.soundEnabled}
                 topbarRef={topbarRef}
                 bodyRef={islandBodyRef}
@@ -1817,13 +1861,13 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
               <nav
                 className="nova-island-nav"
                 role="tablist"
-                aria-label={lang === "th" ? "แท็บนำทาง" : "Navigation"}
+                aria-label="Navigation"
               >
                 {(
                   [
                     {
                       id: "agents" as const,
-                      label: t(lang, "tabAgents"),
+                      label: "Agents",
                       icon: <Bot size={13} />,
                       badge: activeAgentCount,
                     },
@@ -1849,7 +1893,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                   <button
                     type="button"
                     className="nova-alert-return-btn"
-                    title={lang === "th" ? "เปิดหน้าต่างแจ้งเตือนที่รออยู่" : "View pending notification"}
+                    title="View pending notification"
                     onClick={(e) => {
                       e.stopPropagation();
                       islandModeRef.current = "alert";
@@ -1858,12 +1902,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                   >
                     <BellRing size={12} />
                     <span>
-                      {totalUrgentCount}{" "}
-                      {lang === "th"
-                        ? "แจ้งเตือน"
-                        : totalUrgentCount === 1
-                          ? "alert"
-                          : "alerts"}
+                      {totalUrgentCount} {totalUrgentCount === 1 ? "alert" : "alerts"}
                     </span>
                   </button>
                 )}
@@ -1871,7 +1910,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                 {!embeddedPreview && (
                   <button
                     className="nova-icon-btn"
-                    title={t(lang, "openHub")}
+                    title="Settings"
                     onClick={() => novaApi.openHubWindow()}
                   >
                     <Settings size={14} />
@@ -1880,7 +1919,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
 
                 <button
                   className="nova-icon-btn"
-                  title={t(lang, "foldIsland")}
+                  title="Fold Island"
                   onClick={(e) => {
                     e.stopPropagation();
                     closeIsland({ force: true });
@@ -1897,7 +1936,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                 {!activeWorkspacePath ? (
                   <ProjectSelectHero
                     snapshot={snapshot}
-                    lang={lang}
                     compact
                     onSelectWorkspace={selectWorkspaceForMission}
                   />
@@ -1931,15 +1969,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                             </span>
                             <ChevronDown size={12} />
                           </button>
-                          <button
-                            type="button"
-                            className="nova-project-switcher-close"
-                            aria-label={lang === "th" ? "ปิดแท็บโปรเจกต์" : "Close project tab"}
-                            title={lang === "th" ? "ปิดแท็บโปรเจกต์" : "Close project tab"}
-                            onClick={() => closeProjectTab(activeWorkspacePath)}
-                          >
-                            <X size={11} />
-                          </button>
                         </div>
                         {projectMenuOpen &&
                           createPortal(
@@ -1958,11 +1987,9 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                                 visibility: projectMenuPosition ? "visible" : "hidden",
                               }}
                               role="menu"
-                              aria-label={lang === "th" ? "เลือกโปรเจกต์" : "Choose project"}
+                              aria-label="Choose project"
                             >
-                              <div className="nova-popover-heading">
-                                {lang === "th" ? "โปรเจกต์" : "Projects"}
-                              </div>
+                              <div className="nova-popover-heading">Projects</div>
                               {projectPaths.map((path) => {
                                 const label =
                                   snapshot.recentWorkspaces?.find(
@@ -2024,8 +2051,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                                   void addProjectFromFolder();
                                 }}
                               >
-                                <Plus size={13} />{" "}
-                                {lang === "th" ? "เพิ่มโฟลเดอร์โปรเจกต์" : "Add project folder"}
+                                <Plus size={13} /> Add project folder
                               </button>
                             </div>,
                             document.body
@@ -2034,7 +2060,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                       <span className="nova-unified-divider" aria-hidden="true" />
                       <div
                         className="nova-chat-tabs nova-unified-chat-tabs"
-                        aria-label={lang === "th" ? "แชตในโปรเจกต์" : "Chats in project"}
+                        aria-label="Chats in project"
                       >
                         {workspaceSessions.map((session, index) => {
                           const agentDesc = getAgentDescriptor(
@@ -2104,8 +2130,8 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                         <button
                           type="button"
                           className="nova-chat-add nova-chat-add-icon"
-                          aria-label={lang === "th" ? "แชตใหม่" : "New chat"}
-                          title={lang === "th" ? "แชตใหม่" : "New chat"}
+                          aria-label="New chat"
+                          title="New chat"
                           onClick={() => {
                             setSelectedSessionId(null);
                             setIsNewChatDraft(true);
@@ -2113,6 +2139,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                         >
                           <Plus size={14} />
                         </button>
+                        <PastCliHistoryPopover
+                          workspacePath={activeWorkspacePath}
+                          onSelectSession={handleResumePastSession}
+                        />
                       </div>
                       <button
                         type="button"
@@ -2127,21 +2157,24 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                         }
                       >
                         <ExternalLink size={11} />
-                        <span>{lang === "th" ? "เปิด IDE" : "Open IDE"}</span>
+                        <span>Open IDE</span>
                       </button>
                     </div>
 
                     {selectedSession ? (
                       <>
                         <div className="nova-session-detail nova-session-transcript-panel">
-                          <SessionTelemetryView session={selectedSession} lang={lang} compact />
+                          <SessionTelemetryView session={selectedSession} compact />
                         </div>
                         <div className="nova-session-composer-dock">
                           <SessionCockpit
                             snapshot={snapshot}
                             session={selectedSession}
-                            lang={lang}
                             compact
+                            onRequestNewChat={() => {
+                              setSelectedSessionId(null);
+                              setIsNewChatDraft(true);
+                            }}
                           />
                         </div>
                       </>
@@ -2149,7 +2182,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                       <div className="nova-session-composer-dock nova-session-composer-dock-empty">
                         <NewRunBar
                           snapshot={snapshot}
-                          lang={lang}
                           workspacePath={activeWorkspacePath}
                           onStarted={() => {
                             keepOpenAfterSendUntilRef.current = Date.now() + 1200;
@@ -2161,16 +2193,21 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                       <div className="nova-session-detail nova-new-chat-detail">
                         <div className="nova-new-chat-empty">
                           <FolderGit2 size={18} />
-                          <span>
-                            {lang === "th" ? "ไม่ได้เปิดบทสนทนา" : "No chat tab open"}
-                          </span>
-                          <button
-                            type="button"
-                            className="nova-btn nova-btn-ghost nova-btn-xs"
-                            onClick={() => setIsNewChatDraft(true)}
-                          >
-                            <Plus size={12} /> {lang === "th" ? "แชตใหม่" : "New chat"}
-                          </button>
+                          <span>No chat tab open</span>
+                          <div className="nova-empty-chat-actions">
+                            <button
+                              type="button"
+                              className="nova-btn nova-btn-ghost nova-btn-xs"
+                              onClick={() => setIsNewChatDraft(true)}
+                            >
+                              <Plus size={12} /> New chat
+                            </button>
+                            <PastCliHistoryPopover
+                              workspacePath={activeWorkspacePath}
+                              label="Past chats"
+                              onSelectSession={handleResumePastSession}
+                            />
+                          </div>
                         </div>
                       </div>
                     )}

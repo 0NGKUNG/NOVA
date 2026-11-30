@@ -1,26 +1,34 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  Bot,
   Camera,
   Check,
   ChevronDown,
+  Copy,
+  CornerDownLeft,
+  FileCode2,
   FolderOpen,
+  FolderPlus,
   ImagePlus,
   Plus,
   Send,
+  ShieldCheck,
   Square,
+  Terminal,
   X,
 } from "lucide-react";
 import {
   AgentDescriptor,
   AgentProvider,
   AgentSession,
+  InlineShellResult,
   NovaSnapshot,
-  PermissionMode,
+  SlashCommandItem,
 } from "../types";
-import { Lang } from "../i18n";
 import { novaApi } from "../lib/novaClient";
 import { notifyIslandPopoverSelect } from "../lib/islandHover";
+import { withNativeDialog } from "../lib/nativeDialog";
 import {
   getRecentProjectPaths,
   rememberRecentProjectPath,
@@ -28,7 +36,6 @@ import {
 } from "../lib/projectHistory";
 import {
   encodeModelSelection,
-  formatLocalizedPermission,
   getAgentDescriptor,
   getEnabledAgentDescriptors,
   resolveDefaultAgentProvider,
@@ -37,6 +44,50 @@ import {
 import { useIslandPopover } from "./IslandPopover";
 import { ModelEffortPicker } from "./ModelEffortPicker";
 import { AgentUsagePopover } from "./AgentUsagePopover";
+import { ContextMeterPopover } from "./ContextMeterPopover";
+
+type ComposerTrigger =
+  | { kind: "slash"; query: string; start: number; end: number }
+  | { kind: "file"; query: string; start: number; end: number };
+
+function detectComposerTrigger(value: string, caret: number): ComposerTrigger | null {
+  const pos = Math.max(0, Math.min(caret, value.length));
+  const before = value.slice(0, pos);
+
+  // Leading `/` on the current line -> slash command / skill autocomplete
+  const lineStart = before.lastIndexOf("\n") + 1;
+  const currentLine = before.slice(lineStart);
+  const slashMatch = /^\/([^\s]*)$/.exec(currentLine);
+  if (slashMatch) {
+    return { kind: "slash", query: slashMatch[1], start: lineStart, end: pos };
+  }
+
+  // `@query` after start-of-string or whitespace -> workspace file mention autocomplete
+  const fileMatch = /(^|\s)@([^\s@]*)$/.exec(before);
+  if (fileMatch) {
+    const start = pos - fileMatch[2].length - 1;
+    return { kind: "file", query: fileMatch[2], start, end: pos };
+  }
+
+  return null;
+}
+
+type SlashOptionItem = SlashCommandItem & { isNovaClient?: boolean };
+
+const NOVA_CLIENT_COMMANDS: SlashOptionItem[] = [
+  { name: "new", description: "Start a fresh chat in this project", isNovaClient: true },
+  { name: "clear", description: "Clear and open a fresh chat tab", isNovaClient: true },
+  {
+    name: "settings",
+    description: "Open NOVA Settings (AGY CLI, plugins, MCP, rules)",
+    isNovaClient: true,
+  },
+  {
+    name: "ide",
+    description: "Open this workspace in Antigravity Desktop App",
+    isNovaClient: true,
+  },
+];
 
 const MAX_IMAGES = 8;
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -147,21 +198,6 @@ const AttachmentStrip: React.FC<{
   );
 };
 
-export const PERMISSION_OPTIONS: Array<{ id: PermissionMode; label: string; hint: string }> = [
-  {
-    id: "follow_agy",
-    label: "Follow AGY",
-    hint: "Antigravity decides (Turbo / Auto / Default). No extra popups.",
-  },
-  { id: "turbo", label: "Turbo", hint: "Allow everything without asking." },
-  { id: "smart_auto", label: "Smart", hint: "Auto-allow safe commands, ask for risky ones." },
-  {
-    id: "request_review",
-    label: "Review",
-    hint: "Ask in NOVA for every command. AGY’s CLI sandbox still blocks paths outside this workspace.",
-  },
-];
-
 interface PermissionChoice<T extends string> {
   id: T;
   label: string;
@@ -193,9 +229,9 @@ const PermissionPresetPicker = <T extends string>({
     onClose: () => setOpen(false),
     containerRef: pickerRef,
     menuRef,
-    measureWidth: () => menuRef.current?.offsetWidth || 270,
+    measureWidth: () => menuRef.current?.offsetWidth || 310,
     measureHeight: () =>
-      Math.min(240, menuRef.current?.scrollHeight ?? options.length * 42 + 10),
+      Math.min(340, menuRef.current?.scrollHeight ?? options.length * 54 + 14),
     minHeight: 90,
     gap: 7,
     margin: 8,
@@ -267,39 +303,12 @@ const PermissionPresetPicker = <T extends string>({
   );
 };
 
-export const PermissionPill: React.FC<{
-  snapshot: NovaSnapshot;
-  session?: AgentSession | null;
-  onOpen?: () => void;
-}> = ({ snapshot, session, onOpen }) => {
-  const global = (snapshot.settings.permissionMode ?? "follow_agy") as PermissionMode;
-  const current = ((session?.permissionOverride as PermissionMode | null) ||
-    global) as PermissionMode;
-
-  return (
-    <PermissionPresetPicker
-      value={current}
-      options={PERMISSION_OPTIONS}
-      ariaLabel="Permission mode"
-      onOpen={onOpen}
-      onSelect={(mode) =>
-        void novaApi.setPermissionMode({
-          globalMode: mode,
-          conversationId: session?.conversationId,
-          sessionOverride: session ? "" : undefined,
-        })
-      }
-    />
-  );
-};
-
 const AgentProviderPicker: React.FC<{
   agents: AgentDescriptor[];
   value: AgentProvider;
   onChange: (provider: AgentProvider) => void;
-  lang: Lang;
   onOpen?: () => void;
-}> = ({ agents, value, onChange, lang, onOpen }) => {
+}> = ({ agents, value, onChange, onOpen }) => {
   const [open, setOpen] = useState(false);
   const pickerRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -328,11 +337,7 @@ const AgentProviderPicker: React.FC<{
         className={`agent-provider-trigger ${open ? "is-open" : ""}`}
         aria-haspopup="listbox"
         aria-expanded={open}
-        title={
-          lang === "th"
-            ? "เลือก CLI สำหรับแชตใหม่นี้"
-            : "Choose the CLI for this new chat"
-        }
+        title="Choose the CLI for this new chat"
         onClick={() =>
           setOpen((wasOpen) => {
             if (!wasOpen) onOpen?.();
@@ -357,10 +362,10 @@ const AgentProviderPicker: React.FC<{
               visibility: position ? "visible" : "hidden",
             }}
             role="listbox"
-            aria-label={lang === "th" ? "เลือก CLI" : "Choose CLI agent"}
+            aria-label="Choose CLI agent"
           >
             <div className="nova-popover-heading" role="presentation">
-              {lang === "th" ? "เอเจนต์" : "Agent"}
+              Agent
             </div>
             {agents.map((agent) => {
               const isSelected = value === agent.id;
@@ -371,13 +376,7 @@ const AgentProviderPicker: React.FC<{
                   role="option"
                   aria-selected={isSelected}
                   disabled={!agent.available}
-                  title={
-                    !agent.available
-                      ? lang === "th"
-                        ? `ไม่พบ ${agent.displayName}`
-                        : `${agent.displayName} not found`
-                      : undefined
-                  }
+                  title={!agent.available ? `${agent.displayName} not found` : undefined}
                   className={`agent-provider-option ${isSelected ? "is-selected" : ""} ${!agent.available ? "is-disabled" : ""}`}
                   onClick={(event) => {
                     if (!agent.available) return;
@@ -403,27 +402,27 @@ const AgentProviderPicker: React.FC<{
 
 interface UnifiedComposerProps {
   snapshot: NovaSnapshot;
-  lang: Lang;
   session?: AgentSession | null;
   workspacePath?: string;
   compact?: boolean;
   isNewChat?: boolean;
   onStarted?: () => void;
+  onRequestNewChat?: () => void;
 }
 
 /**
  * Single unified composer shared by existing sessions (`SessionCockpit`) and new chats (`NewRunBar`).
- * Every control (agent selector, model+effort picker, usage popover, permissions, modes) is
+ * Every control (agent selector, model+effort picker, usage popover, CLI permissions) is
  * rendered generically from the active `AgentDescriptor` capabilities.
  */
 const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
   snapshot,
-  lang,
   session = null,
   workspacePath,
   compact = false,
   isNewChat = false,
   onStarted,
+  onRequestNewChat,
 }) => {
   const enabledAgents = useMemo(() => getEnabledAgentDescriptors(snapshot), [snapshot]);
   const defaultProvider = useMemo(() => resolveDefaultAgentProvider(snapshot), [snapshot]);
@@ -454,31 +453,92 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
     else if (session?.workspacePath) setWs(session.workspacePath);
   }, [workspacePath, session?.workspacePath]);
 
+  const cfgForProvider = snapshot.settings.agentConfigs?.[provider];
   const initialSelection = useMemo(
     () => resolveInitialComposerState(snapshot, provider, isNewChat ? null : session),
-    // Recompute cleanly when switching sessions or switching agent provider
+    // Recompute cleanly when switching sessions, switching provider, or updating Settings -> Agents defaults
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [provider, isNewChat, session?.conversationId, session?.runtimeModel, session?.runtimeEffort, session?.runtimePermissionPreset, session?.runtimeSandbox, session?.runtimeApproval]
+    [
+      provider,
+      isNewChat,
+      session?.conversationId,
+      session?.runtimeModel,
+      session?.runtimeEffort,
+      session?.runtimePermissionPreset,
+      session?.runtimeSandbox,
+      session?.runtimeApproval,
+      cfgForProvider?.defaultPermission,
+      cfgForProvider?.defaultModelMode,
+      cfgForProvider?.defaultModel,
+      cfgForProvider?.defaultEffort,
+    ]
   );
 
   const [modelId, setModelId] = useState(initialSelection.modelId);
   const [effort, setEffort] = useState(initialSelection.effort);
   const [permissionPreset, setPermissionPreset] = useState(initialSelection.permissionPreset);
-  const [mode, setMode] = useState<"auto" | "accept-edits" | "plan">(initialSelection.mode);
+  const [sandboxEnabled, setSandboxEnabled] = useState<boolean>(
+    () =>
+      (!isNewChat ? session?.runtimeSandboxEnabled : undefined) ??
+      Boolean(cfgForProvider?.sandboxEnabled)
+  );
+  const [extraDirs, setExtraDirs] = useState<string[]>(
+    () => (!isNewChat ? session?.runtimeExtraDirs : undefined) ?? []
+  );
+  const [customAgent, setCustomAgent] = useState<string>(
+    () =>
+      (!isNewChat ? session?.runtimeCustomAgent : undefined) ??
+      (cfgForProvider?.customAgent ?? "")
+  );
   const [text, setText] = useState("");
+  const [caretPos, setCaretPos] = useState(0);
+  const [autocompleteDismissed, setAutocompleteDismissed] = useState(false);
+  const [autocompleteIndex, setAutocompleteIndex] = useState(0);
+  const [fileMatches, setFileMatches] = useState<string[]>([]);
+  const [fileLoading, setFileLoading] = useState(false);
   const [images, setImages] = useState<AttachedImageItem[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [shellRunning, setShellRunning] = useState(false);
+  const [shellRun, setShellRun] = useState<{
+    command: string;
+    result?: InlineShellResult;
+    error?: string;
+  } | null>(null);
 
   useEffect(() => {
     setModelId(initialSelection.modelId);
     setEffort(initialSelection.effort);
     setPermissionPreset(initialSelection.permissionPreset);
-    setMode(initialSelection.mode);
   }, [initialSelection]);
 
+  const sessionExtraDirsKey = (session?.runtimeExtraDirs ?? []).join("|");
+  useEffect(() => {
+    if (!isNewChat && session) {
+      setSandboxEnabled(Boolean(session.runtimeSandboxEnabled));
+      setExtraDirs(session.runtimeExtraDirs ?? []);
+      setCustomAgent(session.runtimeCustomAgent ?? "");
+    } else {
+      setSandboxEnabled(Boolean(cfgForProvider?.sandboxEnabled));
+      setExtraDirs([]);
+      setCustomAgent(cfgForProvider?.customAgent ?? "");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    isNewChat,
+    session?.conversationId,
+    session?.runtimeSandboxEnabled,
+    session?.runtimeCustomAgent,
+    sessionExtraDirsKey,
+    cfgForProvider?.sandboxEnabled,
+    cfgForProvider?.customAgent,
+  ]);
+
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const inputRowRef = useRef<HTMLDivElement | null>(null);
+  const autocompleteMenuRef = useRef<HTMLDivElement | null>(null);
+  const fileSearchSeqRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const attachWrapRef = useRef<HTMLDivElement | null>(null);
   const attachmentMenuRef = useRef<HTMLDivElement | null>(null);
@@ -489,11 +549,12 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
     containerRef: attachWrapRef,
     menuRef: attachmentMenuRef,
     triggerSelector: ".nova-composer-add",
-    measureWidth: () => attachmentMenuRef.current?.offsetWidth || 205,
-    measureHeight: () => attachmentMenuRef.current?.scrollHeight ?? 76,
-    minHeight: 70,
+    measureWidth: () => attachmentMenuRef.current?.offsetWidth || 236,
+    measureHeight: () => attachmentMenuRef.current?.scrollHeight ?? 170,
+    minHeight: 76,
     gap: 9,
     margin: 8,
+    deps: [provider, descriptor.customAgents?.length ?? 0, sandboxEnabled],
   });
 
   useEffect(() => {
@@ -511,6 +572,120 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
   const cliOk = descriptor.available;
   const caps = descriptor.capabilities;
   const effectiveWs = isNewChat ? ws : session?.workspacePath ?? ws;
+
+  const activeTrigger = useMemo(
+    () => (autocompleteDismissed ? null : detectComposerTrigger(text, caretPos)),
+    [autocompleteDismissed, text, caretPos]
+  );
+
+  const slashCommands = useMemo<SlashOptionItem[]>(() => {
+    const base: SlashCommandItem[] =
+      session?.availableCommands && session.availableCommands.length > 0
+        ? session.availableCommands
+        : descriptor.availableCommands ?? [];
+    const seen = new Set<string>();
+    const merged: SlashOptionItem[] = [];
+    for (const c of NOVA_CLIENT_COMMANDS) {
+      seen.add(c.name.toLowerCase());
+      merged.push(c);
+    }
+    for (const c of base) {
+      const key = c.name.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(c);
+      }
+    }
+    return merged;
+  }, [session?.availableCommands, descriptor.availableCommands]);
+
+  const filteredSlashCommands = useMemo(() => {
+    if (activeTrigger?.kind !== "slash") return [];
+    const q = activeTrigger.query.toLowerCase();
+    if (!q) return slashCommands.slice(0, 200);
+    const prefix: SlashOptionItem[] = [];
+    const nameSub: SlashOptionItem[] = [];
+    const descSub: SlashOptionItem[] = [];
+    for (const cmd of slashCommands) {
+      const nl = cmd.name.toLowerCase();
+      if (nl.startsWith(q)) prefix.push(cmd);
+      else if (nl.includes(q)) nameSub.push(cmd);
+      else if (cmd.description.toLowerCase().includes(q)) descSub.push(cmd);
+    }
+    return [...prefix, ...nameSub, ...descSub].slice(0, 200);
+  }, [activeTrigger, slashCommands]);
+
+  useEffect(() => {
+    if (activeTrigger?.kind !== "file" || !effectiveWs) {
+      setFileMatches([]);
+      setFileLoading(false);
+      return;
+    }
+    const seq = ++fileSearchSeqRef.current;
+    const query = activeTrigger.query;
+    setFileLoading(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await novaApi.searchWorkspaceFiles(effectiveWs, query, 18);
+        if (fileSearchSeqRef.current !== seq) return;
+        setFileMatches(res.ok ? res.files ?? [] : []);
+      } catch {
+        if (fileSearchSeqRef.current !== seq) return;
+        setFileMatches([]);
+      } finally {
+        if (fileSearchSeqRef.current === seq) setFileLoading(false);
+      }
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [activeTrigger?.kind, activeTrigger?.kind === "file" ? activeTrigger.query : "", effectiveWs]);
+
+  const autocompleteItemsCount =
+    activeTrigger?.kind === "slash"
+      ? filteredSlashCommands.length
+      : activeTrigger?.kind === "file"
+        ? fileMatches.length
+        : 0;
+
+  const autocompleteOpen = Boolean(
+    activeTrigger &&
+      ((activeTrigger.kind === "slash" && filteredSlashCommands.length > 0) ||
+        (activeTrigger.kind === "file" && effectiveWs && (fileMatches.length > 0 || fileLoading)))
+  );
+
+  useEffect(() => {
+    setAutocompleteIndex(0);
+  }, [activeTrigger?.kind, activeTrigger?.query, autocompleteItemsCount]);
+
+  const autocompletePosition = useIslandPopover({
+    open: autocompleteOpen,
+    onClose: () => setAutocompleteDismissed(true),
+    containerRef: inputRowRef,
+    menuRef: autocompleteMenuRef,
+    measureWidth: () =>
+      Math.max(280, Math.min(440, inputRowRef.current?.offsetWidth ?? 340)),
+    measureHeight: () =>
+      Math.min(260, autocompleteMenuRef.current?.scrollHeight ?? 200),
+    minHeight: 72,
+    gap: 6,
+    margin: 8,
+    deps: [autocompleteItemsCount, fileLoading, activeTrigger?.kind],
+  });
+
+  const applyAutocompleteValue = (replacement: string) => {
+    if (!activeTrigger) return;
+    const nextText = `${text.slice(0, activeTrigger.start)}${replacement}${text.slice(activeTrigger.end)}`;
+    const nextCaret = activeTrigger.start + replacement.length;
+    setText(nextText);
+    setCaretPos(nextCaret);
+    setAutocompleteDismissed(true);
+    window.requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(nextCaret, nextCaret);
+      autoResizeComposerTextarea(el, minTextareaH);
+    });
+  };
   const [recentProjects, setRecentProjects] = useState<string[]>(getRecentProjectPaths);
   const list = useMemo(
     () => recentProjects.slice(0, 4).map((p) => ({ path: p, name: workspaceLabelFromPath(p) })),
@@ -547,8 +722,92 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
     }
   };
 
-  const send = async () => {
-    if (!text.trim() && images.length === 0) return;
+  const handleSelectPermission = (nextPreset: string) => {
+    setPermissionPreset(nextPreset);
+    if (!isNewChat && session && !session.conversationId.startsWith("pending-")) {
+      void novaApi.setSessionPermissionPreset(session.conversationId, nextPreset);
+    }
+  };
+
+  useEffect(() => {
+    if (!autocompleteOpen) return;
+    const active = autocompleteMenuRef.current?.querySelector<HTMLElement>(
+      ".composer-ac-item.is-active"
+    );
+    active?.scrollIntoView({ block: "nearest" });
+  }, [autocompleteOpen, autocompleteIndex]);
+
+  const sendRawPrompt = async (promptText: string, clearDraft: boolean) => {
+    const cleaned = promptText.replace(/\r\n?/g, "\n").replace(/^\n+|\s+$/g, "");
+    if (!cleaned && (!clearDraft || images.length === 0)) return;
+
+    const resetDraft = () => {
+      if (!clearDraft) return;
+      setText("");
+      setCaretPos(0);
+      setAutocompleteDismissed(false);
+      setImages([]);
+      if (inputRef.current) inputRef.current.style.height = `${minTextareaH}px`;
+    };
+
+    // 1. NOVA native client slash commands (handled immediately without spawning a turn)
+    const lowerCmd = cleaned.toLowerCase();
+    if (lowerCmd === "/new" || lowerCmd === "/clear") {
+      resetDraft();
+      setNotice(null);
+      setShellRun(null);
+      onRequestNewChat?.();
+      inputRef.current?.focus();
+      return;
+    }
+    if (lowerCmd === "/settings" || lowerCmd === "/config") {
+      resetDraft();
+      setNotice(null);
+      void novaApi.openHubWindow();
+      return;
+    }
+    if (lowerCmd === "/ide" || lowerCmd === "/open") {
+      if (!effectiveWs) {
+        setNotice("Select a project folder first.");
+        return;
+      }
+      resetDraft();
+      setNotice(null);
+      void novaApi.openInEditor(effectiveWs, undefined, "antigravity");
+      return;
+    }
+
+    // 2. Inline quick shell execution (`!command`) directly inside workspace without burning tokens
+    if (cleaned.startsWith("!")) {
+      const shellCmd = cleaned.slice(1).trim();
+      if (!shellCmd) return;
+      if (!effectiveWs) {
+        setNotice("Select a project folder before running a shell command.");
+        return;
+      }
+      resetDraft();
+      setNotice(null);
+      setShellRunning(true);
+      setShellRun({ command: shellCmd });
+      try {
+        const res = await novaApi.execWorkspaceShell(effectiveWs, shellCmd);
+        if (res.ok && res.result) {
+          setShellRun({ command: shellCmd, result: res.result });
+        } else {
+          setShellRun({ command: shellCmd, error: res.error || "Command failed." });
+        }
+      } catch (err) {
+        setShellRun({
+          command: shellCmd,
+          error: err instanceof Error ? err.message : "Command failed.",
+        });
+      } finally {
+        setShellRunning(false);
+        inputRef.current?.focus();
+      }
+      return;
+    }
+
     if (isNewChat && !effectiveWs) return;
 
     const encoded = encodeModelSelection(descriptor, modelId, effort);
@@ -558,25 +817,23 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
         !isNewChat && session && (running || !session.conversationId.startsWith("pending-"))
           ? session.conversationId
           : undefined,
-      prompt: text.replace(/\r\n?/g, "\n").replace(/^\n+|\s+$/g, ""),
-      mode: caps.modes ? mode : "auto",
+      prompt: cleaned,
       model: encoded.model,
       effort: encoded.effort,
       agentProvider: provider,
-      permissionPreset: !caps.hostPermissionControls ? permissionPreset : undefined,
-      imageDataUrl: images[0]?.dataUrl ?? null,
-      images: images.map((img) => ({ dataUrl: img.dataUrl, name: img.name })),
+      permissionPreset,
+      sandboxEnabled: provider === "agy" ? sandboxEnabled : undefined,
+      extraDirs: provider === "agy" && extraDirs.length > 0 ? extraDirs : undefined,
+      customAgent: provider === "agy" && customAgent.trim() ? customAgent.trim() : null,
+      imageDataUrl: clearDraft ? images[0]?.dataUrl ?? null : null,
+      images: clearDraft ? images.map((img) => ({ dataUrl: img.dataUrl, name: img.name })) : [],
     });
 
     if (res.ok) {
-      setText("");
-      setImages([]);
-      if (inputRef.current) inputRef.current.style.height = `${minTextareaH}px`;
+      resetDraft();
       setNotice(
-        res.delivery === "queued_hook"
-          ? lang === "th"
-            ? "ส่งเข้า run ปัจจุบันแล้ว"
-            : "Queued into live run"
+        res.delivery === "queued_hook" || res.delivery === "queued_acp"
+          ? "Queued into live run"
           : null
       );
       if (isNewChat) {
@@ -589,22 +846,19 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
     }
   };
 
-  const localizedPresets = useMemo(
-    () =>
-      descriptor.permissionPresets.map((p) => ({
-        id: p.id,
-        ...formatLocalizedPermission(p, lang),
-      })),
-    [descriptor.permissionPresets, lang]
-  );
+  const send = () => sendRawPrompt(text, true);
+  const isInlineShellDraft = text.trimStart().startsWith("!");
+  const hasAgySessionOptions =
+    provider === "agy" && (sandboxEnabled || extraDirs.length > 0 || Boolean(customAgent.trim()));
+  const shellOutputText = shellRun?.result
+    ? [shellRun.result.stdout.trimEnd(), shellRun.result.stderr.trimEnd()]
+        .filter(Boolean)
+        .join("\n")
+    : "";
 
   const defaultModelOptionLabel = isNewChat
-    ? lang === "th"
-      ? `${descriptor.shortName} ค่าเริ่มต้น`
-      : `${descriptor.shortName} default`
-    : lang === "th"
-      ? "โมเดลปัจจุบัน"
-      : "Current model";
+    ? `${descriptor.shortName} default`
+    : "Current model";
 
   const triggerFallbackLabel =
     !isNewChat && session?.modelName?.trim()
@@ -612,20 +866,12 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       : defaultModelOptionLabel;
 
   const placeholder = isNewChat
-    ? lang === "th"
-      ? "บอก NOVA ว่าต้องการทำอะไร…"
-      : "Message your agent…"
+    ? "Message your agent…"
     : compact
-      ? lang === "th"
-        ? "ส่งข้อความถึง Agent…"
-        : "Message your agent…"
+      ? "Message your agent…"
       : running
-        ? lang === "th"
-          ? "สั่งเพิ่ม / Ctrl+V วางรูป… (Shift+Enter ขึ้นบรรทัดใหม่)"
-          : "Steer running agent or Ctrl+V paste image… (Shift+Enter new line)"
-        : lang === "th"
-          ? "ตอบ / สั่งงานต่อ / Ctrl+V วางรูป…"
-          : "Reply, continue, or Ctrl+V paste image…";
+        ? "Steer running agent or Ctrl+V paste image… (Shift+Enter new line)"
+        : "Reply, continue, or Ctrl+V paste image…";
 
   const showControls = !running && (!isNewChat || Boolean(effectiveWs));
 
@@ -658,11 +904,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
           <div className="project-picker-selection">
             <FolderOpen size={17} />
             <span className={ws ? "has-project" : ""} title={ws || undefined}>
-              {ws
-                ? list.find((w) => w.path === ws)?.name || ws
-                : lang === "th"
-                  ? "ยังไม่ได้เลือกโปรเจกต์"
-                  : "No project selected"}
+              {ws ? list.find((w) => w.path === ws)?.name || ws : "No project selected"}
             </span>
           </div>
           <button
@@ -674,7 +916,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                 const selected = await open({
                   directory: true,
                   multiple: false,
-                  title: lang === "th" ? "เลือกโฟลเดอร์โปรเจกต์" : "Select project folder",
+                  title: "Select project folder",
                 });
                 if (typeof selected === "string") {
                   setWs(selected);
@@ -682,26 +924,18 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                   setNotice(null);
                 }
               } catch {
-                setNotice(
-                  lang === "th"
-                    ? "เปิดตัวเลือกโฟลเดอร์ไม่ได้"
-                    : "Could not open the folder picker."
-                );
+                setNotice("Could not open the folder picker.");
               }
             }}
           >
-            <FolderOpen size={15} />{" "}
-            {lang === "th" ? "เลือกโฟลเดอร์" : "Choose project folder"}
+            <FolderOpen size={15} /> Choose project folder
           </button>
         </div>
       )}
 
       {isNewChat && !workspacePath && list.length > 0 && (
-        <div
-          className="project-recent-list"
-          aria-label={lang === "th" ? "โปรเจกต์ล่าสุด" : "Recent projects"}
-        >
-          <span>{lang === "th" ? "ล่าสุด" : "Recent"}</span>
+        <div className="project-recent-list" aria-label="Recent projects">
+          <span>Recent</span>
           {list.map((w) => (
             <button
               key={w.path}
@@ -721,6 +955,136 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
 
       {!isNewChat && notice && <div className="ide-note-small">{notice}</div>}
       {queued > 0 && <div className="ide-note-small">{queued} queued…</div>}
+
+      {shellRun && (
+        <div className="composer-shell-card" aria-live="polite">
+          <div className="composer-shell-head">
+            <div className="composer-shell-cmd" title={shellRun.command}>
+              <Terminal size={12} />
+              <code>! {shellRun.command}</code>
+            </div>
+            <div className="composer-shell-actions">
+              {shellRunning ? (
+                <span className="composer-shell-exit is-running">Running…</span>
+              ) : shellRun.result ? (
+                <span
+                  className={`composer-shell-exit ${
+                    shellRun.result.exitCode === 0 && !shellRun.result.timedOut
+                      ? "is-ok"
+                      : "is-err"
+                  }`}
+                >
+                  {shellRun.result.timedOut
+                    ? "Timed out"
+                    : `exit ${shellRun.result.exitCode}`}{" "}
+                  · {shellRun.result.durationMs}ms
+                </span>
+              ) : (
+                <span className="composer-shell-exit is-err">Error</span>
+              )}
+              {shellRun.result && (
+                <>
+                  <button
+                    type="button"
+                    className="composer-shell-btn"
+                    title="Copy output"
+                    onClick={() => void novaApi.copyToClipboard(shellOutputText)}
+                  >
+                    <Copy size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    className="composer-shell-btn"
+                    title="Insert command & output into message for agent"
+                    onClick={() => {
+                      const snippet = [
+                        `I ran \`${shellRun.command}\` (exit ${shellRun.result!.exitCode}):`,
+                        "```",
+                        shellOutputText || "(no output)",
+                        "```",
+                        "",
+                      ].join("\n");
+                      setText((prev) => (prev.trim() ? `${snippet}${prev}` : snippet));
+                      setShellRun(null);
+                      window.requestAnimationFrame(() => {
+                        const el = inputRef.current;
+                        if (el) {
+                          el.focus();
+                          autoResizeComposerTextarea(el, minTextareaH);
+                        }
+                      });
+                    }}
+                  >
+                    <CornerDownLeft size={11} />
+                    <span>Ask agent</span>
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="composer-shell-btn"
+                title="Dismiss"
+                onClick={() => setShellRun(null)}
+              >
+                <X size={11} />
+              </button>
+            </div>
+          </div>
+          {!shellRunning && (
+            <pre className="composer-shell-body">
+              {shellRun.error ? shellRun.error : shellOutputText || "(no output)"}
+            </pre>
+          )}
+        </div>
+      )}
+
+      {hasAgySessionOptions && (
+        <div className="composer-option-chips" aria-label="Active AGY CLI options">
+          {sandboxEnabled && (
+            <span className="composer-option-chip is-sandbox" title="AGY --sandbox enabled">
+              <ShieldCheck size={11} />
+              <span>Sandbox</span>
+              <button
+                type="button"
+                aria-label="Disable sandbox"
+                onClick={() => setSandboxEnabled(false)}
+              >
+                <X size={10} />
+              </button>
+            </span>
+          )}
+          {customAgent.trim() && (
+            <span className="composer-option-chip is-agent" title={`AGY --agent ${customAgent}`}>
+              <Bot size={11} />
+              <span>{customAgent}</span>
+              <button
+                type="button"
+                aria-label="Clear custom agent"
+                onClick={() => setCustomAgent("")}
+              >
+                <X size={10} />
+              </button>
+            </span>
+          )}
+          {extraDirs.map((dir) => (
+            <span key={dir} className="composer-option-chip" title={`--add-dir ${dir}`}>
+              <FolderPlus size={11} />
+              <span>{workspaceLabelFromPath(dir)}</span>
+              <button
+                type="button"
+                aria-label={`Remove extra folder ${workspaceLabelFromPath(dir)}`}
+                onClick={() =>
+                  setExtraDirs((prev) =>
+                    prev.filter((d) => d.toLowerCase() !== dir.toLowerCase())
+                  )
+                }
+              >
+                <X size={10} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
 
       <AttachmentStrip
         images={images}
@@ -744,26 +1108,155 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       />
 
       <div className="nova-agent-composer">
-        <div className="nova-composer-input-row">
+        {isInlineShellDraft && (
+          <div className="composer-shell-hint">
+            <Terminal size={11} />
+            <span>Quick shell — Enter runs directly in workspace (no AI tokens used)</span>
+          </div>
+        )}
+        <div className="nova-composer-input-row" ref={inputRowRef}>
           <textarea
             ref={inputRef}
             rows={1}
             className="nova-textarea cockpit-input"
             value={text}
-            disabled={!cliOk && !running}
+            disabled={!cliOk && !running && !isInlineShellDraft}
             placeholder={placeholder}
             onChange={(e) => {
               setText(e.target.value);
+              setCaretPos(e.target.selectionStart ?? e.target.value.length);
+              setAutocompleteDismissed(false);
               autoResizeComposerTextarea(e.currentTarget, minTextareaH);
+            }}
+            onClick={(e) => {
+              setCaretPos(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+            }}
+            onKeyUp={(e) => {
+              if (!["ArrowUp", "ArrowDown", "Enter", "Tab", "Escape"].includes(e.key)) {
+                setCaretPos(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+              }
             }}
             onPaste={(e) => void handlePaste(e)}
             onKeyDown={(e) => {
+              if (autocompleteOpen && autocompleteItemsCount > 0) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setAutocompleteIndex((i) => (i + 1) % autocompleteItemsCount);
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setAutocompleteIndex(
+                    (i) => (i - 1 + autocompleteItemsCount) % autocompleteItemsCount
+                  );
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setAutocompleteDismissed(true);
+                  return;
+                }
+                if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+                  e.preventDefault();
+                  const idx = Math.min(autocompleteIndex, autocompleteItemsCount - 1);
+                  if (activeTrigger?.kind === "slash") {
+                    const picked = filteredSlashCommands[idx];
+                    if (picked) applyAutocompleteValue(`/${picked.name} `);
+                  } else if (activeTrigger?.kind === "file") {
+                    const picked = fileMatches[idx];
+                    if (picked) applyAutocompleteValue(`@${picked} `);
+                  }
+                  return;
+                }
+              }
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 void send();
               }
             }}
           />
+
+          {autocompleteOpen &&
+            createPortal(
+              <div
+                ref={autocompleteMenuRef}
+                className="composer-autocomplete-menu is-portaled"
+                data-nova-island-hover-region={autocompletePosition ? "true" : undefined}
+                style={{
+                  top: `${autocompletePosition?.top ?? -10000}px`,
+                  left: `${autocompletePosition?.left ?? 8}px`,
+                  width: `${Math.max(280, Math.min(440, inputRowRef.current?.offsetWidth ?? 340))}px`,
+                  maxHeight: autocompletePosition ? `${autocompletePosition.maxHeight}px` : undefined,
+                  visibility: autocompletePosition ? "visible" : "hidden",
+                }}
+                role="listbox"
+                aria-label={
+                  activeTrigger?.kind === "slash" ? "Slash commands and skills" : "Workspace files"
+                }
+              >
+                <div className="nova-popover-heading">
+                  {activeTrigger?.kind === "slash"
+                    ? `Commands & Skills (${filteredSlashCommands.length})`
+                    : "Mention Workspace File"}
+                </div>
+                {activeTrigger?.kind === "slash" &&
+                  filteredSlashCommands.map((cmd, idx) => (
+                    <button
+                      key={cmd.name}
+                      type="button"
+                      role="option"
+                      aria-selected={idx === autocompleteIndex}
+                      className={`composer-ac-item ${idx === autocompleteIndex ? "is-active" : ""}`}
+                      onMouseEnter={() => setAutocompleteIndex(idx)}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        notifyIslandPopoverSelect(e);
+                        applyAutocompleteValue(`/${cmd.name} `);
+                      }}
+                    >
+                      <Terminal size={12} className="composer-ac-icon" />
+                      <span className="composer-ac-copy">
+                        <span className="composer-ac-title-row">
+                          <span className="composer-ac-name">/{cmd.name}</span>
+                          {cmd.isNovaClient && <span className="composer-ac-badge">NOVA</span>}
+                        </span>
+                        {cmd.description && (
+                          <small className="composer-ac-desc">{cmd.description}</small>
+                        )}
+                      </span>
+                    </button>
+                  ))}
+
+                {activeTrigger?.kind === "file" &&
+                  fileLoading &&
+                  fileMatches.length === 0 && (
+                    <div className="composer-ac-empty">Searching workspace files…</div>
+                  )}
+
+                {activeTrigger?.kind === "file" &&
+                  fileMatches.map((filePath, idx) => (
+                    <button
+                      key={filePath}
+                      type="button"
+                      role="option"
+                      aria-selected={idx === autocompleteIndex}
+                      className={`composer-ac-item ${idx === autocompleteIndex ? "is-active" : ""}`}
+                      onMouseEnter={() => setAutocompleteIndex(idx)}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        notifyIslandPopoverSelect(e);
+                        applyAutocompleteValue(`@${filePath} `);
+                      }}
+                    >
+                      <FileCode2 size={12} className="composer-ac-icon" />
+                      <span className="composer-ac-copy">
+                        <span className="composer-ac-name">{filePath}</span>
+                      </span>
+                    </button>
+                  ))}
+              </div>,
+              document.body
+            )}
         </div>
 
         <div className="nova-composer-toolbar">
@@ -771,10 +1264,10 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
             <div className="nova-composer-add-wrap" ref={attachWrapRef}>
               <button
                 type="button"
-                className={`nova-composer-add ${images.length > 0 ? "has-attachments" : ""}`}
-                aria-label={lang === "th" ? "เพิ่มไฟล์แนบ" : "Add attachment"}
+                className={`nova-composer-add ${images.length > 0 || hasAgySessionOptions ? "has-attachments" : ""}`}
+                aria-label="Add attachment or options"
                 aria-expanded={attachmentMenuOpen}
-                title={lang === "th" ? "เพิ่มไฟล์แนบ" : "Add attachment"}
+                title="Add attachment or CLI options"
                 onClick={() => setAttachmentMenuOpen((open) => !open)}
               >
                 <Plus size={17} />
@@ -794,7 +1287,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                     role="menu"
                   >
                     <div className="nova-popover-heading" role="presentation">
-                      {lang === "th" ? "เพิ่มในแชต" : "Add to chat"}
+                      Add to chat
                     </div>
                     <button
                       type="button"
@@ -806,7 +1299,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                       }}
                     >
                       <ImagePlus size={15} />
-                      <span>{lang === "th" ? "แนบรูปภาพ" : "Attach image"}</span>
+                      <span>Attach image</span>
                       <kbd>Ctrl V</kbd>
                     </button>
                     <button
@@ -828,8 +1321,85 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                       }}
                     >
                       <Camera size={15} />
-                      <span>{lang === "th" ? "จับภาพหน้าจอ" : "Capture screen"}</span>
+                      <span>Capture screen</span>
                     </button>
+                    {provider === "agy" && (
+                      <>
+                        <div className="nova-composer-menu-sep" role="separator" />
+                        <div className="nova-popover-heading" role="presentation">
+                          AGY CLI options
+                        </div>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={async (e) => {
+                            notifyIslandPopoverSelect(e);
+                            setAttachmentMenuOpen(false);
+                            try {
+                              const { open } = await import("@tauri-apps/plugin-dialog");
+                              const selected = await withNativeDialog(() =>
+                                open({
+                                  directory: true,
+                                  multiple: false,
+                                  title: "Add extra folder (--add-dir)",
+                                })
+                              );
+                              if (typeof selected === "string" && selected.trim()) {
+                                const clean = selected.trim();
+                                if (
+                                  effectiveWs &&
+                                  clean.toLowerCase() === effectiveWs.toLowerCase()
+                                ) {
+                                  return;
+                                }
+                                setExtraDirs((prev) =>
+                                  prev.some((d) => d.toLowerCase() === clean.toLowerCase())
+                                    ? prev
+                                    : [...prev, clean]
+                                );
+                              }
+                            } catch {
+                              setNotice("Could not open folder picker.");
+                            }
+                          }}
+                        >
+                          <FolderPlus size={15} />
+                          <span>Add extra folder</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitemcheckbox"
+                          aria-checked={sandboxEnabled}
+                          className={`nova-composer-menu-toggle ${sandboxEnabled ? "is-checked" : ""}`}
+                          onClick={(e) => {
+                            notifyIslandPopoverSelect(e);
+                            setSandboxEnabled((v) => !v);
+                          }}
+                        >
+                          <ShieldCheck size={15} />
+                          <span>Terminal sandbox</span>
+                          {sandboxEnabled && <Check size={13} className="nova-composer-menu-check" />}
+                        </button>
+                        {(descriptor.customAgents?.length ?? 0) > 0 && (
+                          <div className="nova-composer-menu-agent-row">
+                            <Bot size={14} />
+                            <select
+                              className="nova-composer-menu-select"
+                              aria-label="Custom AGY agent"
+                              value={customAgent}
+                              onChange={(e) => setCustomAgent(e.target.value)}
+                            >
+                              <option value="">Default agent</option>
+                              {descriptor.customAgents!.map((ag) => (
+                                <option key={ag} value={ag}>
+                                  {ag}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>,
                   document.body
                 )}
@@ -840,7 +1410,6 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                 agents={enabledAgents}
                 value={provider}
                 onChange={setSelectedProvider}
-                lang={lang}
                 onOpen={() => setAttachmentMenuOpen(false)}
               />
             ) : (
@@ -858,9 +1427,8 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                 modelId={modelId}
                 effort={effort}
                 defaultOptionLabel={defaultModelOptionLabel}
-                defaultMetaLabel={lang === "th" ? "ค่า CLI" : "CLI config"}
+                defaultMetaLabel="CLI config"
                 triggerFallbackLabel={triggerFallbackLabel}
-                lang={lang}
                 onOpen={() => setAttachmentMenuOpen(false)}
                 onChange={(nextModel, nextEffort) => {
                   setModelId(nextModel);
@@ -872,58 +1440,46 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
             {showControls && caps.usageTracking && (
               <AgentUsagePopover
                 descriptor={descriptor}
-                lang={lang}
                 onOpen={() => setAttachmentMenuOpen(false)}
               />
             )}
 
-            {!isNewChat && !compact && !running && caps.modes && (
-              <select
-                className="perm-select cockpit-mode-select"
-                value={mode}
-                onChange={(e) => setMode(e.target.value as typeof mode)}
-              >
-                <option value="auto">Auto</option>
-                <option value="accept-edits">Accept edits</option>
-                <option value="plan">Plan</option>
-              </select>
-            )}
+            {!isNewChat &&
+              session &&
+              (session.contextWindowTokens ?? 0) > 0 && (
+                <ContextMeterPopover
+                  usedTokens={session.contextUsedTokens ?? 0}
+                  windowTokens={session.contextWindowTokens ?? 0}
+                  disabled={running}
+                  onOpen={() => setAttachmentMenuOpen(false)}
+                  onCompact={() => void sendRawPrompt("/compact", false)}
+                />
+              )}
           </div>
 
           <div className="nova-composer-tools-right">
-            {showControls &&
-              caps.hostPermissionControls &&
-              (compact || isNewChat) && (
-                <PermissionPill
-                  snapshot={snapshot}
-                  session={isNewChat ? null : session}
-                  onOpen={() => setAttachmentMenuOpen(false)}
-                />
-              )}
-
-            {showControls &&
-              !caps.hostPermissionControls &&
-              localizedPresets.length > 0 && (
-                <PermissionPresetPicker
-                  value={permissionPreset}
-                  options={localizedPresets}
-                  ariaLabel={`${descriptor.shortName} permissions`}
-                  onOpen={() => setAttachmentMenuOpen(false)}
-                  onSelect={setPermissionPreset}
-                />
-              )}
+            {showControls && descriptor.permissionPresets.length > 0 && (
+              <PermissionPresetPicker
+                value={permissionPreset}
+                options={descriptor.permissionPresets}
+                ariaLabel={`${descriptor.shortName} CLI permissions`}
+                onOpen={() => setAttachmentMenuOpen(false)}
+                onSelect={handleSelectPermission}
+              />
+            )}
 
             <div className="nova-composer-actions">
               <button
                 type="button"
                 className="nova-composer-send"
                 disabled={
+                  shellRunning ||
                   (isNewChat && !effectiveWs) ||
-                  (!cliOk && !running) ||
+                  (!cliOk && !running && !isInlineShellDraft) ||
                   (!text.trim() && images.length === 0)
                 }
                 onClick={() => void send()}
-                title={lang === "th" ? "ส่งข้อความ" : "Send message"}
+                title={isInlineShellDraft ? "Run shell command" : "Send message"}
               >
                 <Send size={15} />
               </button>
@@ -931,7 +1487,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                 <button
                   type="button"
                   className="nova-composer-stop"
-                  title={lang === "th" ? "หยุดงานนี้" : "Stop this run"}
+                  title="Stop this run"
                   onClick={() => void novaApi.stopSession(session.conversationId)}
                 >
                   <Square size={11} />
@@ -955,36 +1511,34 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
 export interface CockpitProps {
   snapshot: NovaSnapshot;
   session: AgentSession | null;
-  lang: Lang;
   compact?: boolean;
+  onRequestNewChat?: () => void;
 }
 
 /** Unified bottom bar for replying/steering an existing session. */
 export const SessionCockpit: React.FC<CockpitProps> = ({
   snapshot,
   session,
-  lang,
   compact = false,
+  onRequestNewChat,
 }) => (
   <UnifiedAgentComposer
     snapshot={snapshot}
     session={session}
-    lang={lang}
     compact={compact}
     isNewChat={false}
+    onRequestNewChat={onRequestNewChat}
   />
 );
 
 /** Start a brand-new headless run in any workspace (supports text + images + agent picker). */
 export const NewRunBar: React.FC<{
   snapshot: NovaSnapshot;
-  lang: Lang;
   workspacePath?: string;
   onStarted?: () => void;
-}> = ({ snapshot, lang, workspacePath, onStarted }) => (
+}> = ({ snapshot, workspacePath, onStarted }) => (
   <UnifiedAgentComposer
     snapshot={snapshot}
-    lang={lang}
     workspacePath={workspacePath}
     isNewChat={true}
     onStarted={onStarted}
