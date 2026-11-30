@@ -51,16 +51,8 @@ pub struct HookRelayResponse {
     pub termination_behavior: Option<String>,
 }
 
-fn default_permission_mode() -> String {
-    "follow_agy".to_string()
-}
-
 fn default_true() -> bool {
     true
-}
-
-fn default_language() -> String {
-    "en".to_string()
 }
 
 fn default_agent_provider_setting() -> String {
@@ -86,15 +78,15 @@ pub struct AgentDefaultConfig {
     #[serde(default)]
     pub default_permission: Option<String>,
     #[serde(default)]
-    pub default_mode: Option<String>,
-    #[serde(default)]
     pub last_used_model: Option<String>,
     #[serde(default)]
     pub last_used_effort: Option<String>,
     #[serde(default)]
     pub last_used_permission: Option<String>,
     #[serde(default)]
-    pub last_used_mode: Option<String>,
+    pub sandbox_enabled: bool,
+    #[serde(default)]
+    pub custom_agent: Option<String>,
 }
 
 impl Default for AgentDefaultConfig {
@@ -105,11 +97,11 @@ impl Default for AgentDefaultConfig {
             default_model: None,
             default_effort: None,
             default_permission: None,
-            default_mode: None,
             last_used_model: None,
             last_used_effort: None,
             last_used_permission: None,
-            last_used_mode: None,
+            sandbox_enabled: false,
+            custom_agent: None,
         }
     }
 }
@@ -123,14 +115,16 @@ pub struct NovaSettings {
     pub suppress_fullscreen: bool,
     #[serde(default = "default_true")]
     pub sound_enabled: bool,
-    #[serde(default = "default_language")]
-    pub language: String, // "en" | "th"
-    #[serde(default = "default_permission_mode")]
-    pub permission_mode: String, // "follow_agy" | "turbo" | "smart_auto" | "request_review"
-    #[serde(default = "default_true")]
-    pub guard_critical_in_follow: bool,
+    /// Optional opt-in chime when Antigravity Desktop App finishes a turn (off by default).
+    #[serde(default)]
+    pub app_completion_sound_enabled: bool,
+    /// Optional read-only Antigravity Desktop App activity indicator in the folded Island pill (off by default).
+    #[serde(default)]
+    pub show_app_activity_in_pill: bool,
     #[serde(default = "default_true")]
     pub auto_approve_safe_reads: bool,
+    /// Controls whether Antigravity Desktop App tool approvals are intercepted in NOVA Alert UI
+    /// (independent of NOVA CLI sessions, which use their own per-agent / per-session presets).
     #[serde(default = "default_true")]
     pub agy_approve_in_island: bool,
     /// Default CLI coding agent for new Workspace chats: "last_used" | "agy" | "codex_cli" | ...
@@ -148,9 +142,8 @@ impl Default for NovaSettings {
             island_collapse_delay_ms: 0,
             suppress_fullscreen: true,
             sound_enabled: true,
-            language: default_language(),
-            permission_mode: default_permission_mode(),
-            guard_critical_in_follow: true,
+            app_completion_sound_enabled: false,
+            show_app_activity_in_pill: false,
             auto_approve_safe_reads: true,
             agy_approve_in_island: true,
             default_agent_provider: default_agent_provider_setting(),
@@ -297,6 +290,8 @@ pub struct PendingQuestion {
     pub questions: Vec<QuestionItem>,
     pub created_at: String,
     pub expires_in_sec: u64,
+    #[serde(default)]
+    pub is_headless_cli: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -330,6 +325,25 @@ pub struct SessionTurn {
     pub is_active: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SlashCommandItem {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PastCliSession {
+    pub session_id: String,
+    pub cwd: String,
+    pub title: String,
+    pub updated_at: String,
+    #[serde(default)]
+    pub already_open: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSession {
@@ -351,12 +365,10 @@ pub struct AgentSession {
     /// Last reasoning effort override for this session.
     #[serde(default)]
     pub runtime_effort: Option<String>,
-    /// Provider-specific permission preset (e.g. Codex "ask"|"smart"|"review"|"full_access").
+    /// Provider-specific permission preset (e.g. AGY "smart"|"accept_edits"|"review"|"full_access",
+    /// Codex "ask"|"smart"|"review"|"full_access").
     #[serde(default)]
     pub runtime_permission_preset: Option<String>,
-    /// Provider-specific execution mode (e.g. AGY "auto"|"accept-edits"|"plan").
-    #[serde(default)]
-    pub runtime_mode: Option<String>,
     pub workspace_path: String,
     pub workspace_name: String,
     pub git_branch: Option<String>,
@@ -395,8 +407,6 @@ pub struct AgentSession {
     pub cli_conversation_id: Option<String>,
     #[serde(default)]
     pub last_error: Option<String>,
-    #[serde(default)]
-    pub permission_override: Option<String>,
     pub active_tool: Option<String>,
     pub steps: Vec<SessionStep>,
     pub diffs: Vec<FileDiffPreview>,
@@ -406,6 +416,18 @@ pub struct AgentSession {
     pub updated_at: String,
     pub commands_count: usize,
     pub files_touched_count: usize,
+    #[serde(default)]
+    pub context_used_tokens: Option<u64>,
+    #[serde(default)]
+    pub context_window_tokens: Option<u64>,
+    #[serde(default)]
+    pub available_commands: Vec<SlashCommandItem>,
+    #[serde(default)]
+    pub runtime_sandbox_enabled: bool,
+    #[serde(default)]
+    pub runtime_extra_dirs: Vec<String>,
+    #[serde(default)]
+    pub runtime_custom_agent: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -425,6 +447,10 @@ pub struct PendingApproval {
     pub diff_preview: Option<FileDiffPreview>,
     pub created_at: String,
     pub expires_in_sec: u64,
+    #[serde(default)]
+    pub is_headless_cli: bool,
+    #[serde(default = "default_true")]
+    pub supports_command_edit: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -450,6 +476,8 @@ pub struct AgyHookStatus {
     pub nova_enabled: bool,
     pub coucou_detected: bool,
     pub coucou_enabled: bool,
+    #[serde(default)]
+    pub detected_app_preset: String,
     pub diff_preview: String,
     pub proposed_json: String,
 }
@@ -468,8 +496,6 @@ pub struct AgentCapabilities {
     pub resume: bool,
     pub model_selection: bool,
     pub effort_selection: bool,
-    pub modes: bool,
-    pub host_permission_controls: bool,
     pub ide_hook_observation: bool,
     pub image_attachments: bool,
     pub usage_tracking: bool,
@@ -498,10 +524,6 @@ pub struct AgentPermissionOption {
     pub id: String,
     pub label: String,
     pub hint: String,
-    #[serde(default)]
-    pub label_th: Option<String>,
-    #[serde(default)]
-    pub hint_th: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -521,6 +543,74 @@ pub struct AgentDescriptor {
     pub permission_presets: Vec<AgentPermissionOption>,
     #[serde(default)]
     pub default_permission_preset: String,
+    #[serde(default)]
+    pub available_commands: Vec<SlashCommandItem>,
+    #[serde(default)]
+    pub custom_agents: Vec<String>,
+    #[serde(default)]
+    pub account_tier: Option<String>,
+    #[serde(default)]
+    pub cli_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyPluginEntry {
+    pub name: String,
+    pub enabled: bool,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub skills: Vec<String>,
+    #[serde(default)]
+    pub mcp_servers: Vec<String>,
+    #[serde(default)]
+    pub agents: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyMcpServerEntry {
+    pub name: String,
+    pub source: String,
+    pub enabled: bool,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub managed_by_plugin: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyCliPermissionsConfig {
+    pub settings_path: String,
+    #[serde(default)]
+    pub allow: Vec<String>,
+    #[serde(default)]
+    pub ask: Vec<String>,
+    #[serde(default)]
+    pub deny: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyAdminOverview {
+    pub cli_available: bool,
+    #[serde(default)]
+    pub cli_version: Option<String>,
+    #[serde(default)]
+    pub account_tier: Option<String>,
+    #[serde(default)]
+    pub custom_agents: Vec<String>,
+    #[serde(default)]
+    pub plugins: Vec<AgyPluginEntry>,
+    #[serde(default)]
+    pub mcp_servers: Vec<AgyMcpServerEntry>,
+    pub permissions: AgyCliPermissionsConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

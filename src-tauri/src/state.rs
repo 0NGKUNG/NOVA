@@ -1,10 +1,14 @@
+pub mod acp_dispatch;
 pub mod dispatch;
 pub mod embed;
 
+pub use acp_dispatch::{AcpSessionWorker, ApprovalWaiter};
 pub use dispatch::{DispatchPromptParams, WarmAgyWorker};
 pub use embed::{inject_nova_embed_runtime, normalize_embed_file_path, EmbedTicketEntry};
 
-use crate::agy_hooks::{inspect_antigravity_hooks, nova_data_dir};
+use crate::agy_hooks::{
+    inspect_antigravity_hooks, nova_data_dir, read_antigravity_app_permission_preset,
+};
 use crate::agents::{build_agent_descriptors, AgentProvider};
 use crate::models::{
     AgentSession, AgyHookStatus, ApprovalRule, FileDiffPreview, FocusGroup, HookRelayResponse,
@@ -40,11 +44,12 @@ pub struct InnerState {
     pub sessions: Vec<AgentSession>,
     pub pending_approvals: Vec<PendingApproval>,
     pub pending_questions: Vec<PendingQuestion>,
-    pub approval_waiters: HashMap<String, oneshot::Sender<HookRelayResponse>>,
+    pub approval_waiters: HashMap<String, ApprovalWaiter>,
     pub question_waiters: HashMap<String, oneshot::Sender<HookRelayResponse>>,
     pub pending_tool_diffs: HashMap<String, FileDiffPreview>,
     pub bg_pids: HashMap<String, u32>,
     pub warm_workers: HashMap<String, WarmAgyWorker>,
+    pub acp_workers: HashMap<String, AcpSessionWorker>,
     pub embed_tickets: HashMap<String, EmbedTicketEntry>,
     pub approval_rules: Vec<ApprovalRule>,
     pub ipc_token: String,
@@ -903,8 +908,11 @@ fn auto_summarize_group_steps(steps: &[SessionStep]) -> String {
     joined
 }
 
-fn hook_completion_sound(cli_hook_event: bool) -> Option<&'static str> {
-    cli_hook_event.then_some("ready")
+fn hook_completion_sound(
+    cli_hook_event: bool,
+    app_completion_sound_enabled: bool,
+) -> Option<&'static str> {
+    (cli_hook_event || app_completion_sound_enabled).then_some("ready")
 }
 
 fn extract_latest_thinking_paragraph(raw: &str) -> Option<String> {
@@ -1890,6 +1898,7 @@ impl AppCore {
                 pending_tool_diffs: HashMap::new(),
                 bg_pids: HashMap::new(),
                 warm_workers: HashMap::new(),
+                acp_workers: HashMap::new(),
                 embed_tickets: HashMap::new(),
                 approval_rules: persisted.approval_rules,
                 ipc_token,
@@ -2049,6 +2058,51 @@ impl AppCore {
     }
 
     pub fn start_background_loops(&self) {
+        // Non-blocking warm-up of live `agy.exe models` + installed skills/agents/version
+        let models_core = self.clone();
+        tokio::spawn(async move {
+            let mut changed = crate::agents::agy::refresh_live_models_async().await;
+            if crate::agy_admin::warm_agy_cli_metadata_async().await {
+                changed = true;
+            }
+            if changed {
+                models_core.broadcast_snapshot(None);
+            }
+        });
+
+        // Reap idle ACP worker processes after 15 minutes of inactivity so memory stays lean.
+        let acp_reaper_core = self.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                interval.tick().await;
+                let stale: Vec<(Arc<crate::agents::acp::AcpClient>, String)> = {
+                    let mut g = acp_reaper_core.inner.lock().unwrap();
+                    let expired_keys: Vec<String> = g
+                        .acp_workers
+                        .iter()
+                        .filter(|(_, w)| {
+                            !w.turn_active
+                                && w.last_used_at.elapsed() >= Duration::from_secs(15 * 60)
+                        })
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    let mut out = Vec::new();
+                    for k in expired_keys {
+                        if let Some(w) = g.acp_workers.remove(&k) {
+                            g.bg_pids.remove(&k);
+                            out.push((w.client, w.acp_session_id));
+                        }
+                    }
+                    out
+                };
+                for (client, sid) in stale {
+                    client.close_session(&sid).await;
+                    let _ = kill_owned_child_tree(client.pid());
+                }
+            }
+        });
+
         // Live Transcript Tail Watcher (1.1s, zero cost when file size unchanged)
         let tr_core = self.clone();
         tokio::spawn(async move {
@@ -2222,14 +2276,74 @@ impl AppCore {
         let is_stop = ev_lower == "stop";
         let has_error = env.error.as_deref().is_some_and(|e| !e.trim().is_empty());
 
+        // NOVA-owned ACP sessions stream live telemetry and native `session/request_permission`
+        // directly over JSON-RPC stdio. Pass hooks through cleanly to prevent duplicate steps
+        // or double-prompting, while still honoring explicit custom NOVA Deny rules and
+        // `ask_question` prompts if the ACP runtime delegates them through hooks.
+        let (is_nova_acp_session, acp_deny_rule) = {
+            let g = self.inner.lock().unwrap();
+            let owned = g.acp_workers.contains_key(&env.conversation_id)
+                || g.acp_workers.values().any(|w| {
+                    w.acp_session_id == env.conversation_id
+                        || env
+                            .process_chain
+                            .iter()
+                            .any(|proc_node| proc_node.pid == w.client.pid())
+                });
+            let deny_hit = if owned && is_pre_tool {
+                let cand = env
+                    .command_line
+                    .as_deref()
+                    .or(env.target_file.as_deref())
+                    .unwrap_or(&tool_name);
+                g.approval_rules.iter().any(|rule| {
+                    rule.action == "deny"
+                        && (rule.tool_matcher == "*" || rule.tool_matcher == tool_name)
+                        && match rule.scope.as_str() {
+                            "session" => rule.scope_target.as_deref() == Some(&env.conversation_id),
+                            "workspace" => {
+                                rule.scope_target.as_deref() == Some(&env.workspace_path)
+                            }
+                            _ => true,
+                        }
+                        && cand
+                            .to_ascii_lowercase()
+                            .contains(&rule.pattern.to_ascii_lowercase())
+                })
+            } else {
+                false
+            };
+            (owned, deny_hit)
+        };
+
+        if is_nova_acp_session {
+            if !is_pre_tool {
+                return HookRelayResponse::default();
+            }
+            if acp_deny_rule {
+                self.broadcast_snapshot(Some("denied"));
+                return HookRelayResponse {
+                    decision: Some("deny".into()),
+                    reason: Some("Blocked by NOVA deny rule".into()),
+                    ..Default::default()
+                };
+            }
+            if !matches!(tool_name.as_str(), "ask_question" | "AskUserQuestion") {
+                return HookRelayResponse {
+                    decision: Some("allow".into()),
+                    ..Default::default()
+                };
+            }
+        }
+
         // Update session Workspace state + evaluate two-way control & permission gate
         let (
             immediate_hook_reply,
             matched_rule_action,
             auto_safe_pass,
-            effective_perm_mode,
-            guard_critical_in_follow,
+            cli_permission_preset,
             agy_approve_enabled,
+            is_nova_owned_cli,
             risk,
         ) = {
             let mut g = self.inner.lock().unwrap();
@@ -2292,18 +2406,29 @@ impl AppCore {
                 }
                 (pos, false)
             } else {
+                let agy_default_preset = cli_hook_event.then(|| {
+                    let configured = g
+                        .settings
+                        .agent_configs
+                        .get("agy")
+                        .and_then(|cfg| {
+                            cfg.default_permission
+                                .as_deref()
+                                .or(cfg.last_used_permission.as_deref())
+                        });
+                    crate::agents::agy::normalize_permission_preset(configured).to_string()
+                });
                 g.sessions.insert(
                     0,
                     AgentSession {
                         conversation_id: env.conversation_id.clone(),
                         agent: env.agent.clone(),
-                        runtime_provider: None,
+                        runtime_provider: cli_hook_event.then_some(AgentProvider::Agy),
                         runtime_sandbox: None,
                         runtime_approval: None,
                         runtime_model: None,
                         runtime_effort: None,
-                        runtime_permission_preset: None,
-                        runtime_mode: None,
+                        runtime_permission_preset: agy_default_preset,
                         workspace_path: env.workspace_path.clone(),
                         workspace_name: workspace_name.clone(),
                         git_branch: env.git_branch.clone(),
@@ -2324,9 +2449,9 @@ impl AppCore {
                         queued_messages: Vec::new(),
                         stop_requested: false,
                         bg_running: false,
-                        cli_conversation_id: None,
+                        cli_conversation_id: cli_hook_event
+                            .then(|| env.conversation_id.clone()),
                         last_error: None,
-                        permission_override: None,
                         active_tool: None,
                         steps: Vec::new(),
                         diffs: Vec::new(),
@@ -2336,13 +2461,19 @@ impl AppCore {
                         updated_at: now.clone(),
                         commands_count: 0,
                         files_touched_count: 0,
+                        context_used_tokens: None,
+                        context_window_tokens: None,
+                        available_commands: Vec::new(),
+                        runtime_sandbox_enabled: false,
+                        runtime_extra_dirs: Vec::new(),
+                        runtime_custom_agent: None,
                     },
                 );
                 (0, true)
             };
 
             let mut early_reply: Option<HookRelayResponse> = None;
-            let sess_perm_override: Option<String>;
+            let sess_preset_opt: Option<String>;
             let is_warm_persistent = g
                 .warm_workers
                 .contains_key(&g.sessions[idx].conversation_id)
@@ -2354,10 +2485,16 @@ impl AppCore {
 
             {
                 let sess = &mut g.sessions[idx];
-                if !cli_hook_event
-                    && resolved_transcript
-                        .as_deref()
-                        .is_some_and(is_antigravity_app_transcript)
+                if cli_hook_event {
+                    if sess.runtime_provider.is_none() {
+                        sess.runtime_provider = Some(AgentProvider::Agy);
+                    }
+                    if sess.cli_conversation_id.is_none() {
+                        sess.cli_conversation_id = Some(env.conversation_id.clone());
+                    }
+                } else if resolved_transcript
+                    .as_deref()
+                    .is_some_and(is_antigravity_app_transcript)
                 {
                     // A same-workspace app hook can arrive while a CLI run is pending.
                     // Never let that app conversation inherit the CLI identity.
@@ -2896,7 +3033,7 @@ impl AppCore {
                     }
                 }
 
-                sess_perm_override = sess.permission_override.clone();
+                sess_preset_opt = sess.runtime_permission_preset.clone();
             }
 
             if is_stop && early_reply.is_none() && !is_warm_persistent {
@@ -2928,16 +3065,33 @@ impl AppCore {
                 .map(|r| r.action.clone());
 
             let auto_safe_pass = g.settings.auto_approve_safe_reads && risk.level == "safe";
-            let effective_perm = sess_perm_override
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| g.settings.permission_mode.clone());
+            let agy_cfg_default = g.settings.agent_configs.get("agy").and_then(|cfg| {
+                cfg.default_permission
+                    .as_deref()
+                    .or(cfg.last_used_permission.as_deref())
+            });
+            let cli_preset = crate::agents::agy::normalize_permission_preset(
+                sess_preset_opt.as_deref().or(agy_cfg_default),
+            )
+            .to_string();
+            let is_nova_owned_cli = g.warm_workers.contains_key(&env.conversation_id)
+                || g.acp_workers.contains_key(&env.conversation_id)
+                || g.bg_pids.contains_key(&env.conversation_id)
+                || g.sessions.iter().any(|s| {
+                    (s.conversation_id == env.conversation_id
+                        || s.cli_conversation_id.as_deref() == Some(env.conversation_id.as_str()))
+                        && (s.bg_running
+                            || g.warm_workers.contains_key(&s.conversation_id)
+                            || g.acp_workers.contains_key(&s.conversation_id)
+                            || g.bg_pids.contains_key(&s.conversation_id))
+                });
             (
                 early_reply,
                 matched_rule_action,
                 auto_safe_pass,
-                effective_perm,
-                g.settings.guard_critical_in_follow,
+                cli_preset,
                 g.settings.agy_approve_in_island,
+                is_nova_owned_cli,
                 risk,
             )
         };
@@ -2949,9 +3103,9 @@ impl AppCore {
         }
 
         if is_stop {
-            let has_warm_worker = {
+            let (has_warm_worker, app_completion_sound_enabled) = {
                 let g = self.inner.lock().unwrap();
-                g.warm_workers.contains_key(&env.conversation_id)
+                let warm = g.warm_workers.contains_key(&env.conversation_id)
                     || g.sessions.iter().any(|s| {
                         (s.conversation_id == env.conversation_id
                             || s.cli_conversation_id.as_deref()
@@ -2960,7 +3114,8 @@ impl AppCore {
                                 || s.cli_conversation_id
                                     .as_deref()
                                     .is_some_and(|c| g.warm_workers.contains_key(c)))
-                    })
+                    });
+                (warm, g.settings.app_completion_sound_enabled)
             };
             if !has_warm_worker {
                 if let Some(tp) = resolved_transcript {
@@ -2989,7 +3144,10 @@ impl AppCore {
                     });
                 }
                 self.persist();
-                self.broadcast_snapshot(hook_completion_sound(cli_hook_event));
+                self.broadcast_snapshot(hook_completion_sound(
+                    cli_hook_event,
+                    app_completion_sound_enabled,
+                ));
             } else {
                 self.persist();
                 self.broadcast_snapshot(None);
@@ -3022,6 +3180,14 @@ impl AppCore {
                         })
                         .map(|s| s.conversation_id.clone())
                         .unwrap_or_else(|| env.conversation_id.clone());
+
+                    let is_headless_cli = g.warm_workers.contains_key(&resolved_cid)
+                        || g.acp_workers.contains_key(&resolved_cid)
+                        || g.bg_pids.contains_key(&resolved_cid)
+                        || g.sessions
+                            .iter()
+                            .find(|s| s.conversation_id == resolved_cid)
+                            .is_some_and(|s| s.bg_running);
 
                     if let Some(sess) = g
                         .sessions
@@ -3057,6 +3223,7 @@ impl AppCore {
                             questions,
                             created_at: now.clone(),
                             expires_in_sec: 280,
+                            is_headless_cli,
                         },
                     );
                     g.question_waiters.insert(question_id.clone(), q_tx);
@@ -3083,7 +3250,7 @@ impl AppCore {
                         }
                         self.broadcast_snapshot(None);
                         HookRelayResponse {
-                            decision: Some("ask".into()),
+                            decision: Some("allow".into()),
                             ..Default::default()
                         }
                     }
@@ -3092,12 +3259,18 @@ impl AppCore {
         }
 
         // PreToolUse decision pipeline
+        // Antigravity hook spec:
+        //   - `"auto_approve"` approves the tool call without extra prompts
+        //   - `"allow"` delegates cleanly to Antigravity's own policy (true passthrough)
+        //   - `"ask"` forces an interactive prompt in Antigravity
+        //   - `"deny"` blocks execution with `reason`
+        //
         // 1. Custom Scoped Approval Rules always take top precedence
         if let Some(rule_act) = matched_rule_action {
             if rule_act == "allow" {
                 self.broadcast_snapshot(None);
                 return HookRelayResponse {
-                    decision: Some("allow".into()),
+                    decision: Some("auto_approve".into()),
                     reason: Some("Matched NOVA approval rule".into()),
                     ..Default::default()
                 };
@@ -3111,51 +3284,156 @@ impl AppCore {
             }
         }
 
-        // 2. Permission Mode Integration (`follow_agy` | `turbo` | `smart_auto` | `request_review`)
-        let mode_norm = effective_perm_mode.trim().to_ascii_lowercase();
-        let requires_interactive_card = if !agy_approve_enabled {
-            false
-        } else {
-            match mode_norm.as_str() {
+        // 2. Strictly separate Antigravity Desktop App vs Antigravity CLI (`agy.exe`) policies
+        let is_file_edit_tool = matches!(
+            tool_name.as_str(),
+            "write_file"
+                | "edit_file"
+                | "replace_file_content"
+                | "multi_replace_file_content"
+                | "Write"
+                | "Edit"
+                | "MultiEdit"
+        );
+        let is_command_tool = env.command_line.is_some()
+            || matches!(tool_name.as_str(), "run_command" | "Bash");
+
+        let requires_interactive_card = if !cli_hook_event {
+            // Antigravity Desktop App: respect Settings toggle AND the App's real permissionPreset
+            // from `~/.gemini/config/config.json` (+ per-project override).
+            if !agy_approve_enabled {
+                self.broadcast_snapshot(None);
+                return HookRelayResponse {
+                    decision: Some("allow".into()),
+                    ..Default::default()
+                };
+            }
+            let app_preset = read_antigravity_app_permission_preset(&env.workspace_path);
+            match app_preset {
                 "turbo" => {
+                    // Antigravity Desktop App is in Turbo mode: never interrupt with approval popups.
                     self.broadcast_snapshot(None);
                     return HookRelayResponse {
                         decision: Some("allow".into()),
                         ..Default::default()
                     };
                 }
-                "smart_auto" => {
-                    if risk.score < 40 {
+                "request_review" => {
+                    if auto_safe_pass && !is_command_tool && !is_file_edit_tool {
+                        self.broadcast_snapshot(None);
+                        return HookRelayResponse {
+                            decision: Some("auto_approve".into()),
+                            ..Default::default()
+                        };
+                    }
+                    if is_command_tool || is_file_edit_tool || risk.score >= 40 {
+                        true
+                    } else {
                         self.broadcast_snapshot(None);
                         return HookRelayResponse {
                             decision: Some("allow".into()),
+                            ..Default::default()
+                        };
+                    }
+                }
+                "default" => {
+                    if auto_safe_pass {
+                        self.broadcast_snapshot(None);
+                        return HookRelayResponse {
+                            decision: Some("auto_approve".into()),
+                            ..Default::default()
+                        };
+                    }
+                    if is_command_tool || risk.score >= 40 {
+                        true
+                    } else {
+                        self.broadcast_snapshot(None);
+                        return HookRelayResponse {
+                            decision: Some("allow".into()),
+                            ..Default::default()
+                        };
+                    }
+                }
+                // `"auto"` — ask in NOVA only on high-risk actions
+                _ => {
+                    if auto_safe_pass {
+                        self.broadcast_snapshot(None);
+                        return HookRelayResponse {
+                            decision: Some("auto_approve".into()),
+                            ..Default::default()
+                        };
+                    }
+                    if risk.score >= 40 {
+                        true
+                    } else {
+                        self.broadcast_snapshot(None);
+                        return HookRelayResponse {
+                            decision: Some("allow".into()),
+                            ..Default::default()
+                        };
+                    }
+                }
+            }
+        } else if !is_nova_owned_cli {
+            // External terminal `agy` launched by the user: never hijack its CLI flags or TUI prompts.
+            self.broadcast_snapshot(None);
+            return HookRelayResponse {
+                decision: Some("allow".into()),
+                ..Default::default()
+            };
+        } else {
+            // Fallback for legacy stream-json NOVA-owned CLI processes (ACP sessions already
+            // returned `"allow"` above so `session/request_permission` is the single source of truth).
+            match cli_permission_preset.as_str() {
+                "full_access" => {
+                    self.broadcast_snapshot(None);
+                    return HookRelayResponse {
+                        decision: Some("auto_approve".into()),
+                        ..Default::default()
+                    };
+                }
+                "accept-edits" => {
+                    let safe_read_or_edit = (!is_command_tool && risk.score <= 10)
+                        || (is_file_edit_tool && risk.score < 60);
+                    if safe_read_or_edit {
+                        self.broadcast_snapshot(None);
+                        return HookRelayResponse {
+                            decision: Some("auto_approve".into()),
                             ..Default::default()
                         };
                     }
                     true
                 }
-                "request_review" => {
-                    if auto_safe_pass && env.command_line.is_none() {
+                "default" => {
+                    if (auto_safe_pass && !is_command_tool)
+                        || (!is_command_tool && !is_file_edit_tool && risk.score < 25)
+                    {
                         self.broadcast_snapshot(None);
                         return HookRelayResponse {
-                            decision: Some("allow".into()),
+                            decision: Some("auto_approve".into()),
                             ..Default::default()
                         };
                     }
-                    env.command_line.is_some()
-                        || risk.score >= 25
-                        || matches!(tool_name.as_str(), "run_command" | "Bash")
+                    true
                 }
-                // Default: `"follow_agy"` — instant 0ms passthrough (`"ask"`) so Antigravity
-                // governs execution with its own settings.
-                _ => guard_critical_in_follow && risk.score >= 90,
+                // `"auto"` / `"plan"`
+                _ => {
+                    if risk.score < 40 {
+                        self.broadcast_snapshot(None);
+                        return HookRelayResponse {
+                            decision: Some("auto_approve".into()),
+                            ..Default::default()
+                        };
+                    }
+                    true
+                }
             }
         };
 
         if !requires_interactive_card {
             self.broadcast_snapshot(None);
             return HookRelayResponse {
-                decision: Some("ask".into()),
+                decision: Some("allow".into()),
                 ..Default::default()
             };
         }
@@ -3163,12 +3441,30 @@ impl AppCore {
         let approval_id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel::<HookRelayResponse>();
 
-        {
+        let target_conv_id = {
             let mut g = self.inner.lock().unwrap();
+            let resolved_cid = g
+                .sessions
+                .iter()
+                .find(|s| {
+                    s.conversation_id == env.conversation_id
+                        || s.cli_conversation_id.as_deref() == Some(env.conversation_id.as_str())
+                })
+                .map(|s| s.conversation_id.clone())
+                .unwrap_or_else(|| env.conversation_id.clone());
+
+            let is_headless_cli = g.warm_workers.contains_key(&resolved_cid)
+                || g.acp_workers.contains_key(&resolved_cid)
+                || g.bg_pids.contains_key(&resolved_cid)
+                || g.sessions
+                    .iter()
+                    .find(|s| s.conversation_id == resolved_cid)
+                    .is_some_and(|s| s.bg_running);
+
             if let Some(sess) = g
                 .sessions
                 .iter_mut()
-                .find(|s| s.conversation_id == env.conversation_id)
+                .find(|s| s.conversation_id == resolved_cid)
             {
                 sess.status = "waiting_approval".into();
                 sess.phase = "waiting_approval".into();
@@ -3177,12 +3473,20 @@ impl AppCore {
                         st.status = "waiting".into();
                     }
                 }
+                for fg in sess.focus_groups.iter_mut().rev() {
+                    if let Some(st) = fg.steps.last_mut() {
+                        if st.status == "running" {
+                            st.status = "waiting".into();
+                            break;
+                        }
+                    }
+                }
             }
             g.pending_approvals.insert(
                 0,
                 PendingApproval {
                     id: approval_id.clone(),
-                    conversation_id: env.conversation_id.clone(),
+                    conversation_id: resolved_cid.clone(),
                     agent: env.agent.clone(),
                     workspace_path: env.workspace_path.clone(),
                     workspace_name: workspace_name.clone(),
@@ -3195,17 +3499,21 @@ impl AppCore {
                     diff_preview,
                     created_at: now,
                     expires_in_sec: 108,
+                    is_headless_cli,
+                    supports_command_edit: true,
                 },
             );
-            g.approval_waiters.insert(approval_id.clone(), tx);
-        }
+            g.approval_waiters
+                .insert(approval_id.clone(), ApprovalWaiter::Hook(tx));
+            resolved_cid
+        };
 
         self.broadcast_snapshot(Some("approval_needed"));
 
         match tokio::time::timeout(std::time::Duration::from_secs(108), rx).await {
             Ok(Ok(reply)) => reply,
             _ => {
-                // Timed out or dropped -> clean up card and fall back to terminal/IDE prompt
+                // Timed out or dropped -> clean up card and pass through to Antigravity policy
                 {
                     let mut g = self.inner.lock().unwrap();
                     g.pending_approvals.retain(|p| p.id != approval_id);
@@ -3213,7 +3521,7 @@ impl AppCore {
                     if let Some(sess) = g
                         .sessions
                         .iter_mut()
-                        .find(|s| s.conversation_id == env.conversation_id)
+                        .find(|s| s.conversation_id == target_conv_id)
                     {
                         sess.status = "active".into();
                         sess.phase = "working".into();
@@ -3222,11 +3530,18 @@ impl AppCore {
                                 step.status = "running".into();
                             }
                         }
+                        for fg in &mut sess.focus_groups {
+                            for step in &mut fg.steps {
+                                if step.status == "waiting" {
+                                    step.status = "running".into();
+                                }
+                            }
+                        }
                     }
                 }
                 self.broadcast_snapshot(None);
                 HookRelayResponse {
-                    decision: Some("ask".into()),
+                    decision: Some("allow".into()),
                     ..Default::default()
                 }
             }
@@ -3285,21 +3600,45 @@ impl AppCore {
                 None
             };
 
-            // Do not show a successful approval unless the waiting CLI hook actually
-            // receives the response. A timeout can race with a click, and a dropped
-            // oneshot receiver used to be silently treated as an approval.
+            // In Antigravity's PreToolUse hook spec, `"auto_approve"` skips AGY's secondary prompt
+            // when the user explicitly approved the action inside NOVA.
+            let hook_decision = match decision {
+                "allow" => "auto_approve",
+                other => other,
+            };
+
+            // Deliver decision cleanly to either an Antigravity App PreToolUse hook waiter
+            // or a live native ACP `session/request_permission` JSON-RPC request.
             let delivered = g
                 .approval_waiters
                 .remove(approval_id)
-                .is_some_and(|waiter| {
-                    waiter
+                .is_some_and(|waiter| match waiter {
+                    ApprovalWaiter::Hook(tx) => tx
                         .send(HookRelayResponse {
-                            decision: Some(decision.to_string()),
+                            decision: Some(hook_decision.to_string()),
                             reason: final_reason,
                             overwrite: overwrite_payload,
                             ..Default::default()
                         })
-                        .is_ok()
+                        .is_ok(),
+                    ApprovalWaiter::Acp {
+                        client,
+                        rpc_id,
+                        options,
+                    } => {
+                        let acp_decision = if decision == "ask" {
+                            crate::agents::acp::AcpPermissionDecision::Cancelled
+                        } else if let Some(opt_id) = crate::agents::acp::pick_permission_option_id(
+                            &options,
+                            decision,
+                            create_rule_scope.is_some(),
+                        ) {
+                            crate::agents::acp::AcpPermissionDecision::Selected(opt_id)
+                        } else {
+                            crate::agents::acp::AcpPermissionDecision::Cancelled
+                        };
+                        client.respond_permission(rpc_id, acp_decision).is_ok()
+                    }
                 });
 
             g.pending_approvals.remove(pos);
@@ -3372,9 +3711,17 @@ impl AppCore {
                 {
                     sess.status = "active".into();
                     sess.phase = "working".into();
+                    let next_step_status = if decision == "deny" { "error" } else { "running" };
                     for st in &mut sess.steps {
                         if st.status == "waiting" {
-                            st.status = if decision == "deny" { "error" } else { "running" }.into();
+                            st.status = next_step_status.into();
+                        }
+                    }
+                    for fg in &mut sess.focus_groups {
+                        for st in &mut fg.steps {
+                            if st.status == "waiting" {
+                                st.status = next_step_status.into();
+                            }
                         }
                     }
                 }
@@ -3458,8 +3805,9 @@ impl AppCore {
             }
 
             let reply = if passthrough_to_ide {
+                // `"allow"` delegates cleanly to Antigravity's native ask_question UI
                 HookRelayResponse {
-                    decision: Some("ask".into()),
+                    decision: Some("allow".into()),
                     ..Default::default()
                 }
             } else if skipped
@@ -3503,42 +3851,63 @@ impl AppCore {
         Ok(())
     }
 
-    /// Halts an active session via hook termination + pending approval denial + owned headless PID kill.
+    /// Halts an active session via ACP cancel / hook termination + pending approval denial + owned PID kill.
     pub fn stop_agent_session(&self, conversation_id: &str) -> Result<(), String> {
-        let pid_to_kill: Option<u32>;
-            let mut approval_ids_to_deny: Vec<String> = Vec::new();
-            let mut question_ids_to_cancel: Vec<String> = Vec::new();
-            let now_done = chrono::Utc::now().to_rfc3339();
+        let mut pid_to_kill: Option<u32> = None;
+        let mut acp_cancel_target: Option<(Arc<crate::agents::acp::AcpClient>, String, String)> =
+            None;
+        let mut approval_ids_to_deny: Vec<String> = Vec::new();
+        let mut question_ids_to_cancel: Vec<String> = Vec::new();
+        let now_done = chrono::Utc::now().to_rfc3339();
 
-            {
-                let mut g = self.inner.lock().unwrap();
-                let bg_pid = g.bg_pids.remove(conversation_id);
-                let worker_pid = g.warm_workers.remove(conversation_id).map(|w| w.pid);
-                let mut extra_pid: Option<u32> = None;
-
-                for p in &g.pending_approvals {
-                    if p.conversation_id == conversation_id {
-                        approval_ids_to_deny.push(p.id.clone());
-                    }
-                }
-                for q in &g.pending_questions {
-                    if q.conversation_id == conversation_id {
-                        question_ids_to_cancel.push(q.id.clone());
-                    }
-                }
-
+        {
+            let mut g = self.inner.lock().unwrap();
             let cli_cid_opt = g
                 .sessions
                 .iter()
                 .find(|s| s.conversation_id == conversation_id)
                 .and_then(|s| s.cli_conversation_id.clone());
-            if let Some(ref cli_cid) = cli_cid_opt {
-                extra_pid = g
-                    .bg_pids
-                    .remove(cli_cid)
-                    .or_else(|| g.warm_workers.remove(cli_cid).map(|w| w.pid));
+
+            for p in &g.pending_approvals {
+                if p.conversation_id == conversation_id {
+                    approval_ids_to_deny.push(p.id.clone());
+                }
             }
-            pid_to_kill = bg_pid.or(worker_pid).or(extra_pid);
+            for q in &g.pending_questions {
+                if q.conversation_id == conversation_id {
+                    question_ids_to_cancel.push(q.id.clone());
+                }
+            }
+
+            // Native ACP worker: prefer graceful `session/cancel` first (keeping the session resumable)
+            let acp_key = if g.acp_workers.contains_key(conversation_id) {
+                Some(conversation_id.to_string())
+            } else {
+                cli_cid_opt
+                    .as_ref()
+                    .filter(|c| g.acp_workers.contains_key(*c))
+                    .cloned()
+            };
+            if let Some(key) = acp_key {
+                if let Some(w) = g.acp_workers.get(&key) {
+                    acp_cancel_target = Some((
+                        w.client.clone(),
+                        w.acp_session_id.clone(),
+                        key,
+                    ));
+                }
+            } else {
+                let bg_pid = g.bg_pids.remove(conversation_id);
+                let worker_pid = g.warm_workers.remove(conversation_id).map(|w| w.pid);
+                let mut extra_pid: Option<u32> = None;
+                if let Some(ref cli_cid) = cli_cid_opt {
+                    extra_pid = g
+                        .bg_pids
+                        .remove(cli_cid)
+                        .or_else(|| g.warm_workers.remove(cli_cid).map(|w| w.pid));
+                }
+                pid_to_kill = bg_pid.or(worker_pid).or(extra_pid);
+            }
 
             if let Some(sess) = g
                 .sessions
@@ -3549,7 +3918,7 @@ impl AppCore {
                 sess.queued_messages.clear();
                 sess.mid_process_note = None;
                 sess.active_tool = None;
-                if pid_to_kill.is_some() || sess.bg_running {
+                if pid_to_kill.is_some() || acp_cancel_target.is_some() || sess.bg_running {
                     Self::finalize_session_turn(sess, true, None, None, &now_done);
                 }
             } else {
@@ -3570,6 +3939,31 @@ impl AppCore {
             let _ = self.resolve_question(&qid, Vec::new(), true, false);
         }
 
+        if let Some((client, sid, key)) = acp_cancel_target {
+            let _ = client.cancel_turn(&sid);
+            // Forceful fallback if an underlying command ignores `session/cancel`
+            let core_watch = self.clone();
+            let pid = client.pid();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(1600)).await;
+                let still_active = {
+                    let mut g = core_watch.inner.lock().unwrap();
+                    let stuck = g
+                        .acp_workers
+                        .get(&key)
+                        .is_some_and(|w| w.client.pid() == pid && w.turn_active);
+                    if stuck {
+                        g.acp_workers.remove(&key);
+                        g.bg_pids.remove(&key);
+                    }
+                    stuck
+                };
+                if still_active {
+                    let _ = kill_owned_child_tree(pid);
+                }
+            });
+        }
+
         if let Some(pid) = pid_to_kill {
             let _ = kill_owned_child_tree(pid);
         }
@@ -3578,32 +3972,57 @@ impl AppCore {
         Ok(())
     }
 
-    pub fn set_permission_mode(
+    /// Updates the per-session CLI permission preset (isolated from Antigravity Desktop App).
+    pub fn set_session_permission_preset(
         &self,
-        global_mode: Option<&str>,
-        conversation_id: Option<&str>,
-        session_override: Option<&str>,
+        conversation_id: &str,
+        preset: &str,
     ) -> Result<(), String> {
-        let valid = ["follow_agy", "turbo", "smart_auto", "request_review"];
-        {
+        let cid = conversation_id.trim();
+        let raw_preset = preset.trim();
+        if cid.is_empty() || raw_preset.is_empty() {
+            return Err("Conversation ID and permission preset are required".into());
+        }
+        let live_acp_update: Option<(String, String)> = {
             let mut g = self.inner.lock().unwrap();
-            if let Some(gm) = global_mode.map(str::trim).filter(|s| !s.is_empty()) {
-                if !valid.contains(&gm) {
-                    return Err(format!("Unsupported permission mode: {gm}"));
+            let sess = g
+                .sessions
+                .iter_mut()
+                .find(|s| {
+                    s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid)
+                })
+                .ok_or_else(|| "Session not found".to_string())?;
+            let provider = sess.runtime_provider.unwrap_or(AgentProvider::Agy);
+            let adapter = crate::agents::adapter_for(provider);
+            let normalized = if provider == AgentProvider::Agy {
+                crate::agents::agy::normalize_permission_preset(Some(raw_preset)).to_string()
+            } else {
+                if !adapter
+                    .permission_presets()
+                    .iter()
+                    .any(|p| p.id == raw_preset)
+                {
+                    return Err(format!("Unsupported permission preset: {raw_preset}"));
                 }
-                g.settings.permission_mode = gm.to_string();
+                raw_preset.to_string()
+            };
+            sess.runtime_permission_preset = Some(normalized.clone());
+            if provider == AgentProvider::CodexCli {
+                let (sb, ap) = crate::agents::codex_cli::resolve_permission_preset(&normalized);
+                sess.runtime_sandbox = Some(sb.to_string());
+                sess.runtime_approval = Some(ap.to_string());
             }
-            if let Some(cid) = conversation_id.map(str::trim).filter(|s| !s.is_empty()) {
-                if let Some(sess) = g.sessions.iter_mut().find(|s| s.conversation_id == cid) {
-                    match session_override.map(str::trim) {
-                        Some("") | None => sess.permission_override = None,
-                        Some(ov) if valid.contains(&ov) => {
-                            sess.permission_override = Some(ov.to_string())
-                        }
-                        Some(other) => return Err(format!("Unsupported override: {other}")),
-                    }
-                }
-            }
+            let target_cid = sess.conversation_id.clone();
+            let cfg = g
+                .settings
+                .agent_configs
+                .entry(adapter.id().to_string())
+                .or_default();
+            cfg.last_used_permission = Some(normalized.clone());
+            (provider == AgentProvider::Agy).then_some((target_cid, normalized))
+        };
+        if let Some((target_cid, normalized)) = live_acp_update {
+            self.apply_live_acp_mode_change(&target_cid, &normalized);
         }
         self.persist();
         self.broadcast_snapshot(None);
@@ -3644,10 +4063,14 @@ impl AppCore {
             return Err("File no longer exists on disk".to_string());
         }
         let current = fs::read_to_string(path).map_err(|e| format!("Failed reading file: {e}"))?;
+        let current_lf = current.replace("\r\n", "\n");
+        let rep_lf = undo_replacement.replace("\r\n", "\n");
         let restored = if !undo_replacement.is_empty() && current.contains(&undo_replacement) {
             current.replacen(&undo_replacement, &undo_target, 1)
-        } else if current == undo_replacement {
+        } else if current == undo_replacement || (!rep_lf.is_empty() && current_lf == rep_lf) {
             undo_target
+        } else if !rep_lf.is_empty() && current_lf.contains(&rep_lf) {
+            current_lf.replacen(&rep_lf, &undo_target.replace("\r\n", "\n"), 1)
         } else {
             return Err(
                 "File has changed since this edit; open in Antigravity IDE to review manually"
@@ -3750,8 +4173,9 @@ mod tests {
 
     #[test]
     fn app_completion_does_not_play_cli_ready_sound() {
-        assert_eq!(hook_completion_sound(false), None);
-        assert_eq!(hook_completion_sound(true), Some("ready"));
+        assert_eq!(hook_completion_sound(false, false), None);
+        assert_eq!(hook_completion_sound(false, true), Some("ready"));
+        assert_eq!(hook_completion_sound(true, false), Some("ready"));
     }
 
     #[test]
@@ -3871,7 +4295,6 @@ mod tests {
             runtime_model: None,
             runtime_effort: None,
             runtime_permission_preset: None,
-            runtime_mode: None,
             workspace_path: "c:\\repo".into(),
             workspace_name: "repo".into(),
             git_branch: None,
@@ -3927,7 +4350,6 @@ mod tests {
             bg_running: true,
             cli_conversation_id: None,
             last_error: None,
-            permission_override: None,
             active_tool: None,
             steps: Vec::new(),
             diffs: Vec::new(),
@@ -3937,6 +4359,12 @@ mod tests {
             updated_at: "2026-11-25T07:51:00Z".into(),
             commands_count: 0,
             files_touched_count: 0,
+            context_used_tokens: None,
+            context_window_tokens: None,
+            available_commands: Vec::new(),
+            runtime_sandbox_enabled: false,
+            runtime_extra_dirs: Vec::new(),
+            runtime_custom_agent: None,
         };
 
         let stale_ins = TranscriptInsights {
@@ -4148,6 +4576,83 @@ mod tests {
         assert!(descriptors.iter().any(|d| d.id == AgentProvider::CodexCli));
         let agy = descriptors.iter().find(|d| d.id == AgentProvider::Agy).unwrap();
         assert!(!agy.models.is_empty(), "AGY descriptor must carry its model catalog");
-        assert!(!agy.permission_presets.is_empty());
+        assert_eq!(agy.default_permission_preset, "auto");
+        let preset_ids: Vec<&str> = agy.permission_presets.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(
+            preset_ids,
+            vec!["auto", "accept-edits", "default", "plan", "full_access"],
+            "AGY CLI must expose exact native agy acp modes plus Full Access"
+        );
+    }
+
+    #[test]
+    fn agy_live_models_parser_and_error_stream_events_are_accurate() {
+        use crate::agents::{adapter_for, agy, AgentProvider, AgentStreamEvent};
+
+        let sample = "\
+Fetching available models...\n\
+gemini-4-carbon-high\tGemini 4 Carbon (High)\n\
+gemini-4-carbon-low\tGemini 4 Carbon (Low)\n\
+gemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n\
+gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n\
+gemini-4-neon-medium\tGemini 4 Neon (Medium)\n\
+gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n\
+gemini-pro-orchestrator\tOrchestrator (Carbon)\n\
+gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
+
+        let models = agy::parse_agy_models_output(sample);
+        let carbon = models.iter().find(|m| m.id == "gemini-4-carbon").unwrap();
+        assert_eq!(carbon.name, "Gemini 4 Carbon");
+        assert_eq!(carbon.supported_efforts, vec!["low", "medium", "high"]);
+        assert!(carbon.effort_in_slug);
+
+        let neon = models.iter().find(|m| m.id == "gemini-4-neon").unwrap();
+        assert_eq!(neon.supported_efforts, vec!["medium", "xhigh"]);
+
+        assert!(models.iter().any(|m| m.id == "gemini-pro-orchestrator-neon"));
+        let gpt_oss = models.iter().find(|m| m.id == "gpt-oss-120b-medium").unwrap();
+        assert!(gpt_oss.supported_efforts.is_empty(), "single-variant slug stays 1-click");
+
+        assert!(agy::model_slug_has_effort_suffix("gemini-4-neon-max"));
+        assert_eq!(agy::normalize_permission_preset(Some("follow_agy")), "auto");
+        assert_eq!(agy::normalize_permission_preset(Some("smart")), "auto");
+        assert_eq!(agy::normalize_permission_preset(Some("accept_edits")), "accept-edits");
+        assert_eq!(agy::normalize_permission_preset(Some("review")), "default");
+        assert_eq!(agy::normalize_permission_preset(Some("plan")), "plan");
+        assert_eq!(agy::normalize_permission_preset(Some("turbo")), "full_access");
+        assert_eq!(agy::resolve_cli_flags_for_preset("auto"), (Some("auto"), false));
+        assert_eq!(agy::resolve_cli_flags_for_preset("accept-edits"), (Some("accept-edits"), false));
+        assert_eq!(agy::resolve_cli_flags_for_preset("default"), (Some("default"), false));
+        assert_eq!(agy::resolve_cli_flags_for_preset("plan"), (Some("plan"), false));
+        assert_eq!(agy::resolve_cli_flags_for_preset("full_access"), (None, true));
+
+        let sample_cfg = serde_json::json!([
+            {
+                "id": "model",
+                "options": [
+                    { "value": "gemini-4-neon" },
+                    { "value": "gpt-oss-120b-medium" }
+                ]
+            }
+        ]);
+        assert_eq!(
+            agy::resolve_acp_model_and_effort(Some("gemini-4-neon-high"), None, &sample_cfg),
+            (Some("gemini-4-neon".to_string()), Some("high".to_string()))
+        );
+        assert_eq!(
+            agy::resolve_acp_model_and_effort(Some("gpt-oss-120b-medium"), None, &sample_cfg),
+            (Some("gpt-oss-120b-medium".to_string()), None)
+        );
+
+        let agy_adapter = adapter_for(AgentProvider::Agy);
+        let err_ev = agy_adapter
+            .parse_stream_line(
+                r#"{"event":"step_update","step_update":{"step_type":"error_message","message":"Rate limit hit"}}"#,
+            )
+            .expect("must parse step_update error_message");
+        assert!(matches!(
+            err_ev,
+            AgentStreamEvent::ErrorMessage { ref message } if message == "Rate limit hit"
+        ));
     }
 }

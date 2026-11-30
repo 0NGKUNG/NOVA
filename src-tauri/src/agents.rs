@@ -6,12 +6,13 @@
 //! Island composer, usage popover, and prompt dispatcher) interacts exclusively through
 //! this provider-agnostic boundary.
 
+pub mod acp;
 pub mod agy;
 pub mod codex_cli;
 
 use crate::models::{
     AgentCapabilities, AgentDescriptor, AgentModelOption, AgentPermissionOption,
-    AgentUsageSnapshot,
+    AgentUsageSnapshot, SlashCommandItem,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -103,10 +104,9 @@ pub struct AgentTurnRequest<'a> {
     pub workspace_dir: &'a Path,
     pub resume_conversation_id: Option<&'a str>,
     pub prompt: &'a str,
-    pub mode: &'a str,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
-    pub skip_permissions: bool,
+    pub permission_preset: Option<&'a str>,
     pub sandbox_mode: Option<&'a str>,
     pub approval_policy: Option<&'a str>,
     pub images: &'a [PathBuf],
@@ -175,6 +175,18 @@ pub trait AgentAdapter: Send + Sync {
     fn list_models(&self, cli_path: Option<&Path>) -> Vec<AgentModelOption>;
     fn permission_presets(&self) -> Vec<AgentPermissionOption>;
     fn default_permission_preset(&self) -> &'static str;
+    fn slash_commands(&self) -> Vec<SlashCommandItem> {
+        Vec::new()
+    }
+    fn custom_agents(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn account_tier(&self) -> Option<String> {
+        None
+    }
+    fn cli_version(&self) -> Option<String> {
+        None
+    }
     fn format_prompt_with_images(&self, prompt: &str, images: &[PathBuf]) -> String;
     fn spawn_turn(&self, cli_path: &Path, req: &AgentTurnRequest<'_>) -> Result<Child, String>;
     fn parse_stream_line(&self, line: &str) -> Option<AgentStreamEvent>;
@@ -219,6 +231,10 @@ pub fn build_agent_descriptors() -> Vec<AgentDescriptor> {
                 models,
                 permission_presets: adapter.permission_presets(),
                 default_permission_preset: adapter.default_permission_preset().to_string(),
+                available_commands: adapter.slash_commands(),
+                custom_agents: adapter.custom_agents(),
+                account_tier: adapter.account_tier(),
+                cli_version: adapter.cli_version(),
             }
         })
         .collect()
@@ -234,6 +250,13 @@ const USAGE_CACHE_TTL: Duration = Duration::from_secs(30);
 fn usage_cache() -> &'static Mutex<HashMap<AgentProvider, CachedUsageEntry>> {
     static CACHE: OnceLock<Mutex<HashMap<AgentProvider, CachedUsageEntry>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Clears any server-side cached usage snapshot for `provider` (e.g. after switching accounts).
+pub fn clear_usage_cache(provider: AgentProvider) {
+    if let Ok(mut guard) = usage_cache().lock() {
+        guard.remove(&provider);
+    }
 }
 
 /// Reads an agent's rate-limit / usage snapshot with a 30s server-side cache unless `force` is true.

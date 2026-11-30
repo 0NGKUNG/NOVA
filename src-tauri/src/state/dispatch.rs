@@ -7,8 +7,7 @@ use super::{
     snapshot_logs_into_latest_turn, truncate_chars, AppCore,
 };
 use crate::agents::{
-    adapter_for, agy::model_slug_has_effort_suffix, codex_cli, AgentProvider, AgentStreamEvent,
-    AgentTurnRequest,
+    adapter_for, agy, codex_cli, AgentProvider, AgentStreamEvent, AgentTurnRequest,
 };
 use crate::models::{
     AgentDefaultConfig, AgentSession, FileDiffPreview, FocusGroup, SessionStep, SessionTurn,
@@ -22,11 +21,10 @@ use std::sync::{Arc, Mutex};
 pub struct WarmAgyWorker {
     pub pid: u32,
     pub stdin: Arc<Mutex<std::process::ChildStdin>>,
-    pub mode: String,
+    pub permission_preset: String,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub workspace_path: String,
-    pub skip_permissions: bool,
     pub turn_active: bool,
     pub last_used_at: std::time::Instant,
 }
@@ -35,13 +33,15 @@ pub struct DispatchPromptParams<'a> {
     pub workspace_path: &'a str,
     pub conversation_id: Option<&'a str>,
     pub prompt: &'a str,
-    pub mode: Option<&'a str>,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub requested_provider: Option<&'a str>,
     pub requested_permission_preset: Option<&'a str>,
     pub requested_sandbox: Option<&'a str>,
     pub requested_approval: Option<&'a str>,
+    pub sandbox_enabled: Option<bool>,
+    pub extra_dirs: Option<&'a [String]>,
+    pub custom_agent: Option<&'a str>,
     pub image_data_url: Option<&'a str>,
     pub images: Option<&'a [(String, Option<String>)]>,
 }
@@ -405,10 +405,10 @@ impl AppCore {
             }
             let action = {
                 let mut g = self.inner.lock().unwrap();
-                if let Some(sess) = g.sessions.iter_mut().find(|s| s.conversation_id == cid) {
-                    if (sess.status == "active" || sess.status == "waiting_approval")
-                        && sess.runtime_provider.is_some()
-                    {
+                if let Some(sess) = g.sessions.iter_mut().find(|s| {
+                    s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid)
+                }) {
+                    if sess.status == "active" || sess.status == "waiting_approval" {
                         if caps.ide_hook_observation {
                             sess.queued_messages.push(final_prompt.clone());
                             sess.updated_at = chrono::Utc::now().to_rfc3339();
@@ -446,19 +446,39 @@ impl AppCore {
             .resolve_cli_path()
             .ok_or_else(|| adapter.missing_cli_error().to_string())?;
 
-        // Resolve provider permission preset / sandbox / approval cleanly without unreachable dead code
-        let effective_preset = params
+        // Resolve provider-scoped permission preset cleanly (per-request > per-session > Settings -> Agents > adapter default).
+        let agent_cfg_default_preset = {
+            let g = self.inner.lock().unwrap();
+            g.settings
+                .agent_configs
+                .get(adapter.id())
+                .and_then(|cfg| {
+                    cfg.default_permission
+                        .as_deref()
+                        .or(cfg.last_used_permission.as_deref())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                })
+        };
+
+        let raw_preset = params
             .requested_permission_preset
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
-            .or(saved_preset);
+            .or(saved_preset)
+            .or(agent_cfg_default_preset)
+            .unwrap_or_else(|| adapter.default_permission_preset().to_string());
+
+        let effective_preset = if runtime_provider == AgentProvider::Agy {
+            agy::normalize_permission_preset(Some(&raw_preset)).to_string()
+        } else {
+            raw_preset
+        };
 
         let (runtime_sandbox, runtime_approval) = if runtime_provider == AgentProvider::CodexCli {
-            let (preset_sb, preset_ap) = effective_preset
-                .as_deref()
-                .map(codex_cli::resolve_permission_preset)
-                .unwrap_or(("workspace-write", "on-request"));
+            let (preset_sb, preset_ap) = codex_cli::resolve_permission_preset(&effective_preset);
             let sb = params
                 .requested_sandbox
                 .map(str::trim)
@@ -514,16 +534,13 @@ impl AppCore {
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| clean_ws.clone());
 
-        let (effective_perm, resume_cli_cid, ide_handoff_context) = {
+        let (resume_cli_cid, ide_handoff_context) = {
             let g = self.inner.lock().unwrap();
             let target_sess = params.conversation_id.and_then(|cid| {
                 g.sessions.iter().find(|s| {
                     s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid)
                 })
             });
-            let perm = target_sess
-                .and_then(|s| s.permission_override.clone())
-                .unwrap_or_else(|| g.settings.permission_mode.clone());
             let cli_cid = target_sess.and_then(|s| s.cli_conversation_id.clone());
             let handoff_ctx = if target_sess.is_some() && cli_cid.is_none() {
                 target_sess.map(|s| {
@@ -547,12 +564,8 @@ impl AppCore {
             } else {
                 None
             };
-            (perm, cli_cid, handoff_ctx)
+            (cli_cid, handoff_ctx)
         };
-
-        let agent_mode = params.mode.unwrap_or("auto");
-        let skip_perms = effective_perm.eq_ignore_ascii_case("turbo")
-            || (effective_perm.eq_ignore_ascii_case("follow_agy") && agent_mode == "auto");
 
         let req_model: Option<String> = params
             .model
@@ -571,6 +584,72 @@ impl AppCore {
             .map(str::to_string)
             .or_else(|| (!caps.persistent_stream).then_some(saved_effort).flatten());
 
+        // 2.5 Native ACP transport for Antigravity CLI (`agy.exe acp --stdio`):
+        //     Runs the real `agy.exe` permission engine, live modes (`auto`, `accept-edits`,
+        //     `default`, `plan`, `--dangerously-skip-permissions`), `--sandbox`, `--add-dir`,
+        //     `--agent`, dynamic models, and native `session/request_permission`.
+        if runtime_provider == AgentProvider::Agy {
+            let (resolved_sandbox_enabled, resolved_extra_dirs, resolved_custom_agent) = {
+                let g = self.inner.lock().unwrap();
+                let existing = params.conversation_id.and_then(|cid| {
+                    g.sessions.iter().find(|s| {
+                        s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid)
+                    })
+                });
+                let agy_cfg = g.settings.agent_configs.get("agy");
+                let sb = params
+                    .sandbox_enabled
+                    .or_else(|| existing.map(|s| s.runtime_sandbox_enabled))
+                    .or_else(|| agy_cfg.map(|c| c.sandbox_enabled))
+                    .unwrap_or(false);
+                let dirs: Vec<String> = params
+                    .extra_dirs
+                    .map(|slice| {
+                        slice
+                            .iter()
+                            .map(|d| d.trim().to_string())
+                            .filter(|d| !d.is_empty() && std::path::Path::new(d).is_dir())
+                            .collect()
+                    })
+                    .or_else(|| existing.map(|s| s.runtime_extra_dirs.clone()))
+                    .unwrap_or_default();
+                let custom_ag = match params.custom_agent {
+                    Some(raw) => {
+                        let t = raw.trim();
+                        (!t.is_empty() && !t.eq_ignore_ascii_case("default"))
+                            .then(|| t.to_string())
+                    }
+                    None => existing
+                        .and_then(|s| s.runtime_custom_agent.clone())
+                        .or_else(|| agy_cfg.and_then(|c| c.custom_agent.clone())),
+                };
+                (sb, dirs, custom_ag)
+            };
+
+            let summary_prompt = clean_user_prompt(&final_prompt)
+                .unwrap_or_else(|| truncate_chars(&final_prompt, 16_000));
+            return self.dispatch_acp_prompt(super::acp_dispatch::AcpTurnDispatch {
+                provider: runtime_provider,
+                cli_path: agent_cli,
+                conversation_id: params
+                    .conversation_id
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                workspace_path: dir_buf,
+                workspace_name: ws_name,
+                prompt: params.prompt.trim().to_string(),
+                summary_prompt,
+                images: saved_paths,
+                model: req_model,
+                effort: req_effort,
+                permission_preset: effective_preset,
+                sandbox_enabled: resolved_sandbox_enabled,
+                extra_dirs: resolved_extra_dirs,
+                custom_agent: resolved_custom_agent,
+            });
+        }
+
         let requested_display_model = req_model.as_deref().and_then(humanize_model_name);
 
         // Remember last-used provider & per-agent choices for Settings -> Agents "Remember Last Used"
@@ -585,12 +664,7 @@ impl AppCore {
                 .or_insert_with(AgentDefaultConfig::default);
             cfg.last_used_model = Some(req_model.clone().unwrap_or_default());
             cfg.last_used_effort = Some(req_effort.clone().unwrap_or_default());
-            if let Some(ref preset) = effective_preset {
-                cfg.last_used_permission = Some(preset.clone());
-            }
-            if caps.modes {
-                cfg.last_used_mode = Some(agent_mode.to_string());
-            }
+            cfg.last_used_permission = Some(effective_preset.clone());
         }
 
         let prompt_for_cli = match ide_handoff_context.as_deref().filter(|s| !s.is_empty()) {
@@ -649,14 +723,15 @@ impl AppCore {
                         let effort_ok = match req_effort.as_deref() {
                             None => true,
                             Some(re) => {
-                                w.model.as_deref().is_some_and(model_slug_has_effort_suffix)
+                                w.model
+                                    .as_deref()
+                                    .is_some_and(agy::model_slug_has_effort_suffix)
                                     || w.effort.as_deref() == Some(re)
                             }
                         };
                         !w.turn_active
                             && same_ws
-                            && w.mode == agent_mode
-                            && w.skip_permissions == skip_perms
+                            && w.permission_preset == effective_preset
                             && model_ok
                             && effort_ok
                     });
@@ -666,6 +741,8 @@ impl AppCore {
                             w.last_used_at = std::time::Instant::now();
                             let w_pid = w.pid;
                             let w_stdin = w.stdin.clone();
+                            let w_model = w.model.clone();
+                            let w_effort = w.effort.clone();
                             g.bg_pids.insert(canon.clone(), w_pid);
                             if let Some(sess) =
                                 g.sessions.iter_mut().find(|s| s.conversation_id == *canon)
@@ -677,10 +754,15 @@ impl AppCore {
                                 sess.runtime_provider = Some(runtime_provider);
                                 sess.runtime_sandbox = runtime_sandbox.clone();
                                 sess.runtime_approval = runtime_approval.clone();
-                                sess.runtime_permission_preset = effective_preset.clone();
-                                sess.runtime_model = req_model.clone();
-                                sess.runtime_effort = req_effort.clone();
-                                sess.runtime_mode = caps.modes.then(|| agent_mode.to_string());
+                                sess.runtime_permission_preset = Some(effective_preset.clone());
+                                if req_model.is_some() {
+                                    sess.runtime_model = req_model.clone();
+                                    sess.runtime_effort = req_effort.clone();
+                                } else {
+                                    // Preserve the warm worker's active model/effort when keeping "Current model"
+                                    sess.runtime_model = w_model;
+                                    sess.runtime_effort = w_effort;
+                                }
                                 sess.stop_requested = false;
                                 sess.last_user_input = Some(summary_prompt.clone());
                                 for prev_turn in &mut sess.turns {
@@ -811,10 +893,9 @@ impl AppCore {
             workspace_dir: &dir_buf,
             resume_conversation_id: resume_cli_cid.as_deref(),
             prompt: &prompt_for_cli,
-            mode: agent_mode,
             model: req_model.as_deref(),
             effort: req_effort.as_deref(),
-            skip_permissions: skip_perms,
+            permission_preset: Some(effective_preset.as_str()),
             sandbox_mode: runtime_sandbox.as_deref(),
             approval_policy: runtime_approval.as_deref(),
             images: &saved_paths,
@@ -875,10 +956,9 @@ impl AppCore {
                     sess.runtime_provider = Some(runtime_provider);
                     sess.runtime_sandbox = runtime_sandbox.clone();
                     sess.runtime_approval = runtime_approval.clone();
-                    sess.runtime_permission_preset = effective_preset.clone();
+                    sess.runtime_permission_preset = Some(effective_preset.clone());
                     sess.runtime_model = req_model.clone();
                     sess.runtime_effort = req_effort.clone();
-                    sess.runtime_mode = caps.modes.then(|| agent_mode.to_string());
                     sess.stop_requested = false;
                     sess.last_user_input = Some(summary_prompt.clone());
                     if let Some(m) = requested_display_model.clone() {
@@ -928,10 +1008,9 @@ impl AppCore {
                         runtime_provider: Some(runtime_provider),
                         runtime_sandbox: runtime_sandbox.clone(),
                         runtime_approval: runtime_approval.clone(),
-                        runtime_permission_preset: effective_preset.clone(),
+                        runtime_permission_preset: Some(effective_preset.clone()),
                         runtime_model: req_model.clone(),
                         runtime_effort: req_effort.clone(),
-                        runtime_mode: caps.modes.then(|| agent_mode.to_string()),
                         workspace_path: clean_ws.clone(),
                         workspace_name: ws_name,
                         git_branch: detect_git_branch_for_dir(&clean_ws),
@@ -969,7 +1048,6 @@ impl AppCore {
                         bg_running: true,
                         cli_conversation_id: None,
                         last_error: None,
-                        permission_override: None,
                         active_tool: None,
                         steps: Vec::new(),
                         diffs: Vec::new(),
@@ -979,6 +1057,12 @@ impl AppCore {
                         updated_at: now,
                         commands_count: 0,
                         files_touched_count: 0,
+                        context_used_tokens: None,
+                        context_window_tokens: None,
+                        available_commands: Vec::new(),
+                        runtime_sandbox_enabled: false,
+                        runtime_extra_dirs: Vec::new(),
+                        runtime_custom_agent: None,
                     },
                 );
                 pending_id
@@ -991,11 +1075,10 @@ impl AppCore {
                     WarmAgyWorker {
                         pid,
                         stdin: stdin.clone(),
-                        mode: agent_mode.to_string(),
+                        permission_preset: effective_preset,
                         model: req_model,
                         effort: req_effort,
                         workspace_path: clean_ws,
-                        skip_permissions: skip_perms,
                         turn_active: true,
                         last_used_at: std::time::Instant::now(),
                     },
@@ -1030,7 +1113,9 @@ impl AppCore {
         tokio::task::spawn_blocking(move || {
             let adapter = adapter_for(runtime_provider);
             let caps = adapter.capabilities();
-            let record_stream_steps = !caps.ide_hook_observation;
+            let hooks_active =
+                caps.ide_hook_observation && reaper_core.cached_agy_hooks(false).nova_enabled;
+            let record_stream_steps = !hooks_active;
 
             let mut active_cid = tracked_cid;
             let mut streamed_text = String::new();
@@ -1472,7 +1557,7 @@ impl AppCore {
         }))
     }
 
-    /// Gracefully terminates all warm persistent worker processes and background PIDs.
+    /// Gracefully terminates all warm persistent worker processes, ACP workers, and background PIDs.
     pub fn shutdown_warm_workers(&self) {
         let mut pids: Vec<u32> = Vec::new();
         {
@@ -1480,6 +1565,12 @@ impl AppCore {
             for (_, w) in g.warm_workers.drain() {
                 if !pids.contains(&w.pid) {
                     pids.push(w.pid);
+                }
+            }
+            for (_, w) in g.acp_workers.drain() {
+                let p = w.client.pid();
+                if !pids.contains(&p) {
+                    pids.push(p);
                 }
             }
             for (_, p) in g.bg_pids.drain() {
