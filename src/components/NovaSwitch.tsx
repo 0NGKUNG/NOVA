@@ -83,3 +83,9 @@ export const StatusBanner: React.FC<StatusBannerProps> = ({
     </div>
   );
 };
+
+export {
+  NovaSelect,
+  type NovaSelectOption,
+  type NovaSelectProps,
+} from "./NovaSelect";

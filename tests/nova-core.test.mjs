@@ -552,6 +552,19 @@ test("Removed features are completely deleted front-to-back (files, routes, Carg
   );
   assert.ok(serverRs.includes("/agy/workers/reset"), "AGY warm worker reset endpoint must exist");
   assert.ok(fs.existsSync(path.resolve("src/components/NovaSwitch.tsx")), "Reusable Obsidian NovaSwitch / SettingRow / StatusBanner components must exist");
+  assert.ok(fs.existsSync(path.resolve("src/components/NovaSelect.tsx")), "Reusable Obsidian NovaSelect component must exist");
+  const uiFiles = [
+    ...fs.readdirSync(path.resolve("src/components")).map((f) => path.join("src/components", f)),
+    ...fs.readdirSync(path.resolve("src/surfaces")).map((f) => path.join("src/surfaces", f)),
+  ].filter((p) => p.endsWith(".tsx"));
+  for (const rel of uiFiles) {
+    const src = fs.readFileSync(path.resolve(rel), "utf8");
+    assert.equal(
+      /<select[\s>]/.test(src),
+      false,
+      `${rel} must use custom Obsidian NovaSelect instead of native <select>`
+    );
+  }
   assert.ok(composerSrc.includes("NOVA_CLIENT_COMMANDS"), "Composer must include NOVA native client slash commands");
   const hubSurfaceSrc = fs.readFileSync(path.resolve("src/surfaces/HubSurface.tsx"), "utf8");
   assert.ok(

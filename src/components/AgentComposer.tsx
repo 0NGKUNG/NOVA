@@ -36,6 +36,7 @@ import {
 } from "../lib/projectHistory";
 import {
   encodeModelSelection,
+  getAgentConfig,
   getAgentDescriptor,
   getEnabledAgentDescriptors,
   resolveDefaultAgentProvider,
@@ -43,6 +44,7 @@ import {
 } from "../agents/registry";
 import { useIslandPopover } from "./IslandPopover";
 import { ModelEffortPicker } from "./ModelEffortPicker";
+import { NovaSelect } from "./NovaSelect";
 import { AgentUsagePopover } from "./AgentUsagePopover";
 import { ContextMeterPopover } from "./ContextMeterPopover";
 
@@ -1383,19 +1385,21 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                         {(descriptor.customAgents?.length ?? 0) > 0 && (
                           <div className="nova-composer-menu-agent-row">
                             <Bot size={14} />
-                            <select
+                            <NovaSelect
+                              compact
+                              insideIslandPopover
                               className="nova-composer-menu-select"
-                              aria-label="Custom AGY agent"
+                              ariaLabel="Custom AGY agent"
                               value={customAgent}
-                              onChange={(e) => setCustomAgent(e.target.value)}
-                            >
-                              <option value="">Default agent</option>
-                              {descriptor.customAgents!.map((ag) => (
-                                <option key={ag} value={ag}>
-                                  {ag}
-                                </option>
-                              ))}
-                            </select>
+                              options={[
+                                { value: "", label: "Default agent" },
+                                ...descriptor.customAgents!.map((ag) => ({
+                                  value: ag,
+                                  label: ag,
+                                })),
+                              ]}
+                              onChange={setCustomAgent}
+                            />
                           </div>
                         )}
                       </>
@@ -1440,6 +1444,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
             {showControls && caps.usageTracking && (
               <AgentUsagePopover
                 descriptor={descriptor}
+                agentConfig={getAgentConfig(snapshot, descriptor.id)}
                 onOpen={() => setAttachmentMenuOpen(false)}
               />
             )}

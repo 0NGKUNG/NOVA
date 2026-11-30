@@ -7,6 +7,15 @@ export type AgyPermissionPreset = "auto" | "accept-edits" | "default" | "plan" |
 export type AgentProvider = "agy" | "codex_cli";
 export type AgentModelMode = "cli_default" | "last_used" | "pinned";
 
+export interface AgentAccountProfile {
+  id: string;
+  label: string;
+  codexHome?: string | null;
+  email?: string | null;
+  planType?: string | null;
+  workspaceName?: string | null;
+}
+
 export interface AgentDefaultConfig {
   enabled: boolean;
   defaultModelMode: AgentModelMode;
@@ -18,6 +27,8 @@ export interface AgentDefaultConfig {
   lastUsedPermission?: string | null;
   sandboxEnabled?: boolean;
   customAgent?: string | null;
+  activeAccountId?: string | null;
+  accounts?: AgentAccountProfile[];
 }
 
 export interface AgentCapabilities {
@@ -351,6 +362,28 @@ export interface AgentUsageSnapshot {
   provider: AgentProvider;
   windows: AgentUsageWindow[];
   updatedAt: string;
+}
+
+export interface AgentAccountUsageEntry {
+  id: string;
+  label: string;
+  isDefault: boolean;
+  isActive: boolean;
+  signedIn: boolean;
+  email?: string | null;
+  planType?: string | null;
+  workspaceName?: string | null;
+  usage?: AgentUsageSnapshot | null;
+  error?: string | null;
+  updatedAt: string;
+}
+
+export interface CodexLoginStatus {
+  active: boolean;
+  accountId?: string | null;
+  phase: "idle" | "awaiting_browser" | "completed" | "failed" | "cancelled";
+  authUrl?: string | null;
+  message?: string | null;
 }
 
 export interface WorkspaceEntry {
