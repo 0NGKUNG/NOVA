@@ -22,8 +22,9 @@ pub fn installed_hook_exe_path() -> PathBuf {
 }
 
 /// Ensures `nova-hook.exe` is copied into `%LOCALAPPDATA%\NOVA\bin\nova-hook.exe`
-/// from the workspace build (`target/release/nova-hook.exe` or `target/debug/nova-hook.exe`
-/// or sibling directory of `nova.exe`) so hooks survive rebuilds and directory moves.
+/// from the newest available build (`target/debug`, `target/release`, or sibling of `nova.exe`)
+/// so hooks survive rebuilds and directory moves without letting a stale release binary
+/// shadow a freshly compiled dev binary.
 pub fn sync_hook_binary() -> PathBuf {
     let dest = installed_hook_exe_path();
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -42,10 +43,26 @@ pub fn sync_hook_binary() -> PathBuf {
         }
     }
 
-    for src in candidates {
-        if src.exists() && src != dest {
+    let newest = candidates
+        .into_iter()
+        .filter(|src| src.is_file() && src != &dest)
+        .filter_map(|src| {
+            let meta = fs::metadata(&src).ok()?;
+            let mtime = meta.modified().ok().unwrap_or(std::time::UNIX_EPOCH);
+            Some((src, mtime, meta.len()))
+        })
+        .max_by_key(|(_, mtime, _)| *mtime);
+
+    if let Some((src, src_mtime, src_len)) = newest {
+        let should_copy = match fs::metadata(&dest) {
+            Ok(dst_meta) => {
+                let dst_mtime = dst_meta.modified().ok().unwrap_or(std::time::UNIX_EPOCH);
+                src_mtime > dst_mtime || src_len != dst_meta.len()
+            }
+            Err(_) => true,
+        };
+        if should_copy {
             let _ = fs::copy(&src, &dest);
-            break;
         }
     }
     upgrade_existing_pretool_timeout_if_installed();
@@ -217,6 +234,7 @@ pub fn inspect_antigravity_hooks(approve_in_island: bool) -> AgyHookStatus {
         nova_enabled,
         coucou_detected,
         coucou_enabled,
+        detected_app_preset: read_antigravity_app_permission_preset("").to_string(),
         diff_preview: diff.unified_diff,
         proposed_json,
     }
@@ -286,4 +304,153 @@ pub fn apply_antigravity_hooks(
         .map_err(|e| format!("Failed writing hooks.json: {e}"))?;
 
     Ok((inspect_antigravity_hooks(approve_in_island), backup_path))
+}
+
+fn gemini_config_dir() -> PathBuf {
+    let home = env::var_os("USERPROFILE")
+        .or_else(|| env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    home.join(".gemini").join("config")
+}
+
+fn normalize_fs_path_for_match(raw: &str) -> String {
+    let mut s = raw.trim().replace('/', "\\");
+    if let Some(rest) = s.strip_prefix("\\\\?\\") {
+        s = rest.to_string();
+    }
+    while s.len() > 3 && s.ends_with('\\') {
+        s.pop();
+    }
+    s.to_ascii_lowercase()
+}
+
+fn decode_file_uri_path(uri: &str) -> Option<String> {
+    let stripped = uri
+        .trim()
+        .strip_prefix("file:///")
+        .or_else(|| uri.trim().strip_prefix("file://"))?;
+    let bytes = stripped.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    let decoded = String::from_utf8(out).ok()?;
+    Some(normalize_fs_path_for_match(&decoded))
+}
+
+pub fn normalize_antigravity_app_preset(raw: Option<&str>) -> &'static str {
+    let lower = raw.unwrap_or_default().trim().to_ascii_lowercase();
+    if lower.contains("turbo") {
+        "turbo"
+    } else if lower.contains("request_review") || lower.contains("request-review") {
+        "request_review"
+    } else if lower.contains("auto") {
+        "auto"
+    } else {
+        "default"
+    }
+}
+
+/// Reads Antigravity Desktop App's effective permission preset (`turbo`, `auto`, `default`,
+/// or `request_review`) from `~/.gemini/config/projects/*.json` (project override matching
+/// `workspace_path`) falling back to `~/.gemini/config/config.json` (`userSettings.permissionPreset`).
+pub fn read_antigravity_app_permission_preset(workspace_path: &str) -> &'static str {
+    let cfg_dir = gemini_config_dir();
+    let target_ws = normalize_fs_path_for_match(workspace_path);
+
+    if !target_ws.is_empty() {
+        let projects_dir = cfg_dir.join("projects");
+        if let Ok(entries) = fs::read_dir(&projects_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()) != Some("json") {
+                    continue;
+                }
+                let Ok(raw) = fs::read_to_string(&p) else {
+                    continue;
+                };
+                let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+                    continue;
+                };
+                let matches_ws = val
+                    .get("projectResources")
+                    .and_then(|pr| pr.get("resources"))
+                    .and_then(|r| r.as_array())
+                    .is_some_and(|arr| {
+                        arr.iter().any(|item| {
+                            item.get("folderUri")
+                                .and_then(|u| u.as_str())
+                                .and_then(decode_file_uri_path)
+                                .is_some_and(|decoded| decoded == target_ws)
+                        })
+                    });
+                if matches_ws {
+                    if let Some(override_preset) = val
+                        .get("settings")
+                        .and_then(|s| s.get("permissionPreset"))
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        return normalize_antigravity_app_preset(Some(override_preset));
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    let global_raw = fs::read_to_string(cfg_dir.join("config.json")).unwrap_or_default();
+    let global_preset = serde_json::from_str::<Value>(&global_raw)
+        .ok()
+        .and_then(|v| {
+            v.get("userSettings")
+                .and_then(|u| u.get("permissionPreset"))
+                .and_then(|p| p.as_str())
+                .map(|s| s.to_string())
+        });
+    normalize_antigravity_app_preset(global_preset.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_windows_folder_uri_for_project_matching() {
+        let decoded = decode_file_uri_path("file:///c%3A/Users/ongch/Desktop/NOVA").unwrap();
+        assert_eq!(decoded, normalize_fs_path_for_match(r"C:\Users\ongch\Desktop\NOVA\"));
+    }
+
+    #[test]
+    fn normalizes_antigravity_app_permission_presets() {
+        assert_eq!(
+            normalize_antigravity_app_preset(Some("AGENT_PERMISSION_PRESET_TURBO")),
+            "turbo"
+        );
+        assert_eq!(
+            normalize_antigravity_app_preset(Some("AGENT_PERMISSION_PRESET_AUTO")),
+            "auto"
+        );
+        assert_eq!(
+            normalize_antigravity_app_preset(Some("AGENT_PERMISSION_PRESET_REQUEST_REVIEW")),
+            "request_review"
+        );
+        assert_eq!(
+            normalize_antigravity_app_preset(Some("AGENT_PERMISSION_PRESET_DEFAULT")),
+            "default"
+        );
+        assert_eq!(normalize_antigravity_app_preset(None), "default");
+    }
 }
