@@ -130,29 +130,21 @@ fn codex_permission_presets() -> Vec<AgentPermissionOption> {
             id: "ask".into(),
             label: "Ask for approval".into(),
             hint: "Read and edit workspace files; ask before leaving the workspace.".into(),
-            label_th: Some("ขออนุมัติ".into()),
-            hint_th: Some("แก้ไขไฟล์ใน workspace และขออนุมัติเมื่อต้องทำเกินขอบเขต".into()),
         },
         AgentPermissionOption {
             id: "smart".into(),
             label: "Approve for me".into(),
             hint: "Codex automatically reviews approval requests.".into(),
-            label_th: Some("อนุมัติแทนฉัน".into()),
-            hint_th: Some("ให้ Codex ตรวจสอบคำขออนุมัติโดยอัตโนมัติ".into()),
         },
         AgentPermissionOption {
             id: "full_access".into(),
             label: "Full Access".into(),
             hint: "Disable sandboxing and command approvals.".into(),
-            label_th: Some("สิทธิ์เต็ม".into()),
-            hint_th: Some("ปิด sandbox และไม่ขออนุมัติคำสั่ง".into()),
         },
         AgentPermissionOption {
             id: "review".into(),
             label: "Read Only".into(),
             hint: "Read workspace files without making changes.".into(),
-            label_th: Some("อ่านอย่างเดียว".into()),
-            hint_th: Some("อ่านไฟล์ใน workspace โดยไม่แก้ไข".into()),
         },
     ]
 }
@@ -244,8 +236,6 @@ impl AgentAdapter for CodexAdapter {
             resume: true,
             model_selection: true,
             effort_selection: true,
-            modes: false,
-            host_permission_controls: false,
             ide_hook_observation: false,
             image_attachments: true,
             usage_tracking: true,

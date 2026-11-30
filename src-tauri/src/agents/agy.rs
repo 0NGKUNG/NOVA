@@ -1,7 +1,8 @@
 //! Antigravity (`agy.exe`) CLI adapter.
 //!
-//! Owns AGY binary discovery, model catalog, persistent NDJSON stream spawning,
-//! stream event parsing, image prompt formatting, and `/usage` inspection.
+//! Owns AGY binary discovery, live `agy models` catalog (with static fallback),
+//! CLI permission preset mapping, persistent NDJSON stream spawning, stream event
+//! parsing, image prompt formatting, and `/usage` inspection.
 
 use super::{
     silent_std_command, silent_tokio_command, AgentAdapter, AgentProvider, AgentStreamEvent,
@@ -9,16 +10,19 @@ use super::{
 };
 use crate::models::{
     AgentCapabilities, AgentModelOption, AgentPermissionOption, AgentUsageSnapshot,
-    AgentUsageWindow,
+    AgentUsageWindow, SlashCommandItem,
 };
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 pub struct AgyAdapter;
 
 pub static AGY_ADAPTER: AgyAdapter = AgyAdapter;
+
+const EFFORT_ORDER: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// Returns true if an `agy` model slug already carries an explicit reasoning-effort suffix.
 pub fn model_slug_has_effort_suffix(model: &str) -> bool {
@@ -27,6 +31,81 @@ pub fn model_slug_has_effort_suffix(model: &str) -> bool {
         || lower.ends_with("-medium")
         || lower.ends_with("-high")
         || lower.ends_with("-xhigh")
+        || lower.ends_with("-max")
+}
+
+/// Normalizes an AGY CLI permission mode (including graceful migration from legacy presets).
+pub fn normalize_permission_preset(raw: Option<&str>) -> &'static str {
+    match raw
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "accept_edits" | "accept-edits" => "accept-edits",
+        "default" | "review" | "request_review" | "ask" => "default",
+        "plan" => "plan",
+        "full_access" | "full-access" | "turbo" => "full_access",
+        _ => "auto",
+    }
+}
+
+/// Maps a normalized AGY CLI mode into `(optional ACP/CLI mode value, --dangerously-skip-permissions)`.
+pub fn resolve_cli_flags_for_preset(preset: &str) -> (Option<&'static str>, bool) {
+    match normalize_permission_preset(Some(preset)) {
+        "full_access" => (None, true),
+        "accept-edits" => (Some("accept-edits"), false),
+        "default" => (Some("default"), false),
+        "plan" => (Some("plan"), false),
+        _ => (Some("auto"), false),
+    }
+}
+
+/// Resolves a NOVA `(model, effort)` pair into `(configId="model" value, optional configId="thought_level" value)`
+/// validated against `agy.exe acp`'s live `configOptions`.
+pub fn resolve_acp_model_and_effort(
+    raw_model: Option<&str>,
+    raw_effort: Option<&str>,
+    config_options: &Value,
+) -> (Option<String>, Option<String>) {
+    let clean_model = raw_model
+        .map(str::trim)
+        .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("auto"));
+    let clean_effort = raw_effort
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+        .map(|e| e.to_ascii_lowercase());
+
+    let Some(model_str) = clean_model else {
+        return (None, clean_effort);
+    };
+
+    let allowed_models = super::acp::extract_config_allowed_values(config_options, "model");
+    if allowed_models
+        .iter()
+        .any(|m| m.eq_ignore_ascii_case(model_str))
+    {
+        let exact = allowed_models
+            .into_iter()
+            .find(|m| m.eq_ignore_ascii_case(model_str))
+            .unwrap_or_else(|| model_str.to_string());
+        return (Some(exact), clean_effort);
+    }
+
+    // Split legacy suffixed slug (e.g. `gemini-4-neon-high` -> `gemini-4-neon` + `high`)
+    let lower = model_str.to_ascii_lowercase();
+    for suffix in EFFORT_ORDER {
+        let needle = format!("-{suffix}");
+        if lower.ends_with(&needle) && model_str.len() > needle.len() {
+            let base = &model_str[..model_str.len() - needle.len()];
+            return (
+                Some(base.to_string()),
+                clean_effort.or_else(|| Some(suffix.to_string())),
+            );
+        }
+    }
+
+    (Some(model_str.to_string()), clean_effort)
 }
 
 /// Resolves and caches the installed headless Antigravity CLI (`agy.exe`) path on Windows.
@@ -66,7 +145,302 @@ pub fn resolve_cli_path() -> Option<PathBuf> {
         .clone()
 }
 
-fn agy_model_catalog() -> Vec<AgentModelOption> {
+fn live_models_store() -> &'static RwLock<Option<Vec<AgentModelOption>>> {
+    static LIVE_MODELS: OnceLock<RwLock<Option<Vec<AgentModelOption>>>> = OnceLock::new();
+    LIVE_MODELS.get_or_init(|| RwLock::new(None))
+}
+
+fn model_family_hint(base_id: &str) -> Option<&'static str> {
+    match base_id {
+        "gemini-4-carbon" => Some("Frontier coding default"),
+        "gemini-4-neon" => Some("General reasoning"),
+        "gemini-4-argon" => Some("Alternative reasoning tier"),
+        "gemini-4-hydrogen" => Some("Architecture & deep debug"),
+        "gemini-pro-orchestrator"
+        | "gemini-pro-orchestrator-neon"
+        | "gemini-pro-orchestrator-argon" => Some("Plan and route work"),
+        "gemini-3.8-flash" => Some("Lowest latency"),
+        "claude-opus-5-5" => Some("Anthropic Opus"),
+        "claude-sonnet-5-5" => Some("Anthropic Sonnet"),
+        "gpt-oss-120b" | "gpt-oss-120b-medium" => Some("Open-weights coding & chat"),
+        _ => None,
+    }
+}
+
+fn split_slug_effort(slug: &str) -> Option<(&str, &'static str)> {
+    let lower = slug.to_ascii_lowercase();
+    for eff in EFFORT_ORDER {
+        let suffix = format!("-{eff}");
+        if lower.ends_with(&suffix) && slug.len() > suffix.len() {
+            return Some((&slug[..slug.len() - suffix.len()], eff));
+        }
+    }
+    None
+}
+
+fn strip_display_effort_suffix(display_name: &str) -> String {
+    let trimmed = display_name.trim();
+    for suffix in ["(Low)", "(Medium)", "(High)", "(XHigh)", "(Max)"] {
+        if let Some(stripped) = trimmed.strip_suffix(suffix) {
+            let clean = stripped.trim();
+            if !clean.is_empty() {
+                return clean.to_string();
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+/// Parses tab-separated output from `agy.exe models` into grouped `AgentModelOption` entries.
+pub fn parse_agy_models_output(raw: &str) -> Vec<AgentModelOption> {
+    struct RawRow {
+        slug: String,
+        display_name: String,
+    }
+
+    let mut rows: Vec<RawRow> = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        let Some((slug, name)) = trimmed.split_once('\t') else {
+            continue;
+        };
+        let slug = slug.trim();
+        let name = name.trim();
+        if slug.is_empty() || name.is_empty() || slug.contains(' ') {
+            continue;
+        }
+        rows.push(RawRow {
+            slug: slug.to_string(),
+            display_name: name.to_string(),
+        });
+    }
+
+    // Count how many effort variants share each base slug so single-variant slugs
+    // like `gpt-oss-120b-medium` stay selectable in one click without a 1-item submenu.
+    let mut base_counts: HashMap<String, usize> = HashMap::new();
+    for row in &rows {
+        if let Some((base, _)) = split_slug_effort(&row.slug) {
+            *base_counts.entry(base.to_string()).or_insert(0) += 1;
+        }
+    }
+
+    let mut order: Vec<String> = Vec::new();
+    let mut grouped: HashMap<String, AgentModelOption> = HashMap::new();
+
+    for row in rows {
+        if let Some((base, eff)) = split_slug_effort(&row.slug) {
+            if base_counts.get(base).copied().unwrap_or(0) > 1 {
+                let entry = grouped.entry(base.to_string()).or_insert_with(|| {
+                    order.push(base.to_string());
+                    AgentModelOption {
+                        id: base.to_string(),
+                        name: strip_display_effort_suffix(&row.display_name),
+                        hint: model_family_hint(base).map(str::to_string),
+                        supported_efforts: Vec::new(),
+                        default_effort: None,
+                        effort_in_slug: true,
+                    }
+                });
+                if !entry.supported_efforts.iter().any(|e| e == eff) {
+                    entry.supported_efforts.push(eff.to_string());
+                }
+                continue;
+            }
+        }
+
+        if !grouped.contains_key(&row.slug) {
+            order.push(row.slug.clone());
+            grouped.insert(
+                row.slug.clone(),
+                AgentModelOption {
+                    id: row.slug.clone(),
+                    name: row.display_name,
+                    hint: model_family_hint(&row.slug).map(str::to_string),
+                    supported_efforts: Vec::new(),
+                    default_effort: None,
+                    effort_in_slug: false,
+                },
+            );
+        }
+    }
+
+    let mut out = Vec::with_capacity(order.len());
+    for key in order {
+        if let Some(mut opt) = grouped.remove(&key) {
+            if !opt.supported_efforts.is_empty() {
+                opt.supported_efforts.sort_by_key(|e| {
+                    EFFORT_ORDER
+                        .iter()
+                        .position(|ord| *ord == e.as_str())
+                        .unwrap_or(EFFORT_ORDER.len())
+                });
+                let preferred = if opt.supported_efforts.iter().any(|e| e == "medium") {
+                    Some("medium".to_string())
+                } else if opt.supported_efforts.iter().any(|e| e == "high") {
+                    Some("high".to_string())
+                } else {
+                    opt.supported_efforts.first().cloned()
+                };
+                opt.default_effort = preferred;
+            }
+            out.push(opt);
+        }
+    }
+    out
+}
+
+/// Refreshes the cached AGY model catalog asynchronously by running `agy.exe models`.
+/// Returns `true` if a non-empty live model list was parsed and stored.
+pub async fn refresh_live_models_async() -> bool {
+    let Some(cli) = resolve_cli_path() else {
+        return false;
+    };
+    let mut cmd = silent_tokio_command(cli);
+    cmd.arg("models")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+
+    let Ok(Ok(output)) = tokio::time::timeout(std::time::Duration::from_secs(10), cmd.output()).await
+    else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let parsed = parse_agy_models_output(&stdout);
+    if parsed.is_empty() {
+        return false;
+    }
+    if let Ok(mut guard) = live_models_store().write() {
+        *guard = Some(parsed);
+        return true;
+    }
+    false
+}
+
+/// Updates the cached AGY model catalog directly from `agy.exe acp`'s `models.availableModels`.
+pub fn update_live_models_from_acp(available_models: &Value) -> bool {
+    let Some(arr) = available_models.as_array() else {
+        return false;
+    };
+    let mut lines = Vec::with_capacity(arr.len());
+    for item in arr {
+        let Some(slug) = item.get("modelId").and_then(|v| v.as_str()).map(str::trim) else {
+            continue;
+        };
+        let name = item
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(slug);
+        if !slug.is_empty() {
+            lines.push(format!("{slug}  {name}"));
+        }
+    }
+    if lines.is_empty() {
+        return false;
+    }
+    let parsed = parse_agy_models_output(&lines.join("\n"));
+    if parsed.is_empty() {
+        return false;
+    }
+    if let Ok(mut guard) = live_models_store().write() {
+        *guard = Some(parsed);
+        return true;
+    }
+    false
+}
+
+fn live_commands_store() -> &'static RwLock<Option<Vec<SlashCommandItem>>> {
+    static LIVE_COMMANDS: OnceLock<RwLock<Option<Vec<SlashCommandItem>>>> = OnceLock::new();
+    LIVE_COMMANDS.get_or_init(|| RwLock::new(None))
+}
+
+pub fn default_agy_slash_commands() -> Vec<SlashCommandItem> {
+    let mk = |name: &str, description: &str| SlashCommandItem {
+        name: name.to_string(),
+        description: description.to_string(),
+    };
+    vec![
+        mk("compact", "Compact conversation history to free up context window."),
+        mk("plan", "Plan carefully before executing a task."),
+        mk("goal", "Run until the specified goal is completely finished."),
+        mk("grill-me", "Interview me to align on a plan and resolve design decisions."),
+        mk("learn", "Capture recent successes or corrections as reusable skills or rules."),
+        mk("boost", "Invoke deep multi-agent reasoning for complex coding or research tasks."),
+        mk("browser", "Invoke a browser agent for live web tasks."),
+        mk("schedule", "Run an instruction on a recurring schedule or one-time timer."),
+        mk("teamwork", "Invoke a team of agents to tackle a large project."),
+    ]
+}
+
+/// Seeds the slash command & skill cache on boot if live ACP commands haven't arrived yet.
+pub fn seed_preloaded_commands_if_empty(items: Vec<SlashCommandItem>) -> bool {
+    if items.is_empty() {
+        return false;
+    }
+    if let Ok(mut guard) = live_commands_store().write() {
+        if guard.is_none() {
+            *guard = Some(items);
+            return true;
+        }
+    }
+    false
+}
+
+/// Replaces the slash command & skill cache (e.g. after enabling/disabling a plugin).
+pub fn replace_live_commands(items: Vec<SlashCommandItem>) {
+    if !items.is_empty() {
+        if let Ok(mut guard) = live_commands_store().write() {
+            *guard = Some(items);
+        }
+    }
+}
+
+/// Updates the cached live slash command & skill catalog received from `agy.exe acp`.
+pub fn update_live_commands_from_acp(raw: &[(String, String)]) -> bool {
+    if raw.is_empty() {
+        return false;
+    }
+    let items: Vec<SlashCommandItem> = raw
+        .iter()
+        .filter_map(|(name, desc)| {
+            let n = name.trim().trim_start_matches('/');
+            if n.is_empty() {
+                return None;
+            }
+            Some(SlashCommandItem {
+                name: n.to_string(),
+                description: desc.trim().to_string(),
+            })
+        })
+        .collect();
+    if items.is_empty() {
+        return false;
+    }
+    if let Ok(mut guard) = live_commands_store().write() {
+        *guard = Some(items);
+        return true;
+    }
+    false
+}
+
+pub fn agy_slash_commands() -> Vec<SlashCommandItem> {
+    if let Ok(guard) = live_commands_store().read() {
+        if let Some(ref live) = *guard {
+            if !live.is_empty() {
+                return live.clone();
+            }
+        }
+    }
+    default_agy_slash_commands()
+}
+
+fn fallback_model_catalog() -> Vec<AgentModelOption> {
     let mk = |id: &str, name: &str, hint: &str, efforts: &[&str], def_eff: Option<&str>| {
         AgentModelOption {
             id: id.to_string(),
@@ -80,46 +454,60 @@ fn agy_model_catalog() -> Vec<AgentModelOption> {
 
     vec![
         mk(
-            "gemini-4-carbon",
-            "4 Carbon",
-            "Frontier coding default",
-            &["low", "medium", "high", "xhigh"],
-            Some("low"),
-        ),
-        mk(
             "gemini-4-neon",
-            "4 Neon",
+            "Gemini 4 Neon",
             "General reasoning",
             &["low", "medium", "high", "xhigh"],
             Some("medium"),
         ),
         mk(
+            "gemini-4-carbon",
+            "Gemini 4 Carbon",
+            "Frontier coding default",
+            &["low", "medium", "high"],
+            Some("medium"),
+        ),
+        mk(
             "gemini-4-argon",
-            "4 Argon",
+            "Gemini 4 Argon",
             "Alternative reasoning tier",
             &["low", "medium", "high"],
             Some("medium"),
         ),
         mk(
             "gemini-4-hydrogen",
-            "4 Hydrogen",
+            "Gemini 4 Hydrogen",
             "Architecture & deep debug",
             &["low", "medium", "high", "xhigh"],
             Some("medium"),
         ),
         mk(
+            "gemini-pro-orchestrator-neon",
+            "Orchestrator (Neon)",
+            "Plan and route work",
+            &[],
+            None,
+        ),
+        mk(
             "gemini-pro-orchestrator",
-            "Orchestrator",
+            "Orchestrator (Carbon)",
+            "Plan and route work",
+            &[],
+            None,
+        ),
+        mk(
+            "gemini-pro-orchestrator-argon",
+            "Orchestrator (Argon)",
             "Plan and route work",
             &[],
             None,
         ),
         mk(
             "gemini-3.8-flash",
-            "3.8 Flash",
+            "Gemini 3.8 Flash",
             "Lowest latency",
             &["low", "medium", "high"],
-            Some("low"),
+            Some("medium"),
         ),
         mk(
             "claude-opus-5-5",
@@ -137,43 +525,51 @@ fn agy_model_catalog() -> Vec<AgentModelOption> {
         ),
         mk(
             "gpt-oss-120b-medium",
-            "GPT-OSS 120B (Med)",
-            "Open-weights coding/chat",
+            "GPT-OSS 120B (Medium)",
+            "Open-weights coding & chat",
             &[],
             None,
         ),
     ]
 }
 
+fn agy_model_catalog() -> Vec<AgentModelOption> {
+    if let Ok(guard) = live_models_store().read() {
+        if let Some(ref live) = *guard {
+            if !live.is_empty() {
+                return live.clone();
+            }
+        }
+    }
+    fallback_model_catalog()
+}
+
 fn agy_permission_presets() -> Vec<AgentPermissionOption> {
     vec![
         AgentPermissionOption {
-            id: "follow_agy".into(),
-            label: "Follow AGY".into(),
-            hint: "Follow Antigravity IDE's Turbo / Auto / Review setting".into(),
-            label_th: Some("ตาม AGY IDE".into()),
-            hint_th: Some("ใช้การตั้งค่า Turbo / Auto / Review จาก Antigravity IDE".into()),
+            id: "auto".into(),
+            label: "Auto".into(),
+            hint: "Approve edits and safe commands; ask before irreversible actions.".into(),
         },
         AgentPermissionOption {
-            id: "turbo".into(),
-            label: "Turbo".into(),
-            hint: "Auto-approve commands without prompts".into(),
-            label_th: Some("เทอร์โบ".into()),
-            hint_th: Some("อนุมัติคำสั่งอัตโนมัติโดยไม่ถาม".into()),
+            id: "accept-edits".into(),
+            label: "Accept edits".into(),
+            hint: "Approve file edits in the workspace without asking.".into(),
         },
         AgentPermissionOption {
-            id: "smart_auto".into(),
-            label: "Smart".into(),
-            hint: "Auto-approve safe actions; ask on risky commands".into(),
-            label_th: Some("สมาร์ท".into()),
-            hint_th: Some("อนุมัติคำสั่งปลอดภัยอัตโนมัติ และถามเมื่อมีความเสี่ยง".into()),
+            id: "default".into(),
+            label: "Default".into(),
+            hint: "Ask before edits and commands, per your permission settings.".into(),
         },
         AgentPermissionOption {
-            id: "request_review".into(),
-            label: "Review".into(),
-            hint: "Ask in NOVA before running commands".into(),
-            label_th: Some("ตรวจก่อนรัน".into()),
-            hint_th: Some("ขออนุมัติใน NOVA ก่อนรันคำสั่ง".into()),
+            id: "plan".into(),
+            label: "Plan".into(),
+            hint: "Plan carefully before executing a task.".into(),
+        },
+        AgentPermissionOption {
+            id: "full_access".into(),
+            label: "Full Access".into(),
+            hint: "Bypass all CLI permission prompts (--dangerously-skip-permissions).".into(),
         },
     ]
 }
@@ -205,8 +601,6 @@ impl AgentAdapter for AgyAdapter {
             resume: true,
             model_selection: true,
             effort_selection: true,
-            modes: true,
-            host_permission_controls: true,
             ide_hook_observation: true,
             image_attachments: true,
             usage_tracking: true,
@@ -230,7 +624,23 @@ impl AgentAdapter for AgyAdapter {
     }
 
     fn default_permission_preset(&self) -> &'static str {
-        "follow_agy"
+        "auto"
+    }
+
+    fn slash_commands(&self) -> Vec<SlashCommandItem> {
+        agy_slash_commands()
+    }
+
+    fn custom_agents(&self) -> Vec<String> {
+        crate::agy_admin::cached_custom_agents()
+    }
+
+    fn account_tier(&self) -> Option<String> {
+        crate::agy_admin::cached_account_tier()
+    }
+
+    fn cli_version(&self) -> Option<String> {
+        crate::agy_admin::cached_cli_version()
     }
 
     fn format_prompt_with_images(&self, prompt: &str, images: &[PathBuf]) -> String {
@@ -287,9 +697,10 @@ impl AgentAdapter for AgyAdapter {
             cmd.args(["--conversation", cid]);
         }
 
-        // Only pass explicit non-default modes (`--mode auto` emits an unsupported warning on some accounts)
-        if matches!(req.mode, "accept-edits" | "plan") {
-            cmd.args(["--mode", req.mode]);
+        let preset = normalize_permission_preset(req.permission_preset);
+        let (mode_flag, skip_permissions) = resolve_cli_flags_for_preset(preset);
+        if let Some(mode) = mode_flag {
+            cmd.args(["--mode", mode]);
         }
 
         let clean_model = req
@@ -314,7 +725,7 @@ impl AgentAdapter for AgyAdapter {
             }
         }
 
-        if req.skip_permissions {
+        if skip_permissions {
             cmd.arg("--dangerously-skip-permissions");
         }
 
@@ -387,8 +798,11 @@ impl AgentAdapter for AgyAdapter {
                     }
                     "agent_response" => Some(AgentStreamEvent::ResponseStarted),
                     "error_message" => {
-                        let detail = ev
+                        let detail = su
                             .get("error")
+                            .or_else(|| su.get("message"))
+                            .or_else(|| su.get("text"))
+                            .or_else(|| ev.get("error"))
                             .or_else(|| ev.get("message"))
                             .or_else(|| ev.get("text"))
                             .and_then(Value::as_str)

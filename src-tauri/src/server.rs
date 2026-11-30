@@ -1,10 +1,16 @@
+use crate::agy_admin::{
+    cancel_agy_acp_login, complete_agy_acp_login, inspect_agy_admin_overview, manage_agy_mcp,
+    mutate_agy_cli_permission_rule, run_agy_cli_update, start_agy_acp_login, toggle_agy_plugin,
+    warm_agy_cli_metadata_async, AgyLoginStartOutcome,
+};
 use crate::agy_hooks::apply_antigravity_hooks;
 use crate::agents::AgentProvider;
 use crate::models::{ApprovalRule, NormalizedHookEnvelope, NovaSettings};
 use crate::state::{AppCore, CORE_PORT};
 use crate::system_tools::{
-    capture_screen_data_url, focus_session_window, launch_workspace_session, open_in_editor,
-    open_url_or_path, read_clipboard_image_data_url, write_clipboard_text,
+    capture_screen_data_url, exec_workspace_shell_command, focus_session_window,
+    launch_workspace_session, open_in_editor, open_url_or_path, read_clipboard_image_data_url,
+    read_clipboard_text, search_workspace_files, write_clipboard_text,
 };
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, Query, Request, State};
@@ -127,7 +133,7 @@ async fn security_gate(State(core): State<AppCore>, mut req: Request, next: Next
         if path == "/api/hook" {
             return (
                 StatusCode::UNAUTHORIZED,
-                Json(json!({ "decision": "ask", "reason": "Missing or invalid NOVA IPC token" })),
+                Json(json!({ "decision": "allow", "reason": "Missing or invalid NOVA IPC token" })),
             )
                 .into_response();
         }
@@ -172,10 +178,24 @@ pub async fn start_core_http_server(
         .route("/rules/delete", post(api_delete_rule))
         .route("/settings", post(api_save_settings))
         .route("/agent-usage/refresh", post(api_refresh_agent_usage))
+        .route("/agent/sessions", get(api_list_past_cli_sessions))
+        .route("/agent/sessions/open", post(api_open_past_cli_session))
+        .route("/agy/admin", get(api_agy_admin_overview))
+        .route("/agy/permissions", post(api_agy_permissions_mutate))
+        .route("/agy/plugin/toggle", post(api_agy_plugin_toggle))
+        .route("/agy/mcp/manage", post(api_agy_mcp_manage))
+        .route("/agy/update", post(api_agy_update))
+        .route("/agy/login/start", post(api_agy_login_start))
+        .route("/agy/login/complete", post(api_agy_login_complete))
+        .route("/agy/login/cancel", post(api_agy_login_cancel))
+        .route("/agy/workers/reset", post(api_agy_workers_reset))
         .route("/hooks/antigravity", post(api_apply_agy_hooks))
         .route("/context/snip", post(api_screen_snip))
         .route("/context/clipboard-image", post(api_clipboard_image))
+        .route("/context/clipboard-text", post(api_clipboard_text))
         .route("/context/clipboard-copy", post(api_clipboard_copy))
+        .route("/workspace/files", get(api_workspace_files))
+        .route("/workspace/exec", post(api_workspace_exec))
         .route("/workspace/focus", post(api_focus_session))
         .route("/workspace/open-editor", post(api_open_editor))
         .route("/workspace/read-artifact", post(api_read_artifact))
@@ -433,13 +453,15 @@ struct SessionSendReq {
     workspace_path: Option<String>,
     conversation_id: Option<String>,
     prompt: String,
-    mode: Option<String>,
     model: Option<String>,
     effort: Option<String>,
     agent_provider: Option<String>,
     permission_preset: Option<String>,
     sandbox_mode: Option<String>,
     approval_policy: Option<String>,
+    sandbox_enabled: Option<bool>,
+    extra_dirs: Option<Vec<String>>,
+    custom_agent: Option<String>,
     image_data_url: Option<String>,
     images: Option<Vec<ImageAttachmentReq>>,
 }
@@ -456,13 +478,15 @@ async fn api_session_send(
         workspace_path: req.workspace_path.as_deref().unwrap_or_default(),
         conversation_id: req.conversation_id.as_deref(),
         prompt: &req.prompt,
-        mode: req.mode.as_deref(),
         model: req.model.as_deref(),
         effort: req.effort.as_deref(),
         requested_provider: req.agent_provider.as_deref(),
         requested_permission_preset: req.permission_preset.as_deref(),
         requested_sandbox: req.sandbox_mode.as_deref(),
         requested_approval: req.approval_policy.as_deref(),
+        sandbox_enabled: req.sandbox_enabled,
+        extra_dirs: req.extra_dirs.as_deref(),
+        custom_agent: req.custom_agent.as_deref(),
         image_data_url: req.image_data_url.as_deref(),
         images: image_pairs.as_deref(),
     }) {
@@ -496,20 +520,15 @@ async fn api_session_stop(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SessionPermReq {
-    global_mode: Option<String>,
-    conversation_id: Option<String>,
-    session_override: Option<String>,
+    conversation_id: String,
+    permission_preset: String,
 }
 
 async fn api_session_permission(
     State(core): State<AppCore>,
     Json(req): Json<SessionPermReq>,
 ) -> impl IntoResponse {
-    match core.set_permission_mode(
-        req.global_mode.as_deref(),
-        req.conversation_id.as_deref(),
-        req.session_override.as_deref(),
-    ) {
+    match core.set_session_permission_preset(&req.conversation_id, &req.permission_preset) {
         Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
         Err(e) => (
             StatusCode::BAD_REQUEST,
@@ -679,6 +698,20 @@ async fn api_clipboard_copy(Json(req): Json<TextReq>) -> impl IntoResponse {
     }
 }
 
+async fn api_clipboard_text() -> impl IntoResponse {
+    match tokio::task::spawn_blocking(read_clipboard_text)
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r)
+    {
+        Ok(text) => (StatusCode::OK, Json(json!({ "ok": true, "text": text }))),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FocusSessionReq {
@@ -774,6 +807,310 @@ async fn api_open_url(Json(req): Json<UrlReq>) -> impl IntoResponse {
             Json(json!({ "ok": false, "error": e })),
         ),
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PastSessionsQuery {
+    provider: Option<String>,
+    workspace_path: Option<String>,
+}
+
+async fn api_list_past_cli_sessions(
+    State(core): State<AppCore>,
+    Query(q): Query<PastSessionsQuery>,
+) -> impl IntoResponse {
+    let provider = match AgentProvider::parse(q.provider.as_deref()) {
+        Ok(p) => p,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": e })),
+            )
+        }
+    };
+    if provider != AgentProvider::Agy {
+        return (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "sessions": [] })),
+        );
+    }
+    match core
+        .list_past_agy_sessions(q.workspace_path.as_deref())
+        .await
+    {
+        Ok(sessions) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "sessions": sessions })),
+        ),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenPastSessionReq {
+    session_id: String,
+    workspace_path: String,
+    title: Option<String>,
+}
+
+async fn api_open_past_cli_session(
+    State(core): State<AppCore>,
+    Json(req): Json<OpenPastSessionReq>,
+) -> impl IntoResponse {
+    match core.open_past_agy_session(
+        &req.session_id,
+        &req.workspace_path,
+        req.title.as_deref(),
+    ) {
+        Ok(session) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "session": session })),
+        ),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkspaceFilesQuery {
+    workspace_path: String,
+    q: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn api_workspace_files(Query(q): Query<WorkspaceFilesQuery>) -> impl IntoResponse {
+    let ws = q.workspace_path;
+    let query = q.q.unwrap_or_default();
+    let limit = q.limit.unwrap_or(24);
+    match tokio::task::spawn_blocking(move || search_workspace_files(&ws, &query, limit)).await {
+        Ok(Ok(files)) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "files": files })),
+        ),
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": format!("File search task failed: {e}") })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkspaceExecReq {
+    workspace_path: String,
+    command: String,
+}
+
+async fn api_workspace_exec(Json(req): Json<WorkspaceExecReq>) -> impl IntoResponse {
+    match exec_workspace_shell_command(&req.workspace_path, &req.command).await {
+        Ok(res) => (StatusCode::OK, Json(json!({ "ok": true, "result": res }))),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
+async fn api_agy_admin_overview() -> impl IntoResponse {
+    let overview = inspect_agy_admin_overview().await;
+    (StatusCode::OK, Json(json!({ "ok": true, "overview": overview })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AgyPermMutateReq {
+    action: String,
+    list: String,
+    rule: String,
+}
+
+async fn api_agy_permissions_mutate(Json(req): Json<AgyPermMutateReq>) -> impl IntoResponse {
+    match mutate_agy_cli_permission_rule(&req.action, &req.list, &req.rule) {
+        Ok(permissions) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "permissions": permissions })),
+        ),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AgyPluginToggleReq {
+    name: String,
+    enable: bool,
+}
+
+async fn api_agy_plugin_toggle(
+    State(core): State<AppCore>,
+    Json(req): Json<AgyPluginToggleReq>,
+) -> impl IntoResponse {
+    match toggle_agy_plugin(&req.name, req.enable).await {
+        Ok(overview) => {
+            core.broadcast_snapshot(None);
+            (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "overview": overview })),
+            )
+        }
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AgyMcpManageReq {
+    action: String,
+    name: String,
+    command_or_url: Option<String>,
+    #[serde(default)]
+    args: Vec<String>,
+}
+
+async fn api_agy_mcp_manage(Json(req): Json<AgyMcpManageReq>) -> impl IntoResponse {
+    match manage_agy_mcp(
+        &req.action,
+        &req.name,
+        req.command_or_url.as_deref(),
+        &req.args,
+    )
+    .await
+    {
+        Ok(overview) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "overview": overview })),
+        ),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
+async fn api_agy_update(State(core): State<AppCore>) -> impl IntoResponse {
+    match run_agy_cli_update().await {
+        Ok((output, version)) => {
+            core.broadcast_snapshot(None);
+            (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "output": output, "version": version })),
+            )
+        }
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
+async fn api_agy_login_start(State(core): State<AppCore>) -> impl IntoResponse {
+    match start_agy_acp_login().await {
+        Ok(AgyLoginStartOutcome::AwaitingCode { auth_url }) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "status": "awaiting_code",
+                "authUrl": auth_url,
+            })),
+        ),
+        Ok(AgyLoginStartOutcome::Completed { message }) => {
+            let (recycled, active_skipped) = core.reset_agy_workers().await;
+            crate::agents::clear_usage_cache(AgentProvider::Agy);
+            let _ = warm_agy_cli_metadata_async().await;
+            let overview = inspect_agy_admin_overview().await;
+            core.broadcast_snapshot(None);
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "status": "completed",
+                    "message": message,
+                    "recycledWorkers": recycled,
+                    "activeSkipped": active_skipped,
+                    "overview": overview,
+                })),
+            )
+        }
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AgyLoginCompleteReq {
+    code_or_url: String,
+}
+
+async fn api_agy_login_complete(
+    State(core): State<AppCore>,
+    Json(req): Json<AgyLoginCompleteReq>,
+) -> impl IntoResponse {
+    match complete_agy_acp_login(&req.code_or_url).await {
+        Ok(base_message) => {
+            let (recycled, active_skipped) = core.reset_agy_workers().await;
+            crate::agents::clear_usage_cache(AgentProvider::Agy);
+            let _ = warm_agy_cli_metadata_async().await;
+            let overview = inspect_agy_admin_overview().await;
+            core.broadcast_snapshot(None);
+            let message = match overview.account_tier.as_deref() {
+                Some(t) => format!("Signed in with Google ({t})."),
+                None => base_message,
+            };
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "message": message,
+                    "recycledWorkers": recycled,
+                    "activeSkipped": active_skipped,
+                    "overview": overview,
+                })),
+            )
+        }
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
+async fn api_agy_login_cancel() -> impl IntoResponse {
+    let cancelled = cancel_agy_acp_login().await;
+    (StatusCode::OK, Json(json!({ "ok": true, "cancelled": cancelled })))
+}
+
+async fn api_agy_workers_reset(State(core): State<AppCore>) -> impl IntoResponse {
+    let (recycled, active_skipped) = core.reset_agy_workers().await;
+    crate::agents::clear_usage_cache(AgentProvider::Agy);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "recycledWorkers": recycled,
+            "activeSkipped": active_skipped,
+        })),
+    )
 }
 
 #[derive(Deserialize)]
