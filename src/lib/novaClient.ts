@@ -1,10 +1,13 @@
 import {
+  AgentAccountProfile,
+  AgentAccountUsageEntry,
   AgentProvider,
   AgentSession,
   AgentUsageSnapshot,
   AgyAdminOverview,
   AgyCliPermissionsConfig,
   ApprovalRule,
+  CodexLoginStatus,
   InlineShellResult,
   NovaSettings,
   NovaSnapshot,
@@ -299,6 +302,39 @@ export const novaApi = {
       "/api/agent-usage/refresh",
       { provider, force }
     ),
+  fetchAgentAccountsUsage: (provider: AgentProvider, force = false) =>
+    postJson<{
+      ok: boolean;
+      supportsMultiAccount?: boolean;
+      accounts?: AgentAccountUsageEntry[];
+      error?: string;
+    }>("/api/agent/accounts/usage", { provider, force }),
+  addAgentAccount: (provider: AgentProvider, label: string) =>
+    postJson<{ ok: boolean; profile?: AgentAccountProfile; error?: string }>(
+      "/api/agent/accounts/add",
+      { provider, label }
+    ),
+  selectAgentAccount: (provider: AgentProvider, accountId: string) =>
+    postJson<{ ok: boolean; error?: string }>("/api/agent/accounts/select", {
+      provider,
+      accountId,
+    }),
+  removeAgentAccount: (provider: AgentProvider, accountId: string) =>
+    postJson<{ ok: boolean; error?: string }>("/api/agent/accounts/remove", {
+      provider,
+      accountId,
+    }),
+  startAgentAccountLogin: (provider: AgentProvider, accountId: string) =>
+    postJson<{ ok: boolean; status?: CodexLoginStatus; error?: string }>(
+      "/api/agent/accounts/login/start",
+      { provider, accountId }
+    ),
+  getAgentAccountLoginStatus: () =>
+    getJson<{ ok: boolean; status?: CodexLoginStatus; error?: string }>(
+      "/api/agent/accounts/login/status"
+    ),
+  cancelAgentAccountLogin: () =>
+    postJson<{ ok: boolean; cancelled?: boolean }>("/api/agent/accounts/login/cancel", {}),
   listPastCliSessions: (provider: AgentProvider, workspacePath?: string) => {
     const qs = new URLSearchParams({ provider });
     if (workspacePath) qs.set("workspacePath", workspacePath);

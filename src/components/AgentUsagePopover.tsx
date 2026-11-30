@@ -1,11 +1,11 @@
 import React, { useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Gauge, LogIn, RefreshCw } from "lucide-react";
-import { AgentDescriptor, AgentUsageSnapshot } from "../types";
+import { AgentDefaultConfig, AgentDescriptor, AgentUsageSnapshot } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { notifyIslandPopoverSelect } from "../lib/islandHover";
 import { groupUsageWindows } from "../agents/registry";
-import { useAgentUsage } from "../agents/usageCache";
+import { invalidateAndRefreshAgentUsage, useAgentUsage } from "../agents/usageCache";
 import { useIslandPopover } from "./IslandPopover";
 
 export function getUsageTone(remainingPct: number): "ok" | "warn" | "low" {
@@ -60,7 +60,11 @@ export const AgentUsageWindowList: React.FC<{
   );
 
   return (
-    <div className="agent-usage-panel" role="status">
+    <div
+      className="agent-usage-panel"
+      data-group-count={groups.length}
+      role="status"
+    >
       {loading && !usage && (
         <div className="agent-usage-state">
           <RefreshCw size={12} className="spinning" />
@@ -125,15 +129,30 @@ export const AgentUsageWindowList: React.FC<{
 
 export const AgentUsagePopover: React.FC<{
   descriptor: AgentDescriptor;
+  agentConfig?: AgentDefaultConfig;
   onOpen?: () => void;
-}> = ({ descriptor, onOpen }) => {
+}> = ({ descriptor, agentConfig, onOpen }) => {
   const [open, setOpen] = useState(false);
+  const [switchingAccount, setSwitchingAccount] = useState(false);
   const pickerRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const { usage, fetchedAt, loading, error, refresh } = useAgentUsage(descriptor.id, {
     autoFetch: descriptor.available,
   });
+
+  const codexAccounts = useMemo(() => {
+    if (descriptor.id !== "codex_cli") return [];
+    const custom = agentConfig?.accounts ?? [];
+    const activeId =
+      agentConfig?.activeAccountId && custom.some((a) => a.id === agentConfig.activeAccountId)
+        ? agentConfig.activeAccountId
+        : "default";
+    return [
+      { id: "default", label: "Default", active: activeId === "default" },
+      ...custom.map((a) => ({ id: a.id, label: a.label, active: activeId === a.id })),
+    ];
+  }, [descriptor.id, agentConfig?.activeAccountId, agentConfig?.accounts]);
 
   const lowestRemaining = useMemo(() => {
     if (!usage?.windows?.length) return null;
@@ -156,7 +175,7 @@ export const AgentUsagePopover: React.FC<{
     minHeight: 100,
     gap: 7,
     margin: 8,
-    deps: [usage, loading, error],
+    deps: [usage, loading, error, codexAccounts.length],
   });
 
   const showUsage = () => {
@@ -246,6 +265,54 @@ export const AgentUsagePopover: React.FC<{
                   <LogIn size={11} />
                   <span>Switch account</span>
                 </button>
+              </div>
+            )}
+            {descriptor.id === "codex_cli" && (
+              <div className="agent-usage-footer agent-usage-footer-col">
+                {codexAccounts.length > 1 && (
+                  <div className="island-account-pills" role="group" aria-label="Codex accounts">
+                    {codexAccounts.map((acc) => (
+                      <button
+                        key={acc.id}
+                        type="button"
+                        disabled={acc.active || switchingAccount}
+                        className={`island-account-pill ${acc.active ? "is-active" : ""}`}
+                        onClick={async (e) => {
+                          notifyIslandPopoverSelect(e);
+                          setSwitchingAccount(true);
+                          try {
+                            const r = await novaApi.selectAgentAccount("codex_cli", acc.id);
+                            if (r.ok) {
+                              invalidateAndRefreshAgentUsage("codex_cli");
+                            }
+                          } finally {
+                            setSwitchingAccount(false);
+                          }
+                        }}
+                      >
+                        {acc.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="agent-usage-footer-row">
+                  <span className="agent-usage-tier-muted">
+                    {codexAccounts.find((a) => a.active)?.label ?? "Default"} account
+                  </span>
+                  <button
+                    type="button"
+                    className="agent-usage-switch-btn"
+                    title="Manage Codex accounts & monitor all quotas in Settings"
+                    onClick={(e) => {
+                      notifyIslandPopoverSelect(e);
+                      setOpen(false);
+                      void novaApi.openHubWindow("agents");
+                    }}
+                  >
+                    <LogIn size={11} />
+                    <span>Accounts</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>,

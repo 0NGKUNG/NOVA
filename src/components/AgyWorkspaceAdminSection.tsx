@@ -18,7 +18,7 @@ import {
 import { AgyAdminOverview, NovaSnapshot } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { invalidateAndRefreshAgentUsage } from "../agents/usageCache";
-import { NovaSwitch, StatusBanner } from "./NovaSwitch";
+import { NovaSelect, NovaSwitch, StatusBanner } from "./NovaSwitch";
 
 function isLikelyGoogleAuthPayload(raw: string): boolean {
   const s = raw.trim();
@@ -753,16 +753,16 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
       {activeSubTab === "permissions" && (
         <section className="hub-card settings-group-card" role="tabpanel">
           <div className="agy-rule-form">
-            <select
-              className="nova-select"
+            <NovaSelect
+              ariaLabel="Rule list"
               value={ruleList}
-              onChange={(e) => setRuleList(e.target.value as "allow" | "ask" | "deny")}
-              aria-label="Rule list"
-            >
-              <option value="allow">Allow</option>
-              <option value="ask">Ask</option>
-              <option value="deny">Deny</option>
-            </select>
+              options={[
+                { value: "allow", label: "Allow" },
+                { value: "ask", label: "Ask" },
+                { value: "deny", label: "Deny" },
+              ]}
+              onChange={(next) => setRuleList(next as "allow" | "ask" | "deny")}
+            />
             <input
               type="text"
               className="nova-input"

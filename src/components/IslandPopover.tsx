@@ -132,6 +132,12 @@ export function useIslandPopover(params: {
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
       if (
+        target instanceof Element &&
+        target.closest('[data-nova-select-menu="true"]')
+      ) {
+        return;
+      }
+      if (
         !containerRef.current?.contains(target) &&
         !menuRef.current?.contains(target)
       ) {
