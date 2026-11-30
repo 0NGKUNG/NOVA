@@ -162,9 +162,6 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
             <div className="hub-section">
               <header className="hub-page-header">
                 <h2>General</h2>
-                <p className="muted-note">
-                  Configure Dynamic Island hover timing, fullscreen protection, and audio cues.
-                </p>
               </header>
 
               <section className="hub-card settings-group-card">
@@ -172,7 +169,6 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
                 <div className="settings-rows">
                   <SettingRow
                     title="Collapse delay"
-                    description="Wait after the pointer leaves before folding the Island back to a pill."
                   >
                     <select
                       className="nova-select settings-compact-select"
@@ -196,8 +192,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
                   </SettingRow>
 
                   <SettingRow
-                    title="Suppress during fullscreen"
-                    description="Pause hover expand and popups while watching fullscreen video or gaming."
+                    title="Pause on fullscreen"
                   >
                     <NovaSwitch
                       ariaLabel="Suppress during fullscreen"
@@ -212,8 +207,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
                   </SettingRow>
 
                   <SettingRow
-                    title="Show Desktop App activity in folded pill"
-                    description="Display a subtle read-only indicator when Antigravity Desktop App is working (never adds App chats to NOVA tabs)."
+                    title="Show Antigravity activity in Island"
                   >
                     <NovaSwitch
                       ariaLabel="Show Desktop App activity in folded pill"
@@ -233,8 +227,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
                 <div className="settings-group-label">Audio &amp; Chimes</div>
                 <div className="settings-rows">
                   <SettingRow
-                    title="NOVA audio feedback"
-                    description="Play subtle micro-chimes for hover cues, urgent alerts, and completed CLI turns."
+                    title="NOVA sounds"
                   >
                     <NovaSwitch
                       ariaLabel="NOVA audio feedback"
@@ -249,8 +242,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
                   </SettingRow>
 
                   <SettingRow
-                    title="Desktop App completion chime"
-                    description="Also play a chime when Antigravity Desktop App finishes a response."
+                    title="Antigravity completion chime"
                     disabled={!settings.soundEnabled}
                   >
                     <NovaSwitch
@@ -281,10 +273,6 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
             <div className="hub-section">
               <header className="hub-page-header">
                 <h2>Desktop Hooks &amp; Rules</h2>
-                <p className="muted-note">
-                  Safely connects Antigravity Desktop App via <code>{agyHooks.hooksJsonPath}</code>{" "}
-                  with automatic dated backups — strictly decoupled from NOVA&apos;s own CLI chats.
-                </p>
               </header>
 
               {hookBanner && (
@@ -314,12 +302,20 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
                         Coucou ({agyHooks.coucouEnabled ? "Enabled" : "Paused"})
                       </span>
                     )}
+                    <span
+                      className="workspace-chip"
+                      title={`Hooks file: ${agyHooks.hooksJsonPath}`}
+                      aria-label={`Hooks file: ${agyHooks.hooksJsonPath}`}
+                    >
+                      {agyHooks.hooksJsonPath.split(/[\\/]/).pop() || "hooks.json"}
+                    </span>
                   </div>
 
                   <div className="nova-btn-group">
                     <button
                       type="button"
                       className="nova-btn nova-btn-primary nova-btn-xs"
+                      title="Updates hooks.json and saves a dated backup."
                       onClick={async () => {
                         const r = await novaApi.applyAntigravityHooks("install");
                         setHookBanner(
@@ -371,8 +367,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
 
                 <div className="settings-rows">
                   <SettingRow
-                    title="Approve Desktop App actions in NOVA Alert UI"
-                    description="Respects Antigravity App's real Turbo / Auto / Default / Request Review preset and stays silent in Turbo. CLI chats use native ACP permissions directly."
+                    title="Show Antigravity approvals in NOVA"
                   >
                     <NovaSwitch
                       ariaLabel="Approve Desktop App actions in NOVA Alert UI"
@@ -387,13 +382,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
                   </SettingRow>
 
                   <SettingRow
-                    title="Auto-approve verified read-only commands"
-                    description={
-                      <>
-                        Automatically allows safe local inspection and tests (
-                        <code>git status</code>, <code>npm test</code>, <code>cargo check</code>).
-                      </>
-                    }
+                    title="Auto-approve safe read-only commands"
                   >
                     <NovaSwitch
                       ariaLabel="Auto-approve verified read-only commands"
@@ -420,7 +409,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
 
               <section className="hub-card settings-group-card">
                 <div className="settings-group-label">
-                  Custom Scoped Approval Rules ({snapshot.approvalRules.length})
+                  Custom Rules ({snapshot.approvalRules.length})
                 </div>
 
                 <div className="hooks-rule-form">
@@ -454,7 +443,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
                   </select>
                   <input
                     className="nova-input"
-                    placeholder="Command prefix or pattern (e.g. npm run build)…"
+                    placeholder="Command prefix or pattern"
                     value={rulePattern}
                     onChange={(e) => setRulePattern(e.target.value)}
                     onKeyDown={(e) => {
@@ -486,13 +475,16 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
                       setRulePattern("");
                     }}
                   >
-                    <Plus size={13} /> Add
+                    <Plus size={13} /> Add rule
                   </button>
                 </div>
 
                 {snapshot.approvalRules.length === 0 ? (
-                  <div className="settings-empty-note">
-                    No custom NOVA rules yet. Deny rules always take priority, even in Turbo mode.
+                  <div
+                    className="settings-empty-note"
+                    title="Deny rules always take priority, including in Turbo mode."
+                  >
+                    No custom rules yet.
                   </div>
                 ) : (
                   <div className="settings-list">

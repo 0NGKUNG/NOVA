@@ -413,10 +413,6 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
       <header className="hub-page-header-row">
         <div>
           <h2>AGY CLI Workspace</h2>
-          <p className="muted-note">
-            Manage your real Antigravity CLI account, installed plugins, MCP servers, and native{" "}
-            <code>settings.json</code> rules.
-          </p>
         </div>
         <button
           type="button"
@@ -505,9 +501,8 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
                 </button>
               )}
             </div>
-            <p className="muted-note" style={{ fontSize: 12, margin: 0 }}>
-              Google Sign-In opened in your browser. Copy the authorization code or landing page
-              URL — NOVA will auto-detect it from your clipboard, or paste it below:
+            <p className="muted-note agy-login-help">
+              Copy the Google code or callback URL. NOVA will detect it from your clipboard.
             </p>
             {clipboardDetected && (
               <div className="agy-clipboard-detected">
@@ -521,7 +516,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
                 className="nova-input"
                 autoFocus
                 disabled={loginPhase === "completing"}
-                placeholder="Paste authorization code or callback URL…"
+                placeholder="Authorization code or callback URL"
                 value={authCodeInput}
                 onChange={(e) => setAuthCodeInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -607,20 +602,12 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
       {/* TAB A: PLUGINS & SKILLS */}
       {activeSubTab === "plugins" && (
         <section className="hub-card settings-group-card" role="tabpanel">
-          <div className="settings-card-header-row">
-            <div>
-              <div className="settings-group-label" style={{ marginBottom: 2 }}>
-                Installed Plugins
-              </div>
-              <div className="muted-note" style={{ fontSize: 11.5 }}>
-                Toggling a plugin updates your <code>/</code> skills list live.
-              </div>
-            </div>
+          <div className="settings-card-header-row agy-plugin-toolbar">
             <div className="history-search-box" style={{ minWidth: 210 }}>
               <Search size={12} />
               <input
                 type="text"
-                placeholder="Filter plugins or skills…"
+                placeholder="Search plugins and skills"
                 value={pluginQuery}
                 onChange={(e) => setPluginQuery(e.target.value)}
               />
@@ -635,7 +622,11 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
               <div className="settings-empty-note">No plugins match your filter.</div>
             )}
             {filteredPlugins.map((plugin) => (
-              <div key={plugin.name} className="agy-plugin-row">
+              <div
+                key={plugin.name}
+                className="agy-plugin-row"
+                title={plugin.source ? `Source: ${plugin.source}` : undefined}
+              >
                 <div className="agy-plugin-info">
                   <div className="agy-plugin-title-row">
                     <strong>{plugin.name}</strong>
@@ -658,7 +649,6 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
                         {plugin.agents.length} agent{plugin.agents.length === 1 ? "" : "s"}
                       </span>
                     )}
-                    {plugin.source && <span>{plugin.source}</span>}
                   </div>
                 </div>
                 <NovaSwitch
@@ -676,28 +666,18 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
       {/* TAB B: MCP SERVERS */}
       {activeSubTab === "mcp" && (
         <section className="hub-card settings-group-card" role="tabpanel">
-          <div>
-            <div className="settings-group-label" style={{ marginBottom: 2 }}>
-              MCP Servers
-            </div>
-            <div className="muted-note" style={{ fontSize: 11.5 }}>
-              User servers from <code>~/.gemini/config/mcp_config.json</code> plus plugin-bundled
-              servers.
-            </div>
-          </div>
-
           <div className="agy-mcp-form">
             <input
               type="text"
               className="nova-input"
-              placeholder="Name (e.g. github)"
+              placeholder="Server name"
               value={mcpName}
               onChange={(e) => setMcpName(e.target.value)}
             />
             <input
               type="text"
               className="nova-input"
-              placeholder="Command or https:// URL"
+              placeholder="Command or URL"
               value={mcpTarget}
               onChange={(e) => setMcpTarget(e.target.value)}
             />
@@ -772,19 +752,6 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
       {/* TAB C: NATIVE PERMISSION RULES */}
       {activeSubTab === "permissions" && (
         <section className="hub-card settings-group-card" role="tabpanel">
-          <div>
-            <div className="settings-group-label" style={{ marginBottom: 2 }}>
-              Native AGY CLI Permission Rules
-            </div>
-            <div className="muted-note" style={{ fontSize: 11.5 }}>
-              Stored in{" "}
-              <code className="settings-inline-code">
-                {overview?.permissions.settingsPath || "~/.gemini/antigravity-cli/settings.json"}
-              </code>{" "}
-              · Precedence: <strong>Deny &gt; Ask &gt; Allow</strong>
-            </div>
-          </div>
-
           <div className="agy-rule-form">
             <select
               className="nova-select"
@@ -849,6 +816,12 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
                 </div>
               );
             })}
+          </div>
+          <div
+            className="agy-permissions-meta"
+            title={`Rules stored in ${overview?.permissions.settingsPath || "~/.gemini/antigravity-cli/settings.json"}`}
+          >
+            Rule order: <strong>Deny</strong> → <strong>Ask</strong> → <strong>Allow</strong>
           </div>
         </section>
       )}
