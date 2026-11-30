@@ -5,7 +5,9 @@ use crate::agy_admin::{
 };
 use crate::agy_hooks::apply_antigravity_hooks;
 use crate::agents::AgentProvider;
-use crate::models::{ApprovalRule, NormalizedHookEnvelope, NovaSettings};
+use crate::models::{
+    AgentAccountProfile, AgentAccountUsageEntry, ApprovalRule, NormalizedHookEnvelope, NovaSettings,
+};
 use crate::state::{AppCore, CORE_PORT};
 use crate::system_tools::{
     capture_screen_data_url, exec_workspace_shell_command, focus_session_window,
@@ -178,6 +180,13 @@ pub async fn start_core_http_server(
         .route("/rules/delete", post(api_delete_rule))
         .route("/settings", post(api_save_settings))
         .route("/agent-usage/refresh", post(api_refresh_agent_usage))
+        .route("/agent/accounts/usage", post(api_agent_accounts_usage))
+        .route("/agent/accounts/add", post(api_agent_account_add))
+        .route("/agent/accounts/select", post(api_agent_account_select))
+        .route("/agent/accounts/remove", post(api_agent_account_remove))
+        .route("/agent/accounts/login/start", post(api_agent_account_login_start))
+        .route("/agent/accounts/login/status", get(api_agent_account_login_status))
+        .route("/agent/accounts/login/cancel", post(api_agent_account_login_cancel))
         .route("/agent/sessions", get(api_list_past_cli_sessions))
         .route("/agent/sessions/open", post(api_open_past_cli_session))
         .route("/agy/admin", get(api_agy_admin_overview))
@@ -606,8 +615,17 @@ struct AgentUsageReq {
     force: bool,
 }
 
-async fn api_refresh_agent_usage(Json(req): Json<AgentUsageReq>) -> impl IntoResponse {
-    match crate::agents::read_usage_cached(req.provider, req.force).await {
+async fn api_refresh_agent_usage(
+    State(core): State<AppCore>,
+    Json(req): Json<AgentUsageReq>,
+) -> impl IntoResponse {
+    let account_home = if req.provider == AgentProvider::CodexCli {
+        let settings = core.inner.lock().unwrap().settings.clone();
+        crate::agents::codex_cli::resolve_active_codex_home(&settings)
+    } else {
+        None
+    };
+    match crate::agents::read_usage_for_home_cached(req.provider, account_home, req.force).await {
         Ok(usage) => {
             let updated_at = usage.updated_at.clone();
             (
@@ -620,6 +638,311 @@ async fn api_refresh_agent_usage(Json(req): Json<AgentUsageReq>) -> impl IntoRes
             Json(json!({ "ok": false, "error": error })),
         ),
     }
+}
+
+async fn api_agent_accounts_usage(
+    State(core): State<AppCore>,
+    Json(req): Json<AgentUsageReq>,
+) -> impl IntoResponse {
+    match req.provider {
+        AgentProvider::CodexCli => {
+            let settings = core.inner.lock().unwrap().settings.clone();
+            let entries =
+                crate::agents::codex_cli::read_all_codex_accounts_usage(&settings, req.force).await;
+
+            // Sync newly discovered email / plan metadata back onto stored custom profiles
+            let mut changed = false;
+            {
+                let mut guard = core.inner.lock().unwrap();
+                if let Some(cfg) = guard.settings.agent_configs.get_mut("codex_cli") {
+                    for entry in &entries {
+                        if entry.is_default {
+                            continue;
+                        }
+                        if let Some(prof) = cfg.accounts.iter_mut().find(|p| p.id == entry.id) {
+                            if entry.email.is_some() && prof.email != entry.email {
+                                prof.email = entry.email.clone();
+                                changed = true;
+                            }
+                            if entry.plan_type.is_some() && prof.plan_type != entry.plan_type {
+                                prof.plan_type = entry.plan_type.clone();
+                                changed = true;
+                            }
+                            if entry.workspace_name.is_some()
+                                && prof.workspace_name != entry.workspace_name
+                            {
+                                prof.workspace_name = entry.workspace_name.clone();
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if changed {
+                core.persist();
+                core.broadcast_snapshot(None);
+            }
+
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "supportsMultiAccount": true,
+                    "accounts": entries
+                })),
+            )
+        }
+        AgentProvider::Agy => {
+            let usage_res = crate::agents::read_usage_cached(AgentProvider::Agy, req.force).await;
+            let (usage, error, updated_at) = match usage_res {
+                Ok(snap) => {
+                    let ts = snap.updated_at.clone();
+                    (Some(snap), None, ts)
+                }
+                Err(e) => (None, Some(e), chrono::Utc::now().to_rfc3339()),
+            };
+            let entry = AgentAccountUsageEntry {
+                id: "default".to_string(),
+                label: "Active Google Account".to_string(),
+                is_default: true,
+                is_active: true,
+                signed_in: usage.is_some() || crate::agy_admin::cached_account_tier().is_some(),
+                email: None,
+                plan_type: crate::agy_admin::cached_account_tier(),
+                workspace_name: None,
+                usage,
+                error,
+                updated_at,
+            };
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "supportsMultiAccount": false,
+                    "accounts": [entry]
+                })),
+            )
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentAccountAddReq {
+    provider: AgentProvider,
+    label: String,
+}
+
+async fn api_agent_account_add(
+    State(core): State<AppCore>,
+    Json(req): Json<AgentAccountAddReq>,
+) -> impl IntoResponse {
+    if req.provider != AgentProvider::CodexCli {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "ok": false,
+                "error": "Multiple simultaneous accounts are currently supported for Codex CLI profiles."
+            })),
+        );
+    }
+    let label = req.label.trim().to_string();
+    if label.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "Please enter a name for this account (e.g. Work)." })),
+        );
+    }
+
+    let existing = {
+        let g = core.inner.lock().unwrap();
+        g.settings
+            .agent_configs
+            .get("codex_cli")
+            .map(|c| c.accounts.clone())
+            .unwrap_or_default()
+    };
+    let id = crate::agents::codex_cli::slugify_profile_id(&label, &existing);
+    let dir = match crate::agents::codex_cli::ensure_codex_profile_dir(&id) {
+        Ok(d) => d,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": e })),
+            )
+        }
+    };
+
+    let profile = AgentAccountProfile {
+        id: id.clone(),
+        label,
+        codex_home: Some(dir.to_string_lossy().to_string()),
+        email: None,
+        plan_type: None,
+        workspace_name: None,
+    };
+
+    {
+        let mut g = core.inner.lock().unwrap();
+        let entry = g
+            .settings
+            .agent_configs
+            .entry("codex_cli".to_string())
+            .or_default();
+        entry.accounts.push(profile.clone());
+    }
+    crate::agents::clear_usage_cache(AgentProvider::CodexCli);
+    core.persist();
+    core.broadcast_snapshot(None);
+
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "profile": profile })),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentAccountTargetReq {
+    provider: AgentProvider,
+    account_id: String,
+}
+
+async fn api_agent_account_select(
+    State(core): State<AppCore>,
+    Json(req): Json<AgentAccountTargetReq>,
+) -> impl IntoResponse {
+    if req.provider != AgentProvider::CodexCli {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "Account switching is supported for Codex CLI profiles." })),
+        );
+    }
+    let target = req.account_id.trim().to_string();
+    {
+        let mut g = core.inner.lock().unwrap();
+        let entry = g
+            .settings
+            .agent_configs
+            .entry("codex_cli".to_string())
+            .or_default();
+        if target == "default" || target.is_empty() {
+            entry.active_account_id = None;
+        } else if entry.accounts.iter().any(|p| p.id == target) {
+            entry.active_account_id = Some(target.clone());
+        } else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "Codex account profile not found." })),
+            );
+        }
+    }
+    crate::agents::clear_usage_cache(AgentProvider::CodexCli);
+    core.persist();
+    core.broadcast_snapshot(None);
+    (StatusCode::OK, Json(json!({ "ok": true })))
+}
+
+async fn api_agent_account_remove(
+    State(core): State<AppCore>,
+    Json(req): Json<AgentAccountTargetReq>,
+) -> impl IntoResponse {
+    if req.provider != AgentProvider::CodexCli {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "Account removal is supported for Codex CLI profiles." })),
+        );
+    }
+    let target = req.account_id.trim().to_string();
+    if target.is_empty() || target == "default" {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "Cannot remove the default Codex account." })),
+        );
+    }
+    if let Err(e) = crate::agents::codex_cli::remove_codex_profile_dir(&target) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        );
+    }
+    {
+        let mut g = core.inner.lock().unwrap();
+        if let Some(entry) = g.settings.agent_configs.get_mut("codex_cli") {
+            entry.accounts.retain(|p| p.id != target);
+            if entry.active_account_id.as_deref() == Some(target.as_str()) {
+                entry.active_account_id = None;
+            }
+        }
+    }
+    crate::agents::clear_usage_cache(AgentProvider::CodexCli);
+    core.persist();
+    core.broadcast_snapshot(None);
+    (StatusCode::OK, Json(json!({ "ok": true })))
+}
+
+async fn api_agent_account_login_start(
+    State(core): State<AppCore>,
+    Json(req): Json<AgentAccountTargetReq>,
+) -> impl IntoResponse {
+    if req.provider != AgentProvider::CodexCli {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "Profile sign-in is supported for Codex CLI profiles." })),
+        );
+    }
+    let target = req.account_id.trim().to_string();
+    let settings = core.inner.lock().unwrap().settings.clone();
+    let codex_home = if target.is_empty() || target == "default" {
+        None
+    } else {
+        match crate::agents::codex_cli::resolve_codex_profile_home(&settings, Some(&target)) {
+            Some(dir) => {
+                if let Err(e) = crate::agents::codex_cli::ensure_codex_profile_dir(&target) {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "ok": false, "error": e })),
+                    );
+                }
+                Some(dir)
+            }
+            None => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({ "ok": false, "error": "Codex account profile not found." })),
+                )
+            }
+        }
+    };
+
+    let account_id = if target.is_empty() {
+        "default".to_string()
+    } else {
+        target
+    };
+    match crate::agents::codex_cli::start_codex_profile_login(account_id, codex_home).await {
+        Ok(status) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "status": status })),
+        ),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
+async fn api_agent_account_login_status() -> impl IntoResponse {
+    let status = crate::agents::codex_cli::get_codex_login_status();
+    (StatusCode::OK, Json(json!({ "ok": true, "status": status })))
+}
+
+async fn api_agent_account_login_cancel() -> impl IntoResponse {
+    let cancelled = crate::agents::codex_cli::cancel_codex_profile_login();
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "cancelled": cancelled })),
+    )
 }
 
 #[derive(Deserialize)]

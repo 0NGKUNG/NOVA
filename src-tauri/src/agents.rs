@@ -111,6 +111,7 @@ pub struct AgentTurnRequest<'a> {
     pub approval_policy: Option<&'a str>,
     pub images: &'a [PathBuf],
     pub persistent_stream: bool,
+    pub account_home: Option<&'a Path>,
 }
 
 /// Typed, provider-neutral stream event emitted by every `AgentAdapter::parse_stream_line`.
@@ -192,6 +193,12 @@ pub trait AgentAdapter: Send + Sync {
     fn parse_stream_line(&self, line: &str) -> Option<AgentStreamEvent>;
     fn parse_non_json_error(&self, line: &str) -> Option<String>;
     fn read_usage<'a>(&'a self) -> BoxFuture<'a, Result<AgentUsageSnapshot, String>>;
+    fn read_usage_for_home<'a>(
+        &'a self,
+        _account_home: Option<PathBuf>,
+    ) -> BoxFuture<'a, Result<AgentUsageSnapshot, String>> {
+        self.read_usage()
+    }
 }
 
 static REGISTERED_ADAPTERS: [&'static dyn AgentAdapter; 2] =
@@ -247,15 +254,19 @@ struct CachedUsageEntry {
 
 const USAGE_CACHE_TTL: Duration = Duration::from_secs(30);
 
-fn usage_cache() -> &'static Mutex<HashMap<AgentProvider, CachedUsageEntry>> {
-    static CACHE: OnceLock<Mutex<HashMap<AgentProvider, CachedUsageEntry>>> = OnceLock::new();
+fn usage_cache() -> &'static Mutex<HashMap<(AgentProvider, Option<PathBuf>), CachedUsageEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<(AgentProvider, Option<PathBuf>), CachedUsageEntry>>> =
+        OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// Clears any server-side cached usage snapshot for `provider` (e.g. after switching accounts).
 pub fn clear_usage_cache(provider: AgentProvider) {
     if let Ok(mut guard) = usage_cache().lock() {
-        guard.remove(&provider);
+        guard.retain(|(p, _), _| *p != provider);
+    }
+    if provider == AgentProvider::CodexCli {
+        codex_cli::clear_accounts_usage_cache();
     }
 }
 
@@ -264,9 +275,19 @@ pub async fn read_usage_cached(
     provider: AgentProvider,
     force: bool,
 ) -> Result<AgentUsageSnapshot, String> {
+    read_usage_for_home_cached(provider, None, force).await
+}
+
+/// Reads an agent's rate-limit / usage snapshot for a specific account home directory.
+pub async fn read_usage_for_home_cached(
+    provider: AgentProvider,
+    account_home: Option<PathBuf>,
+    force: bool,
+) -> Result<AgentUsageSnapshot, String> {
+    let key = (provider, account_home.clone());
     if !force {
         if let Ok(guard) = usage_cache().lock() {
-            if let Some(entry) = guard.get(&provider) {
+            if let Some(entry) = guard.get(&key) {
                 if entry.fetched_at.elapsed() < USAGE_CACHE_TTL {
                     return Ok(entry.snapshot.clone());
                 }
@@ -274,10 +295,12 @@ pub async fn read_usage_cached(
         }
     }
 
-    let snapshot = adapter_for(provider).read_usage().await?;
+    let snapshot = adapter_for(provider)
+        .read_usage_for_home(account_home)
+        .await?;
     if let Ok(mut guard) = usage_cache().lock() {
         guard.insert(
-            provider,
+            key,
             CachedUsageEntry {
                 snapshot: snapshot.clone(),
                 fetched_at: Instant::now(),

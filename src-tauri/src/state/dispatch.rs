@@ -889,6 +889,12 @@ impl AppCore {
         }
 
         // 4. Spawn fresh CLI process via the owning AgentAdapter
+        let active_account_home = if runtime_provider == AgentProvider::CodexCli {
+            let settings_snapshot = self.inner.lock().unwrap().settings.clone();
+            codex_cli::resolve_active_codex_home(&settings_snapshot)
+        } else {
+            None
+        };
         let turn_req = AgentTurnRequest {
             workspace_dir: &dir_buf,
             resume_conversation_id: resume_cli_cid.as_deref(),
@@ -900,6 +906,7 @@ impl AppCore {
             approval_policy: runtime_approval.as_deref(),
             images: &saved_paths,
             persistent_stream: caps.persistent_stream,
+            account_home: active_account_home.as_deref(),
         };
         let mut child = adapter.spawn_turn(&agent_cli, &turn_req)?;
         let pid = child.id();

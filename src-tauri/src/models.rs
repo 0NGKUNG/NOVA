@@ -65,6 +65,21 @@ fn default_model_mode() -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AgentAccountProfile {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub codex_home: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub plan_type: Option<String>,
+    #[serde(default)]
+    pub workspace_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AgentDefaultConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -87,6 +102,10 @@ pub struct AgentDefaultConfig {
     pub sandbox_enabled: bool,
     #[serde(default)]
     pub custom_agent: Option<String>,
+    #[serde(default)]
+    pub active_account_id: Option<String>,
+    #[serde(default)]
+    pub accounts: Vec<AgentAccountProfile>,
 }
 
 impl Default for AgentDefaultConfig {
@@ -102,6 +121,8 @@ impl Default for AgentDefaultConfig {
             last_used_permission: None,
             sandbox_enabled: false,
             custom_agent: None,
+            active_account_id: None,
+            accounts: Vec::new(),
         }
     }
 }
@@ -641,6 +662,22 @@ pub struct AgentUsageWindow {
 pub struct AgentUsageSnapshot {
     pub provider: crate::agents::AgentProvider,
     pub windows: Vec<AgentUsageWindow>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAccountUsageEntry {
+    pub id: String,
+    pub label: String,
+    pub is_default: bool,
+    pub is_active: bool,
+    pub signed_in: bool,
+    pub email: Option<String>,
+    pub plan_type: Option<String>,
+    pub workspace_name: Option<String>,
+    pub usage: Option<AgentUsageSnapshot>,
+    pub error: Option<String>,
     pub updated_at: String,
 }
 
