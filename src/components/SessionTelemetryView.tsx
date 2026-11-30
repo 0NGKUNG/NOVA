@@ -25,12 +25,11 @@ import {
   SessionStep,
   SessionTurn,
 } from "../types";
-import { Lang } from "../i18n";
 import { novaApi } from "../lib/novaClient";
 import { AgentEmbedWidget, normalizeEmbedSrcPath } from "./AgentEmbedWidget";
 import { extractEmbeddedArtifactPaths, getFileBadgeMeta, IdeMarkdown } from "./IdeMarkdown";
 
-function formatLiveProcessNote(note: string, lang: Lang): string {
+function formatLiveProcessNote(note: string): string {
   const trimmed = note.trim();
   const lower = trimmed.toLowerCase();
   if (
@@ -39,36 +38,34 @@ function formatLiveProcessNote(note: string, lang: Lang): string {
     lower.includes("starting turn") ||
     lower.includes("connecting to agent")
   ) {
-    return lang === "th"
-      ? "กำลังเริ่มต้น Antigravity CLI และ hooks…"
-      : "Initializing workspace & hooks…";
+    return "Initializing workspace & hooks…";
   }
   if (lower.includes("connected — preparing") || lower.includes("connected — waiting")) {
-    return lang === "th" ? "เชื่อมต่อแล้ว — กำลังส่งคำสั่ง…" : "Connected — preparing prompt…";
+    return "Connected — preparing prompt…";
   }
   if (lower.includes("warm session")) {
-    return lang === "th" ? "ส่งต่อเข้า session อุ่นแล้ว — กำลังคิด…" : "Warm session — reasoning…";
+    return "Warm session — reasoning…";
   }
   if (lower.includes("prompt accepted")) {
-    return lang === "th" ? "กำลังวิเคราะห์คำขอ…" : "Analyzing your request…";
+    return "Analyzing your request…";
   }
   if (lower.startsWith("running ")) {
-    if (/read|open|list|find|search/.test(lower)) return lang === "th" ? "กำลังเปิดและค้นหาไฟล์…" : "Opening and searching files…";
-    if (/write|edit|patch|replace/.test(lower)) return lang === "th" ? "กำลังแก้ไขไฟล์…" : "Editing files…";
-    if (/command|shell|terminal|exec/.test(lower)) return lang === "th" ? "กำลังรันคำสั่ง…" : "Running a command…";
-    return lang === "th" ? "กำลังทำงาน…" : "Working…";
+    if (/read|open|list|find|search/.test(lower)) return "Opening and searching files…";
+    if (/write|edit|patch|replace/.test(lower)) return "Editing files…";
+    if (/command|shell|terminal|exec/.test(lower)) return "Running a command…";
+    return "Working…";
   }
   if (lower.includes("generating response")) {
-    return lang === "th" ? "กำลังสร้างคำตอบ…" : "Generating response…";
+    return "Generating response…";
   }
   if (lower.includes("finalizing response")) {
-    return lang === "th" ? "กำลังสรุปคำตอบ…" : "Finalizing response…";
+    return "Finalizing response…";
   }
   return trimmed;
 }
 
-function getLiveActivityLabel(session: AgentSession, liveNote: string | null, lang: Lang): string {
-  if (session.status === "waiting_approval") return lang === "th" ? "รอการอนุมัติ" : "Waiting for approval";
+function getLiveActivityLabel(session: AgentSession, liveNote: string | null): string {
+  if (session.status === "waiting_approval") return "Waiting for approval";
   const activeStep = session.steps.find((step) => step.status === "running")
     || [...(session.focusGroups ?? [])].reverse().flatMap((group) => [...group.steps].reverse()).find((step) => step.status === "running");
   if (activeStep) {
@@ -80,46 +77,45 @@ function getLiveActivityLabel(session: AgentSession, liveNote: string | null, la
   if (session.activeTool) {
     const tool = session.activeTool.trim();
     const lower = tool.toLowerCase();
-    if (/read|open|list|find|search/.test(lower)) return lang === "th" ? "กำลังเปิดและค้นหาไฟล์…" : "Opening and searching files…";
-    if (/write|edit|patch|replace/.test(lower)) return lang === "th" ? "กำลังแก้ไขไฟล์…" : "Editing files…";
-    if (/command|shell|terminal|exec|ran/.test(lower)) return lang === "th" ? "กำลังรันคำสั่ง…" : "Running a command…";
+    if (/read|open|list|find|search/.test(lower)) return "Opening and searching files…";
+    if (/write|edit|patch|replace/.test(lower)) return "Editing files…";
+    if (/command|shell|terminal|exec|ran/.test(lower)) return "Running a command…";
     if (tool.length > 82) return `${tool.slice(0, 79).trimEnd()}…`;
     return tool;
   }
 
-  if (liveNote) return formatLiveProcessNote(liveNote, lang);
-  if (session.latestOutput) return lang === "th" ? "กำลังเขียนคำตอบ…" : "Writing a response…";
-  if (session.latestThinking) return lang === "th" ? "กำลังวิเคราะห์คำขอ…" : "Analyzing your request…";
-  return lang === "th" ? "กำลังคิด…" : "Thinking…";
+  if (liveNote) return formatLiveProcessNote(liveNote);
+  if (session.latestOutput) return "Writing a response…";
+  if (session.latestThinking) return "Analyzing your request…";
+  return "Thinking…";
 }
 
 interface SessionTelemetryViewProps {
   session: AgentSession;
-  lang: Lang;
   compact?: boolean;
 }
 
-export function getPhaseLabel(session: AgentSession, lang: Lang): {
+export function getPhaseLabel(session: AgentSession): {
   key: string;
   label: string;
 } {
   const phase = session.phase || (session.status === "completed" ? "done" : session.status);
   if (session.status === "waiting_approval" || phase === "waiting_approval") {
-    return { key: "waiting", label: lang === "th" ? "รออนุมัติ" : "Waiting Approval" };
+    return { key: "waiting", label: "Waiting Approval" };
   }
   if (session.status === "error" || phase === "error") {
-    return { key: "error", label: lang === "th" ? "มีข้อผิดพลาด" : "Error" };
+    return { key: "error", label: "Error" };
   }
   if (session.status === "completed" || phase === "done") {
-    return { key: "done", label: lang === "th" ? "เสร็จสิ้น" : "Completed" };
+    return { key: "done", label: "Completed" };
   }
   if (phase === "working") {
-    return { key: "working", label: lang === "th" ? "กำลังทำงาน" : "Working" };
+    return { key: "working", label: "Working" };
   }
   if (phase === "thinking" || session.status === "active") {
-    return { key: "thinking", label: lang === "th" ? "กำลังคิด…" : "Thinking…" };
+    return { key: "thinking", label: "Thinking…" };
   }
-  return { key: "idle", label: lang === "th" ? "พร้อม" : "Idle" };
+  return { key: "idle", label: "Idle" };
 }
 
 function formatElapsed(startedAt: string, endedAt: string | null | undefined, nowMs: number): string {
@@ -560,7 +556,6 @@ const FocusGroupSection: React.FC<{
   isLiveSession: boolean;
   nowMs: number;
   compact: boolean;
-  lang: Lang;
   workspacePath: string;
   turnDiffs: FileDiffPreview[];
   conversationId?: string | null;
@@ -570,7 +565,6 @@ const FocusGroupSection: React.FC<{
     isLiveSession,
     nowMs,
     compact,
-    lang,
     workspacePath,
     turnDiffs,
     conversationId,
@@ -609,7 +603,6 @@ const FocusGroupSection: React.FC<{
           <IdeMarkdown
             markdown={group.preText}
             compact={compact}
-            lang={lang}
             conversationId={conversationId}
           />
         </div>
@@ -662,9 +655,8 @@ const FocusGroupSection: React.FC<{
 const FileChangesCard: React.FC<{
   session: AgentSession;
   files: AggregatedFileChange[];
-  lang: Lang;
   compact: boolean;
-}> = ({ session, files, lang, compact }) => {
+}> = ({ session, files, compact }) => {
   const [listOpen, setListOpen] = useState(false);
   const [openDiffKeys, setOpenDiffKeys] = useState<Record<string, boolean>>({});
   const [undoMsg, setUndoMsg] = useState<string | null>(null);
@@ -699,12 +691,7 @@ const FileChangesCard: React.FC<{
       <div className="fc-summary-bar" onClick={() => setListOpen((v) => !v)}>
         <div className="fc-summary-left">
           <span className="fc-count">
-            {files.length}{" "}
-            {lang === "th"
-              ? "ไฟล์ที่เปลี่ยน"
-              : files.length === 1
-              ? "file changed"
-              : "files changed"}
+            {files.length} {files.length === 1 ? "file changed" : "files changed"}
           </span>
           <span className="ide-stats">
             <em className="add">+{totalAdded}</em>
@@ -717,7 +704,7 @@ const FileChangesCard: React.FC<{
 
         <button type="button" className="fc-review-btn" onClick={handleReviewClick}>
           <FileDiff size={12} />
-          <span>{lang === "th" ? "รีวิว" : "Review"}</span>
+          <span>Review</span>
         </button>
       </div>
 
@@ -818,20 +805,15 @@ const FileChangesCard: React.FC<{
 /** Settled Q&A summary card for completed `ask_question` exchanges in a turn */
 const AnsweredQuestionExchangeCard: React.FC<{
   exchange: QuestionExchange;
-  lang: Lang;
-}> = ({ exchange, lang }) => {
+}> = ({ exchange }) => {
   return (
     <div className="ide-qexchange-card">
       <div className="ide-qexchange-header">
         <HelpCircle size={12.5} className="ide-qexchange-icon" />
         <span>
           {exchange.skipped
-            ? lang === "th"
-              ? "ข้ามคำถาม (ใช้ค่าแนะนำ)"
-              : "Questions skipped (used recommended defaults)"
-            : lang === "th"
-              ? "คำตอบที่เลือก"
-              : "Questions answered"}
+            ? "Questions skipped (used recommended defaults)"
+            : "Questions answered"}
         </span>
       </div>
       <div className="ide-qexchange-list">
@@ -844,11 +826,7 @@ const AnsweredQuestionExchangeCard: React.FC<{
                 <span>{q.question}</span>
               </div>
               <div className={`ide-qexchange-a ${!ans || exchange.skipped ? "is-skipped" : ""}`}>
-                {exchange.skipped || !ans
-                  ? lang === "th"
-                    ? "ข้าม"
-                    : "Skipped"
-                  : ans}
+                {exchange.skipped || !ans ? "Skipped" : ans}
               </div>
             </div>
           );
@@ -863,10 +841,9 @@ const SessionArtifactsList: React.FC<{
   artifacts: SessionArtifact[];
   session: AgentSession;
   compact: boolean;
-  lang: Lang;
   isLatestTurn: boolean;
   embeddedPaths?: Set<string>;
-}> = ({ artifacts, session, compact, lang, isLatestTurn, embeddedPaths }) => {
+}> = ({ artifacts, session, compact, isLatestTurn, embeddedPaths }) => {
   const [expandedPaths, setExpandedPaths] = useState<Record<string, boolean>>({});
   const [loadedContent, setLoadedContent] = useState<Record<string, string>>({});
   const [loadingPaths, setLoadingPaths] = useState<Record<string, boolean>>({});
@@ -978,9 +955,7 @@ const SessionArtifactsList: React.FC<{
                 </span>
                 <span className="ide-artifact-name">{art.fileName}</span>
                 {art.requestFeedback && (
-                  <span className="ide-artifact-review-pill">
-                    {lang === "th" ? "รอคำยืนยัน" : "Review requested"}
-                  </span>
+                  <span className="ide-artifact-review-pill">Review requested</span>
                 )}
               </div>
 
@@ -991,19 +966,7 @@ const SessionArtifactsList: React.FC<{
                   onClick={() => void togglePreview(art)}
                 >
                   {isOpen ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
-                  <span>
-                    {isOpen
-                      ? lang === "th"
-                        ? "ซ่อน"
-                        : "Hide"
-                      : isHtml
-                      ? lang === "th"
-                        ? "ดูตัวอย่าง"
-                        : "Preview"
-                      : lang === "th"
-                      ? "อ่าน"
-                      : "Read"}
-                  </span>
+                  <span>{isOpen ? "Hide" : isHtml ? "Preview" : "Read"}</span>
                 </button>
                 <button
                   type="button"
@@ -1023,22 +986,16 @@ const SessionArtifactsList: React.FC<{
                         setFeedbackOpenPaths((prev) => ({ ...prev, [key]: !prev[key] }))
                       }
                     >
-                      <span>{lang === "th" ? "แก้ไข/คอมเมนต์" : "Comment"}</span>
+                      <span>Comment</span>
                     </button>
                     <button
                       type="button"
                       className="ide-artifact-proceed-btn"
                       disabled={isBusy}
-                      onClick={() =>
-                        void sendArtifactReply(
-                          art,
-                          "Proceed",
-                          lang === "th" ? "ส่งคำสั่ง Proceed แล้ว" : "Proceed sent"
-                        )
-                      }
+                      onClick={() => void sendArtifactReply(art, "Proceed", "Proceed sent")}
                     >
                       <Play size={10} />
-                      <span>{lang === "th" ? "ดำเนินการต่อ (Proceed)" : "Proceed"}</span>
+                      <span>Proceed</span>
                     </button>
                   </>
                 )}
@@ -1054,11 +1011,7 @@ const SessionArtifactsList: React.FC<{
                   type="text"
                   className="nova-input nova-input-xs"
                   value={feedbackText}
-                  placeholder={
-                    lang === "th"
-                      ? `พิมพ์คอมเมนต์สำหรับ ${art.fileName}...`
-                      : `Write feedback on ${art.fileName}...`
-                  }
+                  placeholder={`Write feedback on ${art.fileName}...`}
                   onChange={(e) =>
                     setFeedbackDrafts((prev) => ({ ...prev, [key]: e.target.value }))
                   }
@@ -1068,7 +1021,7 @@ const SessionArtifactsList: React.FC<{
                       void sendArtifactReply(
                         art,
                         `Feedback on ${art.fileName}: ${feedbackText.trim()}`,
-                        lang === "th" ? "ส่งคอมเมนต์แล้ว" : "Feedback sent"
+                        "Feedback sent"
                       );
                     }
                   }}
@@ -1081,12 +1034,12 @@ const SessionArtifactsList: React.FC<{
                     void sendArtifactReply(
                       art,
                       `Feedback on ${art.fileName}: ${feedbackText.trim()}`,
-                      lang === "th" ? "ส่งคอมเมนต์แล้ว" : "Feedback sent"
+                      "Feedback sent"
                     )
                   }
                 >
                   <Send size={10} />
-                  <span>{lang === "th" ? "ส่ง" : "Send"}</span>
+                  <span>Send</span>
                 </button>
               </div>
             )}
@@ -1106,7 +1059,7 @@ const SessionArtifactsList: React.FC<{
                     {isLoading && (
                       <div className="ide-live">
                         <Loader2 size={11} className="spin-icon" />
-                        <span>{lang === "th" ? "กำลังโหลดเอกสาร…" : "Loading artifact…"}</span>
+                        <span>Loading artifact…</span>
                       </div>
                     )}
                     {err && (
@@ -1119,7 +1072,6 @@ const SessionArtifactsList: React.FC<{
                       <IdeMarkdown
                         markdown={content}
                         compact={compact}
-                        lang={lang}
                         conversationId={session.conversationId}
                       />
                     )}
@@ -1139,8 +1091,7 @@ const PastTurnLogsSection: React.FC<{
   session: AgentSession;
   nowMs: number;
   compact: boolean;
-  lang: Lang;
-}> = ({ turn, session, nowMs, compact, lang }) => {
+}> = ({ turn, session, nowMs, compact }) => {
   const pastGroups = useMemo(
     () => deduplicateFocusGroups(turn.focusGroups ?? []),
     [turn.focusGroups]
@@ -1171,12 +1122,9 @@ const PastTurnLogsSection: React.FC<{
     return null;
   }
 
-  const summaryLabel =
-    lang === "th"
-      ? `รันคำสั่งไป ${stepCount} รายการ${fileCount ? ` • แก้ไข ${fileCount} ไฟล์` : ""}`
-      : `${stepCount} ${stepCount === 1 ? "tool" : "tools"} executed${
-          fileCount ? ` • ${fileCount} ${fileCount === 1 ? "file" : "files"} touched` : ""
-        }`;
+  const summaryLabel = `${stepCount} ${stepCount === 1 ? "tool" : "tools"} executed${
+    fileCount ? ` • ${fileCount} ${fileCount === 1 ? "file" : "files"} touched` : ""
+  }`;
 
   return (
     <>
@@ -1197,7 +1145,6 @@ const PastTurnLogsSection: React.FC<{
               isLiveSession={false}
               nowMs={nowMs}
               compact={compact}
-              lang={lang}
               workspacePath={session.workspacePath}
               turnDiffs={pastDiffs}
               conversationId={session.conversationId}
@@ -1207,14 +1154,13 @@ const PastTurnLogsSection: React.FC<{
       )}
 
       {pastQuestions.map((qx) => (
-        <AnsweredQuestionExchangeCard key={qx.id} exchange={qx} lang={lang} />
+        <AnsweredQuestionExchangeCard key={qx.id} exchange={qx} />
       ))}
 
       {turn.assistantOutput && (
         <IdeMarkdown
           markdown={turn.assistantOutput}
           compact={compact}
-          lang={lang}
           conversationId={session.conversationId}
         />
       )}
@@ -1224,7 +1170,6 @@ const PastTurnLogsSection: React.FC<{
           artifacts={pastArtifacts}
           session={session}
           compact={compact}
-          lang={lang}
           isLatestTurn={false}
           embeddedPaths={pastEmbeddedPaths}
         />
@@ -1234,7 +1179,6 @@ const PastTurnLogsSection: React.FC<{
         <FileChangesCard
           session={session}
           files={pastFiles}
-          lang={lang}
           compact={compact}
         />
       )}
@@ -1316,7 +1260,6 @@ const ExpandablePrompt: React.FC<{
 
 export const SessionTelemetryView: React.FC<SessionTelemetryViewProps> = ({
   session,
-  lang,
   compact = false,
 }) => {
   // Steps and processes are auto-collapsed on default
@@ -1343,7 +1286,7 @@ export const SessionTelemetryView: React.FC<SessionTelemetryViewProps> = ({
 
   const planSteps = session.planSteps ?? [];
   const doneCount = planSteps.filter((s) => s.status === "done").length;
-  const phase = getPhaseLabel(session, lang);
+  const phase = getPhaseLabel(session);
 
   const groups: FocusGroup[] = useMemo(() => {
     if (session.focusGroups && session.focusGroups.length > 0) {
@@ -1354,9 +1297,7 @@ export const SessionTelemetryView: React.FC<SessionTelemetryViewProps> = ({
       return deduplicateFocusGroups([
         {
           id: "fallback-group",
-          title:
-            session.currentFocus ||
-            (lang === "th" ? "กิจกรรมล่าสุด" : "Explored & edited files"),
+          title: session.currentFocus || "Explored & edited files",
           explicitFocus: Boolean(session.currentFocus),
           startedAt: chrono[0]?.timestamp || session.startedAt,
           endedAt: isLive ? null : session.updatedAt,
@@ -1383,13 +1324,12 @@ export const SessionTelemetryView: React.FC<SessionTelemetryViewProps> = ({
     session.currentFocus,
     session.startedAt,
     session.updatedAt,
-    lang,
     isLive,
   ]);
 
   const visibleGroups = groups;
   const liveNote = isLive ? session.midProcessNote || null : null;
-  const liveActivity = isLive ? getLiveActivityLabel(session, liveNote, lang) : null;
+  const liveActivity = isLive ? getLiveActivityLabel(session, liveNote) : null;
   const renderedMarkdown = session.latestOutput ? session.latestOutput : null;
   const activeEmbeddedPaths = useMemo(
     () => extractEmbeddedArtifactPaths(renderedMarkdown),
@@ -1488,7 +1428,7 @@ export const SessionTelemetryView: React.FC<SessionTelemetryViewProps> = ({
                 <div className="ide-turn-divider">
                   <span className="ide-turn-line" />
                   <span className="ide-turn-tag">
-                    {lang === "th" ? `รอบที่ ${idx + 1}` : `Turn ${idx + 1}`}
+                    Turn {idx + 1}
                     {turn.startedAt
                       ? ` • ${new Date(turn.startedAt).toLocaleTimeString([], {
                           hour: "2-digit",
@@ -1510,7 +1450,6 @@ export const SessionTelemetryView: React.FC<SessionTelemetryViewProps> = ({
                   session={session}
                   nowMs={nowMs}
                   compact={compact}
-                  lang={lang}
                 />
               )}
 
@@ -1567,7 +1506,6 @@ export const SessionTelemetryView: React.FC<SessionTelemetryViewProps> = ({
                           isLiveSession={isLive}
                           nowMs={nowMs}
                           compact={compact}
-                          lang={lang}
                           workspacePath={session.workspacePath}
                           turnDiffs={session.diffs}
                           conversationId={session.conversationId}
@@ -1578,7 +1516,7 @@ export const SessionTelemetryView: React.FC<SessionTelemetryViewProps> = ({
 
                   {/* 3b. Settled Q&A cards from `ask_question` tool calls in this turn */}
                   {(session.questionExchanges ?? turn.questionExchanges ?? []).map((qx) => (
-                    <AnsweredQuestionExchangeCard key={qx.id} exchange={qx} lang={lang} />
+                    <AnsweredQuestionExchangeCard key={qx.id} exchange={qx} />
                   ))}
 
                   {/* 4a. Minimal single-line live spinner ONLY before any focus group, plan, or output exists */}
@@ -1597,7 +1535,6 @@ export const SessionTelemetryView: React.FC<SessionTelemetryViewProps> = ({
                     <IdeMarkdown
                       markdown={renderedMarkdown}
                       compact={compact}
-                      lang={lang}
                       conversationId={session.conversationId}
                     />
                   )}
@@ -1608,7 +1545,6 @@ export const SessionTelemetryView: React.FC<SessionTelemetryViewProps> = ({
                       artifacts={session.artifacts ?? turn.artifacts ?? []}
                       session={session}
                       compact={compact}
-                      lang={lang}
                       isLatestTurn
                       embeddedPaths={activeEmbeddedPaths}
                     />
@@ -1627,7 +1563,6 @@ export const SessionTelemetryView: React.FC<SessionTelemetryViewProps> = ({
                     <FileChangesCard
                       session={session}
                       files={aggregatedFiles}
-                      lang={lang}
                       compact={compact}
                     />
                   )}
@@ -1644,8 +1579,8 @@ export const SessionTelemetryView: React.FC<SessionTelemetryViewProps> = ({
           type="button"
           className="ide-jump-bottom-btn"
           onClick={scrollToBottom}
-          aria-label={lang === "th" ? "เลื่อนไปข้อความล่าสุด" : "Jump to latest"}
-          title={lang === "th" ? "เลื่อนไปข้อความล่าสุด" : "Jump to latest"}
+          aria-label="Jump to latest"
+          title="Jump to latest"
         >
           <ArrowDown size={14} strokeWidth={2.2} />
         </button>

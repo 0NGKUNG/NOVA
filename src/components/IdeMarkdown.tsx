@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 import { Copy, Check } from "lucide-react";
 import { novaApi } from "../lib/novaClient";
-import { Lang } from "../i18n";
 import { AgentEmbedWidget, normalizeEmbedSrcPath } from "./AgentEmbedWidget";
 
 export function getFileBadgeMeta(path?: string | null, verb?: string): { text: string; cls: string } {
@@ -583,7 +582,6 @@ export function renderMarkdownBlocks(
 interface IdeMarkdownProps {
   markdown: string;
   compact?: boolean;
-  lang: Lang;
   conversationId?: string | null;
 }
 

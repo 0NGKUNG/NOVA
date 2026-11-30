@@ -11,7 +11,6 @@ import {
   X,
 } from "lucide-react";
 import { PendingQuestion } from "../types";
-import { Lang } from "../i18n";
 import { novaApi } from "../lib/novaClient";
 
 interface QuestionStepDraft {
@@ -22,7 +21,6 @@ interface QuestionStepDraft {
 
 interface QuestionCardProps {
   pending: PendingQuestion;
-  lang: Lang;
   compact?: boolean;
 }
 
@@ -52,7 +50,6 @@ export function formatQuestionDraftAnswer(
 
 export const QuestionCard: React.FC<QuestionCardProps> = ({
   pending,
-  lang,
   compact = false,
 }) => {
   const totalQuestions = Math.max(1, pending.questions.length);
@@ -286,9 +283,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
           </span>
           <span className="nova-qcard-question">{currentQ.question}</span>
           {isMulti && (
-            <span className="nova-qcard-multi-chip">
-              {lang === "th" ? "เลือกได้หลายข้อ" : "Select all that apply"}
-            </span>
+            <span className="nova-qcard-multi-chip">Select all that apply</span>
           )}
         </div>
 
@@ -300,7 +295,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
                 className="nova-qcard-nav-btn"
                 disabled={safeIdx === 0 || busy}
                 onClick={() => setStepIdx((i) => Math.max(0, i - 1))}
-                title={lang === "th" ? "คำถามก่อนหน้า" : "Previous question"}
+                title="Previous question"
               >
                 <ArrowLeft size={12.5} />
               </button>
@@ -312,7 +307,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
                 className="nova-qcard-nav-btn"
                 disabled={safeIdx + 1 >= totalQuestions || busy}
                 onClick={() => setStepIdx((i) => Math.min(totalQuestions - 1, i + 1))}
-                title={lang === "th" ? "คำถามถัดไป" : "Next question"}
+                title="Next question"
               >
                 <ArrowRight size={12.5} />
               </button>
@@ -333,7 +328,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
             className="nova-qcard-nav-btn"
             disabled={busy}
             onClick={() => void submitAll({ skipped: true })}
-            title={lang === "th" ? "ข้ามคำถามนี้" : "Dismiss / Skip"}
+            title="Dismiss / Skip"
           >
             <X size={13.5} />
           </button>
@@ -399,11 +394,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
               className="nova-qcard-other-input"
               disabled={busy}
               value={currentDraft.otherText}
-              placeholder={
-                lang === "th"
-                  ? "อื่นๆ (พิมพ์คำตอบของคุณ)"
-                  : "Other (write your answer)"
-              }
+              placeholder="Other (write your answer)"
               onFocus={() => {
                 if (!currentDraft.otherSelected) {
                   updateCurrentDraft((prev) => ({
@@ -429,20 +420,18 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
               className="nova-qcard-footer-actions"
               onClick={(e) => e.stopPropagation()}
             >
-              <button
-                type="button"
-                className="nova-qcard-ide-btn"
-                disabled={busy}
-                onClick={() => void submitAll({ passthroughToIde: true })}
-                title={
-                  lang === "th"
-                    ? "ส่งต่อไปตอบในหน้าต่าง Antigravity IDE"
-                    : "Hand off to Antigravity IDE"
-                }
-              >
-                <ExternalLink size={11} />
-                <span>IDE</span>
-              </button>
+              {!pending.isHeadlessCli && (
+                <button
+                  type="button"
+                  className="nova-qcard-ide-btn"
+                  disabled={busy}
+                  onClick={() => void submitAll({ passthroughToIde: true })}
+                  title="Hand off to Antigravity App"
+                >
+                  <ExternalLink size={11} />
+                  <span>App</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -450,7 +439,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
                 disabled={busy}
                 onClick={handleSkipCurrentOrAll}
               >
-                {lang === "th" ? "ข้าม" : "Skip"}
+                Skip
               </button>
 
               <button
@@ -459,15 +448,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
                 disabled={busy || !currentStepValid}
                 onClick={handleContinue}
               >
-                <span>
-                  {safeIdx + 1 < totalQuestions
-                    ? lang === "th"
-                      ? "ถัดไป"
-                      : "Continue"
-                    : lang === "th"
-                      ? "ส่งคำตอบ"
-                      : "Continue"}
-                </span>
+                <span>Continue</span>
                 <CornerDownLeft size={12} />
               </button>
             </div>

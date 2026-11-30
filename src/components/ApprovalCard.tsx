@@ -1,16 +1,14 @@
 import React, { useState } from "react";
 import { AlertTriangle, Check, FolderGit2, Pencil, ShieldAlert, ShieldCheck, Terminal, X } from "lucide-react";
 import { PendingApproval } from "../types";
-import { Lang, t } from "../i18n";
 import { novaApi } from "../lib/novaClient";
 import { DiffViewer } from "./DiffViewer";
 
 interface ApprovalCardProps {
   approval: PendingApproval;
-  lang: Lang;
 }
 
-export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, lang }) => {
+export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval }) => {
   const risk = approval.risk;
   const riskClass = `risk-badge risk-${risk.level}`;
   const [editing, setEditing] = useState(false);
@@ -31,9 +29,9 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, lang }) =>
     setResolveError(null);
     try {
       const result = await novaApi.resolveApproval(approval.id, decision, scope, editedCommand, denyReason);
-      if (!result?.ok) setResolveError(result?.error || (lang === "th" ? "ส่งการตัดสินใจอนุมัติไม่สำเร็จ" : "Approval could not be delivered. The request may have expired."));
+      if (!result?.ok) setResolveError(result?.error || "Approval could not be delivered. The request may have expired.");
     } catch (error) {
-      setResolveError(error instanceof Error ? error.message : (lang === "th" ? "เชื่อมต่อ NOVA ไม่ได้" : "Could not contact NOVA to resolve approval."));
+      setResolveError(error instanceof Error ? error.message : "Could not contact NOVA to resolve approval.");
     } finally {
       setResolving(false);
     }
@@ -96,7 +94,7 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, lang }) =>
         <input
           className="nova-input nova-input-xs"
           autoFocus
-          placeholder={lang === "th" ? "บอก agent ว่าควรทำอะไรแทน…" : "Tell the agent what to do instead…"}
+          placeholder="Tell the agent what to do instead…"
           value={reason}
           onChange={(e) => setReason(e.target.value)}
           onKeyDown={(e) => {
@@ -115,19 +113,19 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, lang }) =>
             onClick={() => void resolve("allow", undefined, cmd)}
           >
             <Check size={14} />
-            <span>{lang === "th" ? "อนุญาต (แก้แล้ว)" : "Allow Edited"}</span>
+            <span>Allow Edited</span>
           </button>
         ) : (
           <button className="nova-btn nova-btn-allow" disabled={resolving} onClick={() => void resolve("allow")}>
             <Check size={14} />
-            <span>{t(lang, "allowOnce")}</span>
+            <span>Allow Once</span>
           </button>
         )}
 
-        {approval.commandLine && (
+        {approval.commandLine && approval.supportsCommandEdit !== false && (
           <button className="nova-btn nova-btn-ghost" onClick={() => setEditing((v) => !v)}>
             <Pencil size={12} />
-            <span>{editing ? (lang === "th" ? "ยกเลิกแก้" : "Cancel edit") : lang === "th" ? "แก้คำสั่ง" : "Edit"}</span>
+            <span>{editing ? "Cancel edit" : "Edit"}</span>
           </button>
         )}
 
@@ -141,7 +139,7 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, lang }) =>
               : "Allow for this session"
           }
         >
-          <span>{t(lang, "allowSession")}</span>
+          <span>Allow Session</span>
         </button>
 
         <button
@@ -154,12 +152,14 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, lang }) =>
               : "Always allow in this repo"
           }
         >
-          <span>{t(lang, "allowRepo")}</span>
+          <span>Always in Repo</span>
         </button>
 
-        <button className="nova-btn nova-btn-ghost" disabled={resolving} onClick={() => void resolve("ask")}>
-          <span>{t(lang, "askTerminal")}</span>
-        </button>
+        {!approval.isHeadlessCli && (
+          <button className="nova-btn nova-btn-ghost" disabled={resolving} onClick={() => void resolve("ask")}>
+            <span>Reply in App</span>
+          </button>
+        )}
 
         <button
           className="nova-btn nova-btn-deny"
@@ -170,7 +170,7 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, lang }) =>
           }}
         >
           <X size={14} />
-          <span>{denying && reason ? (lang === "th" ? "ปฏิเสธ + สั่ง" : "Deny + steer") : t(lang, "deny")}</span>
+          <span>{denying && reason ? "Deny + steer" : "Deny"}</span>
         </button>
       </div>
     </div>

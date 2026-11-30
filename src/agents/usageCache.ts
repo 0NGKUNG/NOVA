@@ -8,11 +8,30 @@ interface UsageCacheEntry {
 }
 
 const CLIENT_USAGE_TTL_MS = 30_000;
+const USAGE_INVALIDATE_STORAGE_KEY = "nova_usage_invalidate";
 const usageCache: Partial<Record<AgentProvider, UsageCacheEntry>> = {};
 const inflightUsage: Partial<Record<AgentProvider, Promise<UsageCacheEntry>>> = {};
+const invalidationListeners = new Set<(provider: AgentProvider) => void>();
 
 export function getCachedAgentUsage(provider: AgentProvider): UsageCacheEntry | null {
   return usageCache[provider] ?? null;
+}
+
+/** Clears cached usage for `provider` across this window AND any other open NOVA windows. */
+export function invalidateAndRefreshAgentUsage(provider: AgentProvider): void {
+  delete usageCache[provider];
+  delete inflightUsage[provider];
+  for (const listener of invalidationListeners) {
+    listener(provider);
+  }
+  try {
+    localStorage.setItem(
+      USAGE_INVALIDATE_STORAGE_KEY,
+      JSON.stringify({ provider, ts: Date.now() })
+    );
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export async function fetchAgentUsage(
@@ -93,9 +112,7 @@ export function useAgentUsage(
       } catch (cause) {
         if (providerRef.current === provider) {
           setError(
-            cause instanceof Error
-              ? cause.message
-              : `Failed to query ${provider} usage.`
+            cause instanceof Error ? cause.message : `Failed to query ${provider} usage.`
           );
         }
       } finally {
@@ -112,6 +129,34 @@ export function useAgentUsage(
       void refresh(false);
     }
   }, [autoFetch, refresh]);
+
+  // Auto-refresh immediately if another tab/window switches accounts or resets CLI workers
+  useEffect(() => {
+    const onInvalidate = (target: AgentProvider) => {
+      if (target !== providerRef.current) return;
+      delete usageCache[target];
+      delete inflightUsage[target];
+      void refresh(true);
+    };
+    invalidationListeners.add(onInvalidate);
+
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key !== USAGE_INVALIDATE_STORAGE_KEY || !ev.newValue) return;
+      try {
+        const parsed = JSON.parse(ev.newValue) as { provider?: AgentProvider };
+        if (parsed.provider === providerRef.current) {
+          onInvalidate(parsed.provider);
+        }
+      } catch {
+        // ignore malformed storage event
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      invalidationListeners.delete(onInvalidate);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [refresh]);
 
   return { usage, fetchedAt, loading, error, refresh };
 }

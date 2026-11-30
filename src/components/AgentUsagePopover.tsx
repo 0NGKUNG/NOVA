@@ -1,8 +1,9 @@
 import React, { useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, Gauge, RefreshCw } from "lucide-react";
+import { ChevronDown, Gauge, LogIn, RefreshCw } from "lucide-react";
 import { AgentDescriptor, AgentUsageSnapshot } from "../types";
-import { Lang } from "../i18n";
+import { novaApi } from "../lib/novaClient";
+import { notifyIslandPopoverSelect } from "../lib/islandHover";
 import { groupUsageWindows } from "../agents/registry";
 import { useAgentUsage } from "../agents/usageCache";
 import { useIslandPopover } from "./IslandPopover";
@@ -34,10 +35,10 @@ export function formatResetCountdown(
   return { short: remHours > 0 ? `${days}d ${remHours}h` : `${days}d`, full };
 }
 
-export function formatFetchedAge(fetchedAt: number, lang: Lang): string {
+export function formatFetchedAge(fetchedAt: number): string {
   if (!fetchedAt) return "";
   const sec = Math.max(0, Math.floor((Date.now() - fetchedAt) / 1000));
-  if (sec < 15) return lang === "th" ? "เมื่อสักครู่" : "Just now";
+  if (sec < 15) return "Just now";
   if (sec < 60) return `${sec}s ago`;
   const mins = Math.floor(sec / 60);
   return `${mins}m ago`;
@@ -51,9 +52,8 @@ export const AgentUsageWindowList: React.FC<{
   usage: AgentUsageSnapshot | null;
   loading: boolean;
   error: string | null;
-  lang: Lang;
   onRetry: () => void;
-}> = ({ usage, loading, error, lang, onRetry }) => {
+}> = ({ usage, loading, error, onRetry }) => {
   const groups = useMemo(
     () => (usage ? groupUsageWindows(usage.windows) : []),
     [usage]
@@ -64,22 +64,20 @@ export const AgentUsageWindowList: React.FC<{
       {loading && !usage && (
         <div className="agent-usage-state">
           <RefreshCw size={12} className="spinning" />
-          <span>{lang === "th" ? "กำลังตรวจสอบโควตา…" : "Checking current usage…"}</span>
+          <span>Checking current usage…</span>
         </div>
       )}
       {error && (
         <div className="agent-usage-state is-error">
           <span>{error}</span>
           <button type="button" className="agent-usage-retry" onClick={onRetry}>
-            {lang === "th" ? "ลองใหม่" : "Retry"}
+            Retry
           </button>
         </div>
       )}
       {usage && usage.windows.length === 0 && !loading && (
         <div className="agent-usage-state">
-          <span>
-            {lang === "th" ? "ไม่พบข้อมูลโควตา" : "No usage windows reported."}
-          </span>
+          <span>No usage windows reported.</span>
         </div>
       )}
       {groups.map((section, idx) => (
@@ -127,9 +125,8 @@ export const AgentUsageWindowList: React.FC<{
 
 export const AgentUsagePopover: React.FC<{
   descriptor: AgentDescriptor;
-  lang: Lang;
   onOpen?: () => void;
-}> = ({ descriptor, lang, onOpen }) => {
+}> = ({ descriptor, onOpen }) => {
   const [open, setOpen] = useState(false);
   const pickerRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -178,14 +175,10 @@ export const AgentUsagePopover: React.FC<{
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => (open ? setOpen(false) : showUsage())}
-        title={
-          lang === "th"
-            ? `ดูการใช้งาน ${label}`
-            : `View ${label} usage`
-        }
+        title={`View ${label} usage`}
       >
         <Gauge size={11} />
-        <span>{lang === "th" ? "โควตา" : "Usage"}</span>
+        <span>Usage</span>
         {lowestRemaining !== null && (
           <b className={`agent-usage-badge tone-${getUsageTone(lowestRemaining)}`}>
             {lowestRemaining}%
@@ -206,25 +199,21 @@ export const AgentUsagePopover: React.FC<{
               visibility: position ? "visible" : "hidden",
             }}
             role="dialog"
-            aria-label={
-              lang === "th" ? `การใช้งาน ${label}` : `${label} usage`
-            }
+            aria-label={`${label} usage`}
           >
             <div className="agent-usage-header">
               <div>
                 <Gauge size={12} />
-                <strong>
-                  {label} {lang === "th" ? "โควตา" : "Usage"}
-                </strong>
+                <strong>{label} Usage</strong>
               </div>
               <span className="agent-usage-age">
-                {fetchedAt > 0 && !loading ? formatFetchedAge(fetchedAt, lang) : ""}
+                {fetchedAt > 0 && !loading ? formatFetchedAge(fetchedAt) : ""}
               </span>
               <button
                 type="button"
                 className="agent-usage-refresh"
-                aria-label={lang === "th" ? "รีเฟรชโควตา" : "Refresh usage"}
-                title={lang === "th" ? "รีเฟรชโควตา" : "Refresh usage"}
+                aria-label="Refresh usage"
+                title="Refresh usage"
                 disabled={loading}
                 onClick={() => void refresh(true)}
               >
@@ -235,9 +224,30 @@ export const AgentUsagePopover: React.FC<{
               usage={usage}
               loading={loading}
               error={error}
-              lang={lang}
               onRetry={() => void refresh(true)}
             />
+            {descriptor.id === "agy" && (
+              <div className="agent-usage-footer">
+                {descriptor.accountTier ? (
+                  <span className="agent-usage-tier-pill">{descriptor.accountTier}</span>
+                ) : (
+                  <span className="agent-usage-tier-muted">Antigravity CLI</span>
+                )}
+                <button
+                  type="button"
+                  className="agent-usage-switch-btn"
+                  title="Switch Google account in AGY CLI Workspace"
+                  onClick={(e) => {
+                    notifyIslandPopoverSelect(e);
+                    setOpen(false);
+                    void novaApi.openHubWindow("agy_workspace");
+                  }}
+                >
+                  <LogIn size={11} />
+                  <span>Switch account</span>
+                </button>
+              </div>
+            )}
           </div>,
           document.body
         )}
