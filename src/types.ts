@@ -3,7 +3,7 @@ export interface ProcessAncestor {
   name: string;
 }
 
-export type PermissionMode = "follow_agy" | "turbo" | "smart_auto" | "request_review";
+export type AgyPermissionPreset = "auto" | "accept-edits" | "default" | "plan" | "full_access";
 export type AgentProvider = "agy" | "codex_cli";
 export type AgentModelMode = "cli_default" | "last_used" | "pinned";
 
@@ -13,11 +13,11 @@ export interface AgentDefaultConfig {
   defaultModel?: string | null;
   defaultEffort?: string | null;
   defaultPermission?: string | null;
-  defaultMode?: string | null;
   lastUsedModel?: string | null;
   lastUsedEffort?: string | null;
   lastUsedPermission?: string | null;
-  lastUsedMode?: string | null;
+  sandboxEnabled?: boolean;
+  customAgent?: string | null;
 }
 
 export interface AgentCapabilities {
@@ -25,8 +25,6 @@ export interface AgentCapabilities {
   resume: boolean;
   modelSelection: boolean;
   effortSelection: boolean;
-  modes: boolean;
-  hostPermissionControls: boolean;
   ideHookObservation: boolean;
   imageAttachments: boolean;
   usageTracking: boolean;
@@ -45,8 +43,19 @@ export interface AgentPermissionOption {
   id: string;
   label: string;
   hint: string;
-  labelTh?: string | null;
-  hintTh?: string | null;
+}
+
+export interface SlashCommandItem {
+  name: string;
+  description: string;
+}
+
+export interface PastCliSession {
+  sessionId: string;
+  cwd: string;
+  title: string;
+  updatedAt: string;
+  alreadyOpen?: boolean;
 }
 
 export interface AgentDescriptor {
@@ -60,15 +69,62 @@ export interface AgentDescriptor {
   models: AgentModelOption[];
   permissionPresets: AgentPermissionOption[];
   defaultPermissionPreset: string;
+  availableCommands?: SlashCommandItem[];
+  customAgents?: string[];
+  accountTier?: string | null;
+  cliVersion?: string | null;
+}
+
+export interface InlineShellResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+  timedOut: boolean;
+}
+
+export interface AgyPluginEntry {
+  name: string;
+  enabled: boolean;
+  version: string;
+  source: string;
+  skills: string[];
+  mcpServers: string[];
+  agents: string[];
+}
+
+export interface AgyMcpServerEntry {
+  name: string;
+  source: string;
+  enabled: boolean;
+  command?: string | null;
+  url?: string | null;
+  managedByPlugin: boolean;
+}
+
+export interface AgyCliPermissionsConfig {
+  settingsPath: string;
+  allow: string[];
+  ask: string[];
+  deny: string[];
+}
+
+export interface AgyAdminOverview {
+  cliAvailable: boolean;
+  cliVersion?: string | null;
+  accountTier?: string | null;
+  customAgents: string[];
+  plugins: AgyPluginEntry[];
+  mcpServers: AgyMcpServerEntry[];
+  permissions: AgyCliPermissionsConfig;
 }
 
 export interface NovaSettings {
   islandCollapseDelayMs?: number;
   suppressFullscreen: boolean;
   soundEnabled: boolean;
-  language: "en" | "th";
-  permissionMode?: PermissionMode;
-  guardCriticalInFollow?: boolean;
+  appCompletionSoundEnabled?: boolean;
+  showAppActivityInPill?: boolean;
   autoApproveSafeReads: boolean;
   agyApproveInIsland: boolean;
   defaultAgentProvider?: AgentProvider | "last_used" | string;
@@ -170,6 +226,7 @@ export interface PendingQuestion {
   questions: QuestionItem[];
   createdAt: string;
   expiresInSec: number;
+  isHeadlessCli?: boolean;
 }
 
 export interface SessionTurn {
@@ -199,7 +256,6 @@ export interface AgentSession {
   runtimeModel?: string | null;
   runtimeEffort?: string | null;
   runtimePermissionPreset?: string | null;
-  runtimeMode?: string | null;
   workspacePath: string;
   workspaceName: string;
   gitBranch?: string | null;
@@ -222,7 +278,6 @@ export interface AgentSession {
   bgRunning?: boolean;
   cliConversationId?: string | null;
   lastError?: string | null;
-  permissionOverride?: PermissionMode | string | null;
   activeTool?: string | null;
   steps: SessionStep[];
   diffs: FileDiffPreview[];
@@ -232,6 +287,12 @@ export interface AgentSession {
   updatedAt: string;
   commandsCount: number;
   filesTouchedCount: number;
+  contextUsedTokens?: number | null;
+  contextWindowTokens?: number | null;
+  availableCommands?: SlashCommandItem[];
+  runtimeSandboxEnabled?: boolean;
+  runtimeExtraDirs?: string[];
+  runtimeCustomAgent?: string | null;
 }
 
 export interface PendingApproval {
@@ -249,6 +310,8 @@ export interface PendingApproval {
   diffPreview?: FileDiffPreview | null;
   createdAt: string;
   expiresInSec: number;
+  isHeadlessCli?: boolean;
+  supportsCommandEdit?: boolean;
 }
 
 export interface ApprovalRule {
@@ -270,6 +333,7 @@ export interface AgyHookStatus {
   novaEnabled: boolean;
   coucouDetected: boolean;
   coucouEnabled: boolean;
+  detectedAppPreset?: string;
   diffPreview: string;
   proposedJson: string;
 }

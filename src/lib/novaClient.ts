@@ -1,9 +1,14 @@
 import {
   AgentProvider,
+  AgentSession,
   AgentUsageSnapshot,
+  AgyAdminOverview,
+  AgyCliPermissionsConfig,
   ApprovalRule,
+  InlineShellResult,
   NovaSettings,
   NovaSnapshot,
+  PastCliSession,
 } from "../types";
 import { playNovaCue, SoundCue } from "./soundEngine";
 
@@ -256,13 +261,15 @@ export const novaApi = {
     workspacePath?: string;
     conversationId?: string | null;
     prompt: string;
-    mode?: "auto" | "accept-edits" | "plan";
     model?: string | null;
     effort?: string | null;
     agentProvider?: AgentProvider;
     permissionPreset?: string;
     sandboxMode?: "read-only" | "workspace-write" | "danger-full-access";
     approvalPolicy?: "on-request" | "never" | "approve-for-me";
+    sandboxEnabled?: boolean;
+    extraDirs?: string[];
+    customAgent?: string | null;
     imageDataUrl?: string | null;
     images?: Array<{ dataUrl: string; name?: string }>;
   }) =>
@@ -271,11 +278,11 @@ export const novaApi = {
   stopSession: (conversationId: string) =>
     postJson<{ ok: boolean; error?: string }>("/api/session/stop", { conversationId }),
 
-  setPermissionMode: (payload: {
-    globalMode?: "follow_agy" | "turbo" | "smart_auto" | "request_review";
-    conversationId?: string;
-    sessionOverride?: string;
-  }) => postJson<{ ok: boolean; error?: string }>("/api/session/permission", payload),
+  setSessionPermissionPreset: (conversationId: string, permissionPreset: string) =>
+    postJson<{ ok: boolean; error?: string }>("/api/session/permission", {
+      conversationId,
+      permissionPreset,
+    }),
 
   revertSessionDiff: (conversationId: string, filePath: string) =>
     postJson<{ ok: boolean; message?: string; error?: string }>("/api/session/revert-diff", {
@@ -292,6 +299,93 @@ export const novaApi = {
       "/api/agent-usage/refresh",
       { provider, force }
     ),
+  listPastCliSessions: (provider: AgentProvider, workspacePath?: string) => {
+    const qs = new URLSearchParams({ provider });
+    if (workspacePath) qs.set("workspacePath", workspacePath);
+    return getJson<{ ok: boolean; sessions?: PastCliSession[]; error?: string }>(
+      `/api/agent/sessions?${qs.toString()}`
+    );
+  },
+  openPastCliSession: (sessionId: string, workspacePath: string, title?: string) =>
+    postJson<{ ok: boolean; session?: AgentSession; error?: string }>("/api/agent/sessions/open", {
+      sessionId,
+      workspacePath,
+      title,
+    }),
+  searchWorkspaceFiles: (workspacePath: string, q: string, limit = 20) => {
+    const qs = new URLSearchParams({
+      workspacePath,
+      q,
+      limit: String(limit),
+    });
+    return getJson<{ ok: boolean; files?: string[]; error?: string }>(
+      `/api/workspace/files?${qs.toString()}`
+    );
+  },
+  execWorkspaceShell: (workspacePath: string, command: string) =>
+    postJson<{ ok: boolean; result?: InlineShellResult; error?: string }>("/api/workspace/exec", {
+      workspacePath,
+      command,
+    }),
+  getAgyAdminOverview: () =>
+    getJson<{ ok: boolean; overview?: AgyAdminOverview; error?: string }>("/api/agy/admin"),
+  mutateAgyPermissionRule: (
+    action: "add" | "remove",
+    list: "allow" | "ask" | "deny",
+    rule: string
+  ) =>
+    postJson<{ ok: boolean; permissions?: AgyCliPermissionsConfig; error?: string }>(
+      "/api/agy/permissions",
+      { action, list, rule }
+    ),
+  toggleAgyPlugin: (name: string, enable: boolean) =>
+    postJson<{ ok: boolean; overview?: AgyAdminOverview; error?: string }>(
+      "/api/agy/plugin/toggle",
+      { name, enable }
+    ),
+  manageAgyMcp: (payload: {
+    action: "add" | "remove" | "enable" | "disable";
+    name: string;
+    commandOrUrl?: string;
+    args?: string[];
+  }) =>
+    postJson<{ ok: boolean; overview?: AgyAdminOverview; error?: string }>(
+      "/api/agy/mcp/manage",
+      payload
+    ),
+  runAgyUpdate: () =>
+    postJson<{ ok: boolean; output?: string; version?: string | null; error?: string }>(
+      "/api/agy/update",
+      {}
+    ),
+  startAgyLogin: () =>
+    postJson<{
+      ok: boolean;
+      status?: "awaiting_code" | "completed";
+      authUrl?: string;
+      message?: string;
+      recycledWorkers?: number;
+      activeSkipped?: number;
+      overview?: AgyAdminOverview;
+      error?: string;
+    }>("/api/agy/login/start", {}),
+  completeAgyLogin: (codeOrUrl: string) =>
+    postJson<{
+      ok: boolean;
+      message?: string;
+      recycledWorkers?: number;
+      activeSkipped?: number;
+      overview?: AgyAdminOverview;
+      error?: string;
+    }>("/api/agy/login/complete", { codeOrUrl }),
+  cancelAgyLogin: () => postJson<{ ok: boolean; cancelled?: boolean }>("/api/agy/login/cancel", {}),
+  resetAgyWorkers: () =>
+    postJson<{
+      ok: boolean;
+      recycledWorkers?: number;
+      activeSkipped?: number;
+      error?: string;
+    }>("/api/agy/workers/reset", {}),
   applyAntigravityHooks: (action: "install" | "uninstall" | "disable_coucou" | "enable_coucou") =>
     postJson<{ ok: boolean; backupPath?: string; error?: string }>("/api/hooks/antigravity", {
       action,
@@ -302,6 +396,11 @@ export const novaApi = {
   readClipboardImage: () =>
     postJson<{ ok: boolean; dataUrl?: string; name?: string; error?: string }>(
       "/api/context/clipboard-image",
+      {}
+    ),
+  readClipboardText: () =>
+    postJson<{ ok: boolean; text?: string | null; error?: string }>(
+      "/api/context/clipboard-text",
       {}
     ),
   copyToClipboard: (text: string) => postJson("/api/context/clipboard-copy", { text }),
@@ -401,7 +500,17 @@ export const novaApi = {
       // ignore
     }
   },
-  openHubWindow: async () => {
+  openHubWindow: async (section?: "general" | "agents" | "agy_workspace" | "hooks") => {
+    if (section) {
+      try {
+        localStorage.setItem(
+          "nova_hub_target_section",
+          JSON.stringify({ section, ts: Date.now() })
+        );
+      } catch {
+        // ignore storage errors
+      }
+    }
     if (isTauriRuntime()) {
       try {
         const invoke = cachedInvoke ?? (await getTauriInvoke());

@@ -2,7 +2,6 @@ import React, { useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, ChevronRight, Cpu } from "lucide-react";
 import { AgentDescriptor } from "../types";
-import { Lang } from "../i18n";
 import {
   formatEffortLong,
   formatModelTriggerLabel,
@@ -10,7 +9,7 @@ import {
 import { notifyIslandPopoverSelect } from "../lib/islandHover";
 import { useIslandPopover } from "./IslandPopover";
 
-const MODEL_MENU_WIDTH = 236;
+const MODEL_MENU_WIDTH = 248;
 const EFFORT_MENU_WIDTH = 168;
 const MODEL_EFFORT_GAP = 3;
 const MODEL_EFFORT_TOTAL_WIDTH = MODEL_MENU_WIDTH + MODEL_EFFORT_GAP + EFFORT_MENU_WIDTH;
@@ -22,7 +21,6 @@ export interface ModelEffortPickerProps {
   defaultOptionLabel: string;
   defaultMetaLabel: string;
   triggerFallbackLabel: string;
-  lang: Lang;
   onOpen?: () => void;
   onChange: (modelId: string, effort: string) => void;
 }
@@ -38,7 +36,6 @@ export const ModelEffortPicker: React.FC<ModelEffortPickerProps> = ({
   defaultOptionLabel,
   defaultMetaLabel,
   triggerFallbackLabel,
-  lang,
   onOpen,
   onChange,
 }) => {
@@ -121,9 +118,7 @@ export const ModelEffortPicker: React.FC<ModelEffortPickerProps> = ({
         title={
           selectedModel?.hint
             ? `${selectedModel.name} — ${selectedModel.hint}`
-            : lang === "th"
-              ? `เลือกโมเดลและระดับการคิดของ ${descriptor.shortName}`
-              : `Choose ${descriptor.shortName} model and reasoning effort`
+            : `Choose ${descriptor.shortName} model and reasoning effort`
         }
         onClick={() => {
           setOpen((wasOpen) => {
@@ -158,11 +153,7 @@ export const ModelEffortPicker: React.FC<ModelEffortPickerProps> = ({
               visibility: position ? "visible" : "hidden",
             }}
             role="dialog"
-            aria-label={
-              lang === "th"
-                ? `โมเดล ${descriptor.shortName}`
-                : `${descriptor.shortName} models`
-            }
+            aria-label={`${descriptor.shortName} models`}
           >
             <div
               className={`model-effort-layout is-${side} ${focusedModel ? "has-effort-panel" : ""}`}
@@ -172,9 +163,7 @@ export const ModelEffortPicker: React.FC<ModelEffortPickerProps> = ({
                 className="model-effort-main"
                 data-nova-island-hover-region={position ? "true" : undefined}
               >
-                <div className="model-effort-heading">
-                  {lang === "th" ? "โมเดล" : "Model"}
-                </div>
+                <div className="model-effort-heading">Model</div>
                 <div
                   className="model-effort-list"
                   style={{ maxHeight: `${Math.max(60, menuHeight - 30)}px` }}
@@ -232,11 +221,7 @@ export const ModelEffortPicker: React.FC<ModelEffortPickerProps> = ({
                   })}
 
                   {models.length === 0 && (
-                    <div className="codex-model-empty">
-                      {lang === "th"
-                        ? "ไม่พบแคตตาล็อกโมเดล"
-                        : "Model catalog is unavailable."}
-                    </div>
+                    <div className="codex-model-empty">Model catalog is unavailable.</div>
                   )}
                 </div>
               </div>
@@ -247,11 +232,9 @@ export const ModelEffortPicker: React.FC<ModelEffortPickerProps> = ({
                   data-nova-island-hover-region={position ? "true" : undefined}
                   style={{ top: `${effortTop}px`, maxHeight: `${menuHeight}px` }}
                   role="listbox"
-                  aria-label={lang === "th" ? "ระดับการคิด" : "Thinking effort"}
+                  aria-label="Thinking effort"
                 >
-                  <div className="model-effort-heading">
-                    {lang === "th" ? "ระดับการคิด" : "Thinking effort"}
-                  </div>
+                  <div className="model-effort-heading">Thinking effort</div>
                   {focusedModel.supportedEfforts.map((level) => {
                     const isChoiceSelected =
                       modelId === focusedModel.id && effectiveEffort === level;

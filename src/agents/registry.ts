@@ -7,7 +7,6 @@ import {
   AgentUsageWindow,
   NovaSnapshot,
 } from "../types";
-import { Lang } from "../i18n";
 
 export interface ModelEffortPair {
   modelId: string;
@@ -25,12 +24,50 @@ export const DEFAULT_AGENT_CONFIG: AgentDefaultConfig = {
   defaultModel: null,
   defaultEffort: null,
   defaultPermission: null,
-  defaultMode: null,
   lastUsedModel: null,
   lastUsedEffort: null,
   lastUsedPermission: null,
-  lastUsedMode: null,
 };
+
+/** Maps legacy AGY permission IDs (`smart`, `accept_edits`, `review`, `turbo`, etc.) onto native `agy acp` modes. */
+export function normalizeAgyPermissionPreset(raw?: string | null): string {
+  switch ((raw ?? "").trim().toLowerCase()) {
+    case "accept_edits":
+    case "accept-edits":
+      return "accept-edits";
+    case "default":
+    case "review":
+    case "request_review":
+    case "ask":
+      return "default";
+    case "plan":
+      return "plan";
+    case "full_access":
+    case "full-access":
+    case "turbo":
+      return "full_access";
+    case "auto":
+    case "smart":
+    case "smart_auto":
+    case "follow_agy":
+    default:
+      return "auto";
+  }
+}
+
+export function normalizeAgentPermissionPreset(
+  descriptor: AgentDescriptor,
+  raw?: string | null
+): string {
+  if (descriptor.id === "agy") {
+    return normalizeAgyPermissionPreset(raw);
+  }
+  const trimmed = (raw ?? "").trim();
+  if (trimmed && descriptor.permissionPresets.some((p) => p.id === trimmed)) {
+    return trimmed;
+  }
+  return descriptor.defaultPermissionPreset;
+}
 
 /** Fallback descriptors used only if an older core snapshot lacks `snapshot.agents`. */
 function fallbackDescriptors(snapshot: NovaSnapshot): AgentDescriptor[] {
@@ -47,20 +84,39 @@ function fallbackDescriptors(snapshot: NovaSnapshot): AgentDescriptor[] {
         resume: true,
         modelSelection: true,
         effortSelection: true,
-        modes: true,
-        hostPermissionControls: true,
         ideHookObservation: true,
         imageAttachments: true,
         usageTracking: true,
       },
       models: [],
       permissionPresets: [
-        { id: "follow_agy", label: "Follow AGY", hint: "Follow Antigravity IDE's Turbo / Auto / Review setting" },
-        { id: "turbo", label: "Turbo", hint: "Auto-approve commands without prompts" },
-        { id: "smart_auto", label: "Smart", hint: "Auto-approve safe actions; ask on risky commands" },
-        { id: "request_review", label: "Review", hint: "Ask in NOVA before running commands" },
+        {
+          id: "auto",
+          label: "Auto",
+          hint: "Approve edits and safe commands; ask before irreversible actions.",
+        },
+        {
+          id: "accept-edits",
+          label: "Accept edits",
+          hint: "Approve file edits in the workspace without asking.",
+        },
+        {
+          id: "default",
+          label: "Default",
+          hint: "Ask before edits and commands, per your permission settings.",
+        },
+        {
+          id: "plan",
+          label: "Plan",
+          hint: "Plan carefully before executing a task.",
+        },
+        {
+          id: "full_access",
+          label: "Full Access",
+          hint: "Bypass all CLI permission prompts (--dangerously-skip-permissions).",
+        },
       ],
-      defaultPermissionPreset: "follow_agy",
+      defaultPermissionPreset: "auto",
     },
     {
       id: "codex_cli",
@@ -74,8 +130,6 @@ function fallbackDescriptors(snapshot: NovaSnapshot): AgentDescriptor[] {
         resume: true,
         modelSelection: true,
         effortSelection: true,
-        modes: false,
-        hostPermissionControls: false,
         ideHookObservation: false,
         imageAttachments: true,
         usageTracking: true,
@@ -88,10 +142,26 @@ function fallbackDescriptors(snapshot: NovaSnapshot): AgentDescriptor[] {
         effortInSlug: false,
       })),
       permissionPresets: [
-        { id: "ask", label: "Ask for approval", hint: "Read and edit workspace files; ask before leaving the workspace." },
-        { id: "smart", label: "Approve for me", hint: "Codex automatically reviews approval requests." },
-        { id: "full_access", label: "Full Access", hint: "Disable sandboxing and command approvals." },
-        { id: "review", label: "Read Only", hint: "Read workspace files without making changes." },
+        {
+          id: "ask",
+          label: "Ask for approval",
+          hint: "Read and edit workspace files; ask before leaving the workspace.",
+        },
+        {
+          id: "smart",
+          label: "Approve for me",
+          hint: "Codex automatically reviews approval requests.",
+        },
+        {
+          id: "full_access",
+          label: "Full Access",
+          hint: "Disable sandboxing and command approvals.",
+        },
+        {
+          id: "review",
+          label: "Read Only",
+          hint: "Read workspace files without making changes.",
+        },
       ],
       defaultPermissionPreset: "ask",
     },
@@ -230,7 +300,7 @@ export function encodeModelSelection(
   };
 }
 
-/** Resolves initial `(modelId, effort, permissionPreset, mode)` for a new chat or existing session. */
+/** Resolves initial `(modelId, effort, permissionPreset)` for a new chat or existing session. */
 export function resolveInitialComposerState(
   snapshot: NovaSnapshot,
   provider: AgentProvider,
@@ -239,7 +309,6 @@ export function resolveInitialComposerState(
   modelId: string;
   effort: string;
   permissionPreset: string;
-  mode: "auto" | "accept-edits" | "plan";
 } {
   const descriptor = getAgentDescriptor(snapshot, provider);
   const cfg = getAgentConfig(snapshot, provider);
@@ -255,34 +324,30 @@ export function resolveInitialComposerState(
     pair = { modelId: "", effort: "" };
   }
 
-  let permissionPreset = descriptor.defaultPermissionPreset;
+  let rawPermission: string | null | undefined;
   if (session) {
     if (session.runtimePermissionPreset) {
-      permissionPreset = session.runtimePermissionPreset;
+      rawPermission = session.runtimePermissionPreset;
     } else if (session.runtimeSandbox === "read-only") {
-      permissionPreset = "review";
+      rawPermission = "review";
     } else if (
       session.runtimeSandbox === "danger-full-access" ||
       session.runtimeApproval === "never"
     ) {
-      permissionPreset = "full_access";
+      rawPermission = "full_access";
     } else if (session.runtimeApproval === "approve-for-me") {
-      permissionPreset = "smart";
+      rawPermission = "smart";
+    } else {
+      rawPermission = cfg.defaultPermission || cfg.lastUsedPermission;
     }
   } else {
-    permissionPreset =
-      cfg.defaultPermission || cfg.lastUsedPermission || descriptor.defaultPermissionPreset;
+    rawPermission = cfg.defaultPermission || cfg.lastUsedPermission;
   }
-
-  const rawMode = session?.runtimeMode || cfg.defaultMode || cfg.lastUsedMode || "auto";
-  const mode: "auto" | "accept-edits" | "plan" =
-    rawMode === "accept-edits" || rawMode === "plan" ? rawMode : "auto";
 
   return {
     modelId: pair.modelId,
     effort: pair.effort,
-    permissionPreset,
-    mode,
+    permissionPreset: normalizeAgentPermissionPreset(descriptor, rawPermission),
   };
 }
 
@@ -305,17 +370,7 @@ export function formatModelTriggerLabel(
   return effort ? `${cleanModel} · ${formatEffortShort(effort)}` : cleanModel;
 }
 
-export function formatLocalizedPermission(
-  preset: { label: string; hint: string; labelTh?: string | null; hintTh?: string | null },
-  lang: Lang
-): { label: string; hint: string } {
-  return {
-    label: lang === "th" && preset.labelTh ? preset.labelTh : preset.label,
-    hint: lang === "th" && preset.hintTh ? preset.hintTh : preset.hint,
-  };
-}
-
-/** Single shared check identifying NOVA-managed CLI sessions vs observed Antigravity IDE sessions. */
+/** Single shared check identifying NOVA-managed CLI sessions vs observed Antigravity App sessions. */
 export function isNovaCliSession(session: AgentSession): boolean {
   if (session.runtimeProvider) return true;
   const transcriptPath = session.transcriptPath?.replace(/\\/g, "/").toLowerCase() ?? "";

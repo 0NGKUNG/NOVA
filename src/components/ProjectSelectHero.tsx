@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import { FolderOpen } from "lucide-react";
-import { Lang, t } from "../i18n";
 import { NovaSnapshot } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { getRecentProjectPaths, rememberRecentProjectPath } from "../lib/projectHistory";
@@ -9,10 +8,9 @@ import { Nova } from "./Nova";
 
 export const ProjectSelectHero: React.FC<{
   snapshot: NovaSnapshot;
-  lang: Lang;
   compact?: boolean;
   onSelectWorkspace?: (path: string) => void | Promise<void>;
-}> = ({ snapshot, lang, compact = false, onSelectWorkspace }) => {
+}> = ({ snapshot, compact = false, onSelectWorkspace }) => {
   const [notice, setNotice] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
   const [recentPaths, setRecentPaths] = useState<string[]>(getRecentProjectPaths);
@@ -53,17 +51,13 @@ export const ProjectSelectHero: React.FC<{
         open({
           directory: true,
           multiple: false,
-          title: lang === "th" ? "เลือกโฟลเดอร์โปรเจกต์" : "Select project folder",
+          title: "Select project folder",
         })
       );
       if (typeof selected === "string") await openProject(selected);
     } catch (error) {
       setNotice(
-        error instanceof Error
-          ? error.message
-          : lang === "th"
-            ? "เปิดตัวเลือกโฟลเดอร์ไม่ได้"
-            : "Could not open the folder picker."
+        error instanceof Error ? error.message : "Could not open the folder picker."
       );
     }
   };
@@ -72,7 +66,7 @@ export const ProjectSelectHero: React.FC<{
     <section
       className={`project-select-hero ${compact ? "compact" : ""}`}
       aria-labelledby={!compact ? "project-select-title" : undefined}
-      aria-label={compact ? (lang === "th" ? "เลือกโปรเจกต์" : "Select a project") : undefined}
+      aria-label={compact ? "Select a project" : undefined}
     >
       {!compact && (
         <>
@@ -80,15 +74,11 @@ export const ProjectSelectHero: React.FC<{
             <Nova state="idle" size={76} soundEnabled={snapshot.settings.soundEnabled} />
           </div>
           <div className="project-select-status">
-            <span className="hub-empty-status-dot" /> {t(lang, "readyWhenYouAre")}
+            <span className="hub-empty-status-dot" /> READY WHEN YOU ARE
           </div>
           <div className="project-select-copy">
-            <h2 id="project-select-title">{lang === "th" ? "เลือกโปรเจกต์" : "Choose a project"}</h2>
-            <p>
-              {lang === "th"
-                ? "เลือกโฟลเดอร์โปรเจกต์เพื่อเปิดใน Antigravity"
-                : "Select a project folder to open it in Antigravity."}
-            </p>
+            <h2 id="project-select-title">Choose a project</h2>
+            <p>Select a project folder to open it in Antigravity.</p>
           </div>
         </>
       )}
@@ -97,18 +87,11 @@ export const ProjectSelectHero: React.FC<{
         onClick={() => void chooseProject()}
         disabled={opening}
       >
-        <FolderOpen size={15} />{" "}
-        {opening
-          ? lang === "th"
-            ? "กำลังเปิด…"
-            : "Opening…"
-          : lang === "th"
-            ? "เลือกโฟลเดอร์โปรเจกต์"
-            : "Choose project folder"}
+        <FolderOpen size={15} /> {opening ? "Opening…" : "Choose project folder"}
       </button>
       {recent.length > 0 && (
         <div className="project-select-recents">
-          <span>{lang === "th" ? "ล่าสุด" : "Recent"}</span>
+          <span>Recent</span>
           <div className="project-select-recent-list">
             {recent.slice(0, 6).map((project) => (
               <button
