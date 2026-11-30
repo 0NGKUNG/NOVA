@@ -9,13 +9,15 @@ use super::{
     AgentTurnRequest, BoxFuture,
 };
 use crate::models::{
-    AgentCapabilities, AgentModelOption, AgentPermissionOption, AgentUsageSnapshot,
-    AgentUsageWindow, CodexModelOption,
+    AgentAccountProfile, AgentAccountUsageEntry, AgentCapabilities, AgentModelOption,
+    AgentPermissionOption, AgentUsageSnapshot, AgentUsageWindow, CodexModelOption, NovaSettings,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub struct CodexAdapter;
 
@@ -289,6 +291,9 @@ impl AgentAdapter for CodexAdapter {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(home) = req.account_home {
+            cmd.env("CODEX_HOME", home);
+        }
 
         let has_resume = req
             .resume_conversation_id
@@ -564,130 +569,791 @@ impl AgentAdapter for CodexAdapter {
     }
 
     fn read_usage<'a>(&'a self) -> BoxFuture<'a, Result<AgentUsageSnapshot, String>> {
+        self.read_usage_for_home(None)
+    }
+
+    fn read_usage_for_home<'a>(
+        &'a self,
+        account_home: Option<PathBuf>,
+    ) -> BoxFuture<'a, Result<AgentUsageSnapshot, String>> {
         Box::pin(async move {
-            use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+            let probe = probe_codex_account_and_usage(account_home).await;
+            if let Some(usage) = probe.usage {
+                return Ok(usage);
+            }
+            if !probe.signed_in {
+                return Err("This Codex account is not signed in yet.".to_string());
+            }
+            Err(probe.error.unwrap_or_else(|| {
+                "Codex did not return account rate-limit windows for this login.".to_string()
+            }))
+        })
+    }
+}
 
-            let cli = resolve_cli_path().ok_or_else(|| "Codex CLI was not found.".to_string())?;
-            let mut command = silent_tokio_command(cli);
-            command
-                .args(["app-server", "--stdio"])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .kill_on_drop(true);
+// ============================================================================
+// Multi-Account CODEX_HOME Profile Management & Parallel Usage Monitor
+// ============================================================================
 
-            let mut server = command
-                .spawn()
-                .map_err(|error| format!("Could not start Codex app-server: {error}"))?;
-            let mut stdin = server
-                .stdin
-                .take()
-                .ok_or("Codex app-server stdin unavailable.")?;
-            let stdout = server
-                .stdout
-                .take()
-                .ok_or("Codex app-server stdout unavailable.")?;
-            let mut lines = BufReader::new(stdout).lines();
+#[derive(Debug, Clone)]
+pub struct CodexAccountProbe {
+    pub signed_in: bool,
+    pub email: Option<String>,
+    pub plan_type: Option<String>,
+    pub workspace_name: Option<String>,
+    pub usage: Option<AgentUsageSnapshot>,
+    pub error: Option<String>,
+    pub updated_at: String,
+}
 
-            let result = tokio::time::timeout(std::time::Duration::from_secs(15), async {
-                stdin
-                    .write_all(
-                        format!(
-                            "{}\n",
-                            json!({
-                                "id": 1,
-                                "method": "initialize",
-                                "params": { "clientInfo": { "name": "NOVA", "version": env!("CARGO_PKG_VERSION") } }
-                            })
-                        )
-                        .as_bytes(),
-                    )
-                    .await
-                    .map_err(|error| format!("Could not initialize Codex app-server: {error}"))?;
-                stdin.flush().await.map_err(|error| error.to_string())?;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexLoginStatus {
+    pub active: bool,
+    pub account_id: Option<String>,
+    /// "idle" | "awaiting_browser" | "completed" | "failed" | "cancelled"
+    pub phase: String,
+    pub auth_url: Option<String>,
+    pub message: Option<String>,
+}
 
-                let mut initialized = false;
-                while let Some(line) = lines.next_line().await.map_err(|error| error.to_string())? {
-                    let message: Value =
-                        serde_json::from_str(&line).map_err(|error| error.to_string())?;
-                    if message.get("id").and_then(Value::as_i64) == Some(1) {
-                        if let Some(error) = message.get("error") {
-                            return Err(error
+impl Default for CodexLoginStatus {
+    fn default() -> Self {
+        Self {
+            active: false,
+            account_id: None,
+            phase: "idle".to_string(),
+            auth_url: None,
+            message: None,
+        }
+    }
+}
+
+struct CachedAccountsUsage {
+    signature: String,
+    entries: Vec<AgentAccountUsageEntry>,
+    fetched_at: Instant,
+}
+
+const ACCOUNTS_USAGE_TTL: Duration = Duration::from_secs(30);
+
+fn accounts_usage_cache() -> &'static Mutex<Option<CachedAccountsUsage>> {
+    static CACHE: OnceLock<Mutex<Option<CachedAccountsUsage>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+pub fn clear_accounts_usage_cache() {
+    if let Ok(mut guard) = accounts_usage_cache().lock() {
+        *guard = None;
+    }
+}
+
+fn user_home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+}
+
+pub fn nova_codex_profiles_root() -> Result<PathBuf, String> {
+    let home = user_home_dir().ok_or_else(|| "Could not determine user home directory.".to_string())?;
+    Ok(home.join(".nova").join("profiles").join("codex"))
+}
+
+fn is_valid_profile_id(id: &str) -> bool {
+    !id.is_empty()
+        && id != "default"
+        && id.len() <= 40
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+pub fn slugify_profile_id(label: &str, existing: &[AgentAccountProfile]) -> String {
+    let mut base = String::new();
+    let mut prev_dash = false;
+    for ch in label.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            base.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !base.is_empty() {
+            base.push('-');
+            prev_dash = true;
+        }
+        if base.len() >= 28 {
+            break;
+        }
+    }
+    let base = base.trim_matches('-').to_string();
+    let base = if base.is_empty() || base == "default" {
+        "account".to_string()
+    } else {
+        base
+    };
+
+    let mut candidate = base.clone();
+    let mut suffix = 2usize;
+    while candidate == "default" || existing.iter().any(|p| p.id == candidate) {
+        candidate = format!("{base}-{suffix}");
+        suffix += 1;
+    }
+    candidate
+}
+
+pub fn ensure_codex_profile_dir(profile_id: &str) -> Result<PathBuf, String> {
+    if !is_valid_profile_id(profile_id) {
+        return Err("Invalid Codex profile ID.".to_string());
+    }
+    let root = nova_codex_profiles_root()?;
+    let dir = root.join(profile_id);
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Could not create Codex profile directory: {e}"))?;
+
+    let config_path = dir.join("config.toml");
+    let existing = std::fs::read_to_string(&config_path).unwrap_or_default();
+    if !existing.contains("cli_auth_credentials_store") {
+        let mut next = existing;
+        if !next.is_empty() && !next.ends_with('\n') {
+            next.push('\n');
+        }
+        next.push_str("cli_auth_credentials_store = \"file\"\n");
+        std::fs::write(&config_path, next)
+            .map_err(|e| format!("Could not initialize profile config.toml: {e}"))?;
+    }
+    Ok(dir)
+}
+
+pub fn resolve_codex_profile_home(
+    settings: &NovaSettings,
+    account_id: Option<&str>,
+) -> Option<PathBuf> {
+    let id = account_id.map(str::trim).filter(|s| !s.is_empty())?;
+    if id == "default" || !is_valid_profile_id(id) {
+        return None;
+    }
+    let cfg = settings.agent_configs.get("codex_cli")?;
+    let profile = cfg.accounts.iter().find(|p| p.id == id)?;
+    let root = nova_codex_profiles_root().ok()?;
+    let candidate = profile
+        .codex_home
+        .as_deref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join(&profile.id));
+    if candidate.parent() == Some(root.as_path()) {
+        Some(candidate)
+    } else {
+        Some(root.join(&profile.id))
+    }
+}
+
+pub fn resolve_active_codex_home(settings: &NovaSettings) -> Option<PathBuf> {
+    let active_id = settings
+        .agent_configs
+        .get("codex_cli")
+        .and_then(|c| c.active_account_id.as_deref());
+    resolve_codex_profile_home(settings, active_id)
+}
+
+pub fn remove_codex_profile_dir(profile_id: &str) -> Result<(), String> {
+    if !is_valid_profile_id(profile_id) {
+        return Err("Cannot delete the default Codex profile.".to_string());
+    }
+    let root = nova_codex_profiles_root()?;
+    let target = root.join(profile_id);
+    if target.parent() != Some(root.as_path()) {
+        return Err("Invalid profile directory path.".to_string());
+    }
+    if target.exists() {
+        std::fs::remove_dir_all(&target)
+            .map_err(|e| format!("Could not remove profile directory: {e}"))?;
+    }
+    Ok(())
+}
+
+fn format_plan_type(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let formatted = match trimmed.to_ascii_lowercase().as_str() {
+        "plus" => "Plus".to_string(),
+        "pro" => "Pro".to_string(),
+        "team" => "Team".to_string(),
+        "enterprise" => "Enterprise".to_string(),
+        "free" => "Free".to_string(),
+        "edu" => "Edu".to_string(),
+        other => {
+            let mut chars = other.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                None => return None,
+            }
+        }
+    };
+    Some(formatted)
+}
+
+pub async fn probe_codex_account_and_usage(codex_home: Option<PathBuf>) -> CodexAccountProbe {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let now_iso = chrono::Utc::now().to_rfc3339();
+    let empty_err = |msg: String| CodexAccountProbe {
+        signed_in: false,
+        email: None,
+        plan_type: None,
+        workspace_name: None,
+        usage: None,
+        error: Some(msg),
+        updated_at: chrono::Utc::now().to_rfc3339(),
+    };
+
+    let Some(cli) = resolve_cli_path() else {
+        return empty_err("Codex CLI was not found.".to_string());
+    };
+
+    let mut command = silent_tokio_command(cli);
+    command
+        .args(["app-server", "--stdio"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    if let Some(ref home) = codex_home {
+        command.env("CODEX_HOME", home);
+    }
+
+    let mut server = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => return empty_err(format!("Could not start Codex app-server: {error}")),
+    };
+    let Some(mut stdin) = server.stdin.take() else {
+        return empty_err("Codex app-server stdin unavailable.".to_string());
+    };
+    let Some(stdout) = server.stdout.take() else {
+        return empty_err("Codex app-server stdout unavailable.".to_string());
+    };
+    let mut lines = BufReader::new(stdout).lines();
+
+    let probe_fut = async {
+        stdin
+            .write_all(
+                format!(
+                    "{}\n",
+                    json!({
+                        "id": 1,
+                        "method": "initialize",
+                        "params": { "clientInfo": { "name": "NOVA", "version": env!("CARGO_PKG_VERSION") } }
+                    })
+                )
+                .as_bytes(),
+            )
+            .await
+            .map_err(|error| format!("Could not initialize Codex app-server: {error}"))?;
+        stdin.flush().await.map_err(|error| error.to_string())?;
+
+        let mut initialized = false;
+        while let Some(line) = lines.next_line().await.map_err(|error| error.to_string())? {
+            let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if message.get("id").and_then(Value::as_i64) == Some(1) {
+                if let Some(error) = message.get("error") {
+                    return Err(error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Codex app-server initialization failed.")
+                        .to_string());
+                }
+                initialized = true;
+                break;
+            }
+        }
+        if !initialized {
+            return Err("Codex app-server closed before initialization completed.".to_string());
+        }
+
+        stdin
+            .write_all(b"{\"method\":\"initialized\",\"params\":{}}\n")
+            .await
+            .map_err(|error| error.to_string())?;
+        stdin
+            .write_all(b"{\"id\":2,\"method\":\"account/read\",\"params\":{}}\n")
+            .await
+            .map_err(|error| error.to_string())?;
+        stdin
+            .write_all(b"{\"id\":3,\"method\":\"account/rateLimits/read\",\"params\":{}}\n")
+            .await
+            .map_err(|error| error.to_string())?;
+        stdin.flush().await.map_err(|error| error.to_string())?;
+
+        let mut got_account = false;
+        let mut got_limits = false;
+        let mut signed_in = false;
+        let mut email: Option<String> = None;
+        let mut plan_type: Option<String> = None;
+        let mut workspace_name: Option<String> = None;
+        let mut usage: Option<AgentUsageSnapshot> = None;
+        let mut limits_error: Option<String> = None;
+
+        while let Some(line) = lines.next_line().await.map_err(|error| error.to_string())? {
+            let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            match message.get("id").and_then(Value::as_i64) {
+                Some(2) => {
+                    got_account = true;
+                    if let Some(account) = message
+                        .pointer("/result/account")
+                        .filter(|v| v.is_object())
+                    {
+                        signed_in = true;
+                        email = account
+                            .get("email")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string);
+                        plan_type = format_plan_type(
+                            account
+                                .get("planType")
+                                .and_then(Value::as_str)
+                                .or_else(|| account.get("type").and_then(Value::as_str)),
+                        );
+                        workspace_name = account
+                            .get("workspaceName")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string);
+                    }
+                }
+                Some(3) => {
+                    got_limits = true;
+                    if let Some(error) = message.get("error") {
+                        limits_error = Some(
+                            error
                                 .get("message")
                                 .and_then(Value::as_str)
-                                .unwrap_or("Codex app-server initialization failed.")
-                                .to_string());
-                        }
-                        initialized = true;
-                        break;
-                    }
-                }
-                if !initialized {
-                    return Err(
-                        "Codex app-server closed before initialization completed.".to_string()
-                    );
-                }
-
-                stdin
-                    .write_all(b"{\"method\":\"initialized\",\"params\":{}}\n")
-                    .await
-                    .map_err(|error| error.to_string())?;
-                stdin
-                    .write_all(
-                        b"{\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":{}}\n",
-                    )
-                    .await
-                    .map_err(|error| error.to_string())?;
-                stdin.flush().await.map_err(|error| error.to_string())?;
-
-                while let Some(line) = lines.next_line().await.map_err(|error| error.to_string())? {
-                    let message: Value =
-                        serde_json::from_str(&line).map_err(|error| error.to_string())?;
-                    if message.get("id").and_then(Value::as_i64) != Some(2) {
-                        continue;
-                    }
-                    if let Some(error) = message.get("error") {
-                        return Err(error
-                            .get("message")
-                            .and_then(Value::as_str)
-                            .unwrap_or("Codex usage request failed.")
-                            .to_string());
-                    }
-                    let result = message
-                        .get("result")
-                        .ok_or("Codex usage response was empty.")?;
-                    let mut windows = Vec::new();
-                    let buckets = result
-                        .get("rateLimitsByLimitId")
-                        .and_then(Value::as_object)
-                        .filter(|buckets| !buckets.is_empty());
-                    if let Some(buckets) = buckets {
-                        let mut ordered = buckets.iter().collect::<Vec<_>>();
-                        ordered.sort_by(|a, b| a.0.cmp(b.0));
-                        for (bucket_id, snapshot) in ordered {
-                            push_codex_usage_windows(&mut windows, snapshot, bucket_id);
-                        }
-                    } else if let Some(snapshot) = result.get("rateLimits") {
-                        push_codex_usage_windows(&mut windows, snapshot, "codex");
-                    }
-                    if windows.is_empty() {
-                        return Err(
-                            "Codex did not return account rate-limit windows for this login."
+                                .unwrap_or("Codex usage request failed.")
                                 .to_string(),
                         );
+                    } else if let Some(result) = message.get("result") {
+                        if plan_type.is_none() {
+                            plan_type = format_plan_type(
+                                result.pointer("/rateLimits/planType").and_then(Value::as_str),
+                            );
+                        }
+                        let mut windows = Vec::new();
+                        let buckets = result
+                            .get("rateLimitsByLimitId")
+                            .and_then(Value::as_object)
+                            .filter(|buckets| !buckets.is_empty());
+                        if let Some(buckets) = buckets {
+                            let mut ordered = buckets.iter().collect::<Vec<_>>();
+                            ordered.sort_by(|a, b| a.0.cmp(b.0));
+                            for (bucket_id, snapshot) in ordered {
+                                push_codex_usage_windows(&mut windows, snapshot, bucket_id);
+                            }
+                        } else if let Some(snapshot) = result.get("rateLimits") {
+                            push_codex_usage_windows(&mut windows, snapshot, "codex");
+                        }
+                        if !windows.is_empty() {
+                            signed_in = true;
+                            usage = Some(AgentUsageSnapshot {
+                                provider: AgentProvider::CodexCli,
+                                windows,
+                                updated_at: chrono::Utc::now().to_rfc3339(),
+                            });
+                        }
                     }
-                    return Ok(AgentUsageSnapshot {
-                        provider: AgentProvider::CodexCli,
-                        windows,
-                        updated_at: chrono::Utc::now().to_rfc3339(),
-                    });
                 }
-                Err("Codex app-server closed before returning usage.".to_string())
-            })
-            .await
-            .map_err(|_| "Codex usage request timed out.".to_string())??;
+                _ => {}
+            }
+            if got_account && got_limits {
+                break;
+            }
+        }
 
-            Ok(result)
+        let final_error = if !signed_in {
+            None
+        } else if usage.is_some() {
+            None
+        } else {
+            limits_error.or_else(|| {
+                Some("Codex did not return account rate-limit windows for this login.".to_string())
+            })
+        };
+
+        Ok(CodexAccountProbe {
+            signed_in,
+            email,
+            plan_type,
+            workspace_name,
+            usage,
+            error: final_error,
+            updated_at: now_iso,
         })
+    };
+
+    match tokio::time::timeout(Duration::from_secs(16), probe_fut).await {
+        Ok(Ok(probe)) => probe,
+        Ok(Err(msg)) => empty_err(msg),
+        Err(_) => empty_err("Codex usage request timed out.".to_string()),
+    }
+}
+
+pub async fn read_all_codex_accounts_usage(
+    settings: &NovaSettings,
+    force: bool,
+) -> Vec<AgentAccountUsageEntry> {
+    let codex_cfg = settings.agent_configs.get("codex_cli");
+    let active_id = codex_cfg
+        .and_then(|c| c.active_account_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("default")
+        .to_string();
+
+    let mut specs: Vec<(String, String, bool, Option<PathBuf>)> = vec![(
+        "default".to_string(),
+        "Default".to_string(),
+        true,
+        None,
+    )];
+
+    if let Some(cfg) = codex_cfg {
+        for profile in &cfg.accounts {
+            if !is_valid_profile_id(&profile.id) {
+                continue;
+            }
+            let home = resolve_codex_profile_home(settings, Some(&profile.id));
+            specs.push((profile.id.clone(), profile.label.clone(), false, home));
+        }
+    }
+
+    let resolved_active_id = if specs.iter().any(|(id, _, _, _)| id == &active_id) {
+        active_id
+    } else {
+        "default".to_string()
+    };
+
+    let signature = format!(
+        "{}|{}",
+        resolved_active_id,
+        specs
+            .iter()
+            .map(|(id, label, _, _)| format!("{id}:{label}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+
+    if !force {
+        if let Ok(guard) = accounts_usage_cache().lock() {
+            if let Some(cached) = guard.as_ref() {
+                if cached.signature == signature && cached.fetched_at.elapsed() < ACCOUNTS_USAGE_TTL
+                {
+                    return cached.entries.clone();
+                }
+            }
+        }
+    }
+
+    let mut join_set = tokio::task::JoinSet::new();
+    for (idx, (id, label, is_default, home)) in specs.into_iter().enumerate() {
+        let is_active = id == resolved_active_id;
+        join_set.spawn(async move {
+            let probe = probe_codex_account_and_usage(home).await;
+            (
+                idx,
+                AgentAccountUsageEntry {
+                    id,
+                    label,
+                    is_default,
+                    is_active,
+                    signed_in: probe.signed_in,
+                    email: probe.email,
+                    plan_type: probe.plan_type,
+                    workspace_name: probe.workspace_name,
+                    usage: probe.usage,
+                    error: probe.error,
+                    updated_at: probe.updated_at,
+                },
+            )
+        });
+    }
+
+    let mut indexed = Vec::new();
+    while let Some(res) = join_set.join_next().await {
+        if let Ok(item) = res {
+            indexed.push(item);
+        }
+    }
+    indexed.sort_by_key(|(idx, _)| *idx);
+    let entries: Vec<AgentAccountUsageEntry> = indexed.into_iter().map(|(_, e)| e).collect();
+
+    if let Ok(mut guard) = accounts_usage_cache().lock() {
+        *guard = Some(CachedAccountsUsage {
+            signature,
+            entries: entries.clone(),
+            fetched_at: Instant::now(),
+        });
+    }
+
+    entries
+}
+
+// ============================================================================
+// Official Codex CLI Guided OAuth Login Flow (`codex login`)
+// ============================================================================
+
+struct CodexLoginState {
+    status: CodexLoginStatus,
+    cancel_tx: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+fn codex_login_state() -> &'static Arc<Mutex<CodexLoginState>> {
+    static STATE: OnceLock<Arc<Mutex<CodexLoginState>>> = OnceLock::new();
+    STATE.get_or_init(|| {
+        Arc::new(Mutex::new(CodexLoginState {
+            status: CodexLoginStatus::default(),
+            cancel_tx: None,
+        }))
+    })
+}
+
+fn extract_openai_auth_url(text: &str) -> Option<String> {
+    for prefix in ["https://auth.openai.com/", "https://chatgpt.com/"] {
+        if let Some(start) = text.find(prefix) {
+            let rest = &text[start..];
+            let end = rest
+                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')'))
+                .unwrap_or(rest.len());
+            let candidate = rest[..end].trim_end_matches(['.', ',', ';']);
+            if candidate.len() > prefix.len() {
+                return Some(candidate.to_string());
+            }
+        }
+    }
+    None
+}
+
+pub fn get_codex_login_status() -> CodexLoginStatus {
+    codex_login_state()
+        .lock()
+        .map(|g| g.status.clone())
+        .unwrap_or_default()
+}
+
+pub fn cancel_codex_profile_login() -> bool {
+    let mut guard = match codex_login_state().lock() {
+        Ok(g) => g,
+        Err(_) => return false,
+    };
+    let had_active = guard.cancel_tx.is_some() || guard.status.active;
+    if let Some(tx) = guard.cancel_tx.take() {
+        let _ = tx.send(());
+    }
+    if had_active {
+        guard.status = CodexLoginStatus {
+            active: false,
+            account_id: guard.status.account_id.clone(),
+            phase: "cancelled".to_string(),
+            auth_url: None,
+            message: Some("Sign-in cancelled.".to_string()),
+        };
+    }
+    had_active
+}
+
+pub async fn start_codex_profile_login(
+    account_id: String,
+    codex_home: Option<PathBuf>,
+) -> Result<CodexLoginStatus, String> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let cli = resolve_cli_path().ok_or_else(|| "Codex CLI was not found.".to_string())?;
+    cancel_codex_profile_login();
+
+    let mut command = silent_tokio_command(cli);
+    command.arg("login");
+    if let Some(ref home) = codex_home {
+        command
+            .args(["-c", "cli_auth_credentials_store=\"file\""])
+            .env("CODEX_HOME", home);
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("Failed starting `codex login`: {e}"))?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel::<()>();
+
+    let state = codex_login_state().clone();
+    {
+        let mut guard = state.lock().unwrap();
+        guard.cancel_tx = Some(cancel_tx);
+        guard.status = CodexLoginStatus {
+            active: true,
+            account_id: Some(account_id.clone()),
+            phase: "awaiting_browser".to_string(),
+            auth_url: None,
+            message: Some("Complete sign-in in your browser.".to_string()),
+        };
+    }
+
+    let state_out = state.clone();
+    let last_err_line = Arc::new(Mutex::new(String::new()));
+    let err_out_a = last_err_line.clone();
+    if let Some(out) = stdout {
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(out).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if let Some(url) = extract_openai_auth_url(&line) {
+                    if let Ok(mut g) = state_out.lock() {
+                        if g.status.active && g.status.auth_url.is_none() {
+                            g.status.auth_url = Some(url);
+                        }
+                    }
+                }
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    if let Ok(mut last) = err_out_a.lock() {
+                        *last = trimmed.to_string();
+                    }
+                }
+            }
+        });
+    }
+
+    let state_err = state.clone();
+    let err_out_b = last_err_line.clone();
+    if let Some(err) = stderr {
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(err).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if let Some(url) = extract_openai_auth_url(&line) {
+                    if let Ok(mut g) = state_err.lock() {
+                        if g.status.active && g.status.auth_url.is_none() {
+                            g.status.auth_url = Some(url);
+                        }
+                    }
+                }
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    if let Ok(mut last) = err_out_b.lock() {
+                        *last = trimmed.to_string();
+                    }
+                }
+            }
+        });
+    }
+
+    let state_wait = state.clone();
+    tokio::spawn(async move {
+        let outcome = tokio::select! {
+            _ = &mut cancel_rx => {
+                let _ = child.kill().await;
+                return;
+            }
+            wait_res = tokio::time::timeout(Duration::from_secs(300), child.wait()) => wait_res
+        };
+
+        let next_status = match outcome {
+            Ok(Ok(status)) if status.success() => {
+                super::clear_usage_cache(AgentProvider::CodexCli);
+                CodexLoginStatus {
+                    active: false,
+                    account_id: Some(account_id),
+                    phase: "completed".to_string(),
+                    auth_url: None,
+                    message: Some("Signed in successfully.".to_string()),
+                }
+            }
+            Ok(Ok(_)) => {
+                let detail = last_err_line
+                    .lock()
+                    .ok()
+                    .map(|s| s.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "Codex sign-in did not complete.".to_string());
+                CodexLoginStatus {
+                    active: false,
+                    account_id: Some(account_id),
+                    phase: "failed".to_string(),
+                    auth_url: None,
+                    message: Some(detail),
+                }
+            }
+            Ok(Err(e)) => CodexLoginStatus {
+                active: false,
+                account_id: Some(account_id),
+                phase: "failed".to_string(),
+                auth_url: None,
+                message: Some(format!("Codex login process failed: {e}")),
+            },
+            Err(_) => {
+                let _ = child.kill().await;
+                CodexLoginStatus {
+                    active: false,
+                    account_id: Some(account_id),
+                    phase: "failed".to_string(),
+                    auth_url: None,
+                    message: Some("Codex sign-in timed out after 5 minutes.".to_string()),
+                }
+            }
+        };
+
+        if let Ok(mut g) = state_wait.lock() {
+            g.cancel_tx = None;
+            if g.status.phase != "cancelled" {
+                g.status = next_status;
+            }
+        }
+    });
+
+    // Brief wait so we can immediately include the captured OAuth URL if printed promptly
+    for _ in 0..12 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let current = get_codex_login_status();
+        if current.auth_url.is_some() || !current.active {
+            return Ok(current);
+        }
+    }
+
+    Ok(get_codex_login_status())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slugifies_and_validates_codex_profile_ids_safely() {
+        let existing = vec![AgentAccountProfile {
+            id: "work".to_string(),
+            label: "Work".to_string(),
+            codex_home: None,
+            email: None,
+            plan_type: None,
+            workspace_name: None,
+        }];
+        assert_eq!(slugify_profile_id("Work", &existing), "work-2");
+        assert_eq!(slugify_profile_id("Default", &existing), "account");
+        assert_eq!(slugify_profile_id("Personal #2!", &existing), "personal-2");
+        assert!(!is_valid_profile_id("default"));
+        assert!(!is_valid_profile_id("../escape"));
+        assert!(!is_valid_profile_id("a/b"));
+        assert!(is_valid_profile_id("work-2"));
+        assert_eq!(format_plan_type(Some("plus")).as_deref(), Some("Plus"));
+        assert_eq!(
+            extract_openai_auth_url("Open https://auth.openai.com/oauth/authorize?client_id=abc in browser"),
+            Some("https://auth.openai.com/oauth/authorize?client_id=abc".to_string())
+        );
     }
 }
