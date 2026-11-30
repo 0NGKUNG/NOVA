@@ -36,6 +36,7 @@ const AgentConfigCard: React.FC<{
 
   const pinnedPair = decodeModelSelection(agent, config.defaultModel, config.defaultEffort);
   const pinnedModelOpt = agent.models.find((m) => m.id === pinnedPair.modelId) ?? null;
+  const cliFileName = agent.cliPath?.split(/[\\/]/).filter(Boolean).pop();
 
   const rememberedPair = decodeModelSelection(
     agent,
@@ -49,7 +50,7 @@ const AgentConfigCard: React.FC<{
         rememberedPair.effort,
         "CLI Default"
       )
-    : "None yet (uses CLI default)";
+    : "Not used yet";
 
   const capabilityPills: string[] = [];
   if (agent.capabilities.persistentStream) capabilityPills.push("Warm ACP");
@@ -87,48 +88,51 @@ const AgentConfigCard: React.FC<{
 
   return (
     <section className="hub-card agent-settings-card">
-      <div className="agent-card-header">
-        <div className="agent-settings-title-wrap">
-          <div className="agent-settings-title-row">
-            <AgentBrandIcon descriptor={agent} />
-            <strong>{agent.displayName}</strong>
-            <span className={agent.available ? "badge-ok" : "badge-warn"}>
-              {agent.available ? "Detected" : "Not Found"}
-            </span>
-            {agent.cliVersion && <span className="workspace-chip">v{agent.cliVersion}</span>}
-            {agent.accountTier && <span className="badge-ok">{agent.accountTier}</span>}
+      <div className="agent-settings-identity">
+        <div className="agent-card-header">
+          <div className="agent-settings-title-wrap">
+            <div className="agent-settings-title-row">
+              <AgentBrandIcon descriptor={agent} />
+              <strong>{agent.displayName}</strong>
+              <span className={agent.available ? "badge-ok" : "badge-warn"}>
+                {agent.available ? "Detected" : "Not Found"}
+              </span>
+              {agent.cliVersion && <span className="workspace-chip">v{agent.cliVersion}</span>}
+              {agent.accountTier && <span className="badge-ok">{agent.accountTier}</span>}
+            </div>
+            {cliFileName && (
+              <div className="agent-settings-cli-path" title={agent.cliPath || undefined}>
+                <Terminal size={12} />
+                <code>{cliFileName}</code>
+              </div>
+            )}
           </div>
-          <div className="agent-settings-cli-path" title={agent.cliPath || undefined}>
-            <Terminal size={11} />
-            <code>{agent.cliPath || "CLI executable not detected on this system"}</code>
+
+          <div className="agent-show-toggle">
+            <span className="muted-note agent-show-label">Show in Island</span>
+            <NovaSwitch
+              ariaLabel={`Show ${agent.displayName} in Island`}
+              checked={config.enabled}
+              onChange={(checked) => onUpdateConfig({ enabled: checked })}
+            />
           </div>
         </div>
 
-        <div className="agent-show-toggle">
-          <span className="muted-note" style={{ fontSize: 11.5 }}>
-            Show in Island
-          </span>
-          <NovaSwitch
-            ariaLabel={`Show ${agent.displayName} in Island`}
-            checked={config.enabled}
-            onChange={(checked) => onUpdateConfig({ enabled: checked })}
-          />
-        </div>
+        {capabilityPills.length > 0 && (
+          <div className="agent-cap-pills">
+            {capabilityPills.map((cap) => (
+              <span key={cap} className="workspace-chip">
+                {cap}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
-      {capabilityPills.length > 0 && (
-        <div className="agent-cap-pills">
-          {capabilityPills.map((cap) => (
-            <span key={cap} className="workspace-chip">
-              {cap}
-            </span>
-          ))}
-        </div>
-      )}
-
+      <div className="agent-settings-content">
       <div className="agent-settings-grid">
         <div className="agent-settings-field">
-          <label className="settings-field-label">Default Model Behavior</label>
+          <label className="settings-field-label">Model strategy</label>
           <select
             className="nova-select"
             value={config.defaultModelMode}
@@ -151,18 +155,13 @@ const AgentConfigCard: React.FC<{
               }
             }}
           >
-            <option value="last_used">Remember Last Used (Recommended)</option>
-            <option value="cli_default">CLI Default (Follow CLI Config)</option>
-            <option value="pinned">Pin Specific Model</option>
+            <option value="last_used">Remember last used</option>
+            <option value="cli_default">CLI default</option>
+            <option value="pinned">Pinned model</option>
           </select>
           {config.defaultModelMode === "last_used" && (
             <span className="muted-note agent-settings-subnote">
               Last used: <strong>{rememberedLabel}</strong>
-            </span>
-          )}
-          {config.defaultModelMode === "cli_default" && (
-            <span className="muted-note agent-settings-subnote">
-              Uses your CLI&apos;s own configured default model.
             </span>
           )}
         </div>
@@ -189,7 +188,7 @@ const AgentConfigCard: React.FC<{
 
             {pinnedModelOpt && pinnedModelOpt.supportedEfforts.length > 0 && (
               <div className="agent-settings-field">
-                <label className="settings-field-label">Default Thinking Effort</label>
+                <label className="settings-field-label">Reasoning effort</label>
                 <select
                   className="nova-select"
                   value={
@@ -212,7 +211,7 @@ const AgentConfigCard: React.FC<{
 
         {agent.permissionPresets.length > 0 && (
           <div className="agent-settings-field">
-            <label className="settings-field-label">Default CLI Permission</label>
+            <label className="settings-field-label">Permission mode</label>
             <select
               className="nova-select"
               value={effectiveDefaultPermission}
@@ -229,7 +228,7 @@ const AgentConfigCard: React.FC<{
 
         {agent.id === "agy" && (agent.customAgents?.length ?? 0) > 0 && (
           <div className="agent-settings-field">
-            <label className="settings-field-label">Default Custom Agent (--agent)</label>
+            <label className="settings-field-label">Custom agent</label>
             <select
               className="nova-select"
               value={config.customAgent || ""}
@@ -248,16 +247,14 @@ const AgentConfigCard: React.FC<{
 
       {agent.id === "agy" && (
         <div className="agent-card-switch-row">
-          <SettingRow
-            title="Terminal sandbox (--sandbox) by default"
-            description="Restrict shell execution to sandboxed paths for new AGY CLI chats."
-          >
+          <div className="agent-settings-field agent-settings-switch-field">
+            <label className="settings-field-label">Sandbox new AGY chats</label>
             <NovaSwitch
               ariaLabel="Enable terminal sandbox by default"
               checked={Boolean(config.sandboxEnabled)}
               onChange={(checked) => onUpdateConfig({ sandboxEnabled: checked })}
             />
-          </SettingRow>
+          </div>
         </div>
       )}
 
@@ -286,6 +283,7 @@ const AgentConfigCard: React.FC<{
           />
         </div>
       )}
+      </div>
     </section>
   );
 };
@@ -323,16 +321,12 @@ export const AgentsSettingsSection: React.FC<AgentsSettingsSectionProps> = ({ sn
     <div className="hub-section">
       <header className="hub-page-header">
         <h2>Agents</h2>
-        <p className="muted-note">
-          Configure CLI runtimes, default model strategy, permissions, and live rate limits.
-        </p>
       </header>
 
       <section className="hub-card settings-group-card">
         <div className="settings-rows">
           <SettingRow
             title="Default agent for new chats"
-            description="Choose which CLI runtime opens automatically when you start a fresh chat."
           >
             <select
               className="nova-select settings-compact-select"
@@ -354,7 +348,7 @@ export const AgentsSettingsSection: React.FC<AgentsSettingsSectionProps> = ({ sn
         </div>
       </section>
 
-      <div className="hub-grid-2">
+      <div className="agent-settings-list">
         {agents.map((agent) => (
           <AgentConfigCard
             key={agent.id}
