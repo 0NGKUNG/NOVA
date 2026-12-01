@@ -189,6 +189,7 @@ pub async fn start_core_http_server(
         .route("/agent/accounts/login/cancel", post(api_agent_account_login_cancel))
         .route("/agent/sessions", get(api_list_past_cli_sessions))
         .route("/agent/sessions/open", post(api_open_past_cli_session))
+        .route("/agent/sessions/meta", post(api_update_past_cli_session_meta))
         .route("/agy/admin", get(api_agy_admin_overview))
         .route("/agy/permissions", post(api_agy_permissions_mutate))
         .route("/agy/plugin/toggle", post(api_agy_plugin_toggle))
@@ -1193,6 +1194,34 @@ async fn api_open_past_cli_session(
         Ok(session) => (
             StatusCode::OK,
             Json(json!({ "ok": true, "session": session })),
+        ),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdatePastSessionMetaReq {
+    session_id: String,
+    custom_title: Option<String>,
+    pinned: Option<bool>,
+}
+
+async fn api_update_past_cli_session_meta(
+    State(core): State<AppCore>,
+    Json(req): Json<UpdatePastSessionMetaReq>,
+) -> impl IntoResponse {
+    match core.update_chat_metadata(
+        &req.session_id,
+        req.custom_title.as_deref(),
+        req.pinned,
+    ) {
+        Ok(meta) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "meta": meta })),
         ),
         Err(e) => (
             StatusCode::BAD_REQUEST,

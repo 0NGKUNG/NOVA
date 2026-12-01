@@ -12,8 +12,9 @@ use super::{
     apply_insights_to_session, auto_summarize_group_steps, clean_user_prompt,
     dedup_and_merge_focus_groups, discover_transcript_path, extract_artifact_metadata,
     extract_focus_phrase, extract_plan_steps, format_tool_step, humanize_model_name,
-    normalize_path_key, read_transcript_insights, snapshot_logs_into_latest_turn, truncate_chars,
-    upsert_session_artifact, AppCore,
+    normalize_path_key, read_transcript_insights, snapshot_logs_into_latest_turn,
+    sort_past_cli_sessions, truncate_chars, upsert_session_artifact, workspace_display_name,
+    AppCore,
 };
 use crate::agents::acp::{
     extract_config_allowed_values, extract_config_current_value, pick_permission_option_id,
@@ -446,6 +447,10 @@ impl AppCore {
                 sess.diffs.clear();
                 sess.updated_at = now.clone();
             } else {
+                let saved_custom_title = g
+                    .chat_metadata
+                    .get(&canon_cid)
+                    .and_then(|m| m.custom_title.clone());
                 g.sessions.insert(
                     0,
                     AgentSession {
@@ -461,6 +466,7 @@ impl AppCore {
                         workspace_name: req.workspace_name.clone(),
                         git_branch: None,
                         model_name: requested_display_model.clone(),
+                        custom_title: saved_custom_title,
                         last_user_input: Some(req.summary_prompt.clone()),
                         status: "active".into(),
                         phase: "thinking".into(),
@@ -675,6 +681,8 @@ impl AppCore {
 
                 // Reconcile optimistic `pending-*` session ID -> real ACP sessionId
                 let mut reconciled_cid = active_cid.clone();
+                let mut cancelled_during_bootstrap = false;
+                let now_boot = chrono::Utc::now().to_rfc3339();
                 {
                     let mut g = self.inner.lock().unwrap();
                     let mut old_pending_id: Option<String> = None;
@@ -694,13 +702,38 @@ impl AppCore {
                                 sess.model_name = humanize_model_name(cm);
                             }
                         }
-                        sess.mid_process_note = Some("Reasoning…".into());
+                        if sess.stop_requested || sess.status != "active" {
+                            cancelled_during_bootstrap = true;
+                            sess.stop_requested = false;
+                            Self::finalize_session_turn(sess, true, None, None, &now_boot);
+                        } else {
+                            sess.mid_process_note = Some("Reasoning…".into());
+                        }
+                    } else {
+                        cancelled_during_bootstrap = true;
                     }
                     if let Some(old) = old_pending_id {
                         g.bg_pids.remove(&old);
+                        if g.pending_id_aliases.len() >= 64 {
+                            g.pending_id_aliases.clear();
+                        }
+                        g.pending_id_aliases.insert(old, reconciled_cid.clone());
                     }
-                    g.bg_pids.insert(reconciled_cid.clone(), client.pid());
-                    g.acp_workers.insert(reconciled_cid.clone(), new_worker.clone());
+                    if cancelled_during_bootstrap {
+                        g.bg_pids.remove(&reconciled_cid);
+                        g.acp_workers.remove(&reconciled_cid);
+                    } else {
+                        g.bg_pids.insert(reconciled_cid.clone(), client.pid());
+                        g.acp_workers.insert(reconciled_cid.clone(), new_worker.clone());
+                    }
+                }
+                if cancelled_during_bootstrap {
+                    let pid = client.pid();
+                    client.close_session(&meta.session_id).await;
+                    let _ = kill_owned_child_tree(pid);
+                    self.persist();
+                    self.broadcast_snapshot(None);
+                    return;
                 }
                 active_cid = reconciled_cid.clone();
                 if let Ok(mut guard) = shared_cid.lock() {
@@ -787,6 +820,33 @@ impl AppCore {
                         w.config_options = latest_config_options.clone();
                     }
                 }
+            }
+        }
+
+        // Bail cleanly if the user stopped or closed this chat while config options were being applied
+        {
+            let now_chk = chrono::Utc::now().to_rfc3339();
+            let mut g = self.inner.lock().unwrap();
+            let already_stopped = g
+                .sessions
+                .iter()
+                .find(|s| s.conversation_id == active_cid)
+                .map(|s| s.stop_requested || s.status != "active")
+                .unwrap_or(true);
+            if already_stopped {
+                if let Some(w) = g.acp_workers.get_mut(&active_cid) {
+                    w.turn_active = false;
+                    w.last_used_at = Instant::now();
+                }
+                if let Some(sess) = g.sessions.iter_mut().find(|s| s.conversation_id == active_cid)
+                {
+                    sess.stop_requested = false;
+                    Self::finalize_session_turn(sess, true, None, None, &now_chk);
+                }
+                drop(g);
+                self.persist();
+                self.broadcast_snapshot(None);
+                return;
             }
         }
 
@@ -877,14 +937,21 @@ impl AppCore {
 
     fn fail_acp_turn(&self, cid: &str, err: String) {
         let now_done = chrono::Utc::now().to_rfc3339();
+        let mut was_stopped = false;
         {
             let mut g = self.inner.lock().unwrap();
             if let Some(sess) = g.sessions.iter_mut().find(|s| s.conversation_id == cid) {
-                Self::finalize_session_turn(sess, false, None, Some(err), &now_done);
+                was_stopped = sess.stop_requested;
+                sess.stop_requested = false;
+                if was_stopped {
+                    Self::finalize_session_turn(sess, true, None, None, &now_done);
+                } else {
+                    Self::finalize_session_turn(sess, false, None, Some(err), &now_done);
+                }
             }
         }
         self.persist();
-        self.broadcast_snapshot(Some("denied"));
+        self.broadcast_snapshot(if was_stopped { None } else { Some("denied") });
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -909,40 +976,44 @@ impl AppCore {
 
             match notif {
                 AcpNotification::AgentThoughtChunk { text } => {
+                    let mut accepted = false;
                     {
                         let mut g = self.inner.lock().unwrap();
                         if let Some(sess) = g.sessions.iter_mut().find(|s| s.conversation_id == cid)
                         {
-                            let mut combined = sess.latest_thinking.take().unwrap_or_default();
-                            combined.push_str(&text);
-                            sess.latest_thinking = Some(truncate_chars(&combined, 12_000));
-                            if sess.status == "active" {
+                            if !sess.stop_requested && sess.status == "active" {
+                                let mut combined = sess.latest_thinking.take().unwrap_or_default();
+                                combined.push_str(&text);
+                                sess.latest_thinking = Some(truncate_chars(&combined, 12_000));
                                 sess.phase = "thinking".into();
+                                sess.updated_at = now;
+                                accepted = true;
                             }
-                            sess.updated_at = now;
                         }
                     }
-                    if last_chunk_broadcast.elapsed() >= Duration::from_millis(90) {
+                    if accepted && last_chunk_broadcast.elapsed() >= Duration::from_millis(90) {
                         last_chunk_broadcast = Instant::now();
                         self.broadcast_snapshot(None);
                     }
                 }
                 AcpNotification::AgentMessageChunk { text } => {
+                    let mut accepted = false;
                     {
                         let mut g = self.inner.lock().unwrap();
                         if let Some(sess) = g.sessions.iter_mut().find(|s| s.conversation_id == cid)
                         {
-                            let mut combined = sess.latest_output.take().unwrap_or_default();
-                            combined.push_str(&text);
-                            sess.latest_output = Some(truncate_chars(&combined, 8_500));
-                            sess.mid_process_note = None;
-                            if sess.status == "active" {
+                            if !sess.stop_requested && sess.status == "active" {
+                                let mut combined = sess.latest_output.take().unwrap_or_default();
+                                combined.push_str(&text);
+                                sess.latest_output = Some(truncate_chars(&combined, 8_500));
+                                sess.mid_process_note = None;
                                 sess.phase = "working".into();
+                                sess.updated_at = now;
+                                accepted = true;
                             }
-                            sess.updated_at = now;
                         }
                     }
-                    if last_chunk_broadcast.elapsed() >= Duration::from_millis(75) {
+                    if accepted && last_chunk_broadcast.elapsed() >= Duration::from_millis(75) {
                         last_chunk_broadcast = Instant::now();
                         self.broadcast_snapshot(None);
                     }
@@ -1122,15 +1193,15 @@ impl AppCore {
                                     || matches!(tool_name.as_str(), "run_command" | "Bash");
 
                                 if norm_status == "running" {
-                                    sess.active_tool = Some(tool_name.clone());
-                                    if sess.status == "active" {
+                                    if !sess.stop_requested && sess.status == "active" {
+                                        sess.active_tool = Some(tool_name.clone());
                                         sess.phase = "working".into();
+                                        sess.mid_process_note = Some(format!(
+                                            "{} {}",
+                                            meta_verb,
+                                            truncate_chars(&display_summary, 70)
+                                        ));
                                     }
-                                    sess.mid_process_note = Some(format!(
-                                        "{} {}",
-                                        meta_verb,
-                                        truncate_chars(&display_summary, 70)
-                                    ));
                                 } else if matches!(norm_status, "done" | "error") {
                                     if sess.active_tool.as_deref() == Some(tool_name.as_str()) {
                                         sess.active_tool = None;
@@ -1383,6 +1454,20 @@ impl AppCore {
         req: AcpPermissionRequest,
         now: String,
     ) {
+        // If the session was already stopped/cancelled, reject late permission prompts immediately
+        let already_stopped = {
+            let g = self.inner.lock().unwrap();
+            g.sessions
+                .iter()
+                .find(|s| s.conversation_id == cid)
+                .map(|s| s.stop_requested || (s.status != "active" && s.status != "waiting_approval"))
+                .unwrap_or(true)
+        };
+        if already_stopped {
+            let _ = client.respond_permission(req.rpc_id, AcpPermissionDecision::Cancelled);
+            return;
+        }
+
         let risk = assess_tool_risk(
             &req.tool_name,
             req.command_line.as_deref(),
@@ -1571,9 +1656,10 @@ impl AppCore {
             .filter(|s| !s.is_empty())
             .map(normalize_path_key);
 
-        let open_ids: std::collections::HashSet<String> = {
+        let (open_ids, meta_map) = {
             let g = self.inner.lock().unwrap();
-            g.sessions
+            let ids: std::collections::HashSet<String> = g
+                .sessions
                 .iter()
                 .flat_map(|s| {
                     let mut ids = vec![s.conversation_id.clone()];
@@ -1582,7 +1668,8 @@ impl AppCore {
                     }
                     ids
                 })
-                .collect()
+                .collect();
+            (ids, g.chat_metadata.clone())
         };
 
         let mut out: Vec<PastCliSession> = raw_sessions
@@ -1591,20 +1678,38 @@ impl AppCore {
                 Some(want) => normalize_path_key(&s.cwd) == want,
                 None => true,
             })
-            .take(50)
             .map(|s| {
                 let already_open = open_ids.contains(&s.session_id);
+                let workspace_name = workspace_display_name(&s.cwd);
+                let meta = meta_map.get(&s.session_id);
+                let custom_title = meta.and_then(|m| m.custom_title.clone());
+                let original_title = s.title;
+                let title = custom_title
+                    .clone()
+                    .unwrap_or_else(|| original_title.clone());
+                let pinned = meta.map(|m| m.pinned).unwrap_or(false);
+                let pinned_at = meta.and_then(|m| m.pinned_at.clone());
                 PastCliSession {
                     session_id: s.session_id,
                     cwd: s.cwd,
-                    title: s.title,
+                    workspace_name,
+                    title,
+                    original_title: Some(original_title),
+                    custom_title,
                     updated_at: s.updated_at,
                     already_open,
+                    pinned,
+                    pinned_at,
                 }
             })
             .collect();
 
-        out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        sort_past_cli_sessions(&mut out);
+        let pinned_count = out.iter().filter(|s| s.pinned).count();
+        let max_len = pinned_count.max(100);
+        if out.len() > max_len {
+            out.truncate(max_len);
+        }
         Ok(out)
     }
 
@@ -1630,10 +1735,17 @@ impl AppCore {
 
         // Check if already open
         {
-            let g = self.inner.lock().unwrap();
-            if let Some(existing) = g.sessions.iter().find(|s| {
+            let mut g = self.inner.lock().unwrap();
+            let saved_custom_title = g
+                .chat_metadata
+                .get(sid)
+                .and_then(|m| m.custom_title.clone());
+            if let Some(existing) = g.sessions.iter_mut().find(|s| {
                 s.conversation_id == sid || s.cli_conversation_id.as_deref() == Some(sid)
             }) {
+                if saved_custom_title.is_some() {
+                    existing.custom_title = saved_custom_title;
+                }
                 return Ok(existing.clone());
             }
         }
@@ -1658,6 +1770,10 @@ impl AppCore {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string);
+            let saved_custom_title = g
+                .chat_metadata
+                .get(sid)
+                .and_then(|m| m.custom_title.clone());
 
             let mut sess = AgentSession {
                 conversation_id: sid.to_string(),
@@ -1672,6 +1788,7 @@ impl AppCore {
                 workspace_name: ws_name,
                 git_branch: None,
                 model_name: None,
+                custom_title: saved_custom_title,
                 last_user_input: clean_title,
                 status: "completed".into(),
                 phase: "done".into(),

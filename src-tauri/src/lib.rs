@@ -19,10 +19,18 @@ use tauri::{
     WebviewWindowBuilder,
 };
 
-/// Constant transparent stage size so NOVA never resizes its Win32/WebView2 swapchain
-/// during expand or collapse — completely eliminating start/end DWM resize shutter!
-pub const STAGE_W: f64 = 900.0;
+/// Maximum transparent stage size so NOVA never resizes its Win32/WebView2 swapchain
+/// during expand or collapse — completely eliminating start/end DWM resize shutter,
+/// while leaving room beside the centered Island for right-docked panels (clamped to monitor width).
+pub const STAGE_W: f64 = 1600.0;
 pub const STAGE_H: f64 = 690.0;
+
+pub fn compute_effective_stage_width(mon_logical_w: f64) -> f64 {
+    if !mon_logical_w.is_finite() || mon_logical_w <= 0.0 {
+        return STAGE_W;
+    }
+    STAGE_W.min(mon_logical_w).max(1.0)
+}
 const NEAR_ZONE_PX: f64 = 240.0;
 /// Distance (logical px) at which the folded pill starts magnetically swelling toward the cursor.
 const MAGNET_ZONE_PX: f64 = 72.0;
@@ -223,7 +231,7 @@ fn island_live_fullscreen(_win: Option<&WebviewWindow>) -> bool {
 }
 
 /// Adaptive zero-overhead Win32 cursor hit-tester:
-/// Keeps the transparent 900×690 window 100% click-through (`WS_EX_TRANSPARENT`) everywhere
+/// Keeps the transparent stage window 100% click-through (`WS_EX_TRANSPARENT`) everywhere
 /// outside the live animated pill/island silhouette (`rect` + open popover `extra_rects`),
 /// so the OS window never needs to resize on expand or collapse.
 fn spawn_island_hit_tester(app: AppHandle, stage: Arc<IslandStageState>) {
@@ -491,12 +499,19 @@ fn place_stage_window(
         }
     };
 
-    let pw = (((STAGE_W * scale).round() as i32) + 1) & !1;
+    let mon_logical_w = (mon_size.width as f64) / scale;
+    let effective_stage_w = compute_effective_stage_width(mon_logical_w);
+    let pw = ((((effective_stage_w * scale).round() as i32) + 1) & !1).min(mon_size.width as i32);
     let ph = (STAGE_H * scale).round() as i32;
     let pad_top = (2.0 * scale).round() as i32 + top_inset;
 
     let px = mon_pos.x + ((mon_size.width as i32) - pw) / 2;
     let py = mon_pos.y + pad_top;
+
+    if stage.last_rect_seq.load(Ordering::Acquire) == 0 {
+        let mut init_r = stage.rect.lock().unwrap();
+        init_r.x = ((pw as f64 / scale) - init_r.w) * 0.5;
+    }
 
     *stage.win_origin.lock().unwrap() = CachedWindowOrigin {
         px: px as f64,
@@ -983,7 +998,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod island_hit_tests {
-    use super::{hit_test_island_stage, IslandHitRect};
+    use super::{compute_effective_stage_width, hit_test_island_stage, IslandHitRect, STAGE_W};
 
     #[test]
     fn hit_test_without_modal_only_matches_main_island() {
@@ -1068,5 +1083,14 @@ mod island_hit_tests {
             (true, true),
             "Exact top border of folded pill triggers hover cleanly and remains inside when expanded"
         );
+    }
+
+    #[test]
+    fn effective_stage_width_clamps_to_monitor_width() {
+        assert_eq!(compute_effective_stage_width(2560.0), STAGE_W);
+        assert_eq!(compute_effective_stage_width(1920.0), STAGE_W);
+        assert_eq!(compute_effective_stage_width(1536.0), 1536.0);
+        assert_eq!(compute_effective_stage_width(1280.0), 1280.0);
+        assert_eq!(compute_effective_stage_width(0.0), STAGE_W);
     }
 }

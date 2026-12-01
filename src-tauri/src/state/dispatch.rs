@@ -1022,6 +1022,7 @@ impl AppCore {
                         workspace_name: ws_name,
                         git_branch: detect_git_branch_for_dir(&clean_ws),
                         model_name: requested_display_model.clone(),
+                        custom_title: None,
                         last_user_input: Some(summary_prompt.clone()),
                         status: "active".into(),
                         phase: "thinking".into(),
@@ -1526,10 +1527,16 @@ impl AppCore {
                     .iter_mut()
                     .find(|s| s.conversation_id == matching_cid || s.conversation_id == active_cid)
                 {
-                    if sess.bg_running {
+                    if sess.bg_running
+                        || sess.status == "active"
+                        || sess.status == "waiting_approval"
+                    {
+                        let was_stopped = sess.stop_requested;
+                        sess.stop_requested = false;
+                        let effective_ok = exit_ok || was_stopped;
                         let fallback_out = (!streamed_text.trim().is_empty())
                             .then(|| streamed_text.trim().to_string());
-                        let err_msg = if exit_ok {
+                        let err_msg = if effective_ok {
                             None
                         } else {
                             Some(
@@ -1542,7 +1549,7 @@ impl AppCore {
                         };
                         Self::finalize_session_turn(
                             sess,
-                            exit_ok,
+                            effective_ok,
                             fallback_out.as_deref(),
                             err_msg,
                             &now_done,
