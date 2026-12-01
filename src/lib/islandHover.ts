@@ -27,6 +27,8 @@ export function isPointInRect(x: number, y: number, rect: HoverRect): boolean {
 /**
  * Places a floating popover above its trigger whenever sufficient vertical space exists above;
  * drops below only when space above cannot fit `desiredHeight` and there is more space below.
+ * When `preferMoreSpace` is true, always picks whichever vertical side offers more room so
+ * tall/searchable popovers (e.g. chat history) stay anchored and use the full available height.
  */
 export function computePopoverPlacement(params: {
   triggerRect: { top: number; bottom: number; left: number; right: number };
@@ -36,6 +38,8 @@ export function computePopoverPlacement(params: {
   viewportH: number;
   gap?: number;
   margin?: number;
+  align?: "left" | "right";
+  preferMoreSpace?: boolean;
 }): {
   top: number;
   left: number;
@@ -50,15 +54,20 @@ export function computePopoverPlacement(params: {
   const spaceAbove = Math.max(0, triggerRect.top - margin - gap);
   const spaceBelow = Math.max(0, viewportH - triggerRect.bottom - margin - gap);
 
-  // Open above if there is space above; open below only when space above is insufficient.
-  const dropDown = spaceAbove < desiredHeight && spaceBelow > spaceAbove;
+  // Open above if there is space above; open below only when space above is insufficient,
+  // unless `preferMoreSpace` requests whichever side has the larger vertical budget.
+  const dropDown = params.preferMoreSpace
+    ? spaceBelow > spaceAbove
+    : spaceAbove < desiredHeight && spaceBelow > spaceAbove;
   const availableHeight = Math.max(48, dropDown ? spaceBelow : spaceAbove);
   const panelHeight = Math.min(desiredHeight, availableHeight);
 
   const clampedWidth = Math.min(menuWidth, Math.max(120, viewportW - margin * 2));
+  const preferredLeft =
+    params.align === "right" ? triggerRect.right - clampedWidth : triggerRect.left;
   const left = Math.max(
     margin,
-    Math.min(triggerRect.left, viewportW - clampedWidth - margin)
+    Math.min(preferredLeft, viewportW - clampedWidth - margin)
   );
   const top = dropDown
     ? triggerRect.bottom + gap
@@ -70,6 +79,48 @@ export function computePopoverPlacement(params: {
     dropDown,
     availableHeight,
     panelHeight,
+  };
+}
+
+/**
+ * Places a companion panel beside the right edge of `anchorRect` (typically `.nova-island-shell`),
+ * aligned flush with `anchorRect.top` and spanning the full available vertical stage height.
+ * Returns `null` when horizontal space to the right is narrower than `minWidth` so the caller
+ * can fall back seamlessly to standard above/below trigger placement.
+ */
+export function computeRightDockedPopoverPlacement(params: {
+  anchorRect: { top: number; bottom: number; left: number; right: number };
+  viewportW: number;
+  viewportH: number;
+  preferredWidth: number;
+  minWidth: number;
+  gap?: number;
+  margin?: number;
+}): {
+  top: number;
+  left: number;
+  width: number;
+  maxHeight: number;
+} | null {
+  const gap = params.gap ?? 10;
+  const margin = params.margin ?? 8;
+  const { anchorRect, viewportW, viewportH, preferredWidth, minWidth } = params;
+
+  const left = anchorRect.right + gap;
+  const availableWidth = viewportW - left - margin;
+  if (availableWidth < minWidth) {
+    return null;
+  }
+
+  const width = Math.min(preferredWidth, availableWidth);
+  const top = Math.max(margin, anchorRect.top);
+  const maxHeight = Math.max(160, viewportH - top - margin);
+
+  return {
+    top,
+    left,
+    width,
+    maxHeight,
   };
 }
 
@@ -98,9 +149,9 @@ export function buildPopoverExtraRects(
       continue;
     }
 
-    const left = raw.x - pad;
+    let left = raw.x - pad;
     let top = raw.y - pad;
-    const right = raw.x + raw.w + pad;
+    let right = raw.x + raw.w + pad;
     let bottom = raw.y + raw.h + pad;
 
     const overlapsMainX = right >= mainLeft - pad && left <= mainRight + pad;
@@ -109,6 +160,15 @@ export function buildPopoverExtraRects(
         top = mainBottom;
       } else if (bottom < mainTop && mainTop - bottom <= maxBridgeGap) {
         bottom = mainTop;
+      }
+    }
+
+    const overlapsMainY = bottom >= mainTop - pad && top <= mainBottom + pad;
+    if (overlapsMainY) {
+      if (left > mainRight && left - mainRight <= maxBridgeGap) {
+        left = mainRight;
+      } else if (right < mainLeft && mainLeft - right <= maxBridgeGap) {
+        right = mainLeft;
       }
     }
 

@@ -541,6 +541,7 @@ test("Removed features are completely deleted front-to-back (files, routes, Carg
   assert.equal(fs.existsSync(path.resolve("src/components/PastCliHistoryPopover.tsx")), true, "Past CLI history popover must exist");
   assert.equal(fs.existsSync(path.resolve("src/components/AgyWorkspaceAdminSection.tsx")), true, "AGY CLI Workspace Hub admin panel must exist");
   assert.ok(serverRs.includes("/agent/sessions"), "Past CLI sessions endpoint must exist");
+  assert.ok(serverRs.includes("/agent/sessions/meta"), "Past CLI session metadata (rename/pin) endpoint must exist");
   assert.ok(serverRs.includes("/workspace/files"), "Workspace file mention search endpoint must exist");
   assert.ok(serverRs.includes("/workspace/exec"), "Inline workspace shell endpoint must exist");
   assert.ok(serverRs.includes("/agy/admin"), "AGY admin overview endpoint must exist");

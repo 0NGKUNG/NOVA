@@ -61,12 +61,23 @@ export interface SlashCommandItem {
   description: string;
 }
 
+export interface ChatHistoryMeta {
+  customTitle?: string | null;
+  pinned: boolean;
+  pinnedAt?: string | null;
+}
+
 export interface PastCliSession {
   sessionId: string;
   cwd: string;
+  workspaceName?: string;
   title: string;
+  originalTitle?: string | null;
+  customTitle?: string | null;
   updatedAt: string;
   alreadyOpen?: boolean;
+  pinned?: boolean;
+  pinnedAt?: string | null;
 }
 
 export interface AgentDescriptor {
@@ -271,6 +282,7 @@ export interface AgentSession {
   workspaceName: string;
   gitBranch?: string | null;
   modelName?: string | null;
+  customTitle?: string | null;
   lastUserInput?: string | null;
   status: "active" | "waiting_approval" | "idle" | "completed" | "error";
   phase?: "thinking" | "working" | "waiting_approval" | "done" | "error" | "idle" | string;

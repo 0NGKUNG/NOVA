@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   computePopoverPlacement,
+  computeRightDockedPopoverPlacement,
   ISLAND_HOVER_REGION_EVENT,
 } from "../lib/islandHover";
 
@@ -10,6 +11,24 @@ export interface PopoverPosition {
   dropDown: boolean;
   maxHeight: number;
   side: "left" | "right";
+  width?: number;
+  dockedSide?: "right";
+}
+
+function samePopoverPosition(
+  a: PopoverPosition | null,
+  b: PopoverPosition
+): boolean {
+  return (
+    a !== null &&
+    a.top === b.top &&
+    a.left === b.left &&
+    a.dropDown === b.dropDown &&
+    a.maxHeight === b.maxHeight &&
+    a.side === b.side &&
+    a.width === b.width &&
+    a.dockedSide === b.dockedSide
+  );
 }
 
 export function useCloseWhenIslandFolds(open: boolean, close: () => void): void {
@@ -68,6 +87,12 @@ export function useIslandPopover(params: {
   minHeight?: number;
   gap?: number;
   margin?: number;
+  align?: "left" | "right";
+  preferMoreSpace?: boolean;
+  dockRightOfSelector?: string;
+  dockRightPreferredWidth?: number;
+  dockRightMinWidth?: number;
+  dockRightGap?: number;
   captureEscape?: boolean;
   deps?: ReadonlyArray<unknown>;
 }): PopoverPosition | null {
@@ -82,22 +107,83 @@ export function useIslandPopover(params: {
     minHeight = 82,
     gap = 7,
     margin = 8,
+    align = "left",
+    preferMoreSpace = false,
+    dockRightOfSelector,
+    dockRightPreferredWidth = 372,
+    dockRightMinWidth = 310,
+    dockRightGap = 10,
     captureEscape = false,
     deps = [],
   } = params;
 
   const [position, setPosition] = useState<PopoverPosition | null>(null);
+  const [layoutTick, setLayoutTick] = useState(0);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
   useCloseWhenIslandFolds(open, () => onCloseRef.current());
   useUpdateIslandPopoverHitRegion(open, position, menuRef);
 
+  useEffect(() => {
+    if (!open || !dockRightOfSelector) return;
+    const bump = () => setLayoutTick((n) => n + 1);
+    const anchorEl =
+      containerRef.current?.closest<HTMLElement>(dockRightOfSelector) ??
+      document.querySelector<HTMLElement>(dockRightOfSelector);
+    const ro =
+      anchorEl && typeof ResizeObserver !== "undefined" ? new ResizeObserver(bump) : null;
+    if (anchorEl && ro) ro.observe(anchorEl);
+    window.addEventListener("resize", bump);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", bump);
+    };
+  }, [open, dockRightOfSelector, containerRef]);
+
   useLayoutEffect(() => {
     if (!open) {
       setPosition(null);
       return;
     }
+
+    if (dockRightOfSelector) {
+      const anchorEl =
+        containerRef.current?.closest<HTMLElement>(dockRightOfSelector) ??
+        document.querySelector<HTMLElement>(dockRightOfSelector);
+      const anchorRect = anchorEl?.getBoundingClientRect();
+      if (
+        anchorEl &&
+        !anchorEl.classList.contains("is-embedded") &&
+        anchorRect &&
+        anchorRect.width > 0 &&
+        anchorRect.height > 0
+      ) {
+        const docked = computeRightDockedPopoverPlacement({
+          anchorRect,
+          viewportW: window.innerWidth,
+          viewportH: window.innerHeight,
+          preferredWidth: dockRightPreferredWidth,
+          minWidth: dockRightMinWidth,
+          gap: dockRightGap,
+          margin,
+        });
+        if (docked) {
+          const nextPos: PopoverPosition = {
+            top: docked.top,
+            left: docked.left,
+            dropDown: true,
+            maxHeight: Math.max(minHeight, docked.maxHeight),
+            side: "right",
+            width: docked.width,
+            dockedSide: "right",
+          };
+          setPosition((prev) => (samePopoverPosition(prev, nextPos) ? prev : nextPos));
+          return;
+        }
+      }
+    }
+
     const triggerEl = triggerSelector
       ? containerRef.current?.querySelector<HTMLElement>(triggerSelector)
       : containerRef.current;
@@ -114,18 +200,35 @@ export function useIslandPopover(params: {
       viewportH: window.innerHeight,
       gap,
       margin,
+      align,
+      preferMoreSpace,
     });
     const side =
       placement.left + menuWidth > window.innerWidth - margin ? "left" : "right";
-    setPosition({
+    const nextPos: PopoverPosition = {
       top: placement.top,
       left: placement.left,
       dropDown: placement.dropDown,
       maxHeight: Math.max(minHeight, placement.availableHeight),
       side,
-    });
+    };
+    setPosition((prev) => (samePopoverPosition(prev, nextPos) ? prev : nextPos));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, gap, margin, minHeight, triggerSelector, ...deps]);
+  }, [
+    open,
+    gap,
+    margin,
+    minHeight,
+    align,
+    preferMoreSpace,
+    dockRightOfSelector,
+    dockRightPreferredWidth,
+    dockRightMinWidth,
+    dockRightGap,
+    triggerSelector,
+    layoutTick,
+    ...deps,
+  ]);
 
   useEffect(() => {
     if (!open) return;
@@ -146,6 +249,7 @@ export function useIslandPopover(params: {
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (event.defaultPrevented) return;
         if (captureEscape) {
           event.preventDefault();
           event.stopImmediatePropagation();
