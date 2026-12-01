@@ -404,7 +404,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
           {snapshot.approvalRules.map((r) => (
             <div key={r.id} className="settings-list-row">
               <div className="settings-list-main">
-                <span className={r.action === "allow" ? "badge-ok" : "badge-warn"}>
+                <span className={r.action === "allow" ? "badge-ok" : "badge-deny"}>
                   {r.action.toUpperCase()}
                 </span>
                 <code className="settings-inline-code">{r.pattern}</code>
@@ -474,7 +474,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
         </aside>
 
         {/* MAIN SETTINGS CONTENT */}
-        <main className="nova-hub-main">
+        <main className={`nova-hub-main ${section === "agents" ? "is-agents-view" : ""}`}>
           {/* 1. GENERAL */}
           {section === "general" && (
             <div className="hub-section">

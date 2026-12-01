@@ -1380,7 +1380,7 @@ export const AgentsSettingsSection: React.FC<AgentsSettingsSectionProps> = ({
   if (!activeAgent) return null;
 
   return (
-    <div className="hub-section">
+    <div className="hub-section agents-hub-section">
       <header className="hub-page-header">
         <h2>Agents</h2>
       </header>
