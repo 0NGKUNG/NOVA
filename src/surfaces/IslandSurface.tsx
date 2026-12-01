@@ -34,11 +34,18 @@ import {
   ISLAND_CLOSE_RESPONSE,
   ISLAND_OPEN_DAMPING,
   ISLAND_OPEN_RESPONSE,
+  lerp,
   prefersReducedMotion,
   revealCurve,
   TrackedValue,
 } from "../lib/islandSpring";
-import { Nova, NovaIntroPose, NovaState } from "../components/Nova";
+import { Nova, NovaIntroPose, NovaMotionBridge, NovaState } from "../components/Nova";
+import { NovaPillIndicator } from "../components/NovaPillIndicator";
+import {
+  formatElapsedTimer,
+  formatIdleDateTime,
+  PillIndicatorMode,
+} from "../lib/pillIndicator";
 import { SupernovaIntroOverlay } from "../components/SupernovaIntroOverlay";
 import { AlertNotificationSurface } from "../components/AlertNotificationSurface";
 import { SessionTelemetryView } from "../components/SessionTelemetryView";
@@ -70,7 +77,7 @@ const PILL_RADIUS = 17;
 const ALERT_WIDTH = 540;
 const EXPANDED_WIDTH = 760;
 const EXPANDED_RADIUS = 24;
-const MIN_PILL_WIDTH = 166;
+const MIN_PILL_WIDTH = 152;
 const PILL_BREATHING_EXTRA_PX = 20;
 const MAX_PILL_WIDTH = 360;
 const MAX_EXPANDED_HEIGHT = 540;
@@ -127,7 +134,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const shadowRef = useRef<HTMLDivElement | null>(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
+  const persistentNovaRef = useRef<HTMLDivElement | null>(null);
   const topbarRef = useRef<HTMLDivElement | null>(null);
+  const topbarTabsRef = useRef<HTMLDivElement | null>(null);
+  const topbarControlsRef = useRef<HTMLDivElement | null>(null);
   const islandBodyRef = useRef<HTMLDivElement | null>(null);
   const pillLayerRef = useRef<HTMLDivElement | null>(null);
   const pillMeasureRef = useRef<HTMLDivElement | null>(null);
@@ -136,11 +146,24 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const expandedLayerRef = useRef<HTMLDivElement | null>(null);
   const expandedMeasureRef = useRef<HTMLDivElement | null>(null);
 
-  const pillNovaActiveRef = useRef<boolean>(!embeddedPreview);
-  const pillNovaWakeRef = useRef<(() => void) | null>(null);
-  const expNovaActiveRef = useRef<boolean>(embeddedPreview);
-  const expNovaWakeRef = useRef<(() => void) | null>(null);
+  // Single persistent living Nova canvas across folded pill, expanded workspace, and Alert mode
+  const persistentNovaActiveRef = useRef<boolean>(true);
+  const persistentNovaWakeRef = useRef<(() => void) | null>(null);
+  const novaFxRef = useRef<NovaMotionBridge | null>(null);
+  const pillInnerWidthRef = useRef<number>(MIN_PILL_WIDTH - 2);
   const isMorphingRef = useRef<boolean>(false);
+  const [islandExpandedVisual, setIslandExpandedVisual] = useState<boolean>(embeddedPreview);
+  const [welcomeActive, setWelcomeActive] = useState<boolean>(() => !embeddedPreview);
+  const [idleClockText, setIdleClockText] = useState<string>(() => formatIdleDateTime(new Date()));
+  const [workingElapsedSec, setWorkingElapsedSec] = useState<number>(0);
+  const workingStartedAtRef = useRef<number | null>(null);
+  const [recentCompletion, setRecentCompletion] = useState<{
+    key: string;
+    sub: string;
+  } | null>(null);
+  const prevActiveCliIdsRef = useRef<Set<string>>(new Set());
+  const manuallyClosedIdsRef = useRef<Set<string>>(new Set());
+  const dockCommitTimerRef = useRef<number | null>(null);
 
   const vpSizeRef = useRef<{ w: number; h: number }>({
     w: typeof window !== "undefined" ? window.innerWidth || 900 : 900,
@@ -153,6 +176,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const pillWidthRef = useRef<number>(MIN_PILL_WIDTH);
   const expandedHeightRef = useRef<number>(240);
   const expandedRef = useRef<boolean>(embeddedPreview);
+  const isClosingFromExpandedRef = useRef<boolean>(false);
   const startupIntroPlayedRef = useRef(false);
   const pillHoveredRef = useRef<boolean>(false);
   const proximityRef = useRef<number>(0);
@@ -234,24 +258,141 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     );
   }, [sessions, settings.showAppActivityInPill]);
 
+  const isAnyAgentWorking = activeAgentCount > 0 || Boolean(activeAppSession);
+
+  // Brief launch welcome ("NOVA Ready") after Supernova intro finishes, then smoothly docks into Idle Date & Time
+  useEffect(() => {
+    if (!welcomeActive) return;
+    if (supernovaIntro.active) return;
+    if (totalUrgentCount > 0 || isAnyAgentWorking) {
+      setWelcomeActive(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setWelcomeActive(false), 2600);
+    return () => window.clearTimeout(timer);
+  }, [welcomeActive, supernovaIntro.active, totalUrgentCount, isAnyAgentWorking]);
+
+  // Minute-aligned clock ticker for the Idle pill Date & Time readout
+  useEffect(() => {
+    const syncClock = () => {
+      const formatted = formatIdleDateTime(new Date());
+      setIdleClockText((prev) => (prev === formatted ? prev : formatted));
+    };
+    syncClock();
+    const now = new Date();
+    const msToNextMinute = (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 40;
+    let intervalId: number | null = null;
+    const alignTimer = window.setTimeout(() => {
+      syncClock();
+      intervalId = window.setInterval(syncClock, 15_000);
+    }, Math.max(250, msToNextMinute));
+    return () => {
+      window.clearTimeout(alignTimer);
+      if (intervalId !== null) window.clearInterval(intervalId);
+    };
+  }, []);
+
+  // 1-second elapsed timer strictly while an agent is actively running
+  useEffect(() => {
+    if (!isAnyAgentWorking) {
+      workingStartedAtRef.current = null;
+      setWorkingElapsedSec(0);
+      return;
+    }
+    if (workingStartedAtRef.current === null) {
+      const liveCli = visibleCliSessions.find(
+        (s) => s.status === "active" || s.status === "waiting_approval"
+      );
+      const activeTurn = liveCli?.turns?.[liveCli.turns.length - 1];
+      const parsedStart = activeTurn?.isActive && activeTurn.startedAt
+        ? Date.parse(activeTurn.startedAt)
+        : liveCli?.startedAt
+          ? Date.parse(liveCli.startedAt)
+          : NaN;
+      workingStartedAtRef.current =
+        Number.isFinite(parsedStart) && parsedStart <= Date.now() ? parsedStart : Date.now();
+    }
+    const updateElapsed = () => {
+      const base = workingStartedAtRef.current ?? Date.now();
+      setWorkingElapsedSec(Math.max(0, Math.floor((Date.now() - base) / 1000)));
+    };
+    updateElapsed();
+    const id = window.setInterval(updateElapsed, 1000);
+    return () => window.clearInterval(id);
+  }, [isAnyAgentWorking, visibleCliSessions]);
+
+  // Detect clean CLI agent completion to show a brief ~4.2s "Done · N files" confirmation pill
+  useEffect(() => {
+    const currentActiveIds = new Set(
+      visibleCliSessions
+        .filter((s) => s.status === "active" || s.status === "waiting_approval")
+        .map((s) => s.conversationId)
+    );
+    const prevActiveIds = prevActiveCliIdsRef.current;
+
+    if (totalUrgentCount > 0 || currentActiveIds.size > 0) {
+      if (recentCompletion) setRecentCompletion(null);
+    } else if (prevActiveIds.size > 0) {
+      const finished = visibleCliSessions.find(
+        (s) =>
+          prevActiveIds.has(s.conversationId) &&
+          s.status === "completed" &&
+          !s.stopRequested &&
+          !manuallyClosedIdsRef.current.has(s.conversationId)
+      );
+      if (finished) {
+        const filesCount = finished.diffs?.length || finished.filesTouchedCount || 0;
+        const sub =
+          filesCount > 0
+            ? `· ${filesCount} ${filesCount === 1 ? "file" : "files"}`
+            : finished.workspaceName
+              ? `· ${finished.workspaceName}`
+              : "";
+        setRecentCompletion({
+          key: `${finished.conversationId}:${finished.updatedAt}`,
+          sub,
+        });
+      }
+    }
+
+    prevActiveCliIdsRef.current = currentActiveIds;
+  }, [recentCompletion, totalUrgentCount, visibleCliSessions]);
+
+  useEffect(() => {
+    if (!recentCompletion) return;
+    const timer = window.setTimeout(() => setRecentCompletion(null), 4200);
+    return () => window.clearTimeout(timer);
+  }, [recentCompletion]);
+
   const novaState: NovaState =
     totalUrgentCount > 0
       ? "alert"
-      : activeAgentCount > 0 || activeAppSession
+      : isAnyAgentWorking
         ? "active"
         : "idle";
 
-  const liveClosedStatus = useMemo(() => {
+  const liveClosedStatus = useMemo((): {
+    mode: PillIndicatorMode;
+    cls: string;
+    text: string;
+    sub: string;
+  } => {
     if (pendingQuestions.length > 0) {
+      const n = pendingQuestions.length;
       return {
+        mode: "alert",
         cls: "closed-alert-text",
-        text: `${pendingQuestions.length} question waiting`,
+        text: `${n} ${n === 1 ? "question" : "questions"}`,
+        sub: "waiting",
       };
     }
     if (pendingApprovals.length > 0) {
+      const n = pendingApprovals.length;
       return {
+        mode: "alert",
         cls: "closed-alert-text",
-        text: `${pendingApprovals.length} approval waiting`,
+        text: `${n} ${n === 1 ? "approval" : "approvals"}`,
+        sub: "waiting",
       };
     }
     if (activeAgentCount > 0) {
@@ -263,25 +404,60 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         label = "Thinking…";
       } else if (live?.activeTool) {
         label =
-          live.activeTool.length > 30 ? `${live.activeTool.slice(0, 30)}…` : live.activeTool;
+          live.activeTool.length > 26 ? `${live.activeTool.slice(0, 26)}…` : live.activeTool;
       }
-      return { cls: "closed-active-text", text: label };
+      return {
+        mode: "working",
+        cls: "closed-active-text",
+        text: label,
+        sub: formatElapsedTimer(workingElapsedSec),
+      };
     }
     if (activeAppSession) {
       const rawDetail =
         activeAppSession.activeTool ||
         activeAppSession.workspaceName ||
         "Running…";
-      const clipped = rawDetail.length > 24 ? `${rawDetail.slice(0, 24)}…` : rawDetail;
-      return { cls: "closed-active-text", text: `App · ${clipped}` };
+      const clipped = rawDetail.length > 22 ? `${rawDetail.slice(0, 22)}…` : rawDetail;
+      return {
+        mode: "working",
+        cls: "closed-active-text",
+        text: `App · ${clipped}`,
+        sub: formatElapsedTimer(workingElapsedSec),
+      };
     }
-    return { cls: "closed-idle-text", text: "NOVA Ready" };
+    if (recentCompletion) {
+      return {
+        mode: "done",
+        cls: "closed-done-text",
+        text: "Done",
+        sub: recentCompletion.sub,
+      };
+    }
+    if (welcomeActive) {
+      return {
+        mode: "welcome",
+        cls: "closed-welcome-text",
+        text: "NOVA Ready",
+        sub: "",
+      };
+    }
+    return {
+      mode: "idle",
+      cls: "closed-idle-text",
+      text: idleClockText,
+      sub: "",
+    };
   }, [
     activeAgentCount,
     activeAppSession,
-    visibleCliSessions,
+    idleClockText,
     pendingApprovals.length,
     pendingQuestions.length,
+    recentCompletion,
+    visibleCliSessions,
+    welcomeActive,
+    workingElapsedSec,
   ]);
 
   const [displayedClosedStatus, setDisplayedClosedStatus] = useState(liveClosedStatus);
@@ -398,15 +574,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     }
     // Smoothstep ramp: zero-slope onset at the outer edge, luminous finish approaching touch.
     const eased = prox * prox * (3 - 2 * prox);
-    if (pendingCountRef.current > 0) {
-      const alpha = 0.58 + eased * 0.34;
-      shell.style.borderColor = `rgba(251, 191, 36, ${alpha.toFixed(3)})`;
-    } else {
-      const rCh = Math.round(255 - eased * 32);
-      const gCh = Math.round(255 - eased * 42);
-      const alpha = 0.13 + eased * 0.23;
-      shell.style.borderColor = `rgba(${rCh}, ${gCh}, 255, ${alpha.toFixed(3)})`;
-    }
+    const rCh = Math.round(255 - eased * 32);
+    const gCh = Math.round(255 - eased * 42);
+    const alpha = 0.13 + eased * 0.23;
+    shell.style.borderColor = `rgba(${rCh}, ${gCh}, 255, ${alpha.toFixed(3)})`;
   }, [embeddedPreview]);
 
   const applyFrameStyles = useCallback(
@@ -432,24 +603,46 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       const targetExpH = expandedHeightRef.current;
       const spanW = Math.max(1, targetExpW - basePillW);
       const spanH = Math.max(1, targetExpH - PILL_HEIGHT);
-      const pw = clamp((w - basePillW) / spanW, 0, 1);
-      const ph = clamp((h - PILL_HEIGHT) / spanH, 0, 1);
       const isOpening = expandedRef.current;
+      const isFoldedWidthMorph =
+        !isOpening && !isClosingFromExpandedRef.current && h <= PILL_HEIGHT + 0.5;
+      const pw = isFoldedWidthMorph ? 0 : clamp((w - basePillW) / spanW, 0, 1);
+      const ph = isFoldedWidthMorph ? 0 : clamp((h - PILL_HEIGHT) / spanH, 0, 1);
       const p = isOpening ? pw : Math.min(pw, ph);
+      const smoothW = pw * pw * (3 - 2 * pw);
+      const smoothH = ph * ph * (3 - 2 * ph);
       const { rx: shellX, ry: shellY } = computeZoneRect(w);
       const wakeScale = 1;
 
-      shell.style.width = `${w.toFixed(2)}px`;
-      shell.style.height = `${h.toFixed(2)}px`;
-      shell.style.borderRadius = `${r.toFixed(2)}px`;
+      const renderedW = stillMoving ? w : Math.round(w);
+      const renderedH = stillMoving ? h : Math.round(h);
+      const renderedR = stillMoving ? r : Math.round(r);
+      shell.style.width = `${stillMoving ? w.toFixed(2) : renderedW}px`;
+      shell.style.height = `${stillMoving ? h.toFixed(2) : renderedH}px`;
+      shell.style.borderRadius = `${stillMoving ? r.toFixed(2) : renderedR}px`;
+      // Seamless darker obsidian shell background (#08080b folded <-> #0b0b0f expanded)
+      const bgR = Math.round(lerp(8, 11, ph));
+      const bgG = Math.round(lerp(8, 11, ph));
+      const bgB = Math.round(lerp(11, 15, ph));
+      shell.style.backgroundColor = `rgb(${bgR}, ${bgG}, ${bgB})`;
       if (shell.style.opacity) shell.style.opacity = "";
       if (shell.style.pointerEvents) shell.style.pointerEvents = "";
       applyProximityBorder();
       if (!embeddedPreview) {
-        shell.style.transform =
-          wakeScale > 1.0005
-            ? `translate3d(${shellX.toFixed(2)}px, ${shellY.toFixed(2)}px, 0) scale3d(${wakeScale.toFixed(4)}, ${wakeScale.toFixed(4)}, 1)`
-            : `translate3d(${shellX.toFixed(2)}px, ${shellY.toFixed(2)}px, 0)`;
+        if (stillMoving || wakeScale > 1.0005) {
+          shell.style.left = "0px";
+          shell.style.top = "0px";
+          shell.style.transform =
+            wakeScale > 1.0005
+              ? `translate3d(${shellX.toFixed(2)}px, ${shellY.toFixed(2)}px, 0) scale3d(${wakeScale.toFixed(4)}, ${wakeScale.toFixed(4)}, 1)`
+              : `translate3d(${shellX.toFixed(2)}px, ${shellY.toFixed(2)}px, 0)`;
+        } else {
+          // Snap settled Island to integer CSS pixels with transform cleared so WebView2
+          // de-promotes the GPU bitmap and paints razor-sharp native text & 1px hairlines.
+          shell.style.left = `${Math.round(shellX)}px`;
+          shell.style.top = `${Math.round(shellY)}px`;
+          shell.style.transform = "";
+        }
       }
 
       if (
@@ -466,8 +659,8 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       if (!embeddedPreview && shadowRef.current) {
         const sx = (w + 36) / SHADOW_BASE_W;
         const sy = (h + 36) / SHADOW_BASE_H;
-        const shX = shellX - 18;
-        const shY = shellY - 8;
+        const shX = (stillMoving ? shellX : Math.round(shellX)) - 18;
+        const shY = (stillMoving ? shellY : Math.round(shellY)) - 8;
         const shAlpha = 0.56 + 0.44 * p;
         shadowRef.current.style.opacity = shAlpha.toFixed(3);
         shadowRef.current.style.transform = `translate3d(${shX.toFixed(2)}px, ${shY.toFixed(
@@ -475,81 +668,143 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         )}px, 0) scale3d(${sx.toFixed(4)}, ${sy.toFixed(4)}, 1)`;
       }
 
-      const pillFadeWindow = isOpening ? 0.24 : 0.38;
-      const rawPillAlpha = clamp(1 - p / pillFadeWindow, 0, 1);
+      // Single Persistent Living Nova Mascot:
+      // 24px box with transform-origin 50% 50% glides seamlessly from folded pill orb center
+      // (18, 16) -> (nx=6, ny=4, scale=22/24) to expanded/alert topbar center (26, 20) -> (nx=14, ny=8, scale=1).
+      const nx = lerp(6, 14, smoothW);
+      const ny = lerp(4, 8, smoothH);
+      const nScale = lerp(22 / 24, 1, smoothW);
+      if (persistentNovaRef.current) {
+        persistentNovaRef.current.style.visibility = "visible";
+        persistentNovaRef.current.style.opacity = "1";
+        persistentNovaRef.current.style.pointerEvents = "auto";
+        if (stillMoving) {
+          persistentNovaRef.current.style.left = "0px";
+          persistentNovaRef.current.style.top = "0px";
+          persistentNovaRef.current.style.transform = `translate3d(${nx.toFixed(2)}px, ${ny.toFixed(
+            2
+          )}px, 0) scale(${nScale.toFixed(4)})`;
+        } else {
+          persistentNovaRef.current.style.left = `${Math.round(nx)}px`;
+          persistentNovaRef.current.style.top = `${Math.round(ny)}px`;
+          persistentNovaRef.current.style.transform =
+            Math.abs(nScale - 1) < 0.001 ? "" : `scale(${nScale.toFixed(4)})`;
+        }
+      }
+
+      // Layer A: Folded pill text & waveform (stays centered at its exact final screen coordinates
+      // so text & waveform never stretch, rattle, or drift horizontally during expand/collapse)
+      const pillFadeWindow = isOpening ? 0.18 : 0.14;
+      const rawPillAlpha = isFoldedWidthMorph ? 1 : clamp(1 - pw / pillFadeWindow, 0, 1);
       const pillAlpha = rawPillAlpha * rawPillAlpha * (3 - 2 * rawPillAlpha);
       if (pillAlpha <= 0.002) {
-        if (isOpening) pillNovaActiveRef.current = false;
         pillLayer.style.opacity = "0";
         pillLayer.style.visibility = "visible";
         pillLayer.style.pointerEvents = "none";
       } else {
-        const isFoldedWidthMorph = !isOpening && h <= PILL_HEIGHT + 0.5;
         const activePillBoxW = isFoldedWidthMorph ? w : basePillW;
         const innerPillW = Math.max(0, activePillBoxW - 2);
-        const pillScale = isOpening ? 1 + (1 - pillAlpha) * 0.025 : 0.97 + pillAlpha * 0.03;
+        pillInnerWidthRef.current = innerPillW;
         const pillX = isFoldedWidthMorph ? 0 : (w - 2 - innerPillW) * 0.5;
-        const pillSlideY = (1 - pillAlpha) * 2.5;
-        pillLayer.style.width = `${innerPillW.toFixed(2)}px`;
+        pillLayer.style.width = `${stillMoving ? innerPillW.toFixed(2) : Math.round(innerPillW)}px`;
         pillLayer.style.visibility = "visible";
         pillLayer.style.opacity = pillAlpha.toFixed(4);
-        pillLayer.style.pointerEvents = !isOpening && p < 0.22 ? "auto" : "none";
-        pillLayer.style.transform = `translate3d(${pillX.toFixed(2)}px, ${pillSlideY.toFixed(
-          2
-        )}px, 0) scale3d(${pillScale.toFixed(4)}, ${pillScale.toFixed(4)}, 1)`;
+        pillLayer.style.pointerEvents = !isOpening && pw < 0.2 ? "auto" : "none";
+        pillLayer.style.transform =
+          !stillMoving && Math.abs(pillX) < 0.05 ? "" : `translate3d(${pillX.toFixed(2)}px, 0, 0)`;
       }
 
-      const rawExpAlpha = isOpening
-        ? clamp((p - 0.14) / 0.78, 0, 1)
-        : clamp((p - 0.48) / 0.52, 0, 1);
-      const expAlpha = isOpening
-        ? revealCurve(rawExpAlpha)
-        : rawExpAlpha * rawExpAlpha * (3 - 2 * rawExpAlpha);
+      // Layer B: Expanded workspace / Alert mode (screen-stationary coordinates inside morphing shell)
+      const expX = (w - targetExpW) * 0.5;
+      const expandedHidden = !isOpening && pw <= 0.002 && ph <= 0.002;
 
-      if (isOpening) {
-        const headerProgress = revealCurve(clamp((p - 0.04) / 0.42, 0, 1));
-        const contentProgress = revealCurve(clamp((p - 0.24) / 0.62, 0, 1));
-        if (topbarRef.current) {
-          topbarRef.current.style.opacity = headerProgress.toFixed(4);
-          topbarRef.current.style.transform = `translate3d(0, ${((1 - headerProgress) * -4).toFixed(2)}px, 0)`;
-        }
-        if (islandBodyRef.current) {
-          islandBodyRef.current.style.opacity = contentProgress.toFixed(4);
-          islandBodyRef.current.style.transform = `translate3d(0, ${((1 - contentProgress) * 5).toFixed(2)}px, 0)`;
-        }
-      } else {
-        if (topbarRef.current && topbarRef.current.style.opacity !== "1") {
-          topbarRef.current.style.opacity = "1";
-          topbarRef.current.style.transform = "translate3d(0, 0, 0)";
-        }
-        if (islandBodyRef.current && islandBodyRef.current.style.opacity !== "1") {
-          islandBodyRef.current.style.opacity = "1";
-          islandBodyRef.current.style.transform = "translate3d(0, 0, 0)";
-        }
-      }
-
-      if (expAlpha <= 0.002) {
+      if (expandedHidden) {
         expandedLayer.style.visibility = "visible";
         expandedLayer.style.opacity = "0";
         expandedLayer.style.pointerEvents = "none";
+        expandedLayer.style.transform = stillMoving ? `translate3d(${expX.toFixed(2)}px, 0, 0)` : "";
+        if (topbarTabsRef.current) {
+          topbarTabsRef.current.style.clipPath = "";
+        }
       } else {
-        const expScale = isOpening ? 0.968 + 0.032 * expAlpha : 0.945 + 0.055 * expAlpha;
-        const expShiftY = (1 - expAlpha) * -6;
-        const expX = (w - targetExpW) * 0.5;
-
         expandedLayer.style.visibility = "visible";
-        expandedLayer.style.opacity = expAlpha.toFixed(4);
-        expandedLayer.style.pointerEvents = isOpening && p > 0.52 ? "auto" : "none";
-        expandedLayer.style.transform = `translate3d(${expX.toFixed(2)}px, ${expShiftY.toFixed(
-          2
-        )}px, 0) scale3d(${expScale.toFixed(4)}, ${expScale.toFixed(4)}, 1)`;
+        expandedLayer.style.opacity = "1";
+        expandedLayer.style.pointerEvents = isOpening && pw > 0.5 && ph > 0.45 ? "auto" : "none";
+        expandedLayer.style.transform =
+          !stillMoving && Math.abs(expX) < 0.05 ? "" : `translate3d(${expX.toFixed(2)}px, 0, 0)`;
+
+        if (isOpening) {
+          // Option 3 (Nova Unzip): tabs stay 100% stationary at final screen coords and unveil right behind Nova's wake
+          const topBgAlpha = revealCurve(clamp((pw - 0.10) / 0.35, 0, 1));
+          const tabsAlpha = revealCurve(clamp((pw - 0.16) / 0.32, 0, 1));
+          const rightAlpha = revealCurve(clamp((pw - 0.56) / 0.40, 0, 1));
+          const bodyAlpha = revealCurve(clamp((ph - 0.22) / 0.68, 0, 1));
+
+          const novaRightLocal = nx + 12 + 12 * nScale;
+          const tabsOffsetInExp = islandModeRef.current === "alert" ? 47 : 52;
+          const clipLeft = Math.max(0, novaRightLocal + 8 - (expX + tabsOffsetInExp));
+
+          if (topbarRef.current) {
+            topbarRef.current.style.opacity = topBgAlpha.toFixed(4);
+            topbarRef.current.style.transform = stillMoving ? "translate3d(0, 0, 0)" : "";
+          }
+          if (topbarTabsRef.current) {
+            topbarTabsRef.current.style.clipPath =
+              clipLeft > 0.5 ? `inset(0px 0px 0px ${clipLeft.toFixed(1)}px)` : "";
+            topbarTabsRef.current.style.opacity = tabsAlpha.toFixed(4);
+            topbarTabsRef.current.style.transform = stillMoving ? "translate3d(0, 0, 0)" : "";
+          }
+          if (topbarControlsRef.current) {
+            topbarControlsRef.current.style.opacity = rightAlpha.toFixed(4);
+            topbarControlsRef.current.style.transform = stillMoving ? "translate3d(0, 0, 0)" : "";
+          }
+          if (islandBodyRef.current) {
+            islandBodyRef.current.style.opacity = bodyAlpha.toFixed(4);
+            islandBodyRef.current.style.transform = stillMoving
+              ? `translate3d(0, ${((1 - bodyAlpha) * 4).toFixed(2)}px, 0)`
+              : "";
+          }
+        } else {
+          // Collapse A (Clean Fade + Height-First Mirror Tuck):
+          // Workspace & tabs fade cleanly out BEFORE shell edges can clip letters, while Nova glides smoothly home
+          const s = (v: number) => v * v * (3 - 2 * v);
+          const tabsAlpha = s(clamp((pw - 0.64) / 0.34, 0, 1));
+          const rightAlpha = s(clamp((pw - 0.68) / 0.30, 0, 1));
+          const bodyAlpha = s(clamp((ph - 0.54) / 0.42, 0, 1));
+          const topAlpha = Math.max(tabsAlpha, s(clamp((ph - 0.35) / 0.45, 0, 1)));
+          const liftY = (1 - tabsAlpha) * -3;
+
+          if (topbarRef.current) {
+            topbarRef.current.style.opacity = topAlpha.toFixed(4);
+            topbarRef.current.style.transform = stillMoving ? "translate3d(0, 0, 0)" : "";
+          }
+          if (topbarTabsRef.current) {
+            topbarTabsRef.current.style.clipPath = "";
+            topbarTabsRef.current.style.opacity = tabsAlpha.toFixed(4);
+            topbarTabsRef.current.style.transform = stillMoving
+              ? `translate3d(0, ${liftY.toFixed(2)}px, 0)`
+              : "";
+          }
+          if (topbarControlsRef.current) {
+            topbarControlsRef.current.style.opacity = rightAlpha.toFixed(4);
+            topbarControlsRef.current.style.transform = stillMoving
+              ? `translate3d(0, ${liftY.toFixed(2)}px, 0)`
+              : "";
+          }
+          if (islandBodyRef.current) {
+            islandBodyRef.current.style.opacity = bodyAlpha.toFixed(4);
+            islandBodyRef.current.style.transform = stillMoving
+              ? `translate3d(0, ${((1 - bodyAlpha) * -4).toFixed(2)}px, 0)`
+              : "";
+          }
+        }
       }
 
       if (!embeddedPreview && !stillMoving) {
-        const settleW = isOpening ? targetExpW : basePillW;
-        const settleH = isOpening ? targetExpH : PILL_HEIGHT;
+        const settleW = Math.round(isOpening ? targetExpW : basePillW);
+        const settleH = Math.round(isOpening ? targetExpH : PILL_HEIGHT);
         const { rx: sRx, ry: sRy } = computeZoneRect(settleW);
-        pushHitRectIfNeeded(sRx, sRy, settleW, settleH, true);
+        pushHitRectIfNeeded(Math.round(sRx), Math.round(sRy), settleW, settleH, true);
       }
     },
     [applyProximityBorder, computeZoneRect, embeddedPreview, getMaxExpandedWidth, pushHitRectIfNeeded]
@@ -594,9 +849,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       } else {
         rafIdRef.current = 0;
         isMorphingRef.current = false;
+        isClosingFromExpandedRef.current = false;
         shellRef.current?.classList.remove("is-morphing");
-        pillNovaActiveRef.current = !expandedRef.current;
-        expNovaActiveRef.current = expandedRef.current;
+        persistentNovaActiveRef.current = true;
+        persistentNovaWakeRef.current?.();
       }
     };
 
@@ -613,6 +869,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       const targetR = isExp ? EXPANDED_RADIUS : PILL_RADIUS;
 
       if (reduced) {
+        isClosingFromExpandedRef.current = false;
         widthTrackRef.current.jump(targetW);
         heightTrackRef.current.jump(targetH);
         radiusTrackRef.current.jump(targetR);
@@ -620,9 +877,11 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         return;
       }
 
+      // Expand: width leads (0.24s) then height follows (0.30s)
+      // Collapse A (Mirror Tuck): height tucks up first (0.23s), width cinches smoothly (0.32s)
       const wResponse = isExp ? 0.24 : ISLAND_CLOSE_RESPONSE;
-      const hResponse = isExp ? ISLAND_OPEN_RESPONSE : ISLAND_CLOSE_RESPONSE;
-      const rResponse = isExp ? 0.27 : ISLAND_CLOSE_RESPONSE;
+      const hResponse = isExp ? ISLAND_OPEN_RESPONSE : 0.23;
+      const rResponse = isExp ? 0.27 : 0.28;
       const damping = isExp ? ISLAND_OPEN_DAMPING : ISLAND_CLOSE_DAMPING;
 
       widthTrackRef.current.springTo(targetW, wResponse, damping);
@@ -640,6 +899,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         window.clearTimeout(foldTimerRef.current);
         foldTimerRef.current = null;
       }
+      if (dockCommitTimerRef.current) {
+        window.clearTimeout(dockCommitTimerRef.current);
+        dockCommitTimerRef.current = null;
+      }
 
       const alreadyOpen = expandedRef.current;
       if (supernovaActiveRef.current) {
@@ -651,10 +914,12 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         commitPendingPillContentRef.current?.();
       }
       expandedRef.current = true;
+      setIslandExpandedVisual(true);
+      isClosingFromExpandedRef.current = false;
       pillHoveredRef.current = false;
       proximityRef.current = 1;
-      expNovaActiveRef.current = true;
-      expNovaWakeRef.current?.();
+      persistentNovaActiveRef.current = true;
+      persistentNovaWakeRef.current?.();
       syncDomShellFlags();
 
       if (!embeddedPreview) {
@@ -699,11 +964,14 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       suppressCollapseUntilMainReturnRef.current = false;
       setProjectMenuOpen(false);
       expandedRef.current = false;
+      setIslandExpandedVisual(false);
+      if (wasOpen) {
+        isClosingFromExpandedRef.current = true;
+      }
       pillHoveredRef.current = false;
       proximityRef.current = 0;
-      expNovaActiveRef.current = false;
-      pillNovaActiveRef.current = true;
-      pillNovaWakeRef.current?.();
+      persistentNovaActiveRef.current = true;
+      persistentNovaWakeRef.current?.();
       syncDomShellFlags();
 
       if (!embeddedPreview) {
@@ -839,15 +1107,24 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     supernovaActiveRef.current = true;
     pushHitRectIfNeeded(0, 0, 0, 0, true);
     if (shellRef.current) {
+      shellRef.current.style.left = "0px";
+      shellRef.current.style.top = "0px";
       shellRef.current.style.width = `${PILL_HEIGHT}px`;
       shellRef.current.style.height = `${PILL_HEIGHT}px`;
       shellRef.current.style.borderRadius = `${PILL_RADIUS}px`;
-      shellRef.current.style.backgroundColor = "rgba(14, 14, 17, 0)";
+      shellRef.current.style.backgroundColor = "rgba(8, 8, 11, 0)";
       shellRef.current.style.borderColor = "rgba(255, 255, 255, 0)";
       shellRef.current.style.overflow = "visible";
       shellRef.current.style.pointerEvents = "none";
     }
     if (shadowRef.current) shadowRef.current.style.opacity = "0";
+    if (persistentNovaRef.current) {
+      persistentNovaRef.current.style.left = "0px";
+      persistentNovaRef.current.style.top = "0px";
+      persistentNovaRef.current.style.opacity = "0";
+      persistentNovaRef.current.style.visibility = "hidden";
+      persistentNovaRef.current.style.pointerEvents = "none";
+    }
     if (pillLayerRef.current) {
       pillLayerRef.current.style.width = `${Math.max(0, pillWidthRef.current - 2).toFixed(2)}px`;
       pillLayerRef.current.style.opacity = "0";
@@ -882,20 +1159,18 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       closedStatusRef.current.style.transform = "";
       closedStatusRef.current.style.visibility = "";
     }
-    const finishedNova = pillMeasureRef.current?.querySelector(
-      ".nova-pill-orb-slot > canvas"
-    ) as HTMLElement | null;
-    if (finishedNova) {
-      finishedNova.style.transform = "";
-      finishedNova.style.transformOrigin = "";
+    if (persistentNovaRef.current) {
+      persistentNovaRef.current.style.opacity = "1";
+      persistentNovaRef.current.style.visibility = "visible";
+      persistentNovaRef.current.style.pointerEvents = "auto";
     }
     if (!expandedRef.current) {
       widthTrackRef.current.jump(pillWidthRef.current);
       heightTrackRef.current.jump(PILL_HEIGHT);
       radiusTrackRef.current.jump(PILL_RADIUS);
-      pillNovaActiveRef.current = true;
-      pillNovaWakeRef.current?.();
     }
+    persistentNovaActiveRef.current = true;
+    persistentNovaWakeRef.current?.();
     syncDomShellFlags();
     applyFrameStyles(false);
   }, [applyFrameStyles, supernovaIntro.active, syncDomShellFlags]);
@@ -1027,6 +1302,11 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   ]);
 
   useLayoutEffect(() => {
+    if (dockCommitTimerRef.current) {
+      window.clearTimeout(dockCommitTimerRef.current);
+      dockCommitTimerRef.current = null;
+    }
+
     pendingClosedStatusRef.current = liveClosedStatus;
     const sizerEl = pillSizerRef.current;
     const nextW = sizerEl
@@ -1037,12 +1317,58 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         )
       : pillWidthRef.current;
     const curW = widthTrackRef.current.value;
-    const textChanged =
+    const modeChanged = liveClosedStatus.mode !== displayedClosedStatus.mode;
+    const headlineChanged =
+      modeChanged ||
       liveClosedStatus.text !== displayedClosedStatus.text ||
       liveClosedStatus.cls !== displayedClosedStatus.cls;
+    const subOnlyChanged =
+      !headlineChanged && liveClosedStatus.sub !== displayedClosedStatus.sub;
+
+    // Silent minute clock ticks (idle -> idle) or 1-second elapsed timer ticks never trigger blur-glide
+    const isSilentTick =
+      subOnlyChanged ||
+      (liveClosedStatus.mode === "idle" &&
+        displayedClosedStatus.mode === "idle" &&
+        headlineChanged);
+
+    // When transitioning from an active indicator into Idle, let the 4 motes finish merging (~145ms)
+    // before cinching the pill width and blur-gliding into the Idle Date & Time readout.
+    const shouldDelayDockIntoIdle =
+      liveClosedStatus.mode === "idle" &&
+      displayedClosedStatus.mode !== "idle" &&
+      !expandedRef.current &&
+      !supernovaActiveRef.current &&
+      !prefersReducedMotion() &&
+      heightTrackRef.current.value <= PILL_HEIGHT + 0.5;
+
+    if (shouldDelayDockIntoIdle) {
+      isExpandingPillContentRef.current = false;
+      setPillAwaitingExpand(false);
+      dockCommitTimerRef.current = window.setTimeout(() => {
+        dockCommitTimerRef.current = null;
+        setDisplayedClosedStatus(pendingClosedStatusRef.current);
+        setPillTextAnimSeq((seq) => seq + 1);
+        const measuredW = pillSizerRef.current
+          ? clamp(
+              Math.ceil(pillSizerRef.current.offsetWidth) + PILL_BREATHING_EXTRA_PX,
+              MIN_PILL_WIDTH,
+              MAX_PILL_WIDTH
+            )
+          : nextW;
+        if (Math.abs(measuredW - pillWidthRef.current) >= 1) {
+          pillWidthRef.current = measuredW;
+          if (!expandedRef.current && !supernovaActiveRef.current) {
+            retargetGeometry();
+          }
+        }
+      }, 145);
+      return;
+    }
 
     const shouldExpandIslandFirst =
-      textChanged &&
+      headlineChanged &&
+      !isSilentTick &&
       !expandedRef.current &&
       !supernovaActiveRef.current &&
       !prefersReducedMotion() &&
@@ -1064,10 +1390,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     }
 
     if (!isExpandingPillContentRef.current) {
-      if (textChanged) {
+      if (headlineChanged || subOnlyChanged) {
         setDisplayedClosedStatus(liveClosedStatus);
         setPillAwaitingExpand(false);
-        if (!supernovaActiveRef.current) {
+        if (!supernovaActiveRef.current && !isSilentTick) {
           setPillTextAnimSeq((seq) => seq + 1);
         }
       }
@@ -1087,6 +1413,8 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   }, [
     computeZoneRect,
     displayedClosedStatus.cls,
+    displayedClosedStatus.mode,
+    displayedClosedStatus.sub,
     displayedClosedStatus.text,
     embeddedPreview,
     ensurePhysicsLoop,
@@ -1099,6 +1427,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     return () => {
       if (rafIdRef.current) window.cancelAnimationFrame(rafIdRef.current);
       if (foldTimerRef.current) window.clearTimeout(foldTimerRef.current);
+      if (dockCommitTimerRef.current) window.clearTimeout(dockCommitTimerRef.current);
     };
   }, []);
 
@@ -1520,6 +1849,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         s.workspacePath.toLowerCase() === workspacePath.toLowerCase() &&
         (s.status === "active" || s.status === "waiting_approval")
       ) {
+        manuallyClosedIdsRef.current.add(s.conversationId);
         void novaApi.stopSession(s.conversationId);
       }
     }
@@ -1555,6 +1885,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       targetSession &&
       (targetSession.status === "active" || targetSession.status === "waiting_approval")
     ) {
+      manuallyClosedIdsRef.current.add(targetSession.conversationId);
       void novaApi.stopSession(targetSession.conversationId);
     }
     const idsToHide = [
@@ -1678,6 +2009,8 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
             const rimGlow =
               dockP > 0.45 ? Math.sin(clamp((elapsed - 2.8) / 0.85, 0, 1) * Math.PI) : 0;
 
+            shell.style.left = "0px";
+            shell.style.top = "0px";
             shell.style.width = `${curShellW.toFixed(2)}px`;
             shell.style.height = `${pillH}px`;
             shell.style.borderRadius = `${(pillH * 0.5).toFixed(2)}px`;
@@ -1690,14 +2023,11 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
             }
 
             if (shellReveal <= 0.004) {
-              shell.style.backgroundColor = "rgba(14, 14, 17, 0)";
+              shell.style.backgroundColor = "rgba(8, 8, 11, 0)";
               shell.style.borderColor = "rgba(255, 255, 255, 0)";
             } else {
-              const restBorder =
-                novaState === "alert"
-                  ? `rgba(251, 191, 36, ${(0.58 * shellReveal).toFixed(3)})`
-                  : `rgba(255, 255, 255, ${(0.13 * shellReveal).toFixed(3)})`;
-              shell.style.backgroundColor = `rgba(14, 14, 17, ${shellReveal.toFixed(3)})`;
+              const restBorder = `rgba(255, 255, 255, ${(0.13 * shellReveal).toFixed(3)})`;
+              shell.style.backgroundColor = `rgba(8, 8, 11, ${shellReveal.toFixed(3)})`;
               shell.style.borderColor =
                 rimGlow > 0.01
                   ? `rgba(167, 139, 250, ${((0.2 + rimGlow * 0.68) * shellReveal).toFixed(3)})`
@@ -1712,14 +2042,22 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
             }
 
             const innerPillW = Math.max(0, pillW - 2);
+            pillInnerWidthRef.current = innerPillW;
             pillLayer.style.width = `${innerPillW.toFixed(2)}px`;
+            pillLayer.style.transform = "translate3d(0, 0, 0)";
 
-            const novaEl = pillMeasure.querySelector(
-              ".nova-pill-orb-slot > canvas"
-            ) as HTMLElement | null;
+            const persistentOrb = persistentNovaRef.current;
+            if (persistentOrb) {
+              persistentOrb.style.left = "0px";
+              persistentOrb.style.top = "0px";
+            }
             if (elapsed < 0.86) {
               pillLayer.style.opacity = "0";
               pillLayer.style.visibility = "hidden";
+              if (persistentOrb) {
+                persistentOrb.style.opacity = "0";
+                persistentOrb.style.visibility = "hidden";
+              }
               introNovaPoseRef.current = {
                 active: true,
                 yaw: 0,
@@ -1770,16 +2108,14 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                 glowBoost: elapsed < 2.42 ? (1 - act2P) * 0.7 : (1 - eDock) * 0.25,
                 blendToLive: easeInOut3(clamp((elapsed - 3.12) / 0.55, 0, 1)),
               };
-              pillNovaActiveRef.current = true;
-              pillNovaWakeRef.current?.();
+              persistentNovaActiveRef.current = true;
+              persistentNovaWakeRef.current?.();
 
               const heroSize = 94 * popScale;
               const curSize = heroSize + (22 - heroSize) * eDock;
               const novaScale = Math.max(0.05, curSize / 96);
 
-              // Natural Nova center inside the 1px-bordered 34px pill when pillLayer transform is 0,0:
-              // x = curShellX + 1 (border) + 7 (padding-left) + 11 (22px slot / 2) = curShellX + 19
-              // y = pillY + 1 (border) + 16 (32px inner height / 2) = pillY + 17 (= pillY + pillH * 0.5)
+              // Natural Nova center inside the 1px-bordered 34px pill: (curShellX + 19, pillY + 17)
               const naturalNovaX = curShellX + 19;
               const naturalNovaY = pillY + pillH * 0.5;
               const targetDockX = centerX + (naturalNovaX - centerX) * eUnfurl;
@@ -1787,17 +2123,21 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
               const centerPxX = centerX + (targetDockX - centerX) * eDock;
               const centerPxY = heroY + bobY + (targetDockY - (heroY + bobY)) * eDock;
 
-              const tx = centerPxX - naturalNovaX;
-              const ty = centerPxY - naturalNovaY;
+              // Position 24px persistent wrapper (origin 50% 50%) so its center lands at (centerPxX, centerPxY)
+              const orbTx = centerPxX - (curShellX + 1) - 12;
+              const orbTy = centerPxY - (pillY + 1) - 12;
 
               pillLayer.style.visibility = "visible";
               pillLayer.style.opacity = "1";
               pillLayer.style.pointerEvents = "none";
-              pillLayer.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0)`;
 
-              if (novaEl) {
-                novaEl.style.transformOrigin = "50% 50%";
-                novaEl.style.transform = `scale(${novaScale.toFixed(4)})`;
+              if (persistentOrb) {
+                persistentOrb.style.visibility = "visible";
+                persistentOrb.style.opacity = "1";
+                persistentOrb.style.pointerEvents = "none";
+                persistentOrb.style.transform = `translate3d(${orbTx.toFixed(2)}px, ${orbTy.toFixed(
+                  2
+                )}px, 0) scale(${novaScale.toFixed(4)})`;
               }
             }
 
@@ -1833,37 +2173,50 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
           }
         }}
       >
+        {/* SINGLE PERSISTENT LIVING NOVA MASCOT (glides smoothly across folded pill, expanded topbar, Alert mode, and startup intro) */}
+        <div ref={persistentNovaRef} className="nova-persistent-orb">
+          <Nova
+            state={novaState}
+            size={supernovaIntro.active ? 96 : 24}
+            renderScale={2}
+            soundEnabled={settings.soundEnabled}
+            activeRef={persistentNovaActiveRef}
+            wakeRef={persistentNovaWakeRef}
+            morphingRef={isMorphingRef}
+            introPoseRef={introNovaPoseRef}
+            fxRef={novaFxRef}
+          />
+        </div>
+
         {/* LAYER A: COMPACT FOLDED PILL */}
         <div ref={pillLayerRef} className="nova-pill-layer" aria-hidden={embeddedPreview}>
           <div ref={pillSizerRef} className="nova-pill-measure nova-pill-sizer" aria-hidden="true">
             <div className="nova-pill-orb-slot" />
-            <div className="nova-closed-status">
+            <div
+              className={`nova-closed-status ${
+                liveClosedStatus.mode === "idle" ? "is-idle-pill" : ""
+              }`}
+            >
               <span className={`nova-closed-label ${liveClosedStatus.cls}`}>
-                {liveClosedStatus.text}
+                <span>{liveClosedStatus.text}</span>
+                {liveClosedStatus.sub && (
+                  <span className="nova-closed-sub">{liveClosedStatus.sub}</span>
+                )}
               </span>
-              <span className={`nova-pill-waveform state-${novaState}`}>
-                <i />
-                <i />
-                <i />
-                <i />
-              </span>
+              {liveClosedStatus.mode !== "idle" && (
+                <span className="nova-pill-indicator-slot" />
+              )}
             </div>
           </div>
 
           <div ref={pillMeasureRef} className="nova-pill-measure">
-            <div className="nova-pill-orb-slot">
-              <Nova
-                state={novaState}
-                size={supernovaIntro.active ? 96 : 22}
-                renderScale={2}
-                soundEnabled={settings.soundEnabled}
-                activeRef={pillNovaActiveRef}
-                wakeRef={pillNovaWakeRef}
-                morphingRef={isMorphingRef}
-                introPoseRef={introNovaPoseRef}
-              />
-            </div>
-            <div ref={closedStatusRef} className="nova-closed-status">
+            <div className="nova-pill-orb-slot" aria-hidden="true" />
+            <div
+              ref={closedStatusRef}
+              className={`nova-closed-status ${
+                displayedClosedStatus.mode === "idle" ? "is-idle-pill" : ""
+              }`}
+            >
               <span
                 key={pillTextAnimSeq}
                 className={`nova-closed-label ${displayedClosedStatus.cls}${
@@ -1874,16 +2227,26 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                       : ""
                 }`}
               >
-                {displayedClosedStatus.text}
+                <span>{displayedClosedStatus.text}</span>
+                {displayedClosedStatus.sub && (
+                  <span className="nova-closed-sub">{displayedClosedStatus.sub}</span>
+                )}
               </span>
-              <span className={`nova-pill-waveform state-${novaState}`} aria-hidden="true">
-                <i />
-                <i />
-                <i />
-                <i />
-              </span>
+              <span
+                className={`nova-pill-indicator-slot ${
+                  displayedClosedStatus.mode === "idle" ? "is-idle" : ""
+                }`}
+                aria-hidden="true"
+              />
             </div>
           </div>
+
+          <NovaPillIndicator
+            mode={liveClosedStatus.mode}
+            pillInnerWidthRef={pillInnerWidthRef}
+            novaFxRef={novaFxRef}
+            paused={islandExpandedVisual || supernovaIntro.active}
+          />
         </div>
 
         {/* LAYER B: EXPANDED DYNAMIC ISLAND (Dedicated Alert Mode vs Full Workspace) */}
@@ -1900,12 +2263,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                 pendingQuestions={pendingQuestions}
                 pendingApprovals={pendingApprovals}
                 cliSessions={cliSessions}
-                soundEnabled={settings.soundEnabled}
                 topbarRef={topbarRef}
+                identityMetaRef={topbarTabsRef}
+                controlsRef={topbarControlsRef}
                 bodyRef={islandBodyRef}
-                novaActiveRef={expNovaActiveRef}
-                novaWakeRef={expNovaWakeRef}
-                morphingRef={isMorphingRef}
                 onOpenFullIsland={() => {
                   openedForAlertOnlyRef.current = false;
                   openedByUrgentRef.current = false;
@@ -1918,19 +2279,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
               <>
             <div ref={topbarRef} className="nova-island-topbar nova-instrument-topbar">
               <div className="nova-topbar-left">
-                <div className="nova-brand-cluster">
-                  <Nova
-                    state={novaState}
-                    size={24}
-                    renderScale={2}
-                    soundEnabled={settings.soundEnabled}
-                    activeRef={expNovaActiveRef}
-                    wakeRef={expNovaWakeRef}
-                    morphingRef={isMorphingRef}
-                  />
-                </div>
+                <div className="nova-brand-cluster" aria-hidden="true" />
 
                 <div
+                  ref={topbarTabsRef}
                   className="nova-island-module-tabs"
                   role="tablist"
                   aria-label="NOVA modules"
@@ -1959,7 +2311,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                 </div>
               </div>
 
-              <div className="nova-header-controls">
+              <div ref={topbarControlsRef} className="nova-header-controls">
                 {totalUrgentCount > 0 && (
                   <button
                     type="button"
