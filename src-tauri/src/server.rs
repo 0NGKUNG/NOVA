@@ -1383,7 +1383,10 @@ async fn api_agy_login_start(State(core): State<AppCore>) -> impl IntoResponse {
                 "authUrl": auth_url,
             })),
         ),
-        Ok(AgyLoginStartOutcome::Completed { message }) => {
+        Ok(AgyLoginStartOutcome::Completed {
+            message,
+            detected_email,
+        }) => {
             let (recycled, active_skipped) = core.reset_agy_workers().await;
             crate::agents::clear_usage_cache(AgentProvider::Agy);
             let _ = warm_agy_cli_metadata_async().await;
@@ -1395,6 +1398,7 @@ async fn api_agy_login_start(State(core): State<AppCore>) -> impl IntoResponse {
                     "ok": true,
                     "status": "completed",
                     "message": message,
+                    "detectedEmail": detected_email,
                     "recycledWorkers": recycled,
                     "activeSkipped": active_skipped,
                     "overview": overview,
@@ -1419,7 +1423,7 @@ async fn api_agy_login_complete(
     Json(req): Json<AgyLoginCompleteReq>,
 ) -> impl IntoResponse {
     match complete_agy_acp_login(&req.code_or_url).await {
-        Ok(base_message) => {
+        Ok(outcome) => {
             let (recycled, active_skipped) = core.reset_agy_workers().await;
             crate::agents::clear_usage_cache(AgentProvider::Agy);
             let _ = warm_agy_cli_metadata_async().await;
@@ -1427,13 +1431,14 @@ async fn api_agy_login_complete(
             core.broadcast_snapshot(None);
             let message = match overview.account_tier.as_deref() {
                 Some(t) => format!("Signed in with Google ({t})."),
-                None => base_message,
+                None => outcome.message,
             };
             (
                 StatusCode::OK,
                 Json(json!({
                     "ok": true,
                     "message": message,
+                    "detectedEmail": outcome.detected_email,
                     "recycledWorkers": recycled,
                     "activeSkipped": active_skipped,
                     "overview": overview,

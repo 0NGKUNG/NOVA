@@ -721,9 +721,52 @@ fn sanitize_login_error(raw: &str) -> String {
     "Google sign-in did not complete. Please verify the authorization code or callback URL and try again.".to_string()
 }
 
+fn extract_email_from_login_output(raw: &str) -> Option<String> {
+    for token in raw.split(|c: char| {
+        c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | ',' | ';')
+    }) {
+        let candidate = token.trim_matches(|c: char| matches!(c, '.' | ':' | '!'));
+        if candidate.len() < 5 || candidate.len() > 120 || candidate.contains("://") {
+            continue;
+        }
+        let Some((local, domain)) = candidate.split_once('@') else {
+            continue;
+        };
+        if local.is_empty()
+            || domain.len() < 3
+            || domain.contains('@')
+            || !domain.contains('.')
+            || domain.starts_with('.')
+            || domain.ends_with('.')
+        {
+            continue;
+        }
+        let valid_local = local
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+'));
+        let valid_domain = domain
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'));
+        if valid_local && valid_domain {
+            return Some(candidate.to_string());
+        }
+    }
+    None
+}
+
 pub enum AgyLoginStartOutcome {
-    AwaitingCode { auth_url: String },
-    Completed { message: String },
+    AwaitingCode {
+        auth_url: String,
+    },
+    Completed {
+        message: String,
+        detected_email: Option<String>,
+    },
+}
+
+pub struct AgyLoginCompleteOutcome {
+    pub message: String,
+    pub detected_email: Option<String>,
 }
 
 /// Starts the official `agy.exe acp --login` interactive OAuth flow without blocking stdin,
@@ -819,8 +862,10 @@ pub async fn start_agy_acp_login() -> Result<AgyLoginStartOutcome, String> {
         Ok(Ok(status)) if status.success() => {
             clear_cached_account_tier();
             let _ = probe_agy_account_tier().await;
+            let detected_email = extract_email_from_login_output(&collected);
             Ok(AgyLoginStartOutcome::Completed {
                 message: "Signed in with Google via Antigravity CLI.".to_string(),
+                detected_email,
             })
         }
         _ => {
@@ -832,7 +877,7 @@ pub async fn start_agy_acp_login() -> Result<AgyLoginStartOutcome, String> {
 
 /// Submits the user's pasted authorization code or landing callback URL to the waiting
 /// `agy.exe acp --login` process and verifies completion.
-pub async fn complete_agy_acp_login(code_or_url: &str) -> Result<String, String> {
+pub async fn complete_agy_acp_login(code_or_url: &str) -> Result<AgyLoginCompleteOutcome, String> {
     let clean_code = code_or_url.trim();
     if clean_code.is_empty() {
         return Err("Paste the authorization code or landing page URL from your browser.".into());
@@ -874,7 +919,11 @@ pub async fn complete_agy_acp_login(code_or_url: &str) -> Result<String, String>
     match wait_res {
         Ok(Ok(status)) if status.success() => {
             clear_cached_account_tier();
-            Ok("Signed in with Google via Antigravity CLI.".to_string())
+            let detected_email = extract_email_from_login_output(&tail_output);
+            Ok(AgyLoginCompleteOutcome {
+                message: "Signed in with Google via Antigravity CLI.".to_string(),
+                detected_email,
+            })
         }
         Ok(Ok(_)) => Err(sanitize_login_error(&tail_output)),
         Ok(Err(e)) => Err(format!("Sign-in process error: {e}")),
@@ -942,5 +991,21 @@ mod tests {
         let err = sanitize_login_error(raw);
         assert_eq!(err, "login cancelled: no authorization code was entered");
         assert!(!err.contains("https://accounts.google.com/"));
+    }
+
+    #[test]
+    fn extracts_optional_email_from_login_completion_output() {
+        assert_eq!(
+            extract_email_from_login_output("Signed in successfully as user.name+1@gmail.com.\n"),
+            Some("user.name+1@gmail.com".to_string())
+        );
+        assert_eq!(
+            extract_email_from_login_output("Open https://accounts.google.com/o/oauth2/auth"),
+            None
+        );
+        assert_eq!(
+            extract_email_from_login_output("Authentication complete."),
+            None
+        );
     }
 }
