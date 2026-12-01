@@ -11,10 +11,10 @@ use crate::agy_hooks::{
 };
 use crate::agents::{build_agent_descriptors, AgentProvider};
 use crate::models::{
-    AgentSession, AgyHookStatus, ApprovalRule, FileDiffPreview, FocusGroup, HookRelayResponse,
-    NormalizedHookEnvelope, NovaSettings, NovaSnapshot, PendingApproval, PendingQuestion,
-    PlanStepItem, QuestionExchange, QuestionItem, SessionArtifact, SessionStep, SessionTurn,
-    SubagentNode, WorkspaceEntry,
+    AgentSession, AgyHookStatus, ApprovalRule, ChatHistoryMeta, FileDiffPreview, FocusGroup,
+    HookRelayResponse, NormalizedHookEnvelope, NovaSettings, NovaSnapshot, PastCliSession,
+    PendingApproval, PendingQuestion, PlanStepItem, QuestionExchange, QuestionItem,
+    SessionArtifact, SessionStep, SessionTurn, SubagentNode, WorkspaceEntry,
 };
 use crate::risk::{assess_tool_risk, build_file_diff_preview};
 use crate::system_tools::{discover_recent_workspaces, kill_owned_child_tree};
@@ -37,6 +37,8 @@ struct PersistedStore {
     settings: NovaSettings,
     #[serde(default)]
     approval_rules: Vec<ApprovalRule>,
+    #[serde(default)]
+    chat_metadata: std::collections::BTreeMap<String, ChatHistoryMeta>,
 }
 
 pub struct InnerState {
@@ -50,9 +52,54 @@ pub struct InnerState {
     pub bg_pids: HashMap<String, u32>,
     pub warm_workers: HashMap<String, WarmAgyWorker>,
     pub acp_workers: HashMap<String, AcpSessionWorker>,
+    pub pending_id_aliases: HashMap<String, String>,
     pub embed_tickets: HashMap<String, EmbedTicketEntry>,
     pub approval_rules: Vec<ApprovalRule>,
+    pub chat_metadata: std::collections::BTreeMap<String, ChatHistoryMeta>,
     pub ipc_token: String,
+}
+
+pub fn sanitize_custom_chat_title(raw: &str) -> Option<String> {
+    let collapsed = raw
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let trimmed = collapsed.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(trimmed.chars().take(120).collect())
+}
+
+pub fn workspace_display_name(cwd: &str) -> String {
+    let trimmed = cwd.trim().trim_end_matches(['\\', '/']);
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    Path::new(trimmed)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| trimmed.to_string())
+}
+
+pub fn sort_past_cli_sessions(sessions: &mut [PastCliSession]) {
+    sessions.sort_by(|a, b| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| {
+                if a.pinned && b.pinned {
+                    b.pinned_at
+                        .as_deref()
+                        .unwrap_or("")
+                        .cmp(a.pinned_at.as_deref().unwrap_or(""))
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .then_with(|| b.updated_at.cmp(&a.updated_at))
+            .then_with(|| a.session_id.cmp(&b.session_id))
+    });
 }
 
 #[derive(Default)]
@@ -1899,8 +1946,10 @@ impl AppCore {
                 bg_pids: HashMap::new(),
                 warm_workers: HashMap::new(),
                 acp_workers: HashMap::new(),
+                pending_id_aliases: HashMap::new(),
                 embed_tickets: HashMap::new(),
                 approval_rules: persisted.approval_rules,
+                chat_metadata: persisted.chat_metadata,
                 ipc_token,
             })),
             events_tx,
@@ -1958,6 +2007,7 @@ impl AppCore {
             PersistedStore {
                 settings: guard.settings.clone(),
                 approval_rules: guard.approval_rules.clone(),
+                chat_metadata: guard.chat_metadata.clone(),
             }
         };
         if let Ok(raw) = serde_json::to_string_pretty(&store) {
@@ -1967,6 +2017,76 @@ impl AppCore {
                 let _ = fs::rename(&tmp, &dst);
             }
         }
+    }
+
+    /// Updates persisted user metadata (custom title / pin state) for a saved or active chat session,
+    /// syncing any matching open tab immediately.
+    pub fn update_chat_metadata(
+        &self,
+        session_id: &str,
+        custom_title: Option<&str>,
+        pinned: Option<bool>,
+    ) -> Result<ChatHistoryMeta, String> {
+        let sid = session_id.trim();
+        if sid.is_empty() {
+            return Err("Session ID is required".into());
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        let updated = {
+            let mut g = self.inner.lock().unwrap();
+            let canonical_id = g
+                .sessions
+                .iter()
+                .find(|s| s.conversation_id == sid || s.cli_conversation_id.as_deref() == Some(sid))
+                .and_then(|s| s.cli_conversation_id.clone())
+                .unwrap_or_else(|| sid.to_string());
+
+            let mut meta = g
+                .chat_metadata
+                .get(&canonical_id)
+                .or_else(|| g.chat_metadata.get(sid))
+                .cloned()
+                .unwrap_or_default();
+
+            if let Some(raw_title) = custom_title {
+                meta.custom_title = sanitize_custom_chat_title(raw_title);
+            }
+            if let Some(want_pin) = pinned {
+                meta.pinned = want_pin;
+                if want_pin {
+                    if meta.pinned_at.is_none() {
+                        meta.pinned_at = Some(now);
+                    }
+                } else {
+                    meta.pinned_at = None;
+                }
+            }
+
+            if canonical_id != sid {
+                g.chat_metadata.remove(sid);
+            }
+            if meta.custom_title.is_none() && !meta.pinned {
+                g.chat_metadata.remove(&canonical_id);
+            } else {
+                g.chat_metadata.insert(canonical_id.clone(), meta.clone());
+            }
+
+            for sess in &mut g.sessions {
+                if sess.conversation_id == sid
+                    || sess.conversation_id == canonical_id
+                    || sess.cli_conversation_id.as_deref() == Some(sid)
+                    || sess.cli_conversation_id.as_deref() == Some(canonical_id.as_str())
+                {
+                    sess.custom_title = meta.custom_title.clone();
+                }
+            }
+
+            meta
+        };
+
+        self.persist();
+        self.broadcast_snapshot(None);
+        Ok(updated)
     }
 
     pub fn snapshot(&self) -> NovaSnapshot {
@@ -2099,6 +2219,73 @@ impl AppCore {
                 for (client, sid) in stale {
                     client.close_session(&sid).await;
                     let _ = kill_owned_child_tree(client.pid());
+                }
+            }
+        });
+
+        // Safety watchdog: finalize any NOVA-managed CLI session stuck in `active` with no live worker/PID.
+        let orphan_core = self.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+            loop {
+                interval.tick().await;
+                let now_utc = chrono::Utc::now();
+                let now_str = now_utc.to_rfc3339();
+                let mut fixed_any = false;
+                {
+                    let mut g = orphan_core.inner.lock().unwrap();
+                    let active_acp_ids: Vec<String> = g
+                        .acp_workers
+                        .iter()
+                        .filter(|(_, w)| w.turn_active && w.client.is_alive())
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    let known_acp_ids: Vec<String> = g.acp_workers.keys().cloned().collect();
+                    let active_warm_ids: Vec<String> = g
+                        .warm_workers
+                        .iter()
+                        .filter(|(_, w)| w.turn_active)
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    let known_warm_ids: Vec<String> = g.warm_workers.keys().cloned().collect();
+                    let bg_pid_ids: Vec<String> = g.bg_pids.keys().cloned().collect();
+
+                    for sess in &mut g.sessions {
+                        if sess.runtime_provider.is_none() || sess.status != "active" {
+                            continue;
+                        }
+                        let cid = &sess.conversation_id;
+                        let cli_cid = sess.cli_conversation_id.as_deref();
+                        let matches_any = |list: &[String]| {
+                            list.iter()
+                                .any(|k| k == cid || cli_cid == Some(k.as_str()))
+                        };
+
+                        let has_live_backing = if matches_any(&known_acp_ids) {
+                            matches_any(&active_acp_ids)
+                        } else if matches_any(&known_warm_ids) {
+                            matches_any(&active_warm_ids)
+                        } else {
+                            matches_any(&bg_pid_ids)
+                        };
+
+                        if has_live_backing {
+                            continue;
+                        }
+
+                        let stale_secs = chrono::DateTime::parse_from_rfc3339(&sess.updated_at)
+                            .map(|dt| (now_utc - dt.with_timezone(&chrono::Utc)).num_seconds())
+                            .unwrap_or(999);
+                        if stale_secs >= 12 {
+                            sess.stop_requested = false;
+                            Self::finalize_session_turn(sess, true, None, None, &now_str);
+                            fixed_any = true;
+                        }
+                    }
+                }
+                if fixed_any {
+                    orphan_core.persist();
+                    orphan_core.broadcast_snapshot(None);
                 }
             }
         });
@@ -2418,6 +2605,10 @@ impl AppCore {
                         });
                     crate::agents::agy::normalize_permission_preset(configured).to_string()
                 });
+                let saved_custom_title = g
+                    .chat_metadata
+                    .get(&env.conversation_id)
+                    .and_then(|m| m.custom_title.clone());
                 g.sessions.insert(
                     0,
                     AgentSession {
@@ -2433,6 +2624,7 @@ impl AppCore {
                         workspace_name: workspace_name.clone(),
                         git_branch: env.git_branch.clone(),
                         model_name: cleaned_model.clone(),
+                        custom_title: saved_custom_title,
                         last_user_input: cleaned_prompt.clone(),
                         status: "active".into(),
                         phase: "thinking".into(),
@@ -2474,14 +2666,34 @@ impl AppCore {
 
             let mut early_reply: Option<HookRelayResponse> = None;
             let sess_preset_opt: Option<String>;
-            let is_warm_persistent = g
-                .warm_workers
-                .contains_key(&g.sessions[idx].conversation_id)
+            let sess_cid_snapshot = g.sessions[idx].conversation_id.clone();
+            let sess_cli_cid_snapshot = g.sessions[idx].cli_conversation_id.clone();
+            let is_warm_persistent = g.warm_workers.contains_key(&sess_cid_snapshot)
                 || g.warm_workers.contains_key(&env.conversation_id)
-                || g.sessions[idx]
-                    .cli_conversation_id
+                || sess_cli_cid_snapshot
                     .as_deref()
                     .is_some_and(|cid| g.warm_workers.contains_key(cid));
+            let is_warm_turn_active = g
+                .warm_workers
+                .get(&sess_cid_snapshot)
+                .or_else(|| g.warm_workers.get(&env.conversation_id))
+                .or_else(|| {
+                    sess_cli_cid_snapshot
+                        .as_deref()
+                        .and_then(|cid| g.warm_workers.get(cid))
+                })
+                .is_some_and(|w| w.turn_active);
+            let acp_worker_ref = g
+                .acp_workers
+                .get(&sess_cid_snapshot)
+                .or_else(|| g.acp_workers.get(&env.conversation_id))
+                .or_else(|| {
+                    sess_cli_cid_snapshot
+                        .as_deref()
+                        .and_then(|cid| g.acp_workers.get(cid))
+                });
+            let is_acp_idle = acp_worker_ref.is_some_and(|w| !w.turn_active)
+                && !g.sessions[idx].bg_running;
 
             {
                 let sess = &mut g.sessions[idx];
@@ -2614,12 +2826,12 @@ impl AppCore {
                     }
                 }
 
-                // 1. Honor Stop Request from NOVA Island
+                // 1. Honor Stop Request from NOVA Island (keep stop_requested set across unwind hooks until Stop arrives)
                 if sess.stop_requested {
                     if is_pre_tool {
-                        sess.stop_requested = false;
                         sess.status = "completed".into();
                         sess.phase = "done".into();
+                        sess.bg_running = false;
                         sess.active_tool = None;
                         sess.mid_process_note = None;
                         early_reply = Some(HookRelayResponse {
@@ -2628,9 +2840,9 @@ impl AppCore {
                             ..Default::default()
                         });
                     } else if is_pre_inv || is_post_inv {
-                        sess.stop_requested = false;
                         sess.status = "completed".into();
                         sess.phase = "done".into();
+                        sess.bg_running = false;
                         sess.active_tool = None;
                         sess.mid_process_note = None;
                         early_reply = Some(HookRelayResponse {
@@ -2640,8 +2852,28 @@ impl AppCore {
                             ),
                             ..Default::default()
                         });
+                    } else if is_post_tool {
+                        sess.status = "completed".into();
+                        sess.phase = "done".into();
+                        sess.bg_running = false;
+                        sess.active_tool = None;
+                        sess.mid_process_note = None;
+                        early_reply = Some(HookRelayResponse::default());
                     } else if is_stop {
                         sess.stop_requested = false;
+                        sess.status = "completed".into();
+                        sess.phase = "done".into();
+                        sess.bg_running = false;
+                        sess.active_tool = None;
+                        sess.mid_process_note = None;
+                        early_reply = Some(HookRelayResponse::default());
+                    } else {
+                        sess.status = "completed".into();
+                        sess.phase = "done".into();
+                        sess.bg_running = false;
+                        sess.active_tool = None;
+                        sess.mid_process_note = None;
+                        early_reply = Some(HookRelayResponse::default());
                     }
                 }
 
@@ -2671,13 +2903,21 @@ impl AppCore {
                 }
 
                 if early_reply.is_none() {
-                    if is_stop {
+                    if is_acp_idle {
+                        // Never let late/stray CLI hooks revive an already-completed or cancelled ACP session.
+                        if sess.status == "active" || sess.status == "waiting_approval" {
+                            sess.status = "completed".into();
+                            sess.phase = "done".into();
+                        }
+                        sess.active_tool = None;
+                        sess.mid_process_note = None;
+                    } else if is_stop {
                         let is_err_stop = has_error
                             || env
                                 .termination_reason
                                 .as_deref()
                                 .is_some_and(|r| r.eq_ignore_ascii_case("ERROR"));
-                        if is_warm_persistent {
+                        if is_warm_persistent && is_warm_turn_active {
                             sess.status = "active".into();
                             sess.phase = if is_err_stop { "error" } else { "working" }.into();
                             sess.active_tool = None;
@@ -3862,25 +4102,50 @@ impl AppCore {
 
         {
             let mut g = self.inner.lock().unwrap();
-            let cli_cid_opt = g
+            let resolved_cid = g
+                .pending_id_aliases
+                .get(conversation_id)
+                .cloned()
+                .unwrap_or_else(|| conversation_id.to_string());
+
+            let matched_ids = g
                 .sessions
                 .iter()
-                .find(|s| s.conversation_id == conversation_id)
-                .and_then(|s| s.cli_conversation_id.clone());
+                .find(|s| {
+                    s.conversation_id == resolved_cid
+                        || s.conversation_id == conversation_id
+                        || s.cli_conversation_id.as_deref() == Some(resolved_cid.as_str())
+                        || s.cli_conversation_id.as_deref() == Some(conversation_id)
+                })
+                .map(|s| (s.conversation_id.clone(), s.cli_conversation_id.clone()));
+
+            let (canonical_cid, cli_cid_opt) = match matched_ids {
+                Some(pair) => pair,
+                None => return Err("Session not found".to_string()),
+            };
+
+            let id_matches = |id: &str| {
+                id == canonical_cid
+                    || id == conversation_id
+                    || id == resolved_cid
+                    || cli_cid_opt.as_deref() == Some(id)
+            };
 
             for p in &g.pending_approvals {
-                if p.conversation_id == conversation_id {
+                if id_matches(&p.conversation_id) {
                     approval_ids_to_deny.push(p.id.clone());
                 }
             }
             for q in &g.pending_questions {
-                if q.conversation_id == conversation_id {
+                if id_matches(&q.conversation_id) {
                     question_ids_to_cancel.push(q.id.clone());
                 }
             }
 
             // Native ACP worker: prefer graceful `session/cancel` first (keeping the session resumable)
-            let acp_key = if g.acp_workers.contains_key(conversation_id) {
+            let acp_key = if g.acp_workers.contains_key(&canonical_cid) {
+                Some(canonical_cid.clone())
+            } else if g.acp_workers.contains_key(conversation_id) {
                 Some(conversation_id.to_string())
             } else {
                 cli_cid_opt
@@ -3897,8 +4162,15 @@ impl AppCore {
                     ));
                 }
             } else {
-                let bg_pid = g.bg_pids.remove(conversation_id);
-                let worker_pid = g.warm_workers.remove(conversation_id).map(|w| w.pid);
+                let bg_pid = g
+                    .bg_pids
+                    .remove(&canonical_cid)
+                    .or_else(|| g.bg_pids.remove(conversation_id));
+                let worker_pid = g
+                    .warm_workers
+                    .remove(&canonical_cid)
+                    .or_else(|| g.warm_workers.remove(conversation_id))
+                    .map(|w| w.pid);
                 let mut extra_pid: Option<u32> = None;
                 if let Some(ref cli_cid) = cli_cid_opt {
                     extra_pid = g
@@ -3912,17 +4184,20 @@ impl AppCore {
             if let Some(sess) = g
                 .sessions
                 .iter_mut()
-                .find(|s| s.conversation_id == conversation_id)
+                .find(|s| s.conversation_id == canonical_cid)
             {
                 sess.stop_requested = true;
                 sess.queued_messages.clear();
                 sess.mid_process_note = None;
                 sess.active_tool = None;
-                if pid_to_kill.is_some() || acp_cancel_target.is_some() || sess.bg_running {
+                if pid_to_kill.is_some()
+                    || acp_cancel_target.is_some()
+                    || sess.bg_running
+                    || sess.status == "active"
+                    || sess.status == "waiting_approval"
+                {
                     Self::finalize_session_turn(sess, true, None, None, &now_done);
                 }
-            } else {
-                return Err("Session not found".to_string());
             }
         }
 
@@ -3968,6 +4243,7 @@ impl AppCore {
             let _ = kill_owned_child_tree(pid);
         }
 
+        self.persist();
         self.broadcast_snapshot(Some("denied"));
         Ok(())
     }
@@ -4111,8 +4387,9 @@ mod tests {
     use super::{
         apply_insights_to_session, clean_user_prompt, dedup_and_merge_focus_groups,
         dedup_session_diffs, hook_completion_sound, is_cli_hook_event,
-        is_nova_cli_session_origin, AgentProvider, AgentSession,
-        FileDiffPreview, FocusGroup, SessionStep, SessionTurn, TranscriptInsights,
+        is_nova_cli_session_origin, sanitize_custom_chat_title, sort_past_cli_sessions,
+        workspace_display_name, AgentProvider, AgentSession, FileDiffPreview, FocusGroup,
+        PastCliSession, SessionStep, SessionTurn, TranscriptInsights,
     };
     use crate::models::{NormalizedHookEnvelope, ProcessAncestor};
     use serde_json::Value;
@@ -4299,6 +4576,7 @@ mod tests {
             workspace_name: "repo".into(),
             git_branch: None,
             model_name: None,
+            custom_title: None,
             last_user_input: Some("turn 2".into()),
             status: "active".into(),
             phase: "thinking".into(),
@@ -4654,5 +4932,63 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
             err_ev,
             AgentStreamEvent::ErrorMessage { ref message } if message == "Rate limit hit"
         ));
+    }
+
+    #[test]
+    fn chat_history_metadata_sanitizes_titles_extracts_projects_and_sorts_pins_first() {
+        assert_eq!(sanitize_custom_chat_title("   "), None);
+        assert_eq!(
+            sanitize_custom_chat_title("  Fix\n  sidebar\tlayout  "),
+            Some("Fix sidebar layout".to_string())
+        );
+        let long_title = "a".repeat(150);
+        assert_eq!(sanitize_custom_chat_title(&long_title).unwrap().len(), 120);
+
+        assert_eq!(workspace_display_name(r"C:\Users\ongch\Desktop\NOVA\"), "NOVA");
+        assert_eq!(workspace_display_name("/home/dev/my-app"), "my-app");
+        assert_eq!(workspace_display_name("   "), "");
+
+        let mut sessions = vec![
+            PastCliSession {
+                session_id: "s-new".into(),
+                cwd: r"C:\Users\ongch\Desktop\NOVA".into(),
+                workspace_name: "NOVA".into(),
+                title: "Newest unpinned".into(),
+                original_title: Some("Newest unpinned".into()),
+                custom_title: None,
+                updated_at: "2026-12-01T12:00:00Z".into(),
+                already_open: false,
+                pinned: false,
+                pinned_at: None,
+            },
+            PastCliSession {
+                session_id: "s-pin-old".into(),
+                cwd: r"C:\Users\ongch\Desktop\Other".into(),
+                workspace_name: "Other".into(),
+                title: "Custom pinned".into(),
+                original_title: Some("Old chat".into()),
+                custom_title: Some("Custom pinned".into()),
+                updated_at: "2026-11-20T08:00:00Z".into(),
+                already_open: false,
+                pinned: true,
+                pinned_at: Some("2026-12-01T09:00:00Z".into()),
+            },
+            PastCliSession {
+                session_id: "s-pin-new".into(),
+                cwd: r"C:\Users\ongch\Desktop\NOVA".into(),
+                workspace_name: "NOVA".into(),
+                title: "Recent pin".into(),
+                original_title: Some("Recent pin".into()),
+                custom_title: None,
+                updated_at: "2026-11-21T08:00:00Z".into(),
+                already_open: false,
+                pinned: true,
+                pinned_at: Some("2026-12-01T11:00:00Z".into()),
+            },
+        ];
+
+        sort_past_cli_sessions(&mut sessions);
+        let ordered_ids: Vec<&str> = sessions.iter().map(|s| s.session_id.as_str()).collect();
+        assert_eq!(ordered_ids, vec!["s-pin-new", "s-pin-old", "s-new"]);
     }
 }
