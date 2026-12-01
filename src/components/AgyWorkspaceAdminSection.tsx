@@ -3,8 +3,10 @@ import {
   ArrowUpCircle,
   ClipboardCheck,
   ExternalLink,
+  Gauge,
   KeyRound,
   LogIn,
+  Monitor,
   Package,
   Plus,
   RefreshCw,
@@ -12,12 +14,19 @@ import {
   Search,
   Server,
   Shield,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
 } from "lucide-react";
 import { AgyAdminOverview, NovaSnapshot } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { invalidateAndRefreshAgentUsage } from "../agents/usageCache";
+import {
+  addAgyAccountSlot,
+  loadAgyAccountLedger,
+  setActiveAgyAccountSlot,
+  useAgyAccountLedger,
+} from "../agents/agyAccountSnapshots";
 import { NovaSelect, NovaSwitch, StatusBanner } from "./NovaSwitch";
 
 function isLikelyGoogleAuthPayload(raw: string): boolean {
@@ -30,29 +39,87 @@ function isLikelyGoogleAuthPayload(raw: string): boolean {
   return false;
 }
 
-interface AgyWorkspaceAdminSectionProps {
-  snapshot: NovaSnapshot;
+export interface AgyAdminHeaderActions {
+  cliAvailable: boolean;
+  loginPhase: "idle" | "starting" | "awaiting_code" | "completing";
+  resettingWorkers: boolean;
+  updatingCli: boolean;
+  onStartSwitchAccount: (targetSlotId?: string) => void;
+  onResetWorkers: () => void;
+  onRunUpdate: () => void;
+  onNotify?: (tone: "info" | "success" | "error", text: string) => void;
+  loginDrawer: React.ReactNode;
 }
 
-type AdminSubTab = "plugins" | "mcp" | "permissions";
+export interface AgyDesktopAppRailIntegration {
+  hooksInstalled: boolean;
+  hooksFileName: string;
+  hooksJsonPath: string;
+  approvalRulesCount: number;
+  renderAppHooksPanel: () => React.ReactNode;
+  renderAppRulesPanel: () => React.ReactNode;
+}
 
-export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> = ({ snapshot }) => {
+export type AgyEmbeddedSubTab =
+  | "defaults"
+  | "quota"
+  | "plugins"
+  | "mcp"
+  | "permissions"
+  | "app_hooks"
+  | "app_rules";
+
+interface AgyWorkspaceAdminSectionProps {
+  snapshot: NovaSnapshot;
+  embedded?: boolean;
+  renderRailHeader?: () => React.ReactNode;
+  quotaBadge?: React.ReactNode;
+  renderDefaultsTab?: () => React.ReactNode;
+  renderQuotaTab?: (admin: AgyAdminHeaderActions) => React.ReactNode;
+  desktopApp?: AgyDesktopAppRailIntegration;
+  focusRequest?: { tab: AgyEmbeddedSubTab; token: number } | null;
+}
+
+type AdminSubTab = AgyEmbeddedSubTab;
+
+export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> = ({
+  snapshot,
+  embedded = false,
+  renderRailHeader,
+  quotaBadge,
+  renderDefaultsTab,
+  renderQuotaTab,
+  desktopApp,
+  focusRequest = null,
+}) => {
   const [overview, setOverview] = useState<AgyAdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<{
     tone: "info" | "success" | "error";
     text: string;
   } | null>(null);
-  const [activeSubTab, setActiveSubTab] = useState<AdminSubTab>("plugins");
+  const [activeSubTab, setActiveSubTab] = useState<AdminSubTab>(
+    embedded ? (focusRequest?.tab ?? "defaults") : "plugins"
+  );
+
+  useEffect(() => {
+    if (embedded && focusRequest?.token) {
+      setActiveSubTab(focusRequest.tab);
+    }
+  }, [embedded, focusRequest?.tab, focusRequest?.token]);
 
   // Update CLI / Login / Workers state
   const [updatingCli, setUpdatingCli] = useState(false);
   const [resettingWorkers, setResettingWorkers] = useState(false);
 
-  // Interactive 2-step `agy acp --login` state + clipboard auto-detect
+  // Interactive 2-step `agy acp --login` state + clipboard auto-detect + target account slot
+  const agyLedger = useAgyAccountLedger();
   const [loginPhase, setLoginPhase] = useState<"idle" | "starting" | "awaiting_code" | "completing">(
     "idle"
   );
+  const [loginTargetSlotId, setLoginTargetSlotId] = useState<string>("__new__");
+  const loginTargetSlotRef = useRef<string>("__new__");
+  loginTargetSlotRef.current = loginTargetSlotId;
   const [pendingAuthUrl, setPendingAuthUrl] = useState<string | null>(null);
   const [authCodeInput, setAuthCodeInput] = useState("");
   const [clipboardDetected, setClipboardDetected] = useState(false);
@@ -117,6 +184,22 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
     );
   }, [overview?.plugins, pluginQuery]);
 
+  const commitTargetSlotAfterLogin = useCallback((): string | null => {
+    const target = loginTargetSlotRef.current;
+    if (target === "__new__") {
+      const { created } = addAgyAccountSlot();
+      setActiveAgyAccountSlot(created.id);
+      return created.label;
+    }
+    const ledger = loadAgyAccountLedger();
+    const matched = ledger.slots.find((s) => s.id === target);
+    if (matched) {
+      setActiveAgyAccountSlot(matched.id);
+      return matched.label;
+    }
+    return null;
+  }, []);
+
   const submitAuthCode = useCallback(async (rawCode: string, fromClipboard = false) => {
     const clean = rawCode.trim();
     if (!clean) return;
@@ -133,15 +216,17 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
         setPendingAuthUrl(null);
         setAuthCodeInput("");
         setClipboardDetected(false);
+        const boundLabel = commitTargetSlotAfterLogin();
         if (res.overview) setOverview(res.overview);
         invalidateAndRefreshAgentUsage("agy");
         const recycledNote =
           (res.recycledWorkers ?? 0) > 0
             ? ` Recycled ${res.recycledWorkers} warm CLI worker${res.recycledWorkers === 1 ? "" : "s"}.`
             : "";
+        const slotNote = boundLabel ? ` Tracking live usage under "${boundLabel}".` : "";
         setBanner({
           tone: "success",
-          text: `${res.message || "Signed in with Google."}${recycledNote} Usage refreshed.`,
+          text: `${res.message || "Signed in with Google."}${slotNote}${recycledNote}`,
         });
       } else {
         setLoginPhase("idle");
@@ -161,10 +246,17 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
         text: err instanceof Error ? err.message : "Sign-in failed.",
       });
     }
-  }, []);
+  }, [commitTargetSlotAfterLogin]);
 
-  const handleStartSwitchAccount = async () => {
+  const handleStartSwitchAccount = async (targetSlotId?: string) => {
     if (loginPhase !== "idle") return;
+    const currentLedger = loadAgyAccountLedger();
+    const fallbackTarget =
+      targetSlotId ??
+      currentLedger.slots.find((s) => s.id !== currentLedger.activeSlotId)?.id ??
+      (currentLedger.slots[0]?.usage ? "__new__" : currentLedger.activeSlotId);
+    setLoginTargetSlotId(fallbackTarget);
+    loginTargetSlotRef.current = fallbackTarget;
     setLoginPhase("starting");
     setBanner(null);
     setAuthCodeInput("");
@@ -181,11 +273,14 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
       }
       if (res.status === "completed") {
         setLoginPhase("idle");
+        const boundLabel = commitTargetSlotAfterLogin();
         if (res.overview) setOverview(res.overview);
         invalidateAndRefreshAgentUsage("agy");
         setBanner({
           tone: "success",
-          text: res.message || "Signed in with Google via Antigravity CLI.",
+          text: boundLabel
+            ? `${res.message || "Signed in with Google."} Tracking live usage under "${boundLabel}".`
+            : res.message || "Signed in with Google via Antigravity CLI.",
         });
         return;
       }
@@ -408,6 +503,570 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
     (overview?.permissions.ask.length ?? 0) +
     (overview?.permissions.deny.length ?? 0);
 
+  const loginDrawer =
+    loginPhase === "awaiting_code" || loginPhase === "completing" ? (
+      <div className="agy-login-drawer">
+        <div className="agy-login-drawer-head">
+          <div className="agy-login-drawer-title">
+            <KeyRound size={13} />
+            <strong>Complete Google Sign-In</strong>
+          </div>
+          {pendingAuthUrl && (
+            <button
+              type="button"
+              className="nova-btn nova-btn-ghost nova-btn-xs"
+              onClick={() => void novaApi.openExternalUrl(pendingAuthUrl)}
+            >
+              <ExternalLink size={11} />
+              <span>Open link again</span>
+            </button>
+          )}
+        </div>
+        <p className="muted-note agy-login-help">
+          Copy the Google code or callback URL. NOVA will detect it from your clipboard.
+        </p>
+        <div className="agy-login-slot-picker">
+          <span className="agy-login-slot-label">Save usage under:</span>
+          <div className="agy-login-slot-pills" role="group" aria-label="Target account slot">
+            {agyLedger.slots.map((slot) => (
+              <button
+                key={slot.id}
+                type="button"
+                className={`agy-login-slot-pill ${loginTargetSlotId === slot.id ? "is-selected" : ""}`}
+                disabled={loginPhase === "completing"}
+                onClick={() => setLoginTargetSlotId(slot.id)}
+              >
+                {slot.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              className={`agy-login-slot-pill ${loginTargetSlotId === "__new__" ? "is-selected" : ""}`}
+              disabled={loginPhase === "completing"}
+              onClick={() => setLoginTargetSlotId("__new__")}
+            >
+              + New account
+            </button>
+          </div>
+        </div>
+        {clipboardDetected && (
+          <div className="agy-clipboard-detected">
+            <ClipboardCheck size={12} />
+            <span>Detected code from clipboard — completing sign-in…</span>
+          </div>
+        )}
+        <div className="agy-login-form">
+          <input
+            type="text"
+            className="nova-input"
+            autoFocus
+            disabled={loginPhase === "completing"}
+            placeholder="Authorization code or callback URL"
+            value={authCodeInput}
+            onChange={(e) => setAuthCodeInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void handleCompleteSwitchAccount();
+              if (e.key === "Escape") void handleCancelSwitchAccount();
+            }}
+          />
+          <button
+            type="button"
+            className="nova-btn nova-btn-primary nova-btn-xs"
+            disabled={!authCodeInput.trim() || loginPhase === "completing"}
+            onClick={() => void handleCompleteSwitchAccount()}
+          >
+            {loginPhase === "completing" ? "Signing in…" : "Complete sign-in"}
+          </button>
+          <button
+            type="button"
+            className="nova-btn nova-btn-ghost nova-btn-xs"
+            disabled={loginPhase === "completing"}
+            onClick={() => void handleCancelSwitchAccount()}
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    ) : null;
+
+  const adminActions: AgyAdminHeaderActions = {
+    cliAvailable: Boolean(overview?.cliAvailable ?? agyDesc?.available),
+    loginPhase,
+    resettingWorkers,
+    updatingCli,
+    onStartSwitchAccount: (targetSlotId?: string) => void handleStartSwitchAccount(targetSlotId),
+    onResetWorkers: () => void handleResetWorkers(),
+    onRunUpdate: () => void handleRunUpdate(),
+    onNotify: (tone, text) => {
+      setBanner(null);
+      window.setTimeout(() => setBanner({ tone, text }), 0);
+    },
+    loginDrawer,
+  };
+
+  const renderPluginsPanel = (inRail: boolean) => (
+    <section
+      className={inRail ? "agent-rail-panel agent-panel-enter" : "hub-card settings-group-card"}
+      role="tabpanel"
+    >
+      {inRail ? (
+        <div className="agent-rail-panel-head">
+          <div>
+            <h3>Plugins &amp; Skills</h3>
+            <p className="agent-rail-panel-desc">
+              {enabledPluginsCount} of {totalPluginsCount} enabled in Antigravity CLI
+            </p>
+          </div>
+          <div className="agent-rail-panel-head-actions">
+            <div className="history-search-box" style={{ minWidth: 200 }}>
+              <Search size={12} />
+              <input
+                type="text"
+                placeholder="Search plugins and skills"
+                value={pluginQuery}
+                onChange={(e) => setPluginQuery(e.target.value)}
+              />
+            </div>
+            <button
+              type="button"
+              className="nova-btn nova-btn-ghost nova-btn-xs"
+              disabled={loading}
+              title="Reload installed plugins and skills"
+              onClick={() => void loadOverview()}
+            >
+              <RefreshCw size={12} className={loading ? "spinning" : undefined} />
+              <span>Refresh</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="settings-card-header-row agy-plugin-toolbar">
+          <div className="history-search-box" style={{ minWidth: 220 }}>
+            <Search size={12} />
+            <input
+              type="text"
+              placeholder="Search plugins and skills"
+              value={pluginQuery}
+              onChange={(e) => setPluginQuery(e.target.value)}
+            />
+          </div>
+        </div>
+      )}
+
+      <div className="agy-plugin-list">
+        {loading && !overview && (
+          <div className="settings-empty-note">Loading installed plugins…</div>
+        )}
+        {!loading && filteredPlugins.length === 0 && (
+          <div className="settings-empty-note">No plugins match your filter.</div>
+        )}
+        {filteredPlugins.map((plugin) => (
+          <div
+            key={plugin.name}
+            className="agy-plugin-row"
+            title={plugin.source ? `Source: ${plugin.source}` : undefined}
+          >
+            <div className="agy-plugin-info">
+              <div className="agy-plugin-title-row">
+                <strong>{plugin.name}</strong>
+                {plugin.version && <span className="muted-note">v{plugin.version}</span>}
+              </div>
+              <div className="agy-plugin-meta">
+                {plugin.skills.length > 0 && (
+                  <span>
+                    {plugin.skills.length} skill{plugin.skills.length === 1 ? "" : "s"}
+                  </span>
+                )}
+                {plugin.mcpServers.length > 0 && (
+                  <span>
+                    {plugin.mcpServers.length} MCP server
+                    {plugin.mcpServers.length === 1 ? "" : "s"}
+                  </span>
+                )}
+                {plugin.agents.length > 0 && (
+                  <span>
+                    {plugin.agents.length} agent{plugin.agents.length === 1 ? "" : "s"}
+                  </span>
+                )}
+              </div>
+            </div>
+            <NovaSwitch
+              ariaLabel={`${plugin.enabled ? "Disable" : "Enable"} ${plugin.name}`}
+              checked={plugin.enabled}
+              disabled={togglingPlugin === plugin.name}
+              onChange={(checked) => void handleTogglePlugin(plugin.name, checked)}
+            />
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+
+  const renderMcpPanel = (inRail: boolean) => (
+    <section
+      className={inRail ? "agent-rail-panel agent-panel-enter" : "hub-card settings-group-card"}
+      role="tabpanel"
+    >
+      {inRail && (
+        <div className="agent-rail-panel-head">
+          <div>
+            <h3>MCP Servers</h3>
+            <p className="agent-rail-panel-desc">
+              {totalMcpCount} configured server{totalMcpCount === 1 ? "" : "s"} synced with AGY CLI
+            </p>
+          </div>
+          <button
+            type="button"
+            className="nova-btn nova-btn-ghost nova-btn-xs"
+            disabled={loading}
+            title="Reload MCP servers"
+            onClick={() => void loadOverview()}
+          >
+            <RefreshCw size={12} className={loading ? "spinning" : undefined} />
+            <span>Refresh</span>
+          </button>
+        </div>
+      )}
+
+      <div className="agy-mcp-form">
+        <input
+          type="text"
+          className="nova-input"
+          placeholder="Server name"
+          value={mcpName}
+          onChange={(e) => setMcpName(e.target.value)}
+        />
+        <input
+          type="text"
+          className="nova-input"
+          placeholder="Command or URL"
+          value={mcpTarget}
+          onChange={(e) => setMcpTarget(e.target.value)}
+        />
+        <input
+          type="text"
+          className="nova-input"
+          placeholder="Optional args"
+          value={mcpArgs}
+          onChange={(e) => setMcpArgs(e.target.value)}
+        />
+        <button
+          type="button"
+          className="nova-btn nova-btn-primary nova-btn-xs"
+          disabled={!mcpName.trim() || !mcpTarget.trim() || mutatingMcp}
+          onClick={() => void handleAddMcp()}
+        >
+          <Plus size={13} />
+          <span>Add MCP</span>
+        </button>
+      </div>
+
+      <div className="agy-plugin-list">
+        {(overview?.mcpServers ?? []).length === 0 ? (
+          <div className="settings-empty-note">No MCP servers configured.</div>
+        ) : (
+          (overview?.mcpServers ?? []).map((srv) => (
+            <div key={`${srv.source}:${srv.name}`} className="agy-plugin-row">
+              <div className="agy-plugin-info">
+                <div className="agy-plugin-title-row">
+                  <strong>{srv.name}</strong>
+                  <span className={srv.enabled ? "badge-ok" : "badge-warn"}>
+                    {srv.enabled ? "Active" : "Disabled"}
+                  </span>
+                  <span className="workspace-chip">{srv.source}</span>
+                </div>
+                {(srv.command || srv.url) && (
+                  <div className="agy-plugin-meta">
+                    <code>{srv.url || srv.command}</code>
+                  </div>
+                )}
+              </div>
+              {!srv.managedByPlugin && (
+                <div className="nova-btn-group">
+                  <button
+                    type="button"
+                    className="nova-btn nova-btn-ghost nova-btn-xs"
+                    disabled={mutatingMcp}
+                    onClick={() =>
+                      void handleMcpAction(srv.enabled ? "disable" : "enable", srv.name)
+                    }
+                  >
+                    {srv.enabled ? "Disable" : "Enable"}
+                  </button>
+                  <button
+                    type="button"
+                    className="nova-btn nova-btn-deny nova-btn-xs"
+                    title="Remove MCP server"
+                    aria-label={`Remove ${srv.name}`}
+                    disabled={mutatingMcp}
+                    onClick={() => void handleMcpAction("remove", srv.name)}
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  );
+
+  const renderPermissionsPanel = (inRail: boolean) => (
+    <section
+      className={inRail ? "agent-rail-panel agent-panel-enter" : "hub-card settings-group-card"}
+      role="tabpanel"
+    >
+      {inRail && (
+        <div className="agent-rail-panel-head">
+          <div>
+            <h3>CLI Permission Rules</h3>
+            <p className="agent-rail-panel-desc">
+              Native Allow, Ask, and Deny command overrides synced with settings.json
+            </p>
+          </div>
+          <button
+            type="button"
+            className="nova-btn nova-btn-ghost nova-btn-xs"
+            disabled={loading}
+            title="Reload CLI permission rules"
+            onClick={() => void loadOverview()}
+          >
+            <RefreshCw size={12} className={loading ? "spinning" : undefined} />
+            <span>Refresh</span>
+          </button>
+        </div>
+      )}
+
+      <div className="agy-rule-form">
+        <NovaSelect
+          ariaLabel="Rule list"
+          value={ruleList}
+          options={[
+            { value: "allow", label: "Allow" },
+            { value: "ask", label: "Ask" },
+            { value: "deny", label: "Deny" },
+          ]}
+          onChange={(next) => setRuleList(next as "allow" | "ask" | "deny")}
+        />
+        <input
+          type="text"
+          className="nova-input"
+          placeholder="e.g. command(npm test) or write_file(src/)"
+          value={ruleInput}
+          onChange={(e) => setRuleInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void handleAddRule();
+          }}
+        />
+        <button
+          type="button"
+          className="nova-btn nova-btn-primary nova-btn-xs"
+          disabled={!ruleInput.trim() || mutatingRule}
+          onClick={() => void handleAddRule()}
+        >
+          <Plus size={13} />
+          <span>Add</span>
+        </button>
+      </div>
+
+      <div className="agy-rules-columns">
+        {(["allow", "ask", "deny"] as const).map((bucket) => {
+          const entries = overview?.permissions?.[bucket] ?? [];
+          return (
+            <div key={bucket} className="agy-rule-bucket">
+              <div className={`agy-rule-bucket-title is-${bucket}`}>
+                {bucket.toUpperCase()} ({entries.length})
+              </div>
+              {entries.length === 0 ? (
+                <div className="muted-note" style={{ fontSize: 12 }}>
+                  None
+                </div>
+              ) : (
+                <div className="agy-rule-chips">
+                  {entries.map((r) => (
+                    <span key={r} className="agy-rule-chip">
+                      <code>{r}</code>
+                      <button
+                        type="button"
+                        title="Remove rule"
+                        aria-label={`Remove rule ${r}`}
+                        disabled={mutatingRule}
+                        onClick={() => void handleRemoveRule(bucket, r)}
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div
+        className="agy-permissions-meta"
+        title={`Rules stored in ${overview?.permissions.settingsPath || "~/.gemini/antigravity-cli/settings.json"}`}
+      >
+        Rule order: <strong>Deny</strong> → <strong>Ask</strong> → <strong>Allow</strong>
+      </div>
+    </section>
+  );
+
+  // Embedded Option 09 + Grouped CLI / Desktop App Left Category Rail
+  if (embedded) {
+    return (
+      <div
+        className="agent-rail-layout agent-panel-enter"
+        role="tabpanel"
+        id="agent-panel-agy"
+        aria-labelledby="agent-tab-agy"
+      >
+        <aside className="agent-rail-sidebar">
+          {renderRailHeader?.()}
+
+          <nav
+            className="agent-rail-nav"
+            role="tablist"
+            aria-orientation="vertical"
+            aria-label="Antigravity sections"
+          >
+            <div className="agent-rail-group-label">CLI</div>
+
+            {renderDefaultsTab && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeSubTab === "defaults"}
+                className={`agent-rail-nav-btn ${activeSubTab === "defaults" ? "is-active" : ""}`}
+                onClick={() => setActiveSubTab("defaults")}
+              >
+                <span className="agent-rail-nav-label">
+                  <SlidersHorizontal size={14} />
+                  <span>Defaults</span>
+                </span>
+              </button>
+            )}
+            {renderQuotaTab && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeSubTab === "quota"}
+                className={`agent-rail-nav-btn ${activeSubTab === "quota" ? "is-active" : ""}`}
+                onClick={() => setActiveSubTab("quota")}
+              >
+                <span className="agent-rail-nav-label">
+                  <Gauge size={14} />
+                  <span>Quota &amp; Account</span>
+                </span>
+                {quotaBadge}
+              </button>
+            )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSubTab === "plugins"}
+              className={`agent-rail-nav-btn ${activeSubTab === "plugins" ? "is-active" : ""}`}
+              onClick={() => setActiveSubTab("plugins")}
+            >
+              <span className="agent-rail-nav-label">
+                <Package size={14} />
+                <span>Plugins &amp; Skills</span>
+              </span>
+              <span className={`agent-rail-count ${totalPluginsCount === 0 ? "is-zero" : ""}`}>
+                {enabledPluginsCount}/{totalPluginsCount}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSubTab === "mcp"}
+              className={`agent-rail-nav-btn ${activeSubTab === "mcp" ? "is-active" : ""}`}
+              onClick={() => setActiveSubTab("mcp")}
+            >
+              <span className="agent-rail-nav-label">
+                <Server size={14} />
+                <span>MCP Servers</span>
+              </span>
+              <span className={`agent-rail-count ${totalMcpCount === 0 ? "is-zero" : ""}`}>
+                {totalMcpCount}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSubTab === "permissions"}
+              className={`agent-rail-nav-btn ${activeSubTab === "permissions" ? "is-active" : ""}`}
+              onClick={() => setActiveSubTab("permissions")}
+            >
+              <span className="agent-rail-nav-label">
+                <Shield size={14} />
+                <span>CLI Rules</span>
+              </span>
+              <span className={`agent-rail-count ${totalRulesCount === 0 ? "is-zero" : ""}`}>
+                {totalRulesCount}
+              </span>
+            </button>
+
+            {desktopApp && (
+              <>
+                <div className="agent-rail-group-label is-spaced">Desktop App</div>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeSubTab === "app_hooks"}
+                  className={`agent-rail-nav-btn ${activeSubTab === "app_hooks" ? "is-active" : ""}`}
+                  onClick={() => setActiveSubTab("app_hooks")}
+                >
+                  <span className="agent-rail-nav-label">
+                    <Monitor size={14} />
+                    <span>App &amp; Hooks</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeSubTab === "app_rules"}
+                  className={`agent-rail-nav-btn ${activeSubTab === "app_rules" ? "is-active" : ""}`}
+                  onClick={() => setActiveSubTab("app_rules")}
+                >
+                  <span className="agent-rail-nav-label">
+                    <Shield size={14} />
+                    <span>Approval Rules</span>
+                  </span>
+                  <span
+                    className={`agent-rail-count ${desktopApp.approvalRulesCount === 0 ? "is-zero" : ""}`}
+                  >
+                    {desktopApp.approvalRulesCount}
+                  </span>
+                </button>
+              </>
+            )}
+          </nav>
+        </aside>
+
+        <div className="agent-rail-content">
+          {banner && (
+            <StatusBanner
+              tone={banner.tone}
+              message={banner.text}
+              onDismiss={() => setBanner(null)}
+            />
+          )}
+
+          {activeSubTab === "defaults" && renderDefaultsTab && renderDefaultsTab()}
+          {activeSubTab === "quota" && renderQuotaTab && renderQuotaTab(adminActions)}
+          {activeSubTab === "plugins" && renderPluginsPanel(true)}
+          {activeSubTab === "mcp" && renderMcpPanel(true)}
+          {activeSubTab === "permissions" && renderPermissionsPanel(true)}
+          {activeSubTab === "app_hooks" && desktopApp?.renderAppHooksPanel()}
+          {activeSubTab === "app_rules" && desktopApp?.renderAppRulesPanel()}
+        </div>
+      </div>
+    );
+  }
+
+  // Standalone fallback layout
   return (
     <div className="hub-section">
       <header className="hub-page-header-row">
@@ -433,7 +1092,6 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
         />
       )}
 
-      {/* 1. Installation, Account Tier & Guided Switch Account */}
       <section className="hub-card settings-group-card">
         <div className="settings-card-header-row">
           <div className="agy-admin-status-cluster">
@@ -456,9 +1114,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
               onClick={() => void handleStartSwitchAccount()}
             >
               <LogIn size={12} />
-              <span>
-                {loginPhase === "starting" ? "Opening browser…" : "Switch account"}
-              </span>
+              <span>{loginPhase === "starting" ? "Opening browser…" : "Switch account"}</span>
             </button>
             <button
               type="button"
@@ -482,71 +1138,11 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
           </div>
         </div>
 
-        {/* Guided OAuth Code Paste Drawer (shown only while switching account) */}
-        {(loginPhase === "awaiting_code" || loginPhase === "completing") && (
-          <div className="agy-login-drawer">
-            <div className="agy-login-drawer-head">
-              <div className="agy-login-drawer-title">
-                <KeyRound size={13} />
-                <strong>Complete Google Sign-In</strong>
-              </div>
-              {pendingAuthUrl && (
-                <button
-                  type="button"
-                  className="nova-btn nova-btn-ghost nova-btn-xs"
-                  onClick={() => void novaApi.openExternalUrl(pendingAuthUrl)}
-                >
-                  <ExternalLink size={11} />
-                  <span>Open link again</span>
-                </button>
-              )}
-            </div>
-            <p className="muted-note agy-login-help">
-              Copy the Google code or callback URL. NOVA will detect it from your clipboard.
-            </p>
-            {clipboardDetected && (
-              <div className="agy-clipboard-detected">
-                <ClipboardCheck size={12} />
-                <span>Detected code from clipboard — completing sign-in…</span>
-              </div>
-            )}
-            <div className="agy-login-form">
-              <input
-                type="text"
-                className="nova-input"
-                autoFocus
-                disabled={loginPhase === "completing"}
-                placeholder="Authorization code or callback URL"
-                value={authCodeInput}
-                onChange={(e) => setAuthCodeInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void handleCompleteSwitchAccount();
-                  if (e.key === "Escape") void handleCancelSwitchAccount();
-                }}
-              />
-              <button
-                type="button"
-                className="nova-btn nova-btn-primary nova-btn-xs"
-                disabled={!authCodeInput.trim() || loginPhase === "completing"}
-                onClick={() => void handleCompleteSwitchAccount()}
-              >
-                {loginPhase === "completing" ? "Signing in…" : "Complete sign-in"}
-              </button>
-              <button
-                type="button"
-                className="nova-btn nova-btn-ghost nova-btn-xs"
-                disabled={loginPhase === "completing"}
-                onClick={() => void handleCancelSwitchAccount()}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
+        {loginDrawer}
 
         {(overview?.customAgents?.length ?? 0) > 0 && (
           <div className="agy-admin-subline">
-            <span className="muted-note" style={{ fontSize: 11.5 }}>
+            <span className="muted-note" style={{ fontSize: 12 }}>
               Custom agents
             </span>
             <div className="agy-admin-chip-row">
@@ -560,271 +1156,49 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
         )}
       </section>
 
-      {/* 2. Segmented Workspace Manager (Plugins | MCP | Permission Rules) */}
-      <div className="settings-segmented-bar" role="tablist" aria-label="AGY CLI sections">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeSubTab === "plugins"}
-          className={`settings-seg-btn ${activeSubTab === "plugins" ? "is-active" : ""}`}
-          onClick={() => setActiveSubTab("plugins")}
-        >
-          <Package size={13} />
-          <span>Plugins &amp; Skills</span>
-          <span className="settings-seg-count">
-            {enabledPluginsCount}/{totalPluginsCount}
-          </span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeSubTab === "mcp"}
-          className={`settings-seg-btn ${activeSubTab === "mcp" ? "is-active" : ""}`}
-          onClick={() => setActiveSubTab("mcp")}
-        >
-          <Server size={13} />
-          <span>MCP Servers</span>
-          <span className="settings-seg-count">{totalMcpCount}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeSubTab === "permissions"}
-          className={`settings-seg-btn ${activeSubTab === "permissions" ? "is-active" : ""}`}
-          onClick={() => setActiveSubTab("permissions")}
-        >
-          <Shield size={13} />
-          <span>Permission Rules</span>
-          <span className="settings-seg-count">{totalRulesCount}</span>
-        </button>
+      <div className="agy-subtab-toolbar">
+        <div className="settings-segmented-bar" role="tablist" aria-label="Antigravity CLI sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === "plugins"}
+            className={`settings-seg-btn ${activeSubTab === "plugins" ? "is-active" : ""}`}
+            onClick={() => setActiveSubTab("plugins")}
+          >
+            <Package size={13} />
+            <span>Plugins &amp; Skills</span>
+            <span className="settings-seg-count">
+              {enabledPluginsCount}/{totalPluginsCount}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === "mcp"}
+            className={`settings-seg-btn ${activeSubTab === "mcp" ? "is-active" : ""}`}
+            onClick={() => setActiveSubTab("mcp")}
+          >
+            <Server size={13} />
+            <span>MCP Servers</span>
+            <span className="settings-seg-count">{totalMcpCount}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === "permissions"}
+            className={`settings-seg-btn ${activeSubTab === "permissions" ? "is-active" : ""}`}
+            onClick={() => setActiveSubTab("permissions")}
+          >
+            <Shield size={13} />
+            <span>Permission Rules</span>
+            <span className="settings-seg-count">{totalRulesCount}</span>
+          </button>
+        </div>
       </div>
 
-      {/* TAB A: PLUGINS & SKILLS */}
-      {activeSubTab === "plugins" && (
-        <section className="hub-card settings-group-card" role="tabpanel">
-          <div className="settings-card-header-row agy-plugin-toolbar">
-            <div className="history-search-box" style={{ minWidth: 210 }}>
-              <Search size={12} />
-              <input
-                type="text"
-                placeholder="Search plugins and skills"
-                value={pluginQuery}
-                onChange={(e) => setPluginQuery(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="agy-plugin-list">
-            {loading && !overview && (
-              <div className="settings-empty-note">Loading installed plugins…</div>
-            )}
-            {!loading && filteredPlugins.length === 0 && (
-              <div className="settings-empty-note">No plugins match your filter.</div>
-            )}
-            {filteredPlugins.map((plugin) => (
-              <div
-                key={plugin.name}
-                className="agy-plugin-row"
-                title={plugin.source ? `Source: ${plugin.source}` : undefined}
-              >
-                <div className="agy-plugin-info">
-                  <div className="agy-plugin-title-row">
-                    <strong>{plugin.name}</strong>
-                    {plugin.version && <span className="muted-note">v{plugin.version}</span>}
-                  </div>
-                  <div className="agy-plugin-meta">
-                    {plugin.skills.length > 0 && (
-                      <span>
-                        {plugin.skills.length} skill{plugin.skills.length === 1 ? "" : "s"}
-                      </span>
-                    )}
-                    {plugin.mcpServers.length > 0 && (
-                      <span>
-                        {plugin.mcpServers.length} MCP server
-                        {plugin.mcpServers.length === 1 ? "" : "s"}
-                      </span>
-                    )}
-                    {plugin.agents.length > 0 && (
-                      <span>
-                        {plugin.agents.length} agent{plugin.agents.length === 1 ? "" : "s"}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <NovaSwitch
-                  ariaLabel={`${plugin.enabled ? "Disable" : "Enable"} ${plugin.name}`}
-                  checked={plugin.enabled}
-                  disabled={togglingPlugin === plugin.name}
-                  onChange={(checked) => void handleTogglePlugin(plugin.name, checked)}
-                />
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* TAB B: MCP SERVERS */}
-      {activeSubTab === "mcp" && (
-        <section className="hub-card settings-group-card" role="tabpanel">
-          <div className="agy-mcp-form">
-            <input
-              type="text"
-              className="nova-input"
-              placeholder="Server name"
-              value={mcpName}
-              onChange={(e) => setMcpName(e.target.value)}
-            />
-            <input
-              type="text"
-              className="nova-input"
-              placeholder="Command or URL"
-              value={mcpTarget}
-              onChange={(e) => setMcpTarget(e.target.value)}
-            />
-            <input
-              type="text"
-              className="nova-input"
-              placeholder="Optional args"
-              value={mcpArgs}
-              onChange={(e) => setMcpArgs(e.target.value)}
-            />
-            <button
-              type="button"
-              className="nova-btn nova-btn-primary nova-btn-xs"
-              disabled={!mcpName.trim() || !mcpTarget.trim() || mutatingMcp}
-              onClick={() => void handleAddMcp()}
-            >
-              <Plus size={13} />
-              <span>Add MCP</span>
-            </button>
-          </div>
-
-          <div className="agy-plugin-list">
-            {(overview?.mcpServers ?? []).length === 0 ? (
-              <div className="settings-empty-note">No MCP servers configured.</div>
-            ) : (
-              (overview?.mcpServers ?? []).map((srv) => (
-                <div key={`${srv.source}:${srv.name}`} className="agy-plugin-row">
-                  <div className="agy-plugin-info">
-                    <div className="agy-plugin-title-row">
-                      <strong>{srv.name}</strong>
-                      <span className={srv.enabled ? "badge-ok" : "badge-warn"}>
-                        {srv.enabled ? "Active" : "Disabled"}
-                      </span>
-                      <span className="workspace-chip">{srv.source}</span>
-                    </div>
-                    {(srv.command || srv.url) && (
-                      <div className="agy-plugin-meta">
-                        <code>{srv.url || srv.command}</code>
-                      </div>
-                    )}
-                  </div>
-                  {!srv.managedByPlugin && (
-                    <div className="nova-btn-group">
-                      <button
-                        type="button"
-                        className="nova-btn nova-btn-ghost nova-btn-xs"
-                        disabled={mutatingMcp}
-                        onClick={() =>
-                          void handleMcpAction(srv.enabled ? "disable" : "enable", srv.name)
-                        }
-                      >
-                        {srv.enabled ? "Disable" : "Enable"}
-                      </button>
-                      <button
-                        type="button"
-                        className="nova-btn nova-btn-deny nova-btn-xs"
-                        title="Remove MCP server"
-                        disabled={mutatingMcp}
-                        onClick={() => void handleMcpAction("remove", srv.name)}
-                      >
-                        <Trash2 size={11} />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* TAB C: NATIVE PERMISSION RULES */}
-      {activeSubTab === "permissions" && (
-        <section className="hub-card settings-group-card" role="tabpanel">
-          <div className="agy-rule-form">
-            <NovaSelect
-              ariaLabel="Rule list"
-              value={ruleList}
-              options={[
-                { value: "allow", label: "Allow" },
-                { value: "ask", label: "Ask" },
-                { value: "deny", label: "Deny" },
-              ]}
-              onChange={(next) => setRuleList(next as "allow" | "ask" | "deny")}
-            />
-            <input
-              type="text"
-              className="nova-input"
-              placeholder="e.g. command(npm test) or write_file(src/)"
-              value={ruleInput}
-              onChange={(e) => setRuleInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void handleAddRule();
-              }}
-            />
-            <button
-              type="button"
-              className="nova-btn nova-btn-primary nova-btn-xs"
-              disabled={!ruleInput.trim() || mutatingRule}
-              onClick={() => void handleAddRule()}
-            >
-              <Plus size={13} />
-              <span>Add</span>
-            </button>
-          </div>
-
-          <div className="agy-rules-columns">
-            {(["allow", "ask", "deny"] as const).map((bucket) => {
-              const entries = overview?.permissions?.[bucket] ?? [];
-              return (
-                <div key={bucket} className="agy-rule-bucket">
-                  <div className={`agy-rule-bucket-title is-${bucket}`}>
-                    {bucket.toUpperCase()} ({entries.length})
-                  </div>
-                  {entries.length === 0 ? (
-                    <div className="muted-note" style={{ fontSize: 11.5 }}>
-                      None
-                    </div>
-                  ) : (
-                    <div className="agy-rule-chips">
-                      {entries.map((r) => (
-                        <span key={r} className="agy-rule-chip">
-                          <code>{r}</code>
-                          <button
-                            type="button"
-                            title="Remove rule"
-                            disabled={mutatingRule}
-                            onClick={() => void handleRemoveRule(bucket, r)}
-                          >
-                            <Trash2 size={11} />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-          <div
-            className="agy-permissions-meta"
-            title={`Rules stored in ${overview?.permissions.settingsPath || "~/.gemini/antigravity-cli/settings.json"}`}
-          >
-            Rule order: <strong>Deny</strong> → <strong>Ask</strong> → <strong>Allow</strong>
-          </div>
-        </section>
-      )}
+      {activeSubTab === "plugins" && renderPluginsPanel(false)}
+      {activeSubTab === "mcp" && renderMcpPanel(false)}
+      {activeSubTab === "permissions" && renderPermissionsPanel(false)}
     </div>
   );
 };

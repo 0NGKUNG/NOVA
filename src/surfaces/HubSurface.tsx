@@ -1,41 +1,35 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Check,
   ChevronRight,
   Cpu,
-  Monitor,
-  Package,
   Plus,
   Search,
   SlidersHorizontal,
-  Terminal,
   Trash2,
 } from "lucide-react";
 import { NovaSnapshot } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { Nova } from "../components/Nova";
 import { NovaSelect, NovaSwitch, SettingRow, StatusBanner } from "../components/NovaSwitch";
-import { AgentBrandIcon } from "../components/AgentComposer";
-import { AgentsSettingsSection } from "../components/AgentsSettingsSection";
-import { AgyWorkspaceAdminSection } from "../components/AgyWorkspaceAdminSection";
+import { AgentsFocusTarget, AgentsSettingsSection } from "../components/AgentsSettingsSection";
 
 interface HubSurfaceProps {
   snapshot: NovaSnapshot;
 }
 
-type SettingsSection = "general" | "agents" | "agy_workspace" | "hooks";
-type DesktopAppId = "antigravity_app";
+type SettingsSection = "general" | "agents";
 
-function formatAppPresetLabel(preset?: string): { text: string; cls: string } {
+function formatAppPresetLabel(preset?: string): string {
   switch (preset) {
     case "turbo":
-      return { text: "App Preset: Turbo · Passthrough", cls: "badge-ok" };
+      return "Preset: Turbo · Passthrough";
     case "request_review":
-      return { text: "App Preset: Request Review", cls: "badge-warn" };
+      return "Preset: Request Review";
     case "auto":
-      return { text: "App Preset: Auto", cls: "workspace-chip" };
+      return "Preset: Auto";
     default:
-      return { text: "App Preset: Default", cls: "workspace-chip" };
+      return "Preset: Default";
   }
 }
 
@@ -43,6 +37,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
   const { settings, agyHooks } = snapshot;
 
   const [section, setSection] = useState<SettingsSection>("general");
+  const [focusAgent, setFocusAgent] = useState<AgentsFocusTarget | null>(null);
   const [sidebarSearch, setSidebarSearch] = useState("");
   const [hookBanner, setHookBanner] = useState<{
     tone: "info" | "success" | "error";
@@ -53,13 +48,24 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
     try {
       const raw = localStorage.getItem("nova_hub_target_section");
       if (!raw) return;
-      const parsed = JSON.parse(raw) as { section?: SettingsSection; ts?: number };
+      const parsed = JSON.parse(raw) as {
+        section?: SettingsSection | "agy_workspace" | "hooks";
+        ts?: number;
+      };
       if (
         parsed.section &&
         ["general", "agents", "agy_workspace", "hooks"].includes(parsed.section) &&
         (!parsed.ts || Date.now() - parsed.ts < 15_000)
       ) {
-        setSection(parsed.section);
+        if (parsed.section === "agy_workspace") {
+          setSection("agents");
+          setFocusAgent({ id: "agy", subTab: "quota", token: Date.now() });
+        } else if (parsed.section === "hooks") {
+          setSection("agents");
+          setFocusAgent({ id: "agy", subTab: "app_hooks", token: Date.now() });
+        } else {
+          setSection(parsed.section);
+        }
         localStorage.removeItem("nova_hub_target_section");
       }
     } catch {
@@ -80,38 +86,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
     };
   }, [consumeTargetSection]);
 
-  // Desktop Apps tab state & underline indicator
-  const [selectedDesktopApp, setSelectedDesktopApp] = useState<DesktopAppId>("antigravity_app");
-  const desktopTabListRef = useRef<HTMLDivElement | null>(null);
-  const desktopTabRefs = useRef<Partial<Record<DesktopAppId, HTMLButtonElement | null>>>({});
-  const [desktopIndicator, setDesktopIndicator] = useState<{ left: number; width: number }>({
-    left: 0,
-    width: 0,
-  });
-
-  const measureDesktopIndicator = useCallback(() => {
-    const btn = desktopTabRefs.current[selectedDesktopApp];
-    if (!btn) return;
-    setDesktopIndicator((prev) =>
-      prev.left === btn.offsetLeft && prev.width === btn.offsetWidth
-        ? prev
-        : { left: btn.offsetLeft, width: btn.offsetWidth }
-    );
-  }, [selectedDesktopApp]);
-
-  useLayoutEffect(() => {
-    if (section !== "hooks") return;
-    measureDesktopIndicator();
-    const listEl = desktopTabListRef.current;
-    if (!listEl || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measureDesktopIndicator);
-    observer.observe(listEl);
-    const activeBtn = desktopTabRefs.current[selectedDesktopApp];
-    if (activeBtn) observer.observe(activeBtn);
-    return () => observer.disconnect();
-  }, [section, selectedDesktopApp, measureDesktopIndicator, agyHooks.novaInstalled]);
-
-  // Rule creator
+  // Antigravity Desktop App rule creator state
   const [rulePattern, setRulePattern] = useState("");
   const [ruleTool, setRuleTool] = useState("run_command");
   const [ruleAction, setRuleAction] = useState<"allow" | "deny">("allow");
@@ -132,23 +107,10 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
     },
     {
       id: "agents",
-      label: "CLI Agents",
-      keywords: "cli agents agy codex default model effort permission usage sandbox accounts",
+      label: "Agents",
+      keywords:
+        "agents cli agy codex antigravity app desktop hooks.json backup rules auto-approve risk turbo preset activity pill chime coucou default model effort permission usage sandbox accounts plugins skills mcp servers settings.json tier version update switch account login custom agents",
       icon: <Cpu size={15} />,
-    },
-    {
-      id: "hooks",
-      label: "Desktop Apps",
-      keywords:
-        "desktop apps antigravity app hooks.json backup rules auto-approve risk turbo preset activity pill chime coucou",
-      icon: <Monitor size={15} />,
-    },
-    {
-      id: "agy_workspace",
-      label: "AGY CLI Workspace",
-      keywords:
-        "agy plugins skills mcp servers settings.json rules tier version update switch account login custom agents",
-      icon: <Package size={15} />,
     },
   ];
 
@@ -160,9 +122,311 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
     );
   }, [sidebarSearch]);
 
-  const presetBadge = agyHooks.detectedAppPreset
+  const presetLabel = agyHooks.detectedAppPreset
     ? formatAppPresetLabel(agyHooks.detectedAppPreset)
     : null;
+  const hooksFileName = agyHooks.hooksJsonPath.split(/[\\/]/).pop() || "hooks.json";
+
+  const handleInstallHooks = async () => {
+    const r = await novaApi.applyAntigravityHooks("install");
+    setHookBanner(
+      r.ok
+        ? {
+            tone: "success",
+            text: `Installed NOVA hooks. Backup saved at ${r.backupPath ?? "config dir"}.`,
+          }
+        : { tone: "error", text: r.error || "Failed to install hooks." }
+    );
+  };
+
+  const handleUninstallHooks = async () => {
+    const r = await novaApi.applyAntigravityHooks("uninstall");
+    setHookBanner(
+      r.ok
+        ? { tone: "info", text: "Removed NOVA hooks cleanly." }
+        : { tone: "error", text: r.error || "Failed to remove hooks." }
+    );
+  };
+
+  const renderAppHooksPanel = () => (
+    <section className="agent-rail-panel agent-panel-enter" role="tabpanel">
+      <div className="agent-rail-panel-head">
+        <div>
+          <h3>Desktop App &amp; Hooks</h3>
+          <p
+            className="agent-rail-panel-desc"
+            title={`Hooks file: ${agyHooks.hooksJsonPath}`}
+          >
+            {[
+              presetLabel || "Antigravity Desktop App",
+              hooksFileName,
+              agyHooks.coucouDetected
+                ? `Coucou ${agyHooks.coucouEnabled ? "Enabled" : "Paused"}`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        </div>
+
+        <div className="nova-btn-group">
+          <button
+            type="button"
+            className="nova-btn nova-btn-primary nova-btn-xs"
+            title="Updates hooks.json and saves a dated backup."
+            onClick={() => void handleInstallHooks()}
+          >
+            <Check size={13} />
+            <span>{agyHooks.novaInstalled ? "Refresh Hooks" : "Install Hooks"}</span>
+          </button>
+
+          {agyHooks.novaInstalled && (
+            <button
+              type="button"
+              className="nova-btn nova-btn-deny nova-btn-xs"
+              onClick={() => void handleUninstallHooks()}
+            >
+              Uninstall
+            </button>
+          )}
+
+          {agyHooks.coucouDetected && (
+            <button
+              type="button"
+              className="nova-btn nova-btn-ghost nova-btn-xs"
+              onClick={() =>
+                void novaApi.applyAntigravityHooks(
+                  agyHooks.coucouEnabled ? "disable_coucou" : "enable_coucou"
+                )
+              }
+            >
+              {agyHooks.coucouEnabled ? "Pause Coucou" : "Resume Coucou"}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {hookBanner && (
+        <StatusBanner
+          tone={hookBanner.tone}
+          message={hookBanner.text}
+          onDismiss={() => setHookBanner(null)}
+        />
+      )}
+
+      <div className="settings-rows agent-rail-settings-rows">
+        <SettingRow
+          title="Show activity in Island"
+          description="Mirror live Antigravity Desktop App progress in the folded Island pill."
+        >
+          <NovaSwitch
+            ariaLabel="Show Desktop App activity in folded pill"
+            checked={Boolean(settings.showAppActivityInPill)}
+            onChange={(checked) =>
+              void novaApi.saveSettings({
+                ...settings,
+                showAppActivityInPill: checked,
+              })
+            }
+          />
+        </SettingRow>
+
+        <SettingRow
+          title="Completion chime"
+          description={
+            !settings.soundEnabled
+              ? "Enable NOVA sounds in General first."
+              : "Play a subtle chime when Antigravity App finishes a turn."
+          }
+          disabled={!settings.soundEnabled}
+        >
+          <NovaSwitch
+            ariaLabel="Desktop App completion chime"
+            disabled={!settings.soundEnabled}
+            checked={Boolean(settings.appCompletionSoundEnabled)}
+            onChange={(checked) =>
+              void novaApi.saveSettings({
+                ...settings,
+                appCompletionSoundEnabled: checked,
+              })
+            }
+          />
+        </SettingRow>
+
+        <SettingRow
+          title="Show approvals in NOVA"
+          description="Route Antigravity App command and edit prompts into the NOVA Alert UI."
+        >
+          <NovaSwitch
+            ariaLabel="Approve Desktop App actions in NOVA Alert UI"
+            checked={settings.agyApproveInIsland}
+            onChange={(checked) =>
+              void novaApi.saveSettings({
+                ...settings,
+                agyApproveInIsland: checked,
+              })
+            }
+          />
+        </SettingRow>
+
+        <SettingRow
+          title="Auto-approve safe read-only commands"
+          description="Automatically allow verified read-only inspection commands without prompting."
+        >
+          <NovaSwitch
+            ariaLabel="Auto-approve verified read-only commands"
+            checked={settings.autoApproveSafeReads}
+            onChange={(checked) =>
+              void novaApi.saveSettings({
+                ...settings,
+                autoApproveSafeReads: checked,
+              })
+            }
+          />
+        </SettingRow>
+      </div>
+
+      <div className="agent-rail-hooks-meta">
+        <div className="settings-disclosure">
+          <button
+            type="button"
+            className="settings-disclosure-trigger"
+            aria-expanded={diffPreviewOpen}
+            title={agyHooks.hooksJsonPath}
+            onClick={() => setDiffPreviewOpen((v) => !v)}
+          >
+            <ChevronRight
+              size={13}
+              className={`settings-disclosure-chev ${diffPreviewOpen ? "is-open" : ""}`}
+            />
+            <span>
+              Preview unified diff for <code>{hooksFileName}</code>
+            </span>
+          </button>
+          {diffPreviewOpen && (
+            <pre className="nova-diff-pre" style={{ marginTop: 10 }}>
+              {agyHooks.diffPreview}
+            </pre>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+
+  const renderAppRulesPanel = () => (
+    <section className="agent-rail-panel agent-panel-enter" role="tabpanel">
+      <div className="agent-rail-panel-head">
+        <div>
+          <h3>Approval Rules</h3>
+          <p className="agent-rail-panel-desc">
+            Allow or block specific Antigravity Desktop App tool patterns. Deny rules always take
+            priority, including in Turbo mode.
+          </p>
+        </div>
+      </div>
+
+      <div className="hooks-rule-form">
+        <NovaSelect
+          ariaLabel="Rule action"
+          value={ruleAction}
+          options={[
+            { value: "allow", label: "Allow" },
+            { value: "deny", label: "Block" },
+          ]}
+          onChange={(next) => setRuleAction(next as "allow" | "deny")}
+        />
+        <NovaSelect
+          ariaLabel="Tool matcher"
+          value={ruleTool}
+          options={[
+            { value: "run_command", label: "run_command" },
+            { value: "edit_file", label: "edit_file" },
+            { value: "*", label: "Any tool (*)" },
+          ]}
+          onChange={setRuleTool}
+        />
+        <NovaSelect
+          ariaLabel="Rule scope"
+          value={ruleScope}
+          options={[
+            { value: "global", label: "Global" },
+            { value: "workspace", label: "Workspace" },
+          ]}
+          onChange={(next) => setRuleScope(next as "global" | "workspace")}
+        />
+        <input
+          className="nova-input"
+          placeholder="Command prefix or pattern"
+          value={rulePattern}
+          onChange={(e) => setRulePattern(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && rulePattern.trim()) {
+              void novaApi.addRule({
+                action: ruleAction,
+                scope: ruleScope,
+                toolMatcher: ruleTool,
+                pattern: rulePattern.trim(),
+                label: `${ruleAction.toUpperCase()} "${rulePattern.trim()}"`,
+              });
+              setRulePattern("");
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="nova-btn nova-btn-primary nova-btn-xs"
+          disabled={!rulePattern.trim()}
+          onClick={() => {
+            if (!rulePattern.trim()) return;
+            void novaApi.addRule({
+              action: ruleAction,
+              scope: ruleScope,
+              toolMatcher: ruleTool,
+              pattern: rulePattern.trim(),
+              label: `${ruleAction.toUpperCase()} "${rulePattern.trim()}"`,
+            });
+            setRulePattern("");
+          }}
+        >
+          <Plus size={13} /> Add rule
+        </button>
+      </div>
+
+      {snapshot.approvalRules.length === 0 ? (
+        <div
+          className="settings-empty-note"
+          title="Deny rules always take priority, including in Turbo mode."
+        >
+          No custom approval rules yet.
+        </div>
+      ) : (
+        <div className="settings-list">
+          {snapshot.approvalRules.map((r) => (
+            <div key={r.id} className="settings-list-row">
+              <div className="settings-list-main">
+                <span className={r.action === "allow" ? "badge-ok" : "badge-warn"}>
+                  {r.action.toUpperCase()}
+                </span>
+                <code className="settings-inline-code">{r.pattern}</code>
+                <span className="muted-note" style={{ fontSize: 12 }}>
+                  {r.toolMatcher} · {r.scope}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="nova-btn nova-btn-ghost nova-btn-xs"
+                title="Delete rule"
+                aria-label={`Delete rule ${r.pattern}`}
+                onClick={() => void novaApi.deleteRule(r.id)}
+              >
+                <Trash2 size={12} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
 
   return (
     <div className="nova-hub-shell theme-obsidian aura-violet">
@@ -199,6 +463,14 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
               </button>
             ))}
           </nav>
+
+          <div className="hub-sidebar-footer">
+            <span className="hub-core-status">
+              <span className="agent-tab-status-dot is-ok" aria-hidden="true" />
+              <span>Core online</span>
+            </span>
+            <span className="hub-core-version">v{snapshot.version}</span>
+          </div>
         </aside>
 
         {/* MAIN SETTINGS CONTENT */}
@@ -210,11 +482,17 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
                 <h2>General</h2>
               </header>
 
-              <section className="hub-card settings-group-card">
-                <div className="settings-group-label">Dynamic Island</div>
-                <div className="settings-rows">
+              <section className="hub-card settings-group-card general-v5-card">
+                <div className="general-v5-card-head">
+                  <h3>Dynamic Island</h3>
+                  <p className="agent-rail-panel-desc">
+                    Control hover timing and fullscreen visibility for the floating notch.
+                  </p>
+                </div>
+                <div className="settings-rows agent-rail-settings-rows">
                   <SettingRow
                     title="Collapse delay"
+                    description="How long NOVA waits after your pointer leaves before folding back into the pill."
                   >
                     <NovaSelect
                       className="settings-compact-select"
@@ -240,6 +518,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
 
                   <SettingRow
                     title="Pause on fullscreen"
+                    description="Keep NOVA tucked away automatically while watching videos or gaming in fullscreen."
                   >
                     <NovaSwitch
                       ariaLabel="Suppress during fullscreen"
@@ -255,11 +534,17 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
                 </div>
               </section>
 
-              <section className="hub-card settings-group-card">
-                <div className="settings-group-label">Audio &amp; Chimes</div>
-                <div className="settings-rows">
+              <section className="hub-card settings-group-card general-v5-card">
+                <div className="general-v5-card-head">
+                  <h3>Audio &amp; Chimes</h3>
+                  <p className="agent-rail-panel-desc">
+                    Subtle acoustic feedback for Island transitions and agent notifications.
+                  </p>
+                </div>
+                <div className="settings-rows agent-rail-settings-rows">
                   <SettingRow
                     title="NOVA sounds"
+                    description="Enable soft sound cues when hovering, receiving alerts, or finishing turns."
                   >
                     <NovaSwitch
                       ariaLabel="NOVA audio feedback"
@@ -277,372 +562,21 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
             </div>
           )}
 
-          {/* 2. CLI CODING AGENTS */}
+          {/* 2. AGENTS (UNIFIED BRAND TABS: ANTIGRAVITY [CLI + APP] & CODEX) */}
           {section === "agents" && (
             <AgentsSettingsSection
               snapshot={snapshot}
-              onOpenAgyWorkspace={() => setSection("agy_workspace")}
+              focusAgent={focusAgent}
+              antigravityDesktopApp={{
+                hooksInstalled: agyHooks.novaInstalled,
+                hooksFileName,
+                hooksJsonPath: agyHooks.hooksJsonPath,
+                approvalRulesCount: snapshot.approvalRules.length,
+                renderAppHooksPanel,
+                renderAppRulesPanel,
+              }}
             />
           )}
-
-          {/* 3. DESKTOP APPS (HOOKS, ACTIVITY, CHIMES & APPROVAL RULES) */}
-          {section === "hooks" && (
-            <div className="hub-section">
-              <header className="hub-page-header">
-                <h2>Desktop Apps</h2>
-              </header>
-
-              <div className="agent-tabs-rail">
-                <div
-                  ref={desktopTabListRef}
-                  className="agent-tabs-list"
-                  role="tablist"
-                  aria-label="Desktop apps"
-                >
-                  <button
-                    ref={(el) => {
-                      desktopTabRefs.current.antigravity_app = el;
-                    }}
-                    type="button"
-                    role="tab"
-                    id="desktop-app-tab-antigravity"
-                    aria-selected={selectedDesktopApp === "antigravity_app"}
-                    aria-controls="desktop-app-panel-antigravity"
-                    className={`agent-tab-btn ${selectedDesktopApp === "antigravity_app" ? "is-active" : ""} ${!agyHooks.novaInstalled ? "is-muted" : ""}`}
-                    onClick={() => setSelectedDesktopApp("antigravity_app")}
-                  >
-                    <AgentBrandIcon
-                      descriptor={{ id: "agy", iconPath: "/agent-agy.svg" }}
-                    />
-                    <span>Antigravity App</span>
-                    <span
-                      className={`agent-tab-status-dot ${agyHooks.novaInstalled ? "is-ok" : "is-warn"}`}
-                      title={agyHooks.novaInstalled ? "Hooks Active" : "Not Installed"}
-                      aria-hidden="true"
-                    />
-                  </button>
-                  {desktopIndicator.width > 0 && (
-                    <span
-                      className="agent-tabs-indicator"
-                      style={{
-                        width: `${desktopIndicator.width}px`,
-                        transform: `translateX(${desktopIndicator.left}px)`,
-                      }}
-                      aria-hidden="true"
-                    />
-                  )}
-                </div>
-              </div>
-
-              {hookBanner && (
-                <StatusBanner
-                  tone={hookBanner.tone}
-                  message={hookBanner.text}
-                  onDismiss={() => setHookBanner(null)}
-                />
-              )}
-
-              {selectedDesktopApp === "antigravity_app" && (
-                <div
-                  id="desktop-app-panel-antigravity"
-                  role="tabpanel"
-                  aria-labelledby="desktop-app-tab-antigravity"
-                  className="desktop-app-panel agent-panel-enter"
-                >
-                  <section className="hub-card settings-group-card agent-settings-card">
-                    <div className="agent-card-header">
-                      <div className="agent-settings-title-wrap">
-                        <div className="agent-settings-title-row">
-                          <AgentBrandIcon
-                            descriptor={{ id: "agy", iconPath: "/agent-agy.svg" }}
-                          />
-                          <strong>Antigravity App</strong>
-                          <span className={agyHooks.novaInstalled ? "badge-ok" : "badge-warn"}>
-                            {agyHooks.novaInstalled ? "Hooks Active" : "Not Installed"}
-                          </span>
-                          {presetBadge && (
-                            <span
-                              className={presetBadge.cls}
-                              title="Detected live from ~/.gemini/config/config.json (per-project overrides are also respected at runtime)"
-                            >
-                              {presetBadge.text}
-                            </span>
-                          )}
-                          {agyHooks.coucouDetected && (
-                            <span className="workspace-chip">
-                              Coucou ({agyHooks.coucouEnabled ? "Enabled" : "Paused"})
-                            </span>
-                          )}
-                        </div>
-                        <div className="agent-settings-meta-row">
-                          <span
-                            className="agent-settings-cli-path"
-                            title={`Hooks file: ${agyHooks.hooksJsonPath}`}
-                            aria-label={`Hooks file: ${agyHooks.hooksJsonPath}`}
-                          >
-                            <Terminal size={12} />
-                            <code>
-                              {agyHooks.hooksJsonPath.split(/[\\/]/).pop() || "hooks.json"}
-                            </code>
-                          </span>
-                          <span className="agent-settings-caps-text">
-                            · Live Hooks · Approvals
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="nova-btn-group">
-                        <button
-                          type="button"
-                          className="nova-btn nova-btn-primary nova-btn-xs"
-                          title="Updates hooks.json and saves a dated backup."
-                          onClick={async () => {
-                            const r = await novaApi.applyAntigravityHooks("install");
-                            setHookBanner(
-                              r.ok
-                                ? {
-                                    tone: "success",
-                                    text: `Installed NOVA hooks. Backup saved at ${r.backupPath ?? "config dir"}.`,
-                                  }
-                                : { tone: "error", text: r.error || "Failed to install hooks." }
-                            );
-                          }}
-                        >
-                          <Check size={13} />
-                          <span>{agyHooks.novaInstalled ? "Refresh Hooks" : "Install Hooks"}</span>
-                        </button>
-
-                        {agyHooks.novaInstalled && (
-                          <button
-                            type="button"
-                            className="nova-btn nova-btn-deny nova-btn-xs"
-                            onClick={async () => {
-                              const r = await novaApi.applyAntigravityHooks("uninstall");
-                              setHookBanner(
-                                r.ok
-                                  ? { tone: "info", text: "Removed NOVA hooks cleanly." }
-                                  : { tone: "error", text: r.error || "Failed to remove hooks." }
-                              );
-                            }}
-                          >
-                            Uninstall
-                          </button>
-                        )}
-
-                        {agyHooks.coucouDetected && (
-                          <button
-                            type="button"
-                            className="nova-btn nova-btn-ghost nova-btn-xs"
-                            onClick={() =>
-                              void novaApi.applyAntigravityHooks(
-                                agyHooks.coucouEnabled ? "disable_coucou" : "enable_coucou"
-                              )
-                            }
-                          >
-                            {agyHooks.coucouEnabled ? "Pause Coucou" : "Resume Coucou"}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="settings-rows agent-settings-rows">
-                      <SettingRow title="Show activity in Island">
-                        <NovaSwitch
-                          ariaLabel="Show Desktop App activity in folded pill"
-                          checked={Boolean(settings.showAppActivityInPill)}
-                          onChange={(checked) =>
-                            void novaApi.saveSettings({
-                              ...settings,
-                              showAppActivityInPill: checked,
-                            })
-                          }
-                        />
-                      </SettingRow>
-
-                      <SettingRow
-                        title="Completion chime"
-                        description={
-                          !settings.soundEnabled
-                            ? "Enable NOVA sounds in General first."
-                            : undefined
-                        }
-                        disabled={!settings.soundEnabled}
-                      >
-                        <NovaSwitch
-                          ariaLabel="Desktop App completion chime"
-                          disabled={!settings.soundEnabled}
-                          checked={Boolean(settings.appCompletionSoundEnabled)}
-                          onChange={(checked) =>
-                            void novaApi.saveSettings({
-                              ...settings,
-                              appCompletionSoundEnabled: checked,
-                            })
-                          }
-                        />
-                      </SettingRow>
-
-                      <SettingRow title="Show approvals in NOVA">
-                        <NovaSwitch
-                          ariaLabel="Approve Desktop App actions in NOVA Alert UI"
-                          checked={settings.agyApproveInIsland}
-                          onChange={(checked) =>
-                            void novaApi.saveSettings({
-                              ...settings,
-                              agyApproveInIsland: checked,
-                            })
-                          }
-                        />
-                      </SettingRow>
-
-                      <SettingRow title="Auto-approve safe read-only commands">
-                        <NovaSwitch
-                          ariaLabel="Auto-approve verified read-only commands"
-                          checked={settings.autoApproveSafeReads}
-                          onChange={(checked) =>
-                            void novaApi.saveSettings({
-                              ...settings,
-                              autoApproveSafeReads: checked,
-                            })
-                          }
-                        />
-                      </SettingRow>
-                    </div>
-
-                    <div className="settings-disclosure desktop-app-disclosure">
-                      <button
-                        type="button"
-                        className="settings-disclosure-trigger"
-                        aria-expanded={diffPreviewOpen}
-                        onClick={() => setDiffPreviewOpen((v) => !v)}
-                      >
-                        <ChevronRight
-                          size={13}
-                          className={`settings-disclosure-chev ${diffPreviewOpen ? "is-open" : ""}`}
-                        />
-                        <span>
-                          Preview unified diff for <code>hooks.json</code>
-                        </span>
-                      </button>
-                      {diffPreviewOpen && (
-                        <pre className="nova-diff-pre" style={{ marginTop: 10 }}>
-                          {agyHooks.diffPreview}
-                        </pre>
-                      )}
-                    </div>
-                  </section>
-
-                  <section className="hub-card settings-group-card">
-                <div className="settings-group-label">
-                  Custom Rules ({snapshot.approvalRules.length})
-                </div>
-
-                <div className="hooks-rule-form">
-                  <NovaSelect
-                    ariaLabel="Rule action"
-                    value={ruleAction}
-                    options={[
-                      { value: "allow", label: "Allow" },
-                      { value: "deny", label: "Block" },
-                    ]}
-                    onChange={(next) => setRuleAction(next as "allow" | "deny")}
-                  />
-                  <NovaSelect
-                    ariaLabel="Tool matcher"
-                    value={ruleTool}
-                    options={[
-                      { value: "run_command", label: "run_command" },
-                      { value: "edit_file", label: "edit_file" },
-                      { value: "*", label: "Any tool (*)" },
-                    ]}
-                    onChange={setRuleTool}
-                  />
-                  <NovaSelect
-                    ariaLabel="Rule scope"
-                    value={ruleScope}
-                    options={[
-                      { value: "global", label: "Global" },
-                      { value: "workspace", label: "Workspace" },
-                    ]}
-                    onChange={(next) => setRuleScope(next as "global" | "workspace")}
-                  />
-                  <input
-                    className="nova-input"
-                    placeholder="Command prefix or pattern"
-                    value={rulePattern}
-                    onChange={(e) => setRulePattern(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && rulePattern.trim()) {
-                        void novaApi.addRule({
-                          action: ruleAction,
-                          scope: ruleScope,
-                          toolMatcher: ruleTool,
-                          pattern: rulePattern.trim(),
-                          label: `${ruleAction.toUpperCase()} "${rulePattern.trim()}"`,
-                        });
-                        setRulePattern("");
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="nova-btn nova-btn-primary nova-btn-xs"
-                    disabled={!rulePattern.trim()}
-                    onClick={() => {
-                      if (!rulePattern.trim()) return;
-                      void novaApi.addRule({
-                        action: ruleAction,
-                        scope: ruleScope,
-                        toolMatcher: ruleTool,
-                        pattern: rulePattern.trim(),
-                        label: `${ruleAction.toUpperCase()} "${rulePattern.trim()}"`,
-                      });
-                      setRulePattern("");
-                    }}
-                  >
-                    <Plus size={13} /> Add rule
-                  </button>
-                </div>
-
-                {snapshot.approvalRules.length === 0 ? (
-                  <div
-                    className="settings-empty-note"
-                    title="Deny rules always take priority, including in Turbo mode."
-                  >
-                    No custom rules yet.
-                  </div>
-                ) : (
-                  <div className="settings-list">
-                    {snapshot.approvalRules.map((r) => (
-                      <div key={r.id} className="settings-list-row">
-                        <div className="settings-list-main">
-                          <span className={r.action === "allow" ? "badge-ok" : "badge-warn"}>
-                            {r.action.toUpperCase()}
-                          </span>
-                          <code className="settings-inline-code">{r.pattern}</code>
-                          <span className="muted-note" style={{ fontSize: 11.5 }}>
-                            {r.toolMatcher} · {r.scope}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          className="nova-btn nova-btn-ghost nova-btn-xs"
-                          title="Delete rule"
-                          onClick={() => void novaApi.deleteRule(r.id)}
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 4. AGY CLI WORKSPACE ADMIN (ACCOUNT, RULES, PLUGINS, MCP, UPDATE) */}
-          {section === "agy_workspace" && <AgyWorkspaceAdminSection snapshot={snapshot} />}
         </main>
       </div>
     </div>
