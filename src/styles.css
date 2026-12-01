@@ -80,13 +80,11 @@ body[data-surface="hub"] #root {
   overflow: hidden;
 }
 
+html[data-surface="island"],
 body[data-surface="island"] {
   background: transparent !important;
   overflow: hidden;
-}
-
-html[data-surface="island"] {
-  background: transparent !important;
+  overscroll-behavior: none;
 }
 
 /* AURA PALETTE & THEME */
@@ -4771,6 +4769,8 @@ select:focus-visible,
   flex-direction: column;
   gap: 7px;
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: pan-y;
 }
 
 .history-popover-head {
@@ -4834,6 +4834,9 @@ select:focus-visible,
   flex-direction: column;
   gap: 2px;
   overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: none;
+  touch-action: pan-y;
 }
 
 .history-popover-item {
@@ -9105,6 +9108,11 @@ select:focus-visible,
   max-height: none;
   gap: 2px;
   padding: 8px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: none;
+  touch-action: pan-y;
+  user-select: none;
 }
 
 .history-section-label {
@@ -9112,6 +9120,8 @@ select:focus-visible,
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  max-width: 100%;
+  min-width: 0;
   padding: 4px 10px 3px;
   font-size: 9.5px;
   font-weight: 640;
@@ -9131,6 +9141,9 @@ select:focus-visible,
   display: flex;
   align-items: flex-start;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 9px;
@@ -9198,6 +9211,8 @@ select:focus-visible,
   font-weight: 540;
   line-height: 1.38;
   color: #e9e8f0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .history-item-badges {
@@ -9205,13 +9220,16 @@ select:focus-visible,
   flex-wrap: wrap;
   align-items: center;
   gap: 5px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .history-item-project {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: 175px;
+  max-width: min(175px, 100%);
+  min-width: 0;
   height: 18px;
   padding: 0 6px;
   border-radius: 6px;
@@ -9349,6 +9367,7 @@ select:focus-visible,
   font: inherit;
   font-size: 12px;
   outline: none;
+  user-select: text;
   transition: border-color 120ms ease;
 }
 
@@ -9532,6 +9551,24 @@ select:focus-visible,
 .nova-project-menu-add:focus-visible {
   outline: 1.5px solid rgba(161, 161, 170, 0.48);
   outline-offset: 1px;
+}
+
+.history-popover-item-main:focus-visible {
+  outline-offset: -1.5px;
+}
+
+.perm-menu.is-portaled,
+.model-effort-list,
+.model-effort-panel,
+.agent-usage-menu,
+.nova-project-menu,
+.agent-provider-menu,
+.composer-autocomplete-menu,
+.nova-select-menu,
+.nova-select-menu.is-portaled {
+  overflow-x: hidden;
+  overscroll-behavior: none;
+  touch-action: pan-y;
 }
 
 .agent-tab-btn:focus-visible {

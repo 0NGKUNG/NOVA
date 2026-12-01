@@ -565,3 +565,44 @@ test("Agent usage grouping nests each usage window strictly under its own model 
     effort: "high",
   });
 });
+
+test("PastCliHistoryPopover list is strictly locked to vertical scrolling with zero horizontal pan/overscroll", () => {
+  const css = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
+  const popoverSrc = fs.readFileSync(
+    path.resolve("src/components/PastCliHistoryPopover.tsx"),
+    "utf8"
+  );
+
+  // Every .history-popover-list block must lock horizontal overflow, overscroll, and touch panning
+  const listBlocks = [...css.matchAll(/\.history-popover-list\s*\{([^}]*)\}/g)].map((m) => m[1]);
+  assert.ok(listBlocks.length >= 2, "Expected base and V5 .history-popover-list CSS rules");
+  for (const block of listBlocks) {
+    assert.match(block, /overflow-y:\s*auto/);
+    assert.match(block, /overflow-x:\s*hidden/);
+    assert.match(block, /overscroll-behavior:\s*none/);
+    assert.match(block, /touch-action:\s*pan-y/);
+  }
+
+  // Row titles must wrap unbreakable tokens and rows must clamp width to 100%
+  assert.match(
+    css,
+    /\.history-popover-item\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;/s
+  );
+  assert.match(
+    css,
+    /\.history-item-title\s*\{[^}]*overflow-wrap:\s*anywhere;/s
+  );
+
+  // Island root must also disable viewport overscroll bounce
+  assert.match(
+    css,
+    /html\[data-surface="island"\],\s*body\[data-surface="island"\]\s*\{[^}]*overflow:\s*hidden;[^}]*overscroll-behavior:\s*none;/s
+  );
+
+  // Component-level guard snaps scrollLeft back to 0 if focus/selection ever nudges it
+  assert.ok(
+    popoverSrc.includes("e.currentTarget.scrollLeft !== 0") &&
+      popoverSrc.includes("e.currentTarget.scrollLeft = 0"),
+    "PastCliHistoryPopover list should guard against non-zero scrollLeft"
+  );
+});
