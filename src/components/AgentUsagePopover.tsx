@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Gauge, LogIn, RefreshCw } from "lucide-react";
 import { AgentDefaultConfig, AgentDescriptor, AgentUsageSnapshot } from "../types";
@@ -6,6 +6,13 @@ import { novaApi } from "../lib/novaClient";
 import { notifyIslandPopoverSelect } from "../lib/islandHover";
 import { groupUsageWindows } from "../agents/registry";
 import { invalidateAndRefreshAgentUsage, useAgentUsage } from "../agents/usageCache";
+import {
+  computeSlotLowestRemaining,
+  evaluateSnapshotWindow,
+  formatSnapshotAge,
+  syncActiveAgyAccountUsage,
+  useAgyAccountLedger,
+} from "../agents/agyAccountSnapshots";
 import { useIslandPopover } from "./IslandPopover";
 
 export function getUsageTone(remainingPct: number): "ok" | "warn" | "low" {
@@ -45,6 +52,38 @@ export function formatFetchedAge(fetchedAt: number): string {
 }
 
 /**
+ * Normalizes verbose quota labels like "Weekly Limit Remaining" + "weekly"
+ * into concise, non-redundant titles ("Weekly limit", "5-hour limit") since
+ * the right-hand stat explicitly says "X% left".
+ */
+export function formatUsageWindowDisplay(
+  name: string,
+  windowTag?: string | null
+): { label: string; badge: string | null } {
+  const trimmed = name.trim();
+  const stripped = trimmed.replace(/\s+remaining$/i, "").trim();
+  const lower = stripped.toLowerCase();
+  const tagLower = (windowTag ?? "").trim().toLowerCase();
+
+  if (lower === "weekly limit" || lower === "weekly") {
+    return { label: "Weekly limit", badge: null };
+  }
+  if (lower === "five hour limit" || lower === "5-hour limit" || lower === "5 hour limit") {
+    return { label: "5-hour limit", badge: null };
+  }
+
+  const label = stripped || trimmed || "Usage";
+  const badgeRedundant =
+    !tagLower ||
+    lower.includes(tagLower) ||
+    (tagLower === "5h" && lower.includes("5-hour")) ||
+    (tagLower === "5h" && lower.includes("five hour")) ||
+    (tagLower === "weekly" && lower.includes("week"));
+
+  return { label, badge: badgeRedundant ? null : (windowTag ?? null) };
+}
+
+/**
  * Renders an agent's rate-limit windows grouped properly under each group heading.
  * Reused in both the Island usage popover and Hub Settings -> Agents cards.
  */
@@ -53,7 +92,8 @@ export const AgentUsageWindowList: React.FC<{
   loading: boolean;
   error: string | null;
   onRetry: () => void;
-}> = ({ usage, loading, error, onRetry }) => {
+  isSnapshot?: boolean;
+}> = ({ usage, loading, error, onRetry, isSnapshot = false }) => {
   const groups = useMemo(
     () => (usage ? groupUsageWindows(usage.windows) : []),
     [usage]
@@ -93,30 +133,47 @@ export const AgentUsageWindowList: React.FC<{
             <div className="agent-usage-window-group-title">{section.group}</div>
           )}
           {section.windows.map((win) => {
-            const remaining = Math.max(0, Math.min(100, Math.round(win.remainingPercent)));
+            const evaluated = evaluateSnapshotWindow(win, Date.now(), isSnapshot);
+            const remaining = evaluated.remaining;
             const tone = getUsageTone(remaining);
-            const resetInfo = formatResetCountdown(win.resetsAt);
+            const resetInfo = evaluated.resetPassed ? null : formatResetCountdown(win.resetsAt);
+            const display = formatUsageWindowDisplay(win.name, win.window);
+            const resetFullTitle = win.resetsAt
+              ? `Window reset at ${new Date(Date.parse(win.resetsAt)).toLocaleString()} — switch to this account to confirm live usage.`
+              : "Reset window passed";
             return (
               <div
                 className="agent-usage-window-card"
                 key={win.id}
                 title={
-                  resetInfo?.full ||
-                  `${win.name}${win.window ? ` · ${win.window}` : ""}`
+                  evaluated.resetPassed
+                    ? `${display.label}: ${resetFullTitle}`
+                    : resetInfo?.full
+                      ? `${display.label}: ${remaining}% left · ${resetInfo.full}`
+                      : `${display.label}: ${remaining}% left`
                 }
               >
                 <div className="agent-usage-window-row">
                   <span className="agent-usage-window-name">
-                    {win.name}
-                    {win.window && <em>{win.window}</em>}
+                    {display.label}
+                    {display.badge && <em>{display.badge}</em>}
                   </span>
                   <span className="agent-usage-window-stats">
-                    {resetInfo && <small>↻ {resetInfo.short}</small>}
-                    <b className={`tone-${tone}`}>{remaining}%</b>
+                    {resetInfo && (
+                      <small title={resetInfo.full}>↻ {resetInfo.short}</small>
+                    )}
+                    {evaluated.resetPassed ? (
+                      <b className="tone-ok is-projected">~100% (reset)</b>
+                    ) : (
+                      <b className={`tone-${tone}`}>{remaining}% left</b>
+                    )}
                   </span>
                 </div>
                 <div className="agent-usage-window-track">
-                  <span className={`tone-${tone}`} style={{ width: `${remaining}%` }} />
+                  <span
+                    className={`tone-${tone} ${evaluated.resetPassed ? "is-projected" : ""}`}
+                    style={{ width: `${remaining}%` }}
+                  />
                 </div>
               </div>
             );
@@ -141,6 +198,29 @@ export const AgentUsagePopover: React.FC<{
     autoFetch: descriptor.available,
   });
 
+  const agyLedger = useAgyAccountLedger();
+  const activeAgySlot = useMemo(
+    () =>
+      descriptor.id === "agy"
+        ? agyLedger.slots.find((s) => s.id === agyLedger.activeSlotId) ?? agyLedger.slots[0] ?? null
+        : null,
+    [descriptor.id, agyLedger]
+  );
+  const otherAgySlots = useMemo(
+    () =>
+      descriptor.id === "agy"
+        ? agyLedger.slots.filter((s) => s.id !== agyLedger.activeSlotId)
+        : [],
+    [descriptor.id, agyLedger]
+  );
+
+  // Keep the active saved AGY account snapshot fresh whenever live usage updates in Island
+  useEffect(() => {
+    if (descriptor.id === "agy" && usage && fetchedAt > 0) {
+      syncActiveAgyAccountUsage(usage, fetchedAt, descriptor.accountTier);
+    }
+  }, [descriptor.id, descriptor.accountTier, usage, fetchedAt]);
+
   const codexAccounts = useMemo(() => {
     if (descriptor.id !== "codex_cli") return [];
     const custom = agentConfig?.accounts ?? [];
@@ -158,7 +238,7 @@ export const AgentUsagePopover: React.FC<{
     if (!usage?.windows?.length) return null;
     let lowest: number | null = null;
     for (const win of usage.windows) {
-      const pct = Math.max(0, Math.min(100, win.remainingPercent));
+      const pct = Math.max(0, Math.min(100, Math.round(win.remainingPercent)));
       if (lowest === null || pct < lowest) lowest = pct;
     }
     return lowest;
@@ -170,12 +250,12 @@ export const AgentUsagePopover: React.FC<{
     containerRef: pickerRef,
     menuRef,
     triggerSelector: ".agent-usage-trigger",
-    measureWidth: () => 276,
-    measureHeight: () => Math.min(310, menuRef.current?.scrollHeight ?? 210),
+    measureWidth: () => 282,
+    measureHeight: () => Math.min(390, menuRef.current?.scrollHeight ?? 230),
     minHeight: 100,
     gap: 7,
     margin: 8,
-    deps: [usage, loading, error, codexAccounts.length],
+    deps: [usage, loading, error, codexAccounts.length, otherAgySlots.length],
   });
 
   const showUsage = () => {
@@ -185,25 +265,31 @@ export const AgentUsagePopover: React.FC<{
   };
 
   const label = descriptor.shortName;
+  const triggerTone = lowestRemaining !== null ? getUsageTone(lowestRemaining) : null;
 
   return (
     <div className="agent-usage-picker" ref={pickerRef}>
       <button
         type="button"
-        className={`agent-usage-trigger ${open ? "is-open" : ""}`}
+        className={`agent-usage-trigger ${triggerTone ? `has-metric tone-${triggerTone}` : ""} ${open ? "is-open" : ""}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => (open ? setOpen(false) : showUsage())}
-        title={`View ${label} usage`}
+        title={
+          lowestRemaining !== null
+            ? `View ${label} usage (${lowestRemaining}% left)`
+            : `View ${label} usage`
+        }
       >
-        <Gauge size={11} />
-        <span>Usage</span>
-        {lowestRemaining !== null && (
-          <b className={`agent-usage-badge tone-${getUsageTone(lowestRemaining)}`}>
-            {lowestRemaining}%
-          </b>
+        <Gauge size={12} />
+        {lowestRemaining !== null ? (
+          <span className={`agent-usage-badge tone-${triggerTone}`}>
+            {lowestRemaining}% left
+          </span>
+        ) : (
+          <span>Usage</span>
         )}
-        <ChevronDown size={10} className={open ? "is-open" : ""} />
+        <ChevronDown size={11} className={`agy-trigger-chev ${open ? "is-open" : ""}`} />
       </button>
       {open &&
         createPortal(
@@ -223,7 +309,11 @@ export const AgentUsagePopover: React.FC<{
             <div className="agent-usage-header">
               <div>
                 <Gauge size={12} />
-                <strong>{label} Usage</strong>
+                <strong>
+                  {descriptor.id === "agy" && otherAgySlots.length > 0 && activeAgySlot
+                    ? `${label} · ${activeAgySlot.label}`
+                    : `${label} Usage`}
+                </strong>
               </div>
               <span className="agent-usage-age">
                 {fetchedAt > 0 && !loading ? formatFetchedAge(fetchedAt) : ""}
@@ -245,6 +335,43 @@ export const AgentUsagePopover: React.FC<{
               error={error}
               onRetry={() => void refresh(true)}
             />
+            {descriptor.id === "agy" && otherAgySlots.length > 0 && (
+              <div className="agent-usage-other-accounts">
+                <div className="agent-usage-other-head">Other accounts</div>
+                {otherAgySlots.map((slot) => {
+                  const summary = computeSlotLowestRemaining(slot, true);
+                  const tone = summary.lowest !== null ? getUsageTone(summary.lowest) : null;
+                  const age = formatSnapshotAge(slot.capturedAt);
+                  return (
+                    <button
+                      key={slot.id}
+                      type="button"
+                      className="agent-usage-other-row"
+                      title={`Last synced ${age}. Click to view full quota or switch account in Settings.`}
+                      onClick={(e) => {
+                        notifyIslandPopoverSelect(e);
+                        setOpen(false);
+                        void novaApi.openHubWindow("agy_workspace");
+                      }}
+                    >
+                      <span className="agent-usage-other-name">{slot.label}</span>
+                      <span className="agent-usage-other-meta">
+                        <small>{age}</small>
+                        {summary.lowest !== null ? (
+                          <b className={`tone-${tone}`}>
+                            {summary.anyResetPassed && summary.lowest === 100
+                              ? "~100%"
+                              : `${summary.lowest}% left`}
+                          </b>
+                        ) : (
+                          <small>No data</small>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             {descriptor.id === "agy" && (
               <div className="agent-usage-footer">
                 {descriptor.accountTier ? (
@@ -255,7 +382,7 @@ export const AgentUsagePopover: React.FC<{
                 <button
                   type="button"
                   className="agent-usage-switch-btn"
-                  title="Switch Google account in AGY CLI Workspace"
+                  title="Switch Google account in CLI Agents -> Antigravity CLI"
                   onClick={(e) => {
                     notifyIslandPopoverSelect(e);
                     setOpen(false);

@@ -1,4 +1,5 @@
-import React from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 
 interface NovaSwitchProps {
@@ -56,32 +57,107 @@ export const SettingRow: React.FC<SettingRowProps> = ({
 interface StatusBannerProps {
   tone?: "info" | "success" | "error";
   message: string;
+  durationMs?: number;
   onDismiss?: () => void;
 }
 
-/** Clean inline callout banner that wraps safely without ever overflowing the Settings viewport. */
+const TOAST_EXIT_MS = 170;
+
+function getToastPortalHost(): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  let host = document.getElementById("nova-toast-root");
+  if (!host) {
+    host = document.createElement("div");
+    host.id = "nova-toast-root";
+    host.className = "nova-toast-stack";
+    document.body.appendChild(host);
+  }
+  return host;
+}
+
+/**
+ * Floating top-center overlay notification toast rendered in a portal above the page.
+ * Never shifts underlying layout, pauses auto-dismiss on hover, and fades out automatically.
+ */
 export const StatusBanner: React.FC<StatusBannerProps> = ({
   tone = "info",
   message,
+  durationMs,
   onDismiss,
 }) => {
+  const [exiting, setExiting] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const [paused, setPaused] = useState(false);
+
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+  const exitTimerRef = useRef<number | null>(null);
+
+  const effectiveDurationMs =
+    durationMs ?? (tone === "error" ? 5500 : 3600);
+
+  const triggerDismiss = useCallback(() => {
+    if (exitTimerRef.current !== null) return;
+    setExiting(true);
+    exitTimerRef.current = window.setTimeout(() => {
+      exitTimerRef.current = null;
+      setDismissed(true);
+      onDismissRef.current?.();
+    }, TOAST_EXIT_MS);
+  }, []);
+
+  useEffect(() => {
+    setExiting(false);
+    setDismissed(false);
+    if (exitTimerRef.current !== null) {
+      window.clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+    }
+  }, [message, tone]);
+
+  useEffect(() => {
+    if (dismissed || exiting || paused || effectiveDurationMs <= 0) return;
+    const timer = window.setTimeout(() => {
+      triggerDismiss();
+    }, effectiveDurationMs);
+    return () => window.clearTimeout(timer);
+  }, [message, tone, effectiveDurationMs, paused, dismissed, exiting, triggerDismiss]);
+
+  useEffect(
+    () => () => {
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+      }
+    },
+    []
+  );
+
+  if (dismissed) return null;
+
   const Icon = tone === "error" ? AlertCircle : tone === "success" ? CheckCircle2 : Info;
-  return (
-    <div className={`nova-banner is-${tone}`} role={tone === "error" ? "alert" : "status"}>
+  const content = (
+    <div
+      className={`nova-banner nova-toast-banner is-${tone} ${exiting ? "is-exiting" : ""}`}
+      role={tone === "error" ? "alert" : "status"}
+      aria-live={tone === "error" ? "assertive" : "polite"}
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+    >
       <Icon size={14} className="nova-banner-icon" />
       <span className="nova-banner-text">{message}</span>
-      {onDismiss && (
-        <button
-          type="button"
-          className="nova-banner-close"
-          aria-label="Dismiss notice"
-          onClick={onDismiss}
-        >
-          <X size={12} />
-        </button>
-      )}
+      <button
+        type="button"
+        className="nova-banner-close"
+        aria-label="Dismiss notice"
+        onClick={triggerDismiss}
+      >
+        <X size={12} />
+      </button>
     </div>
   );
+
+  const portalHost = getToastPortalHost();
+  return portalHost ? createPortal(content, portalHost) : content;
 };
 
 export {
