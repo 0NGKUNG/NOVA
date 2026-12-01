@@ -628,7 +628,15 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
             )}
 
             {filtered.length > 0 && (
-              <div ref={listRef} className="history-popover-list">
+              <div
+                ref={listRef}
+                className="history-popover-list"
+                onScroll={(e) => {
+                  if (e.currentTarget.scrollLeft !== 0) {
+                    e.currentTarget.scrollLeft = 0;
+                  }
+                }}
+              >
                 {pinnedItems.length > 0 ? (
                   <>
                     <div className="history-section-label">
