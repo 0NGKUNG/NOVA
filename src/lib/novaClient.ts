@@ -7,6 +7,7 @@ import {
   AgyAdminOverview,
   AgyCliPermissionsConfig,
   ApprovalRule,
+  ChatHistoryMeta,
   CodexLoginStatus,
   InlineShellResult,
   NovaSettings,
@@ -347,6 +348,14 @@ export const novaApi = {
       sessionId,
       workspacePath,
       title,
+    }),
+  updatePastCliSessionMeta: (
+    sessionId: string,
+    patch: { customTitle?: string; pinned?: boolean }
+  ) =>
+    postJson<{ ok: boolean; meta?: ChatHistoryMeta; error?: string }>("/api/agent/sessions/meta", {
+      sessionId,
+      ...patch,
     }),
   searchWorkspaceFiles: (workspacePath: string, q: string, limit = 20) => {
     const qs = new URLSearchParams({

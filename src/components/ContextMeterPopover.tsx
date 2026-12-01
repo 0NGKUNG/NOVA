@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Minimize2 } from "lucide-react";
+import { ChevronDown, Minimize2 } from "lucide-react";
 import { notifyIslandPopoverSelect } from "../lib/islandHover";
 import { useIslandPopover } from "./IslandPopover";
 
@@ -37,6 +37,10 @@ export const ContextMeterPopover: React.FC<ContextMeterPopoverProps> = ({
 
   const pct = windowTokens > 0 ? Math.min(100, Math.max(0, Math.round((usedTokens / windowTokens) * 100))) : 0;
   const tone = pct >= 88 ? "is-high" : pct >= 70 ? "is-warn" : "";
+  const ringRadius = 4.75;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringFill = usedTokens > 0 ? Math.max(0.08, pct / 100) : 0;
+  const ringOffset = ringCircumference * (1 - ringFill);
 
   const position = useIslandPopover({
     open,
@@ -67,10 +71,38 @@ export const ContextMeterPopover: React.FC<ContextMeterPopoverProps> = ({
           })
         }
       >
-        <span className={`context-meter-dot ${tone}`} aria-hidden="true" />
+        <svg
+          className={`context-meter-ring ${tone}`}
+          width="12"
+          height="12"
+          viewBox="0 0 14 14"
+          aria-hidden="true"
+        >
+          <circle
+            className="context-meter-ring-track"
+            cx="7"
+            cy="7"
+            r={ringRadius}
+            fill="none"
+            strokeWidth="1.5"
+          />
+          <circle
+            className="context-meter-ring-fill"
+            cx="7"
+            cy="7"
+            r={ringRadius}
+            fill="none"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeDasharray={ringCircumference}
+            strokeDashoffset={ringOffset}
+            transform="rotate(-90 7 7)"
+          />
+        </svg>
         <span>
           {formatCompactTokens(usedTokens)} · {pct}%
         </span>
+        <ChevronDown size={11} className={`agy-trigger-chev ${open ? "is-open" : ""}`} />
       </button>
 
       {open &&

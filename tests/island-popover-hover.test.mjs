@@ -84,6 +84,111 @@ test("Popover placement opens ABOVE when space above fits, and BELOW only when s
     margin: 8,
   });
   assert.equal(bottomDocked.dropDown, false);
+
+  // 5. preferMoreSpace (PastCliHistoryPopover): stays on the taller side even while loading
+  // or filtering down to 1-2 items so it never gets trapped in the cramped space above.
+  const historyLoadingBelow = computePopoverPlacement({
+    triggerRect: { top: 196, bottom: 225, left: 455, right: 545 },
+    desiredHeight: 145,
+    menuWidth: 440,
+    viewportW: 900,
+    viewportH: 690,
+    gap: 7,
+    margin: 8,
+    preferMoreSpace: true,
+  });
+  assert.equal(historyLoadingBelow.dropDown, true);
+  assert.equal(historyLoadingBelow.availableHeight, 690 - 225 - 8 - 7);
+  assert.equal(historyLoadingBelow.top, 225 + 7);
+
+  // 6. preferMoreSpace still opens ABOVE when there is more vertical space above.
+  const historyBottomTrigger = computePopoverPlacement({
+    triggerRect: { top: 600, bottom: 628, left: 455, right: 545 },
+    desiredHeight: 500,
+    menuWidth: 440,
+    viewportW: 900,
+    viewportH: 690,
+    gap: 7,
+    margin: 8,
+    preferMoreSpace: true,
+  });
+  assert.equal(historyBottomTrigger.dropDown, false);
+  assert.equal(historyBottomTrigger.availableHeight, 600 - 8 - 7);
+});
+
+test("Right-docked history placement docks beside the Island when room exists and falls back on narrow monitors", async () => {
+  const {
+    computeRightDockedPopoverPlacement,
+    buildPopoverExtraRects,
+    hitTestIslandRegions,
+  } = await loadIslandHoverModule();
+
+  // 1. 1600px stage (1920/2560 @ 100%) -> docks cleanly to the right at full 372px width & 674px height
+  const wideStage = computeRightDockedPopoverPlacement({
+    anchorRect: { top: 8, bottom: 248, left: 420, right: 1180 },
+    viewportW: 1600,
+    viewportH: 690,
+    preferredWidth: 372,
+    minWidth: 310,
+    gap: 10,
+    margin: 8,
+  });
+  assert.deepEqual(wideStage, {
+    top: 8,
+    left: 1190,
+    width: 372,
+    maxHeight: 674,
+  });
+
+  // 2. 1536px stage (1080p @ 125%) -> docks cleanly to the right, clamping width to 370px
+  const mediumStage = computeRightDockedPopoverPlacement({
+    anchorRect: { top: 8, bottom: 248, left: 388, right: 1148 },
+    viewportW: 1536,
+    viewportH: 690,
+    preferredWidth: 372,
+    minWidth: 310,
+    gap: 10,
+    margin: 8,
+  });
+  assert.deepEqual(mediumStage, {
+    top: 8,
+    left: 1158,
+    width: 370,
+    maxHeight: 674,
+  });
+
+  // 3. 1280px stage (1080p @ 150%) -> only 242px to the right (< 310px minWidth) -> returns null for below fallback
+  const narrowStage = computeRightDockedPopoverPlacement({
+    anchorRect: { top: 8, bottom: 248, left: 260, right: 1020 },
+    viewportW: 1280,
+    viewportH: 690,
+    preferredWidth: 372,
+    minWidth: 310,
+    gap: 10,
+    margin: 8,
+  });
+  assert.equal(narrowStage, null);
+
+  // 4. Horizontal seam bridging between Island (right=1148) and right-docked panel (left=1158)
+  const mainRect = { x: 388, y: 8, w: 760, h: 240 };
+  const panelRect = { x: 1158, y: 8, w: 370, h: 674 };
+  const extras = buildPopoverExtraRects(mainRect, [panelRect], 2);
+  assert.equal(extras.length, 1);
+  // Crossing the 10px horizontal gap stays inside
+  assert.deepEqual(hitTestIslandRegions(1153, 80, mainRect, extras, true), {
+    inside: true,
+    onMain: false,
+  });
+  // Inside the lower part of the right panel stays inside
+  assert.deepEqual(hitTestIslandRegions(1300, 580, mainRect, extras, true), {
+    inside: true,
+    onMain: false,
+  });
+  // Open space below the main island (left of the right panel) is outside so collapse works normally
+  assert.deepEqual(hitTestIslandRegions(750, 420, mainRect, extras, true), {
+    inside: false,
+    onMain: false,
+  });
 });
 
 test("Hover area equals ONLY main island when closed, and exact (main island U modal) when modal is open", async () => {
@@ -327,6 +432,21 @@ test("IslandSurface and modular popover components wire multi-rect hit-testing w
     popoverSrc.includes("computePopoverPlacement") &&
       composerSrc.includes("notifyIslandPopoverSelect"),
     "Modular popovers must use upward-first placement and emit explicit option-select events"
+  );
+  const historySrc = fs.readFileSync(
+    path.resolve("src/components/PastCliHistoryPopover.tsx"),
+    "utf8"
+  );
+  const stylesSrc = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
+  assert.ok(
+    historySrc.includes("preferMoreSpace: true") &&
+      historySrc.includes('dockRightOfSelector: ".nova-island-shell"') &&
+      historySrc.includes("list.scrollHeight") &&
+      historySrc.includes("updatePastCliSessionMeta") &&
+      historySrc.includes("history-item-project") &&
+      historySrc.includes("history-scope-tabs") &&
+      !stylesSrc.includes("max-height: 336px"),
+    "PastCliHistoryPopover must dock right of the Island when space allows, support project badges/scope toggle/pin/rename, measure true list scrollHeight, and avoid low CSS list caps"
   );
   assert.ok(
     islandSrc.includes("openedByUrgentRef"),

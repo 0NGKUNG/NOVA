@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from "react-dom";
 import {
   BellRing,
-  Bot,
   Check,
   ChevronDown,
+  Cpu,
   ExternalLink,
   FolderGit2,
   Plus,
@@ -42,6 +42,7 @@ import { Nova, NovaIntroPose, NovaState } from "../components/Nova";
 import { SupernovaIntroOverlay } from "../components/SupernovaIntroOverlay";
 import { AlertNotificationSurface } from "../components/AlertNotificationSurface";
 import { SessionTelemetryView } from "../components/SessionTelemetryView";
+import { AgentBrandIcon } from "../components/AgentComposer";
 import { NewRunBar, SessionCockpit } from "../components/SessionCockpit";
 import { PastCliHistoryPopover } from "../components/PastCliHistoryPopover";
 import { getAgentDescriptor, isNovaCliSession } from "../agents/registry";
@@ -52,8 +53,17 @@ interface IslandSurfaceProps {
   embeddedPreview?: boolean;
 }
 
-type IslandTabId = "agents";
 type IslandSurfaceMode = "workspace" | "alert";
+type IslandModuleTabId = "agents";
+
+interface IslandModuleTabDef {
+  id: IslandModuleTabId;
+  label: string;
+}
+
+const ISLAND_MODULE_TABS: readonly IslandModuleTabDef[] = [
+  { id: "agents", label: "Agents" },
+];
 
 const PILL_HEIGHT = 34;
 const PILL_RADIUS = 17;
@@ -75,9 +85,9 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const pendingQuestions = snapshot.pendingQuestions ?? [];
   const totalUrgentCount = pendingApprovals.length + pendingQuestions.length;
 
-  const [activeTab, setActiveTab] = useState<IslandTabId>("agents");
   const [islandMode, setIslandMode] = useState<IslandSurfaceMode>("workspace");
   const islandModeRef = useRef<IslandSurfaceMode>("workspace");
+  const [activeModuleTab, setActiveModuleTab] = useState<IslandModuleTabId>("agents");
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [isNewChatDraft, setIsNewChatDraft] = useState(true);
   const [selectedWorkspacePath, setSelectedWorkspacePath] = useState("");
@@ -186,10 +196,28 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     h: -1,
   });
 
+  const hiddenChatIdSet = useMemo(() => new Set(hiddenChatIds), [hiddenChatIds]);
+  const hiddenProjectSet = useMemo(
+    () => new Set(hiddenProjectPaths.map((p) => p.toLowerCase())),
+    [hiddenProjectPaths]
+  );
   const cliSessions = useMemo(() => sessions.filter(isNovaCliSession), [sessions]);
+  const visibleCliSessions = useMemo(
+    () =>
+      cliSessions.filter(
+        (s) =>
+          !hiddenChatIdSet.has(s.conversationId) &&
+          (!s.cliConversationId || !hiddenChatIdSet.has(s.cliConversationId)) &&
+          !hiddenProjectSet.has(s.workspacePath.toLowerCase())
+      ),
+    [cliSessions, hiddenChatIdSet, hiddenProjectSet]
+  );
   const activeAgentCount = useMemo(
-    () => cliSessions.filter((s) => s.status === "active" || s.status === "waiting_approval").length,
-    [cliSessions]
+    () =>
+      visibleCliSessions.filter(
+        (s) => s.status === "active" || s.status === "waiting_approval"
+      ).length,
+    [visibleCliSessions]
   );
 
   // Optional read-only Desktop App activity indicator (#15) — never enters NOVA CLI tabs
@@ -227,7 +255,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       };
     }
     if (activeAgentCount > 0) {
-      const live = cliSessions.find(
+      const live = visibleCliSessions.find(
         (s) => s.status === "active" || s.status === "waiting_approval"
       );
       let label = `${activeAgentCount} active`;
@@ -251,7 +279,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   }, [
     activeAgentCount,
     activeAppSession,
-    cliSessions,
+    visibleCliSessions,
     pendingApprovals.length,
     pendingQuestions.length,
   ]);
@@ -1363,10 +1391,9 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     projectPaths.some((path) => path.toLowerCase() === selectedWorkspacePath.toLowerCase())
       ? selectedWorkspacePath
       : projectPaths[0]) ?? "";
-  const workspaceSessions = cliSessions.filter(
+  const workspaceSessions = visibleCliSessions.filter(
     (session) =>
-      session.workspacePath.toLowerCase() === activeWorkspacePath.toLowerCase() &&
-      !hiddenChatIds.includes(session.conversationId)
+      session.workspacePath.toLowerCase() === activeWorkspacePath.toLowerCase()
   );
   const selectedSession = isNewChatDraft
     ? null
@@ -1487,6 +1514,15 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
 
   const closeProjectTab = (workspacePath: string) => {
     setProjectMenuOpen(false);
+    // Stop any running CLI chats in the closed workspace so they don't keep NOVA active in the background
+    for (const s of cliSessions) {
+      if (
+        s.workspacePath.toLowerCase() === workspacePath.toLowerCase() &&
+        (s.status === "active" || s.status === "waiting_approval")
+      ) {
+        void novaApi.stopSession(s.conversationId);
+      }
+    }
     const nextHidden = [
       ...hiddenProjectPaths.filter((path) => path.toLowerCase() !== workspacePath.toLowerCase()),
       workspacePath,
@@ -1512,7 +1548,23 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   };
 
   const closeChatTab = (conversationId: string) => {
-    const nextHidden = [...hiddenChatIds.filter((id) => id !== conversationId), conversationId];
+    const targetSession = cliSessions.find(
+      (s) => s.conversationId === conversationId || s.cliConversationId === conversationId
+    );
+    if (
+      targetSession &&
+      (targetSession.status === "active" || targetSession.status === "waiting_approval")
+    ) {
+      void novaApi.stopSession(targetSession.conversationId);
+    }
+    const idsToHide = [
+      conversationId,
+      ...(targetSession?.cliConversationId ? [targetSession.cliConversationId] : []),
+    ];
+    const nextHidden = [
+      ...hiddenChatIds.filter((id) => !idsToHide.includes(id)),
+      ...idsToHide,
+    ];
     setHiddenChatIds(nextHidden);
     try {
       localStorage.setItem("nova_hidden_chat_tabs", JSON.stringify(nextHidden));
@@ -1527,6 +1579,25 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   };
 
   const handleResumePastSession = (resumed: AgentSession) => {
+    const resumedWorkspace = resumed.workspacePath?.trim();
+    if (resumedWorkspace) {
+      setRecentProjectPaths(rememberRecentProjectPath(resumedWorkspace));
+      setHiddenProjectPaths((hidden) => {
+        const next = hidden.filter(
+          (path) => path.toLowerCase() !== resumedWorkspace.toLowerCase()
+        );
+        try {
+          localStorage.setItem("nova_hidden_project_tabs", JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+      setAddedWorkspacePaths((paths) =>
+        paths.some((path) => path.toLowerCase() === resumedWorkspace.toLowerCase())
+          ? paths
+          : [...paths, resumedWorkspace]
+      );
+      setSelectedWorkspacePath(resumedWorkspace);
+    }
     const nextHidden = hiddenChatIds.filter(
       (id) => id !== resumed.conversationId && id !== resumed.cliConversationId
     );
@@ -1845,48 +1916,48 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
               />
             ) : (
               <>
-            <div ref={topbarRef} className="nova-island-topbar">
-              <div className="nova-brand-cluster">
-                <Nova
-                  state={novaState}
-                  size={28}
-                  renderScale={2}
-                  soundEnabled={settings.soundEnabled}
-                  activeRef={expNovaActiveRef}
-                  wakeRef={expNovaWakeRef}
-                  morphingRef={isMorphingRef}
-                />
-              </div>
+            <div ref={topbarRef} className="nova-island-topbar nova-instrument-topbar">
+              <div className="nova-topbar-left">
+                <div className="nova-brand-cluster">
+                  <Nova
+                    state={novaState}
+                    size={24}
+                    renderScale={2}
+                    soundEnabled={settings.soundEnabled}
+                    activeRef={expNovaActiveRef}
+                    wakeRef={expNovaWakeRef}
+                    morphingRef={isMorphingRef}
+                  />
+                </div>
 
-              <nav
-                className="nova-island-nav"
-                role="tablist"
-                aria-label="Navigation"
-              >
-                {(
-                  [
-                    {
-                      id: "agents" as const,
-                      label: "Agents",
-                      icon: <Bot size={13} />,
-                      badge: activeAgentCount,
-                    },
-                  ]
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === tab.id}
-                    className={`nova-nav-pill ${activeTab === tab.id ? "active" : ""}`}
-                    onClick={() => setActiveTab(tab.id)}
-                  >
-                    {tab.icon}
-                    <span>{tab.label}</span>
-                    {tab.badge > 0 && <span className="pill-counter">{tab.badge}</span>}
-                  </button>
-                ))}
-              </nav>
+                <div
+                  className="nova-island-module-tabs"
+                  role="tablist"
+                  aria-label="NOVA modules"
+                >
+                  {ISLAND_MODULE_TABS.map((tab) => {
+                    const isActive = activeModuleTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        id={`island-module-tab-${tab.id}`}
+                        aria-selected={isActive}
+                        aria-controls={`island-module-panel-${tab.id}`}
+                        className={`nova-island-module-tab ${isActive ? "is-active" : ""}`}
+                        onClick={() => setActiveModuleTab(tab.id)}
+                      >
+                        <Cpu size={13} />
+                        <span>{tab.label}</span>
+                        {tab.id === "agents" && activeAgentCount > 0 && (
+                          <span className="nova-module-tab-badge">{activeAgentCount}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
               <div className="nova-header-controls">
                 {totalUrgentCount > 0 && (
@@ -1909,8 +1980,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
 
                 {!embeddedPreview && (
                   <button
+                    type="button"
                     className="nova-icon-btn"
-                    title="Settings"
+                    title="NOVA Settings"
+                    aria-label="Open NOVA Settings"
                     onClick={() => novaApi.openHubWindow()}
                   >
                     <Settings size={14} />
@@ -1918,8 +1991,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                 )}
 
                 <button
+                  type="button"
                   className="nova-icon-btn"
                   title="Fold Island"
+                  aria-label="Fold Island"
                   onClick={(e) => {
                     e.stopPropagation();
                     closeIsland({ force: true });
@@ -1931,288 +2006,305 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
             </div>
 
             <div ref={islandBodyRef} className="nova-island-body">
-              {activeTab === "agents" && (
-                <div className="nova-mission-layout" role="tabpanel">
-                {!activeWorkspacePath ? (
-                  <ProjectSelectHero
-                    snapshot={snapshot}
-                    compact
-                    onSelectWorkspace={selectWorkspaceForMission}
-                  />
-                ) : (
-                  <div className="nova-mission-full">
-                    <div className="nova-project-topbar nova-unified-topbar">
-                      <div className="nova-project-switcher-wrap" ref={projectSwitcherRef}>
-                        <div className="nova-project-switcher">
-                          <button
-                            type="button"
-                            className="nova-project-switcher-select"
-                            aria-haspopup="menu"
-                            aria-expanded={projectMenuOpen}
-                            onClick={() => setProjectMenuOpen((open) => !open)}
-                            title={activeWorkspacePath}
-                          >
-                            <FolderGit2 size={12} />
-                            <span>
-                              {snapshot.recentWorkspaces?.find(
-                                (workspace) =>
-                                  workspace.path.toLowerCase() ===
-                                  activeWorkspacePath.toLowerCase()
-                              )?.name ||
-                                sessions.find(
-                                  (session) =>
-                                    session.workspacePath.toLowerCase() ===
-                                    activeWorkspacePath.toLowerCase()
-                                )?.workspaceName ||
-                                activeWorkspacePath.split(/[\\/]/).filter(Boolean).pop() ||
-                                activeWorkspacePath}
-                            </span>
-                            <ChevronDown size={12} />
-                          </button>
-                        </div>
-                        {projectMenuOpen &&
-                          createPortal(
-                            <div
-                              ref={projectMenuRef}
-                              className="nova-project-menu is-portaled"
-                              data-nova-island-hover-region={
-                                projectMenuPosition ? "true" : undefined
-                              }
-                              style={{
-                                top: `${projectMenuPosition?.top ?? -10000}px`,
-                                left: `${projectMenuPosition?.left ?? 8}px`,
-                                maxHeight: projectMenuPosition
-                                  ? `${projectMenuPosition.maxHeight}px`
-                                  : undefined,
-                                visibility: projectMenuPosition ? "visible" : "hidden",
-                              }}
-                              role="menu"
-                              aria-label="Choose project"
-                            >
-                              <div className="nova-popover-heading">Projects</div>
-                              {projectPaths.map((path) => {
-                                const label =
-                                  snapshot.recentWorkspaces?.find(
-                                    (workspace) =>
-                                      workspace.path.toLowerCase() === path.toLowerCase()
-                                  )?.name ||
-                                  sessions.find(
-                                    (session) =>
-                                      session.workspacePath.toLowerCase() === path.toLowerCase()
-                                  )?.workspaceName ||
-                                  path.split(/[\\/]/).filter(Boolean).pop() ||
-                                  path;
-                                const selected =
-                                  activeWorkspacePath.toLowerCase() === path.toLowerCase();
-                                return (
-                                  <div
-                                    key={path}
-                                    className={`nova-project-menu-row ${selected ? "selected" : ""}`}
-                                  >
-                                    <button
-                                      type="button"
-                                      role="menuitemradio"
-                                      aria-checked={selected}
-                                      className="nova-project-menu-select"
-                                      title={path}
-                                      onClick={(e) => {
-                                        notifyIslandPopoverSelect(e);
-                                        selectWorkspaceForMission(path);
-                                      }}
-                                    >
-                                      <FolderGit2 size={12} />
-                                      <span>{label}</span>
-                                      {selected && (
-                                        <Check size={12} className="nova-project-menu-check" />
-                                      )}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="nova-project-menu-close"
-                                      aria-label={`Close ${label} project tab`}
-                                      title="Close project tab"
-                                      onClick={(e) => {
-                                        notifyIslandPopoverSelect(e);
-                                        closeProjectTab(path);
-                                      }}
-                                    >
-                                      <X size={11} />
-                                    </button>
-                                  </div>
-                                );
-                              })}
-                              <div className="nova-project-menu-separator" />
+              {activeModuleTab === "agents" && (
+                <div
+                  className="nova-mission-layout"
+                  role="tabpanel"
+                  id="island-module-panel-agents"
+                  aria-labelledby="island-module-tab-agents"
+                >
+                  {!activeWorkspacePath ? (
+                    <div className="nova-agents-hero-pad">
+                      <ProjectSelectHero
+                        snapshot={snapshot}
+                        compact
+                        onSelectWorkspace={selectWorkspaceForMission}
+                      />
+                    </div>
+                  ) : (
+                    <div className="nova-mission-full">
+                      <div className="nova-agents-context-bar">
+                        <div className="nova-topbar-workspace-strip">
+                          <div className="nova-project-switcher-wrap" ref={projectSwitcherRef}>
+                            <div className="nova-project-switcher">
                               <button
                                 type="button"
-                                className="nova-project-menu-add"
-                                role="menuitem"
-                                onClick={(e) => {
-                                  notifyIslandPopoverSelect(e);
-                                  void addProjectFromFolder();
-                                }}
+                                className="nova-project-switcher-select"
+                                aria-haspopup="menu"
+                                aria-expanded={projectMenuOpen}
+                                onClick={() => setProjectMenuOpen((open) => !open)}
+                                title={activeWorkspacePath}
                               >
-                                <Plus size={13} /> Add project folder
-                              </button>
-                            </div>,
-                            document.body
-                          )}
-                      </div>
-                      <span className="nova-unified-divider" aria-hidden="true" />
-                      <div
-                        className="nova-chat-tabs nova-unified-chat-tabs"
-                        aria-label="Chats in project"
-                      >
-                        {workspaceSessions.map((session, index) => {
-                          const agentDesc = getAgentDescriptor(
-                            snapshot,
-                            session.runtimeProvider ?? "agy"
-                          );
-                          return (
-                            <div
-                              key={session.conversationId}
-                              className={`nova-chat-tab ${selectedSession?.conversationId === session.conversationId ? "selected" : ""}`}
-                              title={session.lastUserInput || session.workspacePath}
-                            >
-                              <button
-                                type="button"
-                                className="nova-chat-tab-main"
-                                onClick={() => {
-                                  setSelectedSessionId(session.conversationId);
-                                  setIsNewChatDraft(false);
-                                }}
-                              >
-                                <span className={`ws-status-dot status-${session.status}`} />
+                                <FolderGit2 size={12} />
                                 <span>
-                                  {session.lastUserInput?.trim().slice(0, 24) ||
-                                    `Chat ${index + 1}`}
+                                  {snapshot.recentWorkspaces?.find(
+                                    (workspace) =>
+                                      workspace.path.toLowerCase() ===
+                                      activeWorkspacePath.toLowerCase()
+                                  )?.name ||
+                                    sessions.find(
+                                      (session) =>
+                                        session.workspacePath.toLowerCase() ===
+                                        activeWorkspacePath.toLowerCase()
+                                    )?.workspaceName ||
+                                    activeWorkspacePath.split(/[\\/]/).filter(Boolean).pop() ||
+                                    activeWorkspacePath}
                                 </span>
-                                <span
-                                  className={`nova-chat-agent-tag is-${agentDesc.id.replace(/_/g, "-")}`}
-                                >
-                                  {agentDesc.shortName}
-                                </span>
-                              </button>
-                              <button
-                                type="button"
-                                className="nova-tab-close"
-                                aria-label="Close chat tab"
-                                title="Close chat tab"
-                                onClick={() => closeChatTab(session.conversationId)}
-                              >
-                                <X size={10} />
+                                <ChevronDown size={12} />
                               </button>
                             </div>
-                          );
-                        })}
-                        {isNewChatDraft && (
-                          <div className="nova-chat-tab selected">
+                            {projectMenuOpen &&
+                              createPortal(
+                                <div
+                                  ref={projectMenuRef}
+                                  className="nova-project-menu is-portaled"
+                                  data-nova-island-hover-region={
+                                    projectMenuPosition ? "true" : undefined
+                                  }
+                                  style={{
+                                    top: `${projectMenuPosition?.top ?? -10000}px`,
+                                    left: `${projectMenuPosition?.left ?? 8}px`,
+                                    maxHeight: projectMenuPosition
+                                      ? `${projectMenuPosition.maxHeight}px`
+                                      : undefined,
+                                    visibility: projectMenuPosition ? "visible" : "hidden",
+                                  }}
+                                  role="menu"
+                                  aria-label="Choose project"
+                                >
+                                  <div className="nova-popover-heading">Projects</div>
+                                  {projectPaths.map((path) => {
+                                    const label =
+                                      snapshot.recentWorkspaces?.find(
+                                        (workspace) =>
+                                          workspace.path.toLowerCase() === path.toLowerCase()
+                                      )?.name ||
+                                      sessions.find(
+                                        (session) =>
+                                          session.workspacePath.toLowerCase() === path.toLowerCase()
+                                      )?.workspaceName ||
+                                      path.split(/[\\/]/).filter(Boolean).pop() ||
+                                      path;
+                                    const selected =
+                                      activeWorkspacePath.toLowerCase() === path.toLowerCase();
+                                    return (
+                                      <div
+                                        key={path}
+                                        className={`nova-project-menu-row ${selected ? "selected" : ""}`}
+                                      >
+                                        <button
+                                          type="button"
+                                          role="menuitemradio"
+                                          aria-checked={selected}
+                                          className="nova-project-menu-select"
+                                          title={path}
+                                          onClick={(e) => {
+                                            notifyIslandPopoverSelect(e);
+                                            selectWorkspaceForMission(path);
+                                          }}
+                                        >
+                                          <FolderGit2 size={12} />
+                                          <span>{label}</span>
+                                          {selected && (
+                                            <Check size={12} className="nova-project-menu-check" />
+                                          )}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="nova-project-menu-close"
+                                          aria-label={`Close ${label} project tab`}
+                                          title="Close project tab"
+                                          onClick={(e) => {
+                                            notifyIslandPopoverSelect(e);
+                                            closeProjectTab(path);
+                                          }}
+                                        >
+                                          <X size={11} />
+                                        </button>
+                                      </div>
+                                    );
+                                  })}
+                                  <div className="nova-project-menu-separator" />
+                                  <button
+                                    type="button"
+                                    className="nova-project-menu-add"
+                                    role="menuitem"
+                                    onClick={(e) => {
+                                      notifyIslandPopoverSelect(e);
+                                      void addProjectFromFolder();
+                                    }}
+                                  >
+                                    <Plus size={13} /> Add project folder
+                                  </button>
+                                </div>,
+                                document.body
+                              )}
+                          </div>
+                          <span className="nova-unified-divider" aria-hidden="true" />
+                          <div
+                            className="nova-chat-tabs nova-unified-chat-tabs"
+                            aria-label="Chats in project"
+                          >
+                            {workspaceSessions.map((session, index) => {
+                              const agentDesc = getAgentDescriptor(
+                                snapshot,
+                                session.runtimeProvider ?? "agy"
+                              );
+                              const tabTitle =
+                                session.customTitle?.trim() ||
+                                session.lastUserInput?.trim() ||
+                                `Chat ${index + 1}`;
+                              return (
+                                <div
+                                  key={session.conversationId}
+                                  className={`nova-chat-tab ${selectedSession?.conversationId === session.conversationId ? "selected" : ""}`}
+                                  title={tabTitle || session.workspacePath}
+                                >
+                                  <button
+                                    type="button"
+                                    className="nova-chat-tab-main"
+                                    onClick={() => {
+                                      setSelectedSessionId(session.conversationId);
+                                      setIsNewChatDraft(false);
+                                    }}
+                                  >
+                                    <span className={`ws-status-dot status-${session.status}`} />
+                                    <span
+                                      className="nova-chat-agent-icon"
+                                      title={agentDesc.displayName}
+                                    >
+                                      <AgentBrandIcon descriptor={agentDesc} />
+                                    </span>
+                                    <span className="nova-chat-tab-title">
+                                      {tabTitle.slice(0, 28)}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="nova-tab-close"
+                                    aria-label="Close chat tab"
+                                    title="Close chat tab"
+                                    onClick={() => closeChatTab(session.conversationId)}
+                                  >
+                                    <X size={10} />
+                                  </button>
+                                </div>
+                              );
+                            })}
+                            {isNewChatDraft && (
+                              <div className="nova-chat-tab selected">
+                                <button
+                                  type="button"
+                                  className="nova-chat-tab-main"
+                                  onClick={() => setIsNewChatDraft(true)}
+                                >
+                                  <span>New chat</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="nova-tab-close"
+                                  aria-label="Close new chat tab"
+                                  title="Close chat tab"
+                                  onClick={() => {
+                                    setIsNewChatDraft(false);
+                                    setSelectedSessionId(null);
+                                  }}
+                                >
+                                  <X size={10} />
+                                </button>
+                              </div>
+                            )}
                             <button
                               type="button"
-                              className="nova-chat-tab-main"
-                              onClick={() => setIsNewChatDraft(true)}
-                            >
-                              <span>New chat</span>
-                            </button>
-                            <button
-                              type="button"
-                              className="nova-tab-close"
-                              aria-label="Close new chat tab"
-                              title="Close chat tab"
+                              className="nova-chat-add nova-chat-add-icon"
+                              aria-label="New chat"
+                              title="New chat"
                               onClick={() => {
-                                setIsNewChatDraft(false);
                                 setSelectedSessionId(null);
+                                setIsNewChatDraft(true);
                               }}
                             >
-                              <X size={10} />
+                              <Plus size={14} />
                             </button>
                           </div>
-                        )}
-                        <button
-                          type="button"
-                          className="nova-chat-add nova-chat-add-icon"
-                          aria-label="New chat"
-                          title="New chat"
-                          onClick={() => {
-                            setSelectedSessionId(null);
-                            setIsNewChatDraft(true);
-                          }}
-                        >
-                          <Plus size={14} />
-                        </button>
-                        <PastCliHistoryPopover
-                          workspacePath={activeWorkspacePath}
-                          onSelectSession={handleResumePastSession}
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        className="nova-open-ide-pill"
-                        title={selectedSession?.workspacePath || activeWorkspacePath}
-                        onClick={() =>
-                          void novaApi.openInEditor(
-                            selectedSession?.workspacePath || activeWorkspacePath,
-                            undefined,
-                            "antigravity"
-                          )
-                        }
-                      >
-                        <ExternalLink size={11} />
-                        <span>Open IDE</span>
-                      </button>
-                    </div>
-
-                    {selectedSession ? (
-                      <>
-                        <div className="nova-session-detail nova-session-transcript-panel">
-                          <SessionTelemetryView session={selectedSession} compact />
                         </div>
-                        <div className="nova-session-composer-dock">
-                          <SessionCockpit
+
+                        <div className="nova-context-actions">
+                          <PastCliHistoryPopover
+                            workspacePath={activeWorkspacePath}
+                            align="right"
+                            onSelectSession={handleResumePastSession}
+                          />
+                          <button
+                            type="button"
+                            className="nova-icon-btn nova-context-ide-btn"
+                            aria-label="Open workspace in Antigravity IDE"
+                            title={`Open in IDE: ${selectedSession?.workspacePath || activeWorkspacePath}`}
+                            onClick={() =>
+                              void novaApi.openInEditor(
+                                selectedSession?.workspacePath || activeWorkspacePath,
+                                undefined,
+                                "antigravity"
+                              )
+                            }
+                          >
+                            <ExternalLink size={13} />
+                          </button>
+                        </div>
+                      </div>
+
+                      {selectedSession ? (
+                        <>
+                          <div className="nova-session-detail nova-session-transcript-panel">
+                            <SessionTelemetryView session={selectedSession} compact />
+                          </div>
+                          <div className="nova-session-composer-dock">
+                            <SessionCockpit
+                              snapshot={snapshot}
+                              session={selectedSession}
+                              compact
+                              onRequestNewChat={() => {
+                                setSelectedSessionId(null);
+                                setIsNewChatDraft(true);
+                              }}
+                            />
+                          </div>
+                        </>
+                      ) : isNewChatDraft ? (
+                        <div className="nova-session-composer-dock nova-session-composer-dock-empty">
+                          <NewRunBar
                             snapshot={snapshot}
-                            session={selectedSession}
-                            compact
-                            onRequestNewChat={() => {
-                              setSelectedSessionId(null);
-                              setIsNewChatDraft(true);
+                            workspacePath={activeWorkspacePath}
+                            onStarted={() => {
+                              keepOpenAfterSendUntilRef.current = Date.now() + 1200;
+                              setIsNewChatDraft(false);
                             }}
                           />
                         </div>
-                      </>
-                    ) : isNewChatDraft ? (
-                      <div className="nova-session-composer-dock nova-session-composer-dock-empty">
-                        <NewRunBar
-                          snapshot={snapshot}
-                          workspacePath={activeWorkspacePath}
-                          onStarted={() => {
-                            keepOpenAfterSendUntilRef.current = Date.now() + 1200;
-                            setIsNewChatDraft(false);
-                          }}
-                        />
-                      </div>
-                    ) : (
-                      <div className="nova-session-detail nova-new-chat-detail">
-                        <div className="nova-new-chat-empty">
-                          <FolderGit2 size={18} />
-                          <span>No chat tab open</span>
-                          <div className="nova-empty-chat-actions">
-                            <button
-                              type="button"
-                              className="nova-btn nova-btn-ghost nova-btn-xs"
-                              onClick={() => setIsNewChatDraft(true)}
-                            >
-                              <Plus size={12} /> New chat
-                            </button>
-                            <PastCliHistoryPopover
-                              workspacePath={activeWorkspacePath}
-                              label="Past chats"
-                              onSelectSession={handleResumePastSession}
-                            />
+                      ) : (
+                        <div className="nova-session-detail nova-new-chat-detail">
+                          <div className="nova-new-chat-empty">
+                            <FolderGit2 size={18} />
+                            <span>No chat tab open</span>
+                            <div className="nova-empty-chat-actions">
+                              <button
+                                type="button"
+                                className="nova-btn nova-btn-ghost nova-btn-xs"
+                                onClick={() => setIsNewChatDraft(true)}
+                              >
+                                <Plus size={12} /> New chat
+                              </button>
+                              <PastCliHistoryPopover
+                                workspacePath={activeWorkspacePath}
+                                label="Past chats"
+                                onSelectSession={handleResumePastSession}
+                              />
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    )}
-                  </div>
-                )}
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
