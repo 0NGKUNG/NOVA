@@ -71,7 +71,7 @@ export const App: React.FC = () => {
         <span>Connecting to NOVA Core Engine...</span>
         {bootTimedOut && (
           <div style={{ marginTop: 12, textAlign: "center", maxWidth: 360 }}>
-            <p style={{ fontSize: 11, color: "#94a3b8", marginBottom: 8 }}>
+            <p style={{ fontSize: 11, color: "#8c8b9b", marginBottom: 8 }}>
               If opening in a browser, enter your IPC Token (found in <code>%LOCALAPPDATA%\NOVA\ipc.token</code>) or click Connect:
             </p>
             <div style={{ display: "flex", gap: 6 }}>
@@ -80,12 +80,12 @@ export const App: React.FC = () => {
                 placeholder="Paste IPC token..."
                 id="manual-token-input"
                 style={{
-                  background: "rgba(255,255,255,0.06)",
-                  border: "1px solid rgba(255,255,255,0.15)",
-                  color: "#fff",
-                  padding: "4px 8px",
-                  borderRadius: 6,
-                  fontSize: 11,
+                  background: "#08080b",
+                  border: "1px solid rgba(255,255,255,0.11)",
+                  color: "#f4f3f0",
+                  padding: "6px 9px",
+                  borderRadius: 8,
+                  fontSize: 11.5,
                   flex: 1,
                 }}
               />
@@ -101,13 +101,13 @@ export const App: React.FC = () => {
                   }
                 }}
                 style={{
-                  background: "#38bdf8",
-                  color: "#0b0f19",
+                  background: "#f4f3f0",
+                  color: "#08080b",
                   border: "none",
-                  padding: "4px 10px",
-                  borderRadius: 6,
+                  padding: "6px 12px",
+                  borderRadius: 8,
                   fontWeight: 600,
-                  fontSize: 11,
+                  fontSize: 11.5,
                   cursor: "pointer",
                 }}
               >
