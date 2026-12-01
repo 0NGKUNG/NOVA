@@ -465,13 +465,14 @@ test("IslandSurface and modular popover components wire multi-rect hit-testing w
     "Fullscreen suppression check must exclude Windows WorkerW/Shell hosts and scope to the island monitor"
   );
 
-  // Verify symmetric pill layout ([Orb] -> centered nova-closed-label -> right aura waveform)
+  // Verify symmetric pill layout ([Orb] -> centered nova-closed-label -> right NovaPillIndicator slot)
   // and island-first width expansion + Apple blur-glide text reveal
   const labelIdx = islandSrc.indexOf("displayedClosedStatus.text");
-  const waveIdx = islandSrc.indexOf("nova-pill-waveform", labelIdx);
+  const indicatorSlotIdx = islandSrc.indexOf("nova-pill-indicator-slot", labelIdx);
+  const indicatorCanvasIdx = islandSrc.indexOf("<NovaPillIndicator", labelIdx);
   assert.ok(
-    labelIdx > 0 && waveIdx > labelIdx,
-    "Aura waveform indicator must be placed to the right of the centered pill status label"
+    labelIdx > 0 && indicatorSlotIdx > labelIdx && indicatorCanvasIdx > labelIdx,
+    "Right-side NovaPillIndicator slot and canvas must be placed after the centered pill status label"
   );
   assert.ok(
     islandSrc.includes("shouldExpandIslandFirst") &&

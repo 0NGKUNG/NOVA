@@ -7,7 +7,6 @@ import {
   X,
 } from "lucide-react";
 import { AgentSession, PendingApproval, PendingQuestion } from "../types";
-import { Nova } from "./Nova";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
 
@@ -33,12 +32,10 @@ interface AlertNotificationSurfaceProps {
   pendingQuestions: PendingQuestion[];
   pendingApprovals: PendingApproval[];
   cliSessions: AgentSession[];
-  soundEnabled: boolean;
   topbarRef: React.RefObject<HTMLDivElement | null>;
+  identityMetaRef: React.RefObject<HTMLDivElement | null>;
+  controlsRef: React.RefObject<HTMLDivElement | null>;
   bodyRef: React.RefObject<HTMLDivElement | null>;
-  novaActiveRef: React.MutableRefObject<boolean>;
-  novaWakeRef: React.MutableRefObject<(() => void) | null>;
-  morphingRef: React.MutableRefObject<boolean>;
   onOpenFullIsland: () => void;
   onMinimize: () => void;
 }
@@ -47,12 +44,10 @@ export const AlertNotificationSurface: React.FC<AlertNotificationSurfaceProps> =
   pendingQuestions,
   pendingApprovals,
   cliSessions,
-  soundEnabled,
   topbarRef,
+  identityMetaRef,
+  controlsRef,
   bodyRef,
-  novaActiveRef,
-  novaWakeRef,
-  morphingRef,
   onOpenFullIsland,
   onMinimize,
 }) => {
@@ -109,16 +104,8 @@ export const AlertNotificationSurface: React.FC<AlertNotificationSurfaceProps> =
     <div className="nova-alert-surface" role="dialog" aria-label={kindLabel}>
       <div ref={topbarRef} className="nova-alert-topbar">
         <div className="nova-alert-identity">
-          <Nova
-            state="alert"
-            size={26}
-            renderScale={2}
-            soundEnabled={soundEnabled}
-            activeRef={novaActiveRef}
-            wakeRef={novaWakeRef}
-            morphingRef={morphingRef}
-          />
-          <div className="nova-alert-meta">
+          <div className="nova-alert-orb-slot" aria-hidden="true" />
+          <div ref={identityMetaRef} className="nova-alert-meta">
             <span className={`nova-alert-source ${isCliOrigin ? "is-nova" : "is-app"}`}>
               <span className="nova-alert-source-dot" aria-hidden="true" />
               {sourceLabel}
@@ -133,7 +120,7 @@ export const AlertNotificationSurface: React.FC<AlertNotificationSurfaceProps> =
           </div>
         </div>
 
-        <div className="nova-alert-controls">
+        <div ref={controlsRef} className="nova-alert-controls">
           {items.length > 1 && (
             <div className="nova-alert-pager" aria-label="Pending notifications">
               <button

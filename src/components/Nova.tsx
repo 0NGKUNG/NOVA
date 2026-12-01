@@ -1,8 +1,16 @@
 import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { isTauriRuntime, novaApi } from "../lib/novaClient";
 import { playNovaCue } from "../lib/soundEngine";
+import { computeShortestBottomArcDelta } from "../lib/pillIndicator";
 
 export type NovaState = "idle" | "active" | "alert";
+
+export interface NovaMotionBridge {
+  alignMoonToBottom: (durationMs?: number) => void;
+  triggerMoonImpact: (burstVel?: number) => void;
+  triggerMoonWarpPulse: () => void;
+  triggerDoneSmile: () => void;
+}
 
 export interface NovaIntroPose {
   active: boolean;
@@ -27,10 +35,11 @@ interface NovaProps {
   wakeRef?: React.MutableRefObject<(() => void) | null>;
   morphingRef?: React.MutableRefObject<boolean>;
   introPoseRef?: React.MutableRefObject<NovaIntroPose | null>;
+  fxRef?: React.MutableRefObject<NovaMotionBridge | null>;
 }
 
 const VIOLET_RGB: [number, number, number] = [167, 139, 250];
-const ALERT_RGB: [number, number, number] = [251, 191, 36];
+const MOON_BOTTOM_ANGLE = Math.PI * 0.5;
 
 // Spherical eye constants (yaw spacing & base upward pitch in radians)
 const EYE_SP = 0.34;
@@ -97,6 +106,7 @@ export const Nova: React.FC<NovaProps> = ({
   wakeRef,
   morphingRef,
   introPoseRef,
+  fxRef,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<NovaState>(state);
@@ -134,6 +144,14 @@ export const Nova: React.FC<NovaProps> = ({
     nextBlinkMs: 0,
     boopStartMs: 0,
     boopSeedAngle: 0,
+    doneSmileStartMs: 0,
+    ffActive: false,
+    ffStartMs: 0,
+    ffDurMs: 340,
+    ffFrom: 0,
+    ffTo: 0,
+    impactGlow: 0,
+    warpOutStartMs: -9999,
   });
 
   const handleNovaClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -249,7 +267,8 @@ export const Nova: React.FC<NovaProps> = ({
 
     const drawFrame = (advanceTime: boolean) => {
       const curState = stateRef.current;
-      const [r, green, b] = curState === "alert" ? ALERT_RGB : VIOLET_RGB;
+      // Keep Nova's ring and aura harmonious violet on every state (never clash with yellow/green indicators)
+      const [r, green, b] = VIOLET_RGB;
 
       const nowMs = performance.now();
       const dtMs = advanceTime ? Math.min(40, Math.max(1, nowMs - lastFrame)) : 0;
@@ -257,15 +276,34 @@ export const Nova: React.FC<NovaProps> = ({
       lastFrame = nowMs;
 
       const motionRate =
-        curState === "alert" ? 0.0014 : curState === "active" ? 0.0009 : 0.00022;
+        curState === "alert" ? 0.0011 : curState === "active" ? 0.0009 : 0.00022;
       g.phase += dtMs * motionRate;
-      const baseOrbitRate = curState === "idle" ? 0.0002 : curState === "active" ? 0.0004 : 0.0005;
-      g.moonPhase += dtMs * baseOrbitRate;
 
-      if (g.orbitBurstVel > 0.01 && dtSec > 0) {
-        g.moonPhase += g.orbitBurstVel * dtSec;
-        g.orbitBurstVel *= Math.exp(-3.4 * dtSec);
-        if (g.orbitBurstVel < 0.02) g.orbitBurstVel = 0;
+      let alignTrail = 0;
+      if (g.ffActive) {
+        const p = Math.min(1, Math.max(0, (nowMs - g.ffStartMs) / Math.max(1, g.ffDurMs)));
+        const ease = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+        g.moonPhase = g.ffFrom + (g.ffTo - g.ffFrom) * ease;
+        alignTrail = Math.sin(p * Math.PI) * 0.45;
+        if (p >= 1) {
+          g.ffActive = false;
+          g.moonPhase = g.ffTo;
+        }
+      } else {
+        const baseOrbitRate = curState === "idle" ? 0.0002 : curState === "active" ? 0.0004 : 0.0005;
+        g.moonPhase += dtMs * baseOrbitRate;
+
+        if (g.orbitBurstVel > 0.015 && dtSec > 0) {
+          g.moonPhase += g.orbitBurstVel * dtSec;
+          g.orbitBurstVel *= Math.exp(-2.45 * dtSec);
+          if (g.orbitBurstVel < 0.015) g.orbitBurstVel = 0;
+        }
+      }
+
+      if (g.impactGlow > 0.005 && dtSec > 0) {
+        g.impactGlow *= Math.exp(-3.8 * dtSec);
+      } else if (g.impactGlow <= 0.005) {
+        g.impactGlow = 0;
       }
 
       const pointerRestingLong = !g.hasPointer || nowMs - g.lastMoveMs > 8500;
@@ -355,9 +393,28 @@ export const Nova: React.FC<NovaProps> = ({
         if (boopElapsed < 560) {
           pulseRingP = boopElapsed / 560;
         }
+      } else if (!inIntro && g.doneSmileStartMs > 0) {
+        // Brief happy ^^ smile when an agent completes a task cleanly
+        const doneElapsed = nowMs - g.doneSmileStartMs;
+        if (doneElapsed >= 1250) {
+          g.doneSmileStartMs = 0;
+        } else {
+          if (doneElapsed < 360) {
+            hopY = -size * 0.036 * Math.sin((doneElapsed / 360) * Math.PI);
+          }
+          if (doneElapsed < 60) {
+            clickBlinkDip = 1 - 0.85 * (doneElapsed / 60);
+          } else if (doneElapsed < 1100) {
+            clickSmile = 1;
+          } else if (doneElapsed < 1190) {
+            clickBlinkDip = 0.15 + 0.85 * ((doneElapsed - 1100) / 90);
+          }
+        }
       }
 
-      const clickTrail = !inIntro ? Math.min(1, g.orbitBurstVel / 18) : 0;
+      const clickTrail = !inIntro
+        ? Math.max(alignTrail, Math.min(1, g.orbitBurstVel / 13.5))
+        : 0;
       const liveEyeOpen = Math.min(blinkOpen, clickBlinkDip);
 
       const blend = inIntro ? Math.max(0, Math.min(1, intro!.blendToLive)) : 1;
@@ -371,8 +428,8 @@ export const Nova: React.FC<NovaProps> = ({
       const happySmile = inIntro ? intro!.happySmile * (1 - blend) : clickSmile;
       const ringScale = inIntro
         ? intro!.ringScale * (1 - blend) + blend
-        : 1 + clickRingBump;
-      const glowBoost = inIntro ? intro!.glowBoost * (1 - blend) : clickGlow;
+        : 1 + clickRingBump + g.impactGlow * 0.025;
+      const glowBoost = inIntro ? intro!.glowBoost * (1 - blend) : clickGlow + g.impactGlow * 0.28;
       const moonTrail = inIntro ? intro!.moonTrail * (1 - blend) : clickTrail;
       if (inIntro) {
         g.moonPhase = intro!.moonAngle;
@@ -477,8 +534,8 @@ export const Nova: React.FC<NovaProps> = ({
         ctx.translate(ex, ey);
         ctx.scale(fx, fy);
         if (happySmile > 0.5) {
-          // Subtle rosy-lavender cheek glint on happy click
-          if (clickSmile > 0.5) {
+          // Subtle rosy-lavender cheek glint only on playful boop click
+          if (boopElapsed >= 0 && clickSmile > 0.5) {
             ctx.fillStyle = "rgba(244, 180, 255, 0.34)";
             ctx.beginPath();
             ctx.ellipse(sd * eyeW * 0.65, eyeH * 0.42, eyeW * 0.62, eyeW * 0.32, 0, 0, Math.PI * 2);
@@ -538,13 +595,45 @@ export const Nova: React.FC<NovaProps> = ({
 
       const moonX = cx + Math.cos(visibleMoonPhase) * ringRadius;
       const moonY = cy + Math.sin(visibleMoonPhase) * ringRadius;
-      ctx.fillStyle = `rgba(255, 255, 255, ${0.2 + moonTrail * 0.22})`;
+
+      // Pure white round moon pulse when an action warps out to the right indicator
+      const warpEl = !inIntro ? nowMs - g.warpOutStartMs : -1;
+      let moonWarpBoost = 0;
+      let moonScaleDip = 0;
+      if (warpEl >= 0 && warpEl < 170) {
+        const wp = warpEl / 170;
+        moonWarpBoost = Math.sin(wp * Math.PI);
+        moonScaleDip =
+          wp < 0.45
+            ? -0.24 * Math.sin((wp / 0.45) * Math.PI)
+            : 0.14 * Math.sin(((wp - 0.45) / 0.55) * Math.PI);
+      }
+
+      ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(
+        0.95,
+        0.2 + moonTrail * 0.22 + g.impactGlow * 0.32 + moonWarpBoost * 0.4
+      )})`;
       ctx.beginPath();
-      ctx.arc(moonX, moonY, Math.max(1.9, size * (0.085 + moonTrail * 0.022)), 0, Math.PI * 2);
+      ctx.arc(
+        moonX,
+        moonY,
+        Math.max(
+          1.2,
+          size * (0.085 + moonTrail * 0.022 + g.impactGlow * 0.045 + moonWarpBoost * 0.042)
+        ),
+        0,
+        Math.PI * 2
+      );
       ctx.fill();
-      ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
+      ctx.fillStyle = "rgba(255, 255, 255, 0.97)";
       ctx.beginPath();
-      ctx.arc(moonX, moonY, Math.max(0.95, size * 0.043), 0, Math.PI * 2);
+      ctx.arc(
+        moonX,
+        moonY,
+        Math.max(0.75, size * (0.043 + g.impactGlow * 0.012) + moonScaleDip),
+        0,
+        Math.PI * 2
+      );
       ctx.fill();
     };
 
@@ -568,18 +657,54 @@ export const Nova: React.FC<NovaProps> = ({
     resumeRenderRef.current = wake;
     if (wakeRef) wakeRef.current = wake;
 
+    if (fxRef) {
+      fxRef.current = {
+        alignMoonToBottom: (durationMs = 340) => {
+          if (introPoseRef?.current?.active) return;
+          const nowMs = performance.now();
+          const delta = computeShortestBottomArcDelta(g.moonPhase);
+          g.ffActive = true;
+          g.ffStartMs = nowMs;
+          g.ffDurMs = Math.max(60, durationMs);
+          g.ffFrom = g.moonPhase;
+          g.ffTo = g.moonPhase + delta;
+          wake();
+        },
+        triggerMoonImpact: (burstVel = 13.8) => {
+          if (introPoseRef?.current?.active) return;
+          g.ffActive = false;
+          g.moonPhase = MOON_BOTTOM_ANGLE;
+          g.orbitBurstVel = Math.max(g.orbitBurstVel, burstVel);
+          g.impactGlow = 0.62;
+          wake();
+        },
+        triggerMoonWarpPulse: () => {
+          if (introPoseRef?.current?.active) return;
+          g.warpOutStartMs = performance.now();
+          g.orbitBurstVel = Math.max(g.orbitBurstVel, 4.2);
+          wake();
+        },
+        triggerDoneSmile: () => {
+          if (introPoseRef?.current?.active) return;
+          g.doneSmileStartMs = performance.now();
+          wake();
+        },
+      };
+    }
+
     if (!isPaused()) {
       rafId = requestAnimationFrame(render);
     }
     return () => {
       resumeRenderRef.current = null;
       if (wakeRef) wakeRef.current = null;
+      if (fxRef) fxRef.current = null;
       if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("resize", onResize);
       unlistenPointer?.();
     };
-  }, [renderScale, size]);
+  }, [fxRef, introPoseRef, renderScale, size, wakeRef]);
 
   return (
     <canvas
