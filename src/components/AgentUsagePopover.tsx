@@ -209,7 +209,9 @@ export const AgentUsagePopover: React.FC<{
   const otherAgySlots = useMemo(
     () =>
       descriptor.id === "agy"
-        ? agyLedger.slots.filter((s) => s.id !== agyLedger.activeSlotId)
+        ? agyLedger.slots
+            .filter((s) => s.id !== agyLedger.activeSlotId)
+            .sort((a, b) => (b.capturedAt || 0) - (a.capturedAt || 0))
         : [],
     [descriptor.id, agyLedger]
   );
@@ -347,7 +349,7 @@ export const AgentUsagePopover: React.FC<{
                       key={slot.id}
                       type="button"
                       className="agent-usage-other-row"
-                      title={`Last synced ${age}. Click to view full quota or switch account in Settings.`}
+                      title={`Checked ${age} (read-only snapshot). Click to open Quota & Account in Settings.`}
                       onClick={(e) => {
                         notifyIslandPopoverSelect(e);
                         setOpen(false);

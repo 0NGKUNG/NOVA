@@ -409,6 +409,7 @@ export const novaApi = {
       status?: "awaiting_code" | "completed";
       authUrl?: string;
       message?: string;
+      detectedEmail?: string | null;
       recycledWorkers?: number;
       activeSkipped?: number;
       overview?: AgyAdminOverview;
@@ -418,6 +419,7 @@ export const novaApi = {
     postJson<{
       ok: boolean;
       message?: string;
+      detectedEmail?: string | null;
       recycledWorkers?: number;
       activeSkipped?: number;
       overview?: AgyAdminOverview;

@@ -1,10 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpCircle,
-  ClipboardCheck,
-  ExternalLink,
   Gauge,
-  KeyRound,
   LogIn,
   Monitor,
   Package,
@@ -18,15 +15,28 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { AgyAdminOverview, NovaSnapshot } from "../types";
+import { AgentUsageSnapshot, AgyAdminOverview, NovaSnapshot } from "../types";
 import { novaApi } from "../lib/novaClient";
-import { invalidateAndRefreshAgentUsage } from "../agents/usageCache";
 import {
-  addAgyAccountSlot,
+  getCachedAgentUsage,
+  invalidateAndRefreshAgentUsage,
+  primeAgentUsage,
+} from "../agents/usageCache";
+import {
+  AgySavedAccountSlot,
+  AgySwitchCommitAction,
+  commitAgyAccountSwitch,
+  compareAgyUsageSnapshots,
+  findAgySlotByEmail,
+  isDefaultAgySlotLabel,
   loadAgyAccountLedger,
-  setActiveAgyAccountSlot,
-  useAgyAccountLedger,
+  setAgyAccountSyncPaused,
 } from "../agents/agyAccountSnapshots";
+import {
+  AgySwitchAccountModal,
+  AgySwitchConfirmContext,
+  AgySwitchModalPhase,
+} from "./AgySwitchAccountModal";
 import { NovaSelect, NovaSwitch, StatusBanner } from "./NovaSwitch";
 
 function isLikelyGoogleAuthPayload(raw: string): boolean {
@@ -41,14 +51,13 @@ function isLikelyGoogleAuthPayload(raw: string): boolean {
 
 export interface AgyAdminHeaderActions {
   cliAvailable: boolean;
-  loginPhase: "idle" | "starting" | "awaiting_code" | "completing";
+  loginPhase: AgySwitchModalPhase;
   resettingWorkers: boolean;
   updatingCli: boolean;
-  onStartSwitchAccount: (targetSlotId?: string) => void;
+  onStartSwitchAccount: () => void;
   onResetWorkers: () => void;
   onRunUpdate: () => void;
   onNotify?: (tone: "info" | "success" | "error", text: string) => void;
-  loginDrawer: React.ReactNode;
 }
 
 export interface AgyDesktopAppRailIntegration {
@@ -112,19 +121,29 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
   const [updatingCli, setUpdatingCli] = useState(false);
   const [resettingWorkers, setResettingWorkers] = useState(false);
 
-  // Interactive 2-step `agy acp --login` state + clipboard auto-detect + target account slot
-  const agyLedger = useAgyAccountLedger();
-  const [loginPhase, setLoginPhase] = useState<"idle" | "starting" | "awaiting_code" | "completing">(
-    "idle"
-  );
-  const [loginTargetSlotId, setLoginTargetSlotId] = useState<string>("__new__");
-  const loginTargetSlotRef = useRef<string>("__new__");
-  loginTargetSlotRef.current = loginTargetSlotId;
+  // Interactive 2-step `agy acp --login` modal state + clipboard auto-detect
+  const [loginPhase, setLoginPhase] = useState<AgySwitchModalPhase>("idle");
   const [pendingAuthUrl, setPendingAuthUrl] = useState<string | null>(null);
   const [authCodeInput, setAuthCodeInput] = useState("");
   const [clipboardDetected, setClipboardDetected] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [confirmContext, setConfirmContext] = useState<AgySwitchConfirmContext | null>(null);
   const baselineClipboardRef = useRef<string>("");
   const lastTriedClipboardRef = useRef<string>("");
+  const frozenPreviousRef = useRef<AgySavedAccountSlot | null>(null);
+  const pendingResultRef = useRef<{
+    nextUsage: AgentUsageSnapshot | null;
+    nextTier: string | null;
+    nextFetchedAt: number;
+    recycledWorkers: number;
+    baseMessage: string;
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      setAgyAccountSyncPaused(false);
+    };
+  }, []);
 
   // Native settings.json rule editor state
   const [ruleList, setRuleList] = useState<"allow" | "ask" | "deny">("allow");
@@ -184,79 +203,207 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
     );
   }, [overview?.plugins, pluginQuery]);
 
-  const commitTargetSlotAfterLogin = useCallback((): string | null => {
-    const target = loginTargetSlotRef.current;
-    if (target === "__new__") {
-      const { created } = addAgyAccountSlot();
-      setActiveAgyAccountSlot(created.id);
-      return created.label;
-    }
-    const ledger = loadAgyAccountLedger();
-    const matched = ledger.slots.find((s) => s.id === target);
-    if (matched) {
-      setActiveAgyAccountSlot(matched.id);
-      return matched.label;
-    }
-    return null;
-  }, []);
-
-  const submitAuthCode = useCallback(async (rawCode: string, fromClipboard = false) => {
-    const clean = rawCode.trim();
-    if (!clean) return;
-    setLoginPhase("completing");
-    setBanner(
-      fromClipboard
-        ? { tone: "info", text: "Detected sign-in code from clipboard — completing switch…" }
-        : null
-    );
-    try {
-      const res = await novaApi.completeAgyLogin(clean);
-      if (res.ok) {
-        setLoginPhase("idle");
-        setPendingAuthUrl(null);
-        setAuthCodeInput("");
-        setClipboardDetected(false);
-        const boundLabel = commitTargetSlotAfterLogin();
-        if (res.overview) setOverview(res.overview);
-        invalidateAndRefreshAgentUsage("agy");
-        const recycledNote =
-          (res.recycledWorkers ?? 0) > 0
-            ? ` Recycled ${res.recycledWorkers} warm CLI worker${res.recycledWorkers === 1 ? "" : "s"}.`
-            : "";
-        const slotNote = boundLabel ? ` Tracking live usage under "${boundLabel}".` : "";
-        setBanner({
-          tone: "success",
-          text: `${res.message || "Signed in with Google."}${slotNote}${recycledNote}`,
-        });
-      } else {
-        setLoginPhase("idle");
-        setPendingAuthUrl(null);
-        setClipboardDetected(false);
-        setBanner({
-          tone: "error",
-          text: res.error || "Sign-in failed. Click Switch account to try again.",
-        });
+  const commitAndFinishSwitch = useCallback(
+    (
+      action: AgySwitchCommitAction,
+      renamePreviousLabel?: string | null,
+      overridePending?: {
+        frozenPrevious: AgySavedAccountSlot | null;
+        nextUsage: AgentUsageSnapshot | null;
+        nextTier: string | null;
+        nextFetchedAt: number;
+        recycledWorkers: number;
+        baseMessage: string;
       }
-    } catch (err) {
+    ) => {
+      const pending = overridePending ?? (pendingResultRef.current
+        ? { ...pendingResultRef.current, frozenPrevious: frozenPreviousRef.current }
+        : null);
+      const nextUsage = pending?.nextUsage ?? null;
+      const nextTier = pending?.nextTier ?? null;
+      const nextFetchedAt = pending?.nextFetchedAt ?? Date.now();
+      const recycled = pending?.recycledWorkers ?? 0;
+
+      const { activeSlot, archivedLabel } = commitAgyAccountSwitch({
+        action,
+        frozenPrevious: pending?.frozenPrevious ?? null,
+        nextUsage,
+        nextTier,
+        capturedAt: nextFetchedAt,
+        renamePreviousLabel,
+      });
+
+      setAgyAccountSyncPaused(false);
+      frozenPreviousRef.current = null;
+      pendingResultRef.current = null;
+      setConfirmContext(null);
       setLoginPhase("idle");
       setPendingAuthUrl(null);
+      setAuthCodeInput("");
       setClipboardDetected(false);
-      setBanner({
-        tone: "error",
-        text: err instanceof Error ? err.message : "Sign-in failed.",
-      });
-    }
-  }, [commitTargetSlotAfterLogin]);
+      setLoginError(null);
 
-  const handleStartSwitchAccount = async (targetSlotId?: string) => {
-    if (loginPhase !== "idle") return;
+      if (nextUsage) {
+        primeAgentUsage("agy", nextUsage, nextFetchedAt);
+      } else {
+        invalidateAndRefreshAgentUsage("agy");
+      }
+
+      const recycledNote =
+        recycled > 0
+          ? ` Recycled ${recycled} warm CLI worker${recycled === 1 ? "" : "s"}.`
+          : "";
+      const summary =
+        action.kind === "same"
+          ? `Signed in as ${activeSlot.label}.${recycledNote}`
+          : archivedLabel
+            ? `Switched to ${activeSlot.label}. Saved ${archivedLabel} under Other accounts.${recycledNote}`
+            : `${pending?.baseMessage || "Signed in with Google."} Active: ${activeSlot.label}.${recycledNote}`;
+      setBanner({ tone: "success", text: summary });
+    },
+    []
+  );
+
+  const finalizeAuthenticatedLogin = useCallback(
+    async (res: {
+      message?: string;
+      detectedEmail?: string | null;
+      recycledWorkers?: number;
+      overview?: AgyAdminOverview;
+    }) => {
+      if (res.overview) setOverview(res.overview);
+      setLoginPhase("fetching_usage");
+
+      let nextUsage: AgentUsageSnapshot | null = null;
+      let nextFetchedAt = Date.now();
+      try {
+        const usageRes = await novaApi.refreshAgentUsage("agy", true);
+        if (usageRes.ok && usageRes.usage) {
+          nextUsage = usageRes.usage;
+          nextFetchedAt = Date.now();
+        }
+      } catch {
+        // Proceed cleanly to account confirmation even if live usage probe hiccups
+      }
+
+      const nextTier = res.overview?.accountTier ?? agyDesc?.accountTier ?? null;
+      const ledger = loadAgyAccountLedger();
+      const currentActive =
+        ledger.slots.find((s) => s.id === ledger.activeSlotId) ?? ledger.slots[0];
+      const frozenPrevious = frozenPreviousRef.current ?? currentActive;
+      const otherSlots = ledger.slots.filter((s) => s.id !== frozenPrevious.id);
+      const comparison = compareAgyUsageSnapshots({
+        prevUsage: frozenPrevious.usage,
+        prevTier: frozenPrevious.tier,
+        nextUsage,
+        nextTier,
+        otherSlots,
+      });
+
+      const detectedEmail = res.detectedEmail?.trim() || null;
+      const pendingPayload = {
+        frozenPrevious,
+        nextUsage,
+        nextTier,
+        nextFetchedAt,
+        recycledWorkers: res.recycledWorkers ?? 0,
+        baseMessage: res.message || "Signed in with Google.",
+      };
+
+      // If CLI login output reported an exact email and it unambiguously identifies the account, auto-commit
+      if (detectedEmail) {
+        const emailMatch = findAgySlotByEmail(ledger, detectedEmail);
+        if (emailMatch?.kind === "same") {
+          commitAndFinishSwitch({ kind: "same" }, null, pendingPayload);
+          return;
+        }
+        if (emailMatch?.kind === "existing") {
+          commitAndFinishSwitch(
+            { kind: "existing", slotId: emailMatch.slot.id },
+            null,
+            pendingPayload
+          );
+          return;
+        }
+        if (!isDefaultAgySlotLabel(frozenPrevious.label)) {
+          commitAndFinishSwitch({ kind: "new", label: detectedEmail }, null, pendingPayload);
+          return;
+        }
+      }
+
+      pendingResultRef.current = {
+        nextUsage,
+        nextTier,
+        nextFetchedAt,
+        recycledWorkers: res.recycledWorkers ?? 0,
+        baseMessage: res.message || "Signed in with Google.",
+      };
+      setConfirmContext({
+        frozenPrevious,
+        otherSlots,
+        nextUsage,
+        nextTier,
+        detectedEmail,
+        comparison,
+      });
+      setLoginPhase("confirm_account");
+    },
+    [agyDesc?.accountTier, commitAndFinishSwitch]
+  );
+
+  const submitAuthCode = useCallback(
+    async (rawCode: string, _fromClipboard = false) => {
+      const clean = rawCode.trim();
+      if (!clean) return;
+      setLoginPhase("completing");
+      setLoginError(null);
+      try {
+        const res = await novaApi.completeAgyLogin(clean);
+        if (res.ok) {
+          setPendingAuthUrl(null);
+          setAuthCodeInput("");
+          setClipboardDetected(false);
+          await finalizeAuthenticatedLogin(res);
+        } else {
+          setAgyAccountSyncPaused(false);
+          setPendingAuthUrl(null);
+          setClipboardDetected(false);
+          setLoginError(res.error || "Sign-in failed. Try again with a fresh Google code.");
+          setLoginPhase("error");
+        }
+      } catch (err) {
+        setAgyAccountSyncPaused(false);
+        setPendingAuthUrl(null);
+        setClipboardDetected(false);
+        setLoginError(err instanceof Error ? err.message : "Sign-in failed.");
+        setLoginPhase("error");
+      }
+    },
+    [finalizeAuthenticatedLogin]
+  );
+
+  const handleStartSwitchAccount = async (allowFromError = false) => {
+    if (loginPhase !== "idle" && !(allowFromError && loginPhase === "error")) return;
     const currentLedger = loadAgyAccountLedger();
-    const fallbackTarget =
-      targetSlotId ??
-      currentLedger.slots.find((s) => s.id !== currentLedger.activeSlotId)?.id ??
-      (currentLedger.slots[0]?.usage ? "__new__" : currentLedger.activeSlotId);
-    setLoginTargetSlotId(fallbackTarget);
-    loginTargetSlotRef.current = fallbackTarget;
+    const activeSlot =
+      currentLedger.slots.find((s) => s.id === currentLedger.activeSlotId) ??
+      currentLedger.slots[0];
+    const cachedLive = getCachedAgentUsage("agy");
+    const liveTier = overview?.accountTier ?? agyDesc?.accountTier ?? activeSlot.tier ?? null;
+    frozenPreviousRef.current = {
+      ...activeSlot,
+      tier: liveTier,
+      usage: cachedLive?.data ?? activeSlot.usage,
+      capturedAt:
+        cachedLive && cachedLive.fetchedAt > (activeSlot.capturedAt || 0)
+          ? cachedLive.fetchedAt
+          : activeSlot.capturedAt,
+    };
+
+    setAgyAccountSyncPaused(true);
+    setConfirmContext(null);
+    pendingResultRef.current = null;
+    setLoginError(null);
     setLoginPhase("starting");
     setBanner(null);
     setAuthCodeInput("");
@@ -267,31 +414,21 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
       baselineClipboardRef.current = (cb.text ?? "").trim();
       const res = await novaApi.startAgyLogin();
       if (!res.ok) {
-        setLoginPhase("idle");
-        setBanner({ tone: "error", text: res.error || "Could not start Google sign-in." });
+        setAgyAccountSyncPaused(false);
+        setLoginError(res.error || "Could not start Google sign-in.");
+        setLoginPhase("error");
         return;
       }
       if (res.status === "completed") {
-        setLoginPhase("idle");
-        const boundLabel = commitTargetSlotAfterLogin();
-        if (res.overview) setOverview(res.overview);
-        invalidateAndRefreshAgentUsage("agy");
-        setBanner({
-          tone: "success",
-          text: boundLabel
-            ? `${res.message || "Signed in with Google."} Tracking live usage under "${boundLabel}".`
-            : res.message || "Signed in with Google via Antigravity CLI.",
-        });
+        await finalizeAuthenticatedLogin(res);
         return;
       }
       setPendingAuthUrl(res.authUrl || null);
       setLoginPhase("awaiting_code");
     } catch (err) {
-      setLoginPhase("idle");
-      setBanner({
-        tone: "error",
-        text: err instanceof Error ? err.message : "Could not start Google sign-in.",
-      });
+      setAgyAccountSyncPaused(false);
+      setLoginError(err instanceof Error ? err.message : "Could not start Google sign-in.");
+      setLoginPhase("error");
     }
   };
 
@@ -340,6 +477,11 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
   }, [loginPhase, submitAuthCode]);
 
   const handleCancelSwitchAccount = async () => {
+    setAgyAccountSyncPaused(false);
+    frozenPreviousRef.current = null;
+    pendingResultRef.current = null;
+    setConfirmContext(null);
+    setLoginError(null);
     setLoginPhase("idle");
     setPendingAuthUrl(null);
     setAuthCodeInput("");
@@ -503,105 +645,34 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
     (overview?.permissions.ask.length ?? 0) +
     (overview?.permissions.deny.length ?? 0);
 
-  const loginDrawer =
-    loginPhase === "awaiting_code" || loginPhase === "completing" ? (
-      <div className="agy-login-drawer">
-        <div className="agy-login-drawer-head">
-          <div className="agy-login-drawer-title">
-            <KeyRound size={13} />
-            <strong>Complete Google Sign-In</strong>
-          </div>
-          {pendingAuthUrl && (
-            <button
-              type="button"
-              className="nova-btn nova-btn-ghost nova-btn-xs"
-              onClick={() => void novaApi.openExternalUrl(pendingAuthUrl)}
-            >
-              <ExternalLink size={11} />
-              <span>Open link again</span>
-            </button>
-          )}
-        </div>
-        <p className="muted-note agy-login-help">
-          Copy the Google code or callback URL. NOVA will detect it from your clipboard.
-        </p>
-        <div className="agy-login-slot-picker">
-          <span className="agy-login-slot-label">Save usage under:</span>
-          <div className="agy-login-slot-pills" role="group" aria-label="Target account slot">
-            {agyLedger.slots.map((slot) => (
-              <button
-                key={slot.id}
-                type="button"
-                className={`agy-login-slot-pill ${loginTargetSlotId === slot.id ? "is-selected" : ""}`}
-                disabled={loginPhase === "completing"}
-                onClick={() => setLoginTargetSlotId(slot.id)}
-              >
-                {slot.label}
-              </button>
-            ))}
-            <button
-              type="button"
-              className={`agy-login-slot-pill ${loginTargetSlotId === "__new__" ? "is-selected" : ""}`}
-              disabled={loginPhase === "completing"}
-              onClick={() => setLoginTargetSlotId("__new__")}
-            >
-              + New account
-            </button>
-          </div>
-        </div>
-        {clipboardDetected && (
-          <div className="agy-clipboard-detected">
-            <ClipboardCheck size={12} />
-            <span>Detected code from clipboard — completing sign-in…</span>
-          </div>
-        )}
-        <div className="agy-login-form">
-          <input
-            type="text"
-            className="nova-input"
-            autoFocus
-            disabled={loginPhase === "completing"}
-            placeholder="Authorization code or callback URL"
-            value={authCodeInput}
-            onChange={(e) => setAuthCodeInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void handleCompleteSwitchAccount();
-              if (e.key === "Escape") void handleCancelSwitchAccount();
-            }}
-          />
-          <button
-            type="button"
-            className="nova-btn nova-btn-primary nova-btn-xs"
-            disabled={!authCodeInput.trim() || loginPhase === "completing"}
-            onClick={() => void handleCompleteSwitchAccount()}
-          >
-            {loginPhase === "completing" ? "Signing in…" : "Complete sign-in"}
-          </button>
-          <button
-            type="button"
-            className="nova-btn nova-btn-ghost nova-btn-xs"
-            disabled={loginPhase === "completing"}
-            onClick={() => void handleCancelSwitchAccount()}
-          >
-            Cancel
-          </button>
-        </div>
-      </div>
-    ) : null;
+  const switchModal = (
+    <AgySwitchAccountModal
+      phase={loginPhase}
+      authUrl={pendingAuthUrl}
+      authCodeInput={authCodeInput}
+      clipboardDetected={clipboardDetected}
+      errorMessage={loginError}
+      confirmContext={confirmContext}
+      onAuthCodeChange={setAuthCodeInput}
+      onSubmitAuthCode={() => void handleCompleteSwitchAccount()}
+      onCancel={() => void handleCancelSwitchAccount()}
+      onRetry={() => void handleStartSwitchAccount(true)}
+      onCommitAccount={(action, renamePrev) => commitAndFinishSwitch(action, renamePrev)}
+    />
+  );
 
   const adminActions: AgyAdminHeaderActions = {
     cliAvailable: Boolean(overview?.cliAvailable ?? agyDesc?.available),
     loginPhase,
     resettingWorkers,
     updatingCli,
-    onStartSwitchAccount: (targetSlotId?: string) => void handleStartSwitchAccount(targetSlotId),
+    onStartSwitchAccount: () => void handleStartSwitchAccount(false),
     onResetWorkers: () => void handleResetWorkers(),
     onRunUpdate: () => void handleRunUpdate(),
     onNotify: (tone, text) => {
       setBanner(null);
       window.setTimeout(() => setBanner({ tone, text }), 0);
     },
-    loginDrawer,
   };
 
   const renderPluginsPanel = (inRail: boolean) => (
@@ -1062,6 +1133,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
           {activeSubTab === "app_hooks" && desktopApp?.renderAppHooksPanel()}
           {activeSubTab === "app_rules" && desktopApp?.renderAppRulesPanel()}
         </div>
+        {switchModal}
       </div>
     );
   }
@@ -1138,7 +1210,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
           </div>
         </div>
 
-        {loginDrawer}
+        {switchModal}
 
         {(overview?.customAgents?.length ?? 0) > 0 && (
           <div className="agy-admin-subline">
