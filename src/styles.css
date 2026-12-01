@@ -69,7 +69,7 @@ body {
 
 html[data-surface="hub"],
 body[data-surface="hub"] {
-  background: #0c0c0e;
+  background: #08080a;
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
@@ -5551,21 +5551,21 @@ select:focus-visible,
   width: 38px;
   height: 22px;
   padding: 2px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   border-radius: 999px;
-  background: #232328;
+  background: #1a1a23;
   cursor: pointer;
   flex: 0 0 auto;
   transition: background 160ms ease, border-color 160ms ease;
 }
 
 .nova-switch:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.22);
 }
 
 .nova-switch.is-on {
-  background: #eeede9;
-  border-color: #eeede9;
+  background: #f4f3f0;
+  border-color: #f4f3f0;
 }
 
 .nova-switch:disabled {
@@ -5577,13 +5577,13 @@ select:focus-visible,
   width: 16px;
   height: 16px;
   border-radius: 999px;
-  background: #8f8e98;
+  background: #8a8999;
   transform: translateX(0);
   transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1), background 160ms ease;
 }
 
 .nova-switch.is-on .nova-switch-thumb {
-  background: #141417;
+  background: #0b0b0e;
   transform: translateX(16px);
 }
 
@@ -6342,15 +6342,15 @@ select:focus-visible,
 }
 
 .agy-rule-bucket-title.is-allow {
-  color: #8ed8b5;
+  color: #34d399;
 }
 
 .agy-rule-bucket-title.is-ask {
-  color: #f4be68;
+  color: #fbbf24;
 }
 
 .agy-rule-bucket-title.is-deny {
-  color: #fca5a5;
+  color: #f87171;
 }
 
 .agy-rule-chips {
@@ -6366,7 +6366,7 @@ select:focus-visible,
   gap: 6px;
   padding: 5px 7px;
   border-radius: 7px;
-  background: rgba(255, 255, 255, 0.04);
+  background: #14141b;
   border: 1px solid rgba(255, 255, 255, 0.08);
   font-size: 12px;
 }
@@ -6387,19 +6387,19 @@ select:focus-visible,
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: #9ca3af;
+  color: #848394;
   cursor: pointer;
 }
 
 .agy-rule-chip button:hover {
-  background: rgba(239, 68, 68, 0.16);
-  color: #fca5a5;
+  background: rgba(248, 113, 113, 0.14);
+  color: #f87171;
 }
 
 .agy-plugin-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
   max-height: 380px;
   overflow-y: auto;
 }
@@ -6409,15 +6409,16 @@ select:focus-visible,
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 10px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  padding: 11px 13px;
+  border: 1px solid rgba(255, 255, 255, 0.075);
   border-radius: 10px;
-  background: #101012;
-  transition: border-color 140ms ease;
+  background: #0d0d11;
+  transition: background 140ms ease, border-color 140ms ease;
 }
 
 .agy-plugin-row:hover {
-  border-color: rgba(255, 255, 255, 0.12);
+  background: #101016;
+  border-color: rgba(255, 255, 255, 0.13);
 }
 
 .agy-plugin-info {
@@ -6487,7 +6488,7 @@ select:focus-visible,
   align-items: center;
   gap: 6px;
   font-size: 11.5px;
-  color: #8ed8b5;
+  color: #34d399;
 }
 
 .agent-usage-footer {
@@ -6503,11 +6504,11 @@ select:focus-visible,
 .agent-usage-tier-pill {
   font-size: 10px;
   font-weight: 600;
-  color: #8ed8b5;
+  color: #34d399;
   padding: 2px 7px;
   border-radius: 999px;
-  background: rgba(142, 216, 181, 0.12);
-  border: 1px solid rgba(142, 216, 181, 0.24);
+  background: rgba(52, 211, 153, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.24);
 }
 
 .agent-usage-tier-muted {
@@ -7132,15 +7133,33 @@ select:focus-visible,
 .nova-hub-main {
   display: flex;
   flex-direction: column;
+  flex: 1 1 0;
   padding: clamp(20px, 2.4vw, 28px) clamp(24px, 3vw, 38px);
   background-color: #08080a;
   background-image: none;
+}
+
+.nova-hub-main.is-agents-view,
+.nova-hub-main:has(.agents-hub-section) {
+  overflow: hidden;
 }
 
 .nova-hub-main .hub-section {
   flex: 1 0 auto;
   min-height: 100%;
   width: min(100%, 1080px);
+}
+
+.nova-hub-main .hub-section.agents-hub-section {
+  flex: 1 1 0;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.agents-hub-section > .hub-page-header,
+.agents-hub-section > .agent-tabs-rail {
+  flex: 0 0 auto;
 }
 
 .settings-group-card {
@@ -7208,11 +7227,12 @@ select:focus-visible,
 .agent-rail-layout {
   display: grid;
   grid-template-columns: 236px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 0;
   align-items: stretch;
-  flex: 1 1 auto;
-  height: clamp(560px, calc(100vh - 154px), 900px);
-  min-height: 520px;
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
   min-width: 0;
   border-radius: 14px;
   overflow: hidden;
@@ -7231,6 +7251,7 @@ select:focus-visible,
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .agent-rail-summary {
@@ -7533,6 +7554,11 @@ select:focus-visible,
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.agent-rail-content:has(.agy-plugin-list) {
+  overflow: hidden;
 }
 
 .agent-rail-panel {
@@ -7588,6 +7614,42 @@ select:focus-visible,
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.agent-rail-panel-head-actions .history-search-box {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: #09090c;
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+.agent-rail-panel-head .nova-btn.nova-btn-xs {
+  min-height: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+
+.agent-rail-panel > .agy-plugin-list,
+.agent-rail-panel > .agy-mcp-form,
+.agent-rail-panel > .agy-rule-form,
+.agent-rail-panel > .hooks-rule-form,
+.agent-rail-usage-root > .codex-accounts-list {
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.075);
+}
+
+.agent-rail-panel > .agy-mcp-form + .agy-plugin-list {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.agy-mcp-form .nova-btn,
+.agy-rule-form .nova-btn,
+.codex-add-account-form .nova-btn {
+  height: 34px;
+  min-height: 34px;
+  border-radius: 9px;
 }
 
 .agent-rail-header-toggle {
@@ -7697,13 +7759,13 @@ select:focus-visible,
   width: 100%;
   height: 36px;
   font-size: 13px;
-  background: #0d0d12;
-  border-color: rgba(255, 255, 255, 0.1);
+  background: #09090c;
+  border-color: rgba(255, 255, 255, 0.09);
 }
 
 .nova-select-trigger.agent-rail-select:hover:not(:disabled) {
   background: #14141b;
-  border-color: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.18);
 }
 
 .agent-rail-switch-row {
@@ -7952,6 +8014,12 @@ select:focus-visible,
   box-shadow: none;
 }
 
+.codex-account-card .agent-tab-default-pill {
+  background: rgba(52, 211, 153, 0.12);
+  border-color: rgba(52, 211, 153, 0.24);
+  color: #34d399;
+}
+
 .codex-account-email {
   font-size: 12.5px;
   color: #9695a3;
@@ -8148,7 +8216,7 @@ select:focus-visible,
   opacity: 0.58;
 }
 
-/* Antigravity Switch Google Account Modal */
+/* Antigravity Switch Google Account Modal (V5 Graphite Instrument) */
 .agy-switch-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -8156,7 +8224,7 @@ select:focus-visible,
   display: grid;
   place-items: center;
   padding: 20px;
-  background: rgba(6, 6, 10, 0.72);
+  background: rgba(5, 5, 8, 0.74);
   backdrop-filter: blur(6px);
   animation: agy-modal-fade 130ms ease-out;
 }
@@ -8170,10 +8238,10 @@ select:focus-visible,
   gap: 14px;
   padding: 18px 20px 16px;
   border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  background: #131318;
-  color: #ecebf0;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+  border: 1px solid var(--nova-overlay-border);
+  background: var(--nova-overlay-bg);
+  color: #f4f3f0;
+  box-shadow: var(--nova-overlay-shadow);
   animation: agy-modal-pop 150ms cubic-bezier(0.2, 0.85, 0.25, 1);
 }
 
@@ -8213,21 +8281,21 @@ select:focus-visible,
   place-items: center;
   width: 30px;
   height: 30px;
-  border-radius: 9px;
+  border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.09);
-  background: rgba(255, 255, 255, 0.045);
-  color: #c4b5fd;
+  background: #17171f;
+  color: #f4f3f0;
 }
 
 .agy-switch-modal-icon.is-success {
-  border-color: rgba(52, 211, 153, 0.28);
-  background: rgba(52, 211, 153, 0.1);
+  border-color: rgba(52, 211, 153, 0.24);
+  background: rgba(52, 211, 153, 0.12);
   color: #34d399;
 }
 
 .agy-switch-modal-icon.is-error {
-  border-color: rgba(248, 113, 113, 0.28);
-  background: rgba(248, 113, 113, 0.1);
+  border-color: rgba(248, 113, 113, 0.26);
+  background: rgba(248, 113, 113, 0.12);
   color: #f87171;
 }
 
@@ -8235,6 +8303,7 @@ select:focus-visible,
   margin: 2px 0 0;
   font-size: 14.5px;
   font-weight: 620;
+  letter-spacing: -0.015em;
   line-height: 1.3;
   color: #f4f3f0;
 }
@@ -8243,7 +8312,7 @@ select:focus-visible,
   margin: 3px 0 0;
   font-size: 12px;
   line-height: 1.4;
-  color: #8b8a9b;
+  color: #9594a4;
 }
 
 .agy-switch-modal-close {
@@ -8276,8 +8345,8 @@ select:focus-visible,
   gap: 10px;
   padding: 8px 11px;
   border-radius: 9px;
-  background: #0d0d11;
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: #0c0c10;
+  border: 1px solid rgba(255, 255, 255, 0.075);
 }
 
 .agy-switch-step {
@@ -8294,7 +8363,7 @@ select:focus-visible,
 }
 
 .agy-switch-step.is-done {
-  color: #8fe8c4;
+  color: #34d399;
 }
 
 .agy-switch-step-dot {
@@ -8310,19 +8379,20 @@ select:focus-visible,
 }
 
 .agy-switch-step.is-active .agy-switch-step-dot {
-  background: rgba(167, 139, 250, 0.22);
-  color: #d8ccff;
+  background: #f4f3f0;
+  color: #0b0b0e;
 }
 
 .agy-switch-step.is-done .agy-switch-step-dot {
-  background: rgba(52, 211, 153, 0.18);
+  background: rgba(52, 211, 153, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.24);
   color: #34d399;
 }
 
 .agy-switch-step-sep {
   flex: 1 1 auto;
   height: 1px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.075);
 }
 
 .agy-switch-starting {
@@ -8332,7 +8402,7 @@ select:focus-visible,
   gap: 10px;
   padding: 26px 12px;
   font-size: 12.5px;
-  color: #a7a6b6;
+  color: #9594a4;
 }
 
 .agy-switch-body {
@@ -8347,7 +8417,7 @@ select:focus-visible,
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
 }
 
 .agy-switch-instructions li {
@@ -8356,8 +8426,8 @@ select:focus-visible,
   gap: 9px;
   padding: 9px 11px;
   border-radius: 9px;
-  background: #0d0d11;
-  border: 1px solid rgba(255, 255, 255, 0.065);
+  background: #0c0c10;
+  border: 1px solid rgba(255, 255, 255, 0.075);
 }
 
 .agy-switch-instr-num {
@@ -8370,7 +8440,7 @@ select:focus-visible,
   background: rgba(255, 255, 255, 0.07);
   font-size: 10.5px;
   font-weight: 650;
-  color: #c2c1cf;
+  color: #d4d3de;
 }
 
 .agy-switch-instr-text {
@@ -8378,7 +8448,7 @@ select:focus-visible,
   min-width: 0;
   font-size: 12px;
   line-height: 1.35;
-  color: #dad9e4;
+  color: #dcdbe6;
 }
 
 .agy-switch-link-actions {
@@ -8399,21 +8469,16 @@ select:focus-visible,
 }
 
 .agy-switch-status-pill.is-listening {
-  background: rgba(167, 139, 250, 0.09);
-  border: 1px solid rgba(167, 139, 250, 0.22);
-  color: #cfc3fc;
+  background: rgba(167, 139, 250, 0.1);
+  border: 1px solid rgba(167, 139, 250, 0.26);
+  color: #c4b5fd;
 }
 
-.agy-switch-status-pill.is-working {
-  background: rgba(52, 211, 153, 0.09);
-  border: 1px solid rgba(52, 211, 153, 0.24);
-  color: #86efac;
-}
-
+.agy-switch-status-pill.is-working,
 .agy-switch-status-pill.is-success {
-  background: rgba(52, 211, 153, 0.11);
-  border: 1px solid rgba(52, 211, 153, 0.28);
-  color: #6ee7b7;
+  background: rgba(52, 211, 153, 0.1);
+  border: 1px solid rgba(52, 211, 153, 0.24);
+  color: #34d399;
 }
 
 .agy-switch-pulse-dot {
@@ -8422,7 +8487,7 @@ select:focus-visible,
   height: 7px;
   border-radius: 999px;
   background: #a78bfa;
-  box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.22);
+  box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.2);
   animation: agy-pulse-ring 1.6s ease-in-out infinite;
 }
 
@@ -8449,15 +8514,24 @@ select:focus-visible,
   flex: 1 1 auto;
   min-width: 0;
   height: 32px;
+  min-height: 32px;
+  border-radius: 8px;
   font-size: 12px;
+}
+
+.agy-switch-manual-row .nova-btn,
+.agy-switch-new-row .nova-btn {
+  height: 32px;
+  min-height: 32px;
+  border-radius: 8px;
 }
 
 .agy-switch-error-box {
   padding: 11px 13px;
   border-radius: 9px;
-  border: 1px solid rgba(248, 113, 113, 0.28);
-  background: rgba(248, 113, 113, 0.08);
-  color: #fca5a5;
+  border: 1px solid rgba(248, 113, 113, 0.26);
+  background: rgba(248, 113, 113, 0.1);
+  color: #f87171;
   font-size: 12.5px;
   line-height: 1.45;
 }
@@ -8469,7 +8543,7 @@ select:focus-visible,
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.075);
-  background: #0d0d11;
+  background: #0c0c10;
 }
 
 .agy-switch-quota-preview-head {
@@ -8487,11 +8561,11 @@ select:focus-visible,
 .agy-switch-tier-badge {
   padding: 2px 7px;
   border-radius: 999px;
-  background: rgba(52, 211, 153, 0.11);
+  background: rgba(52, 211, 153, 0.12);
   border: 1px solid rgba(52, 211, 153, 0.24);
-  color: #6ee7b7;
+  color: #34d399;
   font-size: 10.5px;
-  font-weight: 560;
+  font-weight: 600;
   letter-spacing: 0;
   text-transform: none;
 }
@@ -8509,8 +8583,8 @@ select:focus-visible,
   gap: 8px;
   padding: 6px 8px;
   border-radius: 7px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.055);
+  background: #121217;
+  border: 1px solid rgba(255, 255, 255, 0.065);
   font-size: 11.5px;
 }
 
@@ -8541,15 +8615,15 @@ select:focus-visible,
 }
 
 .agy-switch-hint-banner.is-info {
-  background: rgba(167, 139, 250, 0.1);
-  border: 1px solid rgba(167, 139, 250, 0.24);
-  color: #d6caff;
+  background: rgba(167, 139, 250, 0.12);
+  border: 1px solid rgba(167, 139, 250, 0.28);
+  color: #c4b5fd;
 }
 
 .agy-switch-hint-banner.is-warn {
-  background: rgba(251, 191, 36, 0.1);
+  background: rgba(251, 191, 36, 0.11);
   border: 1px solid rgba(251, 191, 36, 0.24);
-  color: #fde68a;
+  color: #fbbf24;
 }
 
 .agy-switch-choice-group {
@@ -8585,8 +8659,8 @@ select:focus-visible,
   width: 100%;
   padding: 9px 11px;
   border-radius: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.085);
-  background: #0d0d11;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #0c0c10;
   color: #f4f3f0;
   text-align: left;
   cursor: pointer;
@@ -8594,17 +8668,17 @@ select:focus-visible,
 }
 
 .agy-switch-saved-option:hover {
-  background: rgba(255, 255, 255, 0.055);
+  background: #17171f;
   border-color: rgba(255, 255, 255, 0.16);
 }
 
 .agy-switch-saved-option.is-recommended {
-  border-color: rgba(167, 139, 250, 0.36);
-  background: rgba(167, 139, 250, 0.08);
+  border-color: rgba(167, 139, 250, 0.34);
+  background: rgba(167, 139, 250, 0.1);
 }
 
 .agy-switch-saved-option.is-recommended:hover {
-  background: rgba(167, 139, 250, 0.14);
+  background: rgba(167, 139, 250, 0.16);
 }
 
 .agy-switch-saved-option-main {
@@ -8630,8 +8704,9 @@ select:focus-visible,
 .agy-switch-match-pill {
   padding: 1px 6px;
   border-radius: 999px;
-  background: rgba(167, 139, 250, 0.18);
-  color: #d8ccff;
+  background: rgba(167, 139, 250, 0.14);
+  border: 1px solid rgba(167, 139, 250, 0.34);
+  color: #c4b5fd;
   font-size: 10px;
   font-weight: 600;
 }
@@ -8659,6 +8734,8 @@ select:focus-visible,
 .agy-switch-prev-rename .nova-input {
   width: 100%;
   height: 30px;
+  min-height: 30px;
+  border-radius: 8px;
   font-size: 12px;
 }
 
@@ -8670,7 +8747,7 @@ select:focus-visible,
 }
 
 .agy-switch-archive-note strong {
-  color: #d2d1de;
+  color: #d4d3de;
   font-weight: 560;
 }
 
@@ -8680,7 +8757,11 @@ select:focus-visible,
   justify-content: flex-end;
   gap: 8px;
   padding-top: 10px;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  border-top: 1px solid var(--nova-overlay-divider);
+}
+
+.agy-switch-modal-footer .nova-btn.nova-btn-xs {
+  border-radius: 8px;
 }
 
 /* Island Usage Popover: Other Saved AGY Accounts */
@@ -8766,23 +8847,15 @@ select:focus-visible,
 @media (max-width: 740px) {
   .agent-rail-layout {
     grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
     height: auto;
     min-height: 0;
-  }
-
-  .agent-rail-panel:has(.agy-plugin-list) {
-    flex: 0 1 auto;
-    overflow: visible;
-  }
-
-  .agent-rail-panel .agy-plugin-list {
-    flex: 0 1 auto;
-    max-height: 460px;
   }
 
   .agent-rail-sidebar {
     border-right: 0;
     border-bottom: 1px solid rgba(255, 255, 255, 0.075);
+    max-height: 36%;
   }
 
   .agent-rail-content {
@@ -9653,6 +9726,59 @@ select:focus-visible,
 .agy-rule-bucket {
   background: #0c0c10;
   border-color: rgba(255, 255, 255, 0.075);
+}
+
+.settings-list-row {
+  background: #0d0d11;
+  border-color: rgba(255, 255, 255, 0.075);
+}
+
+.settings-empty-note {
+  background: #0b0b0f;
+  border-color: rgba(255, 255, 255, 0.085);
+  color: #848394;
+}
+
+.nova-btn-deny {
+  background: rgba(248, 113, 113, 0.11);
+  border-color: rgba(248, 113, 113, 0.28);
+  color: #fca5a5;
+}
+
+.nova-btn-deny:hover:not(:disabled) {
+  background: rgba(248, 113, 113, 0.18);
+  border-color: rgba(248, 113, 113, 0.42);
+  color: #fecaca;
+}
+
+.badge-ok {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.24);
+  color: #34d399;
+}
+
+.badge-warn {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.24);
+  color: #fbbf24;
+}
+
+.badge-deny {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(248, 113, 113, 0.12);
+  border: 1px solid rgba(248, 113, 113, 0.24);
+  color: #f87171;
 }
 
 .port-row {
