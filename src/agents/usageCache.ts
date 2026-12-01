@@ -12,9 +12,35 @@ const USAGE_INVALIDATE_STORAGE_KEY = "nova_usage_invalidate";
 const usageCache: Partial<Record<AgentProvider, UsageCacheEntry>> = {};
 const inflightUsage: Partial<Record<AgentProvider, Promise<UsageCacheEntry>>> = {};
 const invalidationListeners = new Set<(provider: AgentProvider) => void>();
+const primeListeners = new Set<(provider: AgentProvider, entry: UsageCacheEntry) => void>();
 
 export function getCachedAgentUsage(provider: AgentProvider): UsageCacheEntry | null {
   return usageCache[provider] ?? null;
+}
+
+/**
+ * Seeds the in-memory usage cache with an already-fetched snapshot (avoiding a redundant CLI call)
+ * and notifies any other open NOVA windows to refresh.
+ */
+export function primeAgentUsage(
+  provider: AgentProvider,
+  data: AgentUsageSnapshot,
+  fetchedAt: number = Date.now()
+): void {
+  const entry: UsageCacheEntry = { data, fetchedAt };
+  usageCache[provider] = entry;
+  delete inflightUsage[provider];
+  for (const listener of primeListeners) {
+    listener(provider, entry);
+  }
+  try {
+    localStorage.setItem(
+      USAGE_INVALIDATE_STORAGE_KEY,
+      JSON.stringify({ provider, ts: fetchedAt })
+    );
+  } catch {
+    // ignore storage errors
+  }
 }
 
 /** Clears cached usage for `provider` across this window AND any other open NOVA windows. */
@@ -138,7 +164,15 @@ export function useAgentUsage(
       delete inflightUsage[target];
       void refresh(true);
     };
+    const onPrime = (target: AgentProvider, entry: UsageCacheEntry) => {
+      if (target !== providerRef.current) return;
+      setUsage(entry.data);
+      setFetchedAt(entry.fetchedAt);
+      setError(null);
+      setLoading(false);
+    };
     invalidationListeners.add(onInvalidate);
+    primeListeners.add(onPrime);
 
     const onStorage = (ev: StorageEvent) => {
       if (ev.key !== USAGE_INVALIDATE_STORAGE_KEY || !ev.newValue) return;
@@ -154,6 +188,7 @@ export function useAgentUsage(
     window.addEventListener("storage", onStorage);
     return () => {
       invalidationListeners.delete(onInvalidate);
+      primeListeners.delete(onPrime);
       window.removeEventListener("storage", onStorage);
     };
   }, [refresh]);
