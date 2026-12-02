@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ArrowUpCircle,
   Check,
+  ChevronDown,
   Copy,
   ExternalLink,
   Gauge,
@@ -39,11 +41,15 @@ import {
 } from "../agents/registry";
 import { invalidateAndRefreshAgentUsage, useAgentUsage } from "../agents/usageCache";
 import {
+  computeSlotLowestRemaining,
   formatSnapshotAge,
   removeAgyAccountSlot,
   renameAgyAccountSlot,
+  resolvePendingExternalAgySwitch,
+  setActiveAgyAccountSlot,
   syncActiveAgyAccountUsage,
   useAgyAccountLedger,
+  usePendingExternalAgySwitch,
 } from "../agents/agyAccountSnapshots";
 import { AgentBrandIcon } from "./AgentComposer";
 import { AgentUsageWindowList, formatFetchedAge, getUsageTone } from "./AgentUsagePopover";
@@ -301,7 +307,7 @@ const CodexAccountsUsageSection: React.FC<{
         <div className="codex-add-account-form">
           <input
             className="nova-input"
-            placeholder="Account label (e.g. Work, Personal 2)"
+            placeholder="Account label"
             value={newLabel}
             maxLength={32}
             onChange={(e) => setNewLabel(e.target.value)}
@@ -850,8 +856,34 @@ const AgentQuotaPanel: React.FC<{
 }> = ({ agent, usage, fetchedAt, loading, error, onRefresh, agyAdmin }) => {
   const isAgy = agent.id === "agy";
   const ledger = useAgyAccountLedger();
+  const pendingExternalSwitch = usePendingExternalAgySwitch();
   const [editingSlotId, setEditingSlotId] = useState<string | null>(null);
   const [editingLabel, setEditingLabel] = useState("");
+  const [labelMenuOpen, setLabelMenuOpen] = useState(false);
+  const [addingExternalAccount, setAddingExternalAccount] = useState(false);
+  const [newExternalLabel, setNewExternalLabel] = useState("");
+  const activePillWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!labelMenuOpen) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      if (
+        activePillWrapRef.current &&
+        !activePillWrapRef.current.contains(ev.target as Node)
+      ) {
+        setLabelMenuOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setLabelMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [labelMenuOpen]);
 
   const activeSlot = useMemo(
     () => ledger.slots.find((s) => s.id === ledger.activeSlotId) ?? ledger.slots[0],
@@ -865,6 +897,19 @@ const AgentQuotaPanel: React.FC<{
     [ledger]
   );
 
+  const activeExternalMismatch =
+    isAgy &&
+    activeSlot &&
+    pendingExternalSwitch &&
+    pendingExternalSwitch.previousSlotId === activeSlot.id
+      ? pendingExternalSwitch
+      : null;
+
+  const preservedPreviousSummary = useMemo(
+    () => (activeExternalMismatch && activeSlot ? computeSlotLowestRemaining(activeSlot, false) : null),
+    [activeExternalMismatch, activeSlot]
+  );
+
   const commitRename = (slotId: string) => {
     const clean = editingLabel.trim();
     if (clean) {
@@ -872,6 +917,47 @@ const AgentQuotaPanel: React.FC<{
     }
     setEditingSlotId(null);
     setEditingLabel("");
+  };
+
+  const handleMarkSlotActive = (slotId: string) => {
+    const res = setActiveAgyAccountSlot(slotId, usage, agent.accountTier, fetchedAt);
+    setAddingExternalAccount(false);
+    setNewExternalLabel("");
+    void novaApi.resetAgyWorkers().catch(() => {});
+    agyAdmin?.onNotify?.(
+      "success",
+      res.archivedLabel
+        ? `Active account set to ${res.activeSlot.label}. Saved ${res.archivedLabel} under Other accounts.`
+        : `Active account set to ${res.activeSlot.label}.`
+    );
+  };
+
+  const handleConfirmSameExternal = () => {
+    const res = resolvePendingExternalAgySwitch(
+      { kind: "same" },
+      { usage, tier: agent.accountTier, fetchedAt }
+    );
+    setAddingExternalAccount(false);
+    setNewExternalLabel("");
+    agyAdmin?.onNotify?.("info", `Updated ${res.activeSlot.label} with current live quota.`);
+  };
+
+  const handleSaveNewExternal = () => {
+    const clean = newExternalLabel.trim();
+    const label = clean || `Account ${ledger.slots.length + 1}`;
+    const res = resolvePendingExternalAgySwitch(
+      { kind: "new", label },
+      { usage, tier: agent.accountTier, fetchedAt }
+    );
+    setAddingExternalAccount(false);
+    setNewExternalLabel("");
+    void novaApi.resetAgyWorkers().catch(() => {});
+    agyAdmin?.onNotify?.(
+      "success",
+      res.archivedLabel
+        ? `Saved ${res.activeSlot.label} as active. Kept ${res.archivedLabel} under Other accounts.`
+        : `Saved ${res.activeSlot.label} as active.`
+    );
   };
 
   return (
@@ -899,19 +985,69 @@ const AgentQuotaPanel: React.FC<{
                   }}
                 />
               ) : (
-                <button
-                  type="button"
-                  className="agy-active-slot-pill"
-                  title="Click to rename current account label"
-                  onClick={() => {
-                    setEditingSlotId(activeSlot.id);
-                    setEditingLabel(activeSlot.label);
-                  }}
-                >
-                  <span className="agent-rail-mini-dot is-ok" aria-hidden="true" />
-                  <span>{activeSlot.label}</span>
-                  <Pencil size={10} />
-                </button>
+                <div className="agy-active-slot-wrap" ref={activePillWrapRef}>
+                  <button
+                    type="button"
+                    className={`agy-active-slot-pill ${labelMenuOpen ? "is-open" : ""}`}
+                    aria-expanded={otherSlots.length > 0 ? labelMenuOpen : undefined}
+                    title={
+                      otherSlots.length > 0
+                        ? "Rename or match current session account label"
+                        : "Click to rename current account label"
+                    }
+                    onClick={() => {
+                      if (otherSlots.length === 0) {
+                        setEditingSlotId(activeSlot.id);
+                        setEditingLabel(activeSlot.label);
+                      } else {
+                        setLabelMenuOpen((prev) => !prev);
+                      }
+                    }}
+                  >
+                    <span
+                      className={`agent-rail-mini-dot ${activeExternalMismatch ? "is-warn" : "is-ok"}`}
+                      aria-hidden="true"
+                    />
+                    <span>{activeSlot.label}</span>
+                    {otherSlots.length > 0 ? <ChevronDown size={11} /> : <Pencil size={10} />}
+                  </button>
+
+                  {labelMenuOpen && otherSlots.length > 0 && (
+                    <div className="agy-active-slot-menu" role="menu">
+                      <button
+                        type="button"
+                        className="agy-active-slot-menu-item"
+                        role="menuitem"
+                        onClick={() => {
+                          setLabelMenuOpen(false);
+                          setEditingSlotId(activeSlot.id);
+                          setEditingLabel(activeSlot.label);
+                        }}
+                      >
+                        <Pencil size={11} />
+                        <span>Rename “{activeSlot.label}”…</span>
+                      </button>
+
+                      <div className="agy-active-slot-menu-sep" />
+                      <div className="agy-active-slot-menu-head">Label doesn’t match?</div>
+                      {otherSlots.map((slot) => (
+                        <button
+                          key={slot.id}
+                          type="button"
+                          className="agy-active-slot-menu-item"
+                          role="menuitem"
+                          onClick={() => {
+                            setLabelMenuOpen(false);
+                            handleMarkSlotActive(slot.id);
+                          }}
+                        >
+                          <Check size={11} />
+                          <span>Switch label to {slot.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )
             )}
           </div>
@@ -981,6 +1117,101 @@ const AgentQuotaPanel: React.FC<{
           </div>
         </div>
       </div>
+
+      {activeExternalMismatch && activeSlot && (
+        <div className="agy-ext-switch-banner" role="alert">
+          <div className="agy-ext-switch-head">
+            <AlertTriangle size={14} className="agy-ext-switch-ico" aria-hidden="true" />
+            <div className="agy-ext-switch-copy">
+              <strong>Account switched outside NOVA?</strong>
+              <p>
+                {activeExternalMismatch.comparison.reason
+                  ? `${activeExternalMismatch.comparison.reason}. `
+                  : "Live quota changed unexpectedly. "}
+                {activeSlot.label}
+                {preservedPreviousSummary?.lowest !== null && preservedPreviousSummary
+                  ? ` (${preservedPreviousSummary.lowest}% left)`
+                  : ""}{" "}
+                is preserved so its snapshot isn’t lost. Which account is signed into Antigravity now?
+              </p>
+            </div>
+          </div>
+
+          <div className="agy-ext-switch-actions">
+            {otherSlots.map((slot) => {
+              const isMatch = activeExternalMismatch.comparison.matchedOtherSlotId === slot.id;
+              return (
+                <button
+                  key={slot.id}
+                  type="button"
+                  className={`nova-btn nova-btn-xs ${isMatch ? "nova-btn-primary" : "nova-btn-ghost"}`}
+                  onClick={() => handleMarkSlotActive(slot.id)}
+                >
+                  <Check size={11} />
+                  <span>{slot.label}</span>
+                </button>
+              );
+            })}
+
+            {!addingExternalAccount && (
+              <button
+                type="button"
+                className="nova-btn nova-btn-ghost nova-btn-xs"
+                onClick={() => setAddingExternalAccount(true)}
+              >
+                <Plus size={11} />
+                <span>New account</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="nova-btn nova-btn-ghost nova-btn-xs agy-ext-switch-same-btn"
+              onClick={handleConfirmSameExternal}
+            >
+              <span>Still {activeSlot.label}</span>
+            </button>
+          </div>
+
+          {addingExternalAccount && (
+            <div className="agy-ext-switch-new-row">
+              <input
+                type="text"
+                className="nova-input"
+                autoFocus
+                maxLength={40}
+                placeholder="Email or account label"
+                value={newExternalLabel}
+                onChange={(e) => setNewExternalLabel(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleSaveNewExternal();
+                  if (e.key === "Escape") {
+                    setAddingExternalAccount(false);
+                    setNewExternalLabel("");
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="nova-btn nova-btn-primary nova-btn-xs"
+                onClick={handleSaveNewExternal}
+              >
+                Save active
+              </button>
+              <button
+                type="button"
+                className="nova-btn nova-btn-ghost nova-btn-xs"
+                onClick={() => {
+                  setAddingExternalAccount(false);
+                  setNewExternalLabel("");
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="agent-settings-usage agent-rail-usage-body">
         <AgentUsageWindowList usage={usage} loading={loading} error={error} onRetry={onRefresh} />
@@ -1107,7 +1338,10 @@ const AgyAgentRailView: React.FC<{
 
   useEffect(() => {
     if (agent.id === "agy" && usage && fetchedAt > 0) {
-      syncActiveAgyAccountUsage(usage, fetchedAt, agent.accountTier);
+      const syncRes = syncActiveAgyAccountUsage(usage, fetchedAt, agent.accountTier);
+      if (syncRes.autoSwitched) {
+        void novaApi.resetAgyWorkers().catch(() => {});
+      }
     }
   }, [agent.id, agent.accountTier, usage, fetchedAt]);
 

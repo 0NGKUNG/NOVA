@@ -30,7 +30,9 @@ import {
   findAgySlotByEmail,
   isDefaultAgySlotLabel,
   loadAgyAccountLedger,
+  loadPendingExternalAgySwitch,
   setAgyAccountSyncPaused,
+  syncActiveAgyAccountUsage,
 } from "../agents/agyAccountSnapshots";
 import {
   AgySwitchAccountModal,
@@ -384,23 +386,6 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
 
   const handleStartSwitchAccount = async (allowFromError = false) => {
     if (loginPhase !== "idle" && !(allowFromError && loginPhase === "error")) return;
-    const currentLedger = loadAgyAccountLedger();
-    const activeSlot =
-      currentLedger.slots.find((s) => s.id === currentLedger.activeSlotId) ??
-      currentLedger.slots[0];
-    const cachedLive = getCachedAgentUsage("agy");
-    const liveTier = overview?.accountTier ?? agyDesc?.accountTier ?? activeSlot.tier ?? null;
-    frozenPreviousRef.current = {
-      ...activeSlot,
-      tier: liveTier,
-      usage: cachedLive?.data ?? activeSlot.usage,
-      capturedAt:
-        cachedLive && cachedLive.fetchedAt > (activeSlot.capturedAt || 0)
-          ? cachedLive.fetchedAt
-          : activeSlot.capturedAt,
-    };
-
-    setAgyAccountSyncPaused(true);
     setConfirmContext(null);
     pendingResultRef.current = null;
     setLoginError(null);
@@ -409,6 +394,44 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
     setAuthCodeInput("");
     setClipboardDetected(false);
     lastTriedClipboardRef.current = "";
+
+    const preLiveTier = overview?.accountTier ?? agyDesc?.accountTier ?? null;
+    const initialCached = getCachedAgentUsage("agy");
+    if (!loadPendingExternalAgySwitch() && (!initialCached || Date.now() - initialCached.fetchedAt > 15_000)) {
+      const freshRes = await Promise.race([
+        novaApi.refreshAgentUsage("agy", true).catch(() => null),
+        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 4000)),
+      ]);
+      if (freshRes?.ok && freshRes.usage) {
+        const nowTs = Date.now();
+        primeAgentUsage("agy", freshRes.usage, nowTs);
+        syncActiveAgyAccountUsage(freshRes.usage, nowTs, preLiveTier);
+      }
+    }
+
+    const currentLedger = loadAgyAccountLedger();
+    const activeSlot =
+      currentLedger.slots.find((s) => s.id === currentLedger.activeSlotId) ??
+      currentLedger.slots[0];
+    const cachedLive = getCachedAgentUsage("agy");
+    const liveTier = overview?.accountTier ?? agyDesc?.accountTier ?? activeSlot.tier ?? null;
+    const pendingExt = loadPendingExternalAgySwitch();
+    const preserveFrozenSlot = Boolean(
+      pendingExt && pendingExt.previousSlotId === activeSlot.id && activeSlot.usage
+    );
+    frozenPreviousRef.current = preserveFrozenSlot
+      ? { ...activeSlot }
+      : {
+          ...activeSlot,
+          tier: liveTier,
+          usage: cachedLive?.data ?? activeSlot.usage,
+          capturedAt:
+            cachedLive && cachedLive.fetchedAt > (activeSlot.capturedAt || 0)
+              ? cachedLive.fetchedAt
+              : activeSlot.capturedAt,
+        };
+
+    setAgyAccountSyncPaused(true);
     try {
       const cb = await novaApi.readClipboardText().catch(() => ({ ok: false, text: null }));
       baselineClipboardRef.current = (cb.text ?? "").trim();
@@ -693,7 +716,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
               <Search size={12} />
               <input
                 type="text"
-                placeholder="Search plugins and skills"
+                placeholder="Search plugins and skills…"
                 value={pluginQuery}
                 onChange={(e) => setPluginQuery(e.target.value)}
               />
@@ -716,7 +739,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
             <Search size={12} />
             <input
               type="text"
-              placeholder="Search plugins and skills"
+              placeholder="Search plugins and skills…"
               value={pluginQuery}
               onChange={(e) => setPluginQuery(e.target.value)}
             />
@@ -817,7 +840,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
         <input
           type="text"
           className="nova-input"
-          placeholder="Optional args"
+          placeholder="Arguments (optional)"
           value={mcpArgs}
           onChange={(e) => setMcpArgs(e.target.value)}
         />
@@ -923,7 +946,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
         <input
           type="text"
           className="nova-input"
-          placeholder="e.g. command(npm test) or write_file(src/)"
+          placeholder="command(npm test) or write_file(src/)"
           value={ruleInput}
           onChange={(e) => setRuleInput(e.target.value)}
           onKeyDown={(e) => {
