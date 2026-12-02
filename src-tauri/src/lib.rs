@@ -230,11 +230,105 @@ fn island_live_fullscreen(_win: Option<&WebviewWindow>) -> bool {
     false
 }
 
+pub fn should_reassert_island_topmost(
+    is_revealed: bool,
+    is_fullscreen: bool,
+    suppress_fullscreen: bool,
+    missing_or_covered: bool,
+) -> bool {
+    is_revealed && missing_or_covered && !(is_fullscreen && suppress_fullscreen)
+}
+
+#[cfg(windows)]
+fn is_island_missing_topmost_or_covered(hwnd: windows::Win32::Foundation::HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW, IsWindowVisible,
+        GWL_EXSTYLE, GW_HWNDPREV, WS_EX_TOPMOST,
+    };
+
+    unsafe {
+        if !IsWindowVisible(hwnd).as_bool() {
+            return false;
+        }
+        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        if (ex_style & WS_EX_TOPMOST.0) == 0 {
+            return true;
+        }
+
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() || fg == hwnd {
+            return false;
+        }
+
+        let mut cls_buf = [0u16; 128];
+        let cls_len = GetClassNameW(fg, &mut cls_buf) as usize;
+        let cls = String::from_utf16_lossy(&cls_buf[..cls_len]);
+        if matches!(
+            cls.as_str(),
+            "Shell_TrayWnd"
+                | "Shell_SecondaryTrayWnd"
+                | "Progman"
+                | "WorkerW"
+                | "Windows.UI.Core.CoreWindow"
+                | "XamlExplorerHostIslandWindow"
+        ) {
+            return false;
+        }
+
+        let mut cur = hwnd;
+        for _ in 0..24 {
+            let Ok(prev) = GetWindow(cur, GW_HWNDPREV) else {
+                break;
+            };
+            if prev.0.is_null() {
+                break;
+            }
+            if prev == fg {
+                return true;
+            }
+            cur = prev;
+        }
+
+        false
+    }
+}
+
+#[cfg(windows)]
+fn reassert_island_topmost(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("island") else {
+        return;
+    };
+    let _ = app.run_on_main_thread(move || {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING,
+            SWP_NOSIZE,
+        };
+        if let Ok(raw_hwnd) = win.hwnd() {
+            let hwnd = HWND(raw_hwnd.0 as *mut core::ffi::c_void);
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
+                );
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn reassert_island_topmost(_app: &AppHandle) {}
+
 /// Adaptive zero-overhead Win32 cursor hit-tester:
 /// Keeps the transparent stage window 100% click-through (`WS_EX_TRANSPARENT`) everywhere
 /// outside the live animated pill/island silhouette (`rect` + open popover `extra_rects`),
 /// so the OS window never needs to resize on expand or collapse.
-fn spawn_island_hit_tester(app: AppHandle, stage: Arc<IslandStageState>) {
+fn spawn_island_hit_tester(app: AppHandle, stage: Arc<IslandStageState>, core: AppCore) {
     std::thread::spawn(move || {
         let mut was_inside: Option<bool> = None;
         let mut was_on_main: Option<bool> = None;
@@ -247,6 +341,8 @@ fn spawn_island_hit_tester(app: AppHandle, stage: Arc<IslandStageState>) {
         let mut last_cursor_move = Instant::now();
         let mut cached_fullscreen = false;
         let mut last_fullscreen_check = Instant::now() - Duration::from_secs(5);
+        let mut last_topmost_check = Instant::now() - Duration::from_secs(5);
+        let mut last_topmost_reassert = Instant::now() - Duration::from_secs(5);
 
         loop {
             std::thread::sleep(Duration::from_millis(sleep_ms));
@@ -396,6 +492,49 @@ fn spawn_island_hit_tester(app: AppHandle, stage: Arc<IslandStageState>) {
                     );
                 }
             }
+
+            let want_topmost_check = last_topmost_check.elapsed() >= Duration::from_millis(350)
+                || ((on_island || in_magnet)
+                    && last_topmost_reassert.elapsed() >= Duration::from_millis(350));
+            if want_topmost_check {
+                last_topmost_check = Instant::now();
+                let is_revealed = stage.is_revealed.load(Ordering::Relaxed);
+                if is_revealed {
+                    #[cfg(windows)]
+                    {
+                        if let Some(win) = app.get_webview_window("island") {
+                            let missing_or_covered = win
+                                .hwnd()
+                                .ok()
+                                .map(|raw| {
+                                    is_island_missing_topmost_or_covered(
+                                        windows::Win32::Foundation::HWND(
+                                            raw.0 as *mut core::ffi::c_void,
+                                        ),
+                                    )
+                                })
+                                .unwrap_or(false);
+                            if missing_or_covered {
+                                if last_fullscreen_check.elapsed() >= Duration::from_millis(350) {
+                                    cached_fullscreen = island_live_fullscreen(Some(&win));
+                                    last_fullscreen_check = Instant::now();
+                                }
+                                let suppress_fullscreen =
+                                    core.inner.lock().unwrap().settings.suppress_fullscreen;
+                                if should_reassert_island_topmost(
+                                    is_revealed,
+                                    cached_fullscreen,
+                                    suppress_fullscreen,
+                                    missing_or_covered,
+                                ) {
+                                    reassert_island_topmost(&app);
+                                    last_topmost_reassert = Instant::now();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     });
 }
@@ -529,7 +668,9 @@ fn place_stage_window(
 
 #[tauri::command]
 async fn set_island_expanded(
+    app: AppHandle,
     stage: State<'_, Arc<IslandStageState>>,
+    core: State<'_, AppCore>,
     expanded: bool,
     seq: Option<u64>,
 ) -> Result<(), String> {
@@ -554,7 +695,19 @@ async fn set_island_expanded(
     }
     if accept_exp {
         stage.is_expanded.store(expanded, Ordering::Relaxed);
-        if !expanded {
+        if expanded {
+            let suppress_fullscreen = core.inner.lock().unwrap().settings.suppress_fullscreen;
+            let island_win = app.get_webview_window("island");
+            let is_fullscreen = island_live_fullscreen(island_win.as_ref());
+            if should_reassert_island_topmost(
+                stage.is_revealed.load(Ordering::Relaxed),
+                is_fullscreen,
+                suppress_fullscreen,
+                true,
+            ) {
+                reassert_island_topmost(&app);
+            }
+        } else {
             stage.extra_rects.lock().unwrap().clear();
         }
     }
@@ -646,10 +799,22 @@ fn focus_island_window(
         #[cfg(windows)]
         {
             use windows::Win32::Foundation::HWND;
-            use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+            use windows::Win32::UI::WindowsAndMessaging::{
+                SetForegroundWindow, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOSENDCHANGING, SWP_NOSIZE,
+            };
             if let Ok(raw_hwnd) = win.hwnd() {
                 let hwnd = HWND(raw_hwnd.0 as *mut core::ffi::c_void);
                 unsafe {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
+                    );
                     let _ = SetForegroundWindow(hwnd);
                 }
             }
@@ -928,6 +1093,27 @@ pub fn run() {
             let handle = app.handle().clone();
             if let Some(win) = handle.get_webview_window("island") {
                 let _ = win.set_ignore_cursor_events(true);
+                let focus_handle = handle.clone();
+                let focus_stage = stage_state.clone();
+                let focus_core = core.clone();
+                win.on_window_event(move |event| {
+                    if let tauri::WindowEvent::Focused(false) = event {
+                        if focus_stage.is_revealed.load(Ordering::Relaxed) {
+                            let suppress_fullscreen =
+                                focus_core.inner.lock().unwrap().settings.suppress_fullscreen;
+                            let island_win = focus_handle.get_webview_window("island");
+                            let is_fullscreen = island_live_fullscreen(island_win.as_ref());
+                            if should_reassert_island_topmost(
+                                true,
+                                is_fullscreen,
+                                suppress_fullscreen,
+                                true,
+                            ) {
+                                reassert_island_topmost(&focus_handle);
+                            }
+                        }
+                    }
+                });
             }
             let _ = place_stage_window(&handle, &stage_state, false);
             let fallback_reveal = handle.clone();
@@ -938,7 +1124,7 @@ pub fn run() {
                     show_island_no_activate(&fallback_reveal, &fallback_stage);
                 }
             });
-            spawn_island_hit_tester(handle.clone(), stage_state.clone());
+            spawn_island_hit_tester(handle.clone(), stage_state.clone(), core.clone());
 
             if std::env::args().any(|a| a == "--hub" || a == "--settings") {
                 spawn_show_hub_window(handle.clone());
@@ -998,7 +1184,10 @@ pub fn run() {
 
 #[cfg(test)]
 mod island_hit_tests {
-    use super::{compute_effective_stage_width, hit_test_island_stage, IslandHitRect, STAGE_W};
+    use super::{
+        compute_effective_stage_width, hit_test_island_stage, should_reassert_island_topmost,
+        IslandHitRect, STAGE_W,
+    };
 
     #[test]
     fn hit_test_without_modal_only_matches_main_island() {
@@ -1092,5 +1281,14 @@ mod island_hit_tests {
         assert_eq!(compute_effective_stage_width(1536.0), 1536.0);
         assert_eq!(compute_effective_stage_width(1280.0), 1280.0);
         assert_eq!(compute_effective_stage_width(0.0), STAGE_W);
+    }
+
+    #[test]
+    fn reassert_topmost_respects_reveal_state_and_fullscreen_suppression() {
+        assert!(!should_reassert_island_topmost(false, false, true, true));
+        assert!(!should_reassert_island_topmost(true, false, true, false));
+        assert!(should_reassert_island_topmost(true, false, true, true));
+        assert!(!should_reassert_island_topmost(true, true, true, true));
+        assert!(should_reassert_island_topmost(true, true, false, true));
     }
 }
