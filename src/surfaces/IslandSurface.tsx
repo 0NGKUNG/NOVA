@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { AgentSession, NovaSnapshot } from "../types";
-import { isTauriRuntime, novaApi } from "../lib/novaClient";
+import { isTauriRuntime, NOVA_ISLAND_FOLD_EVENT, novaApi } from "../lib/novaClient";
 import { getRecentProjectPaths, rememberRecentProjectPath } from "../lib/projectHistory";
 import { listenForNativeDialogState, withNativeDialog } from "../lib/nativeDialog";
 import {
@@ -1138,6 +1138,17 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     },
     [computeZoneRect, embeddedPreview, pushHitRectIfNeeded, retargetGeometry, syncDomShellFlags]
   );
+
+  useEffect(() => {
+    if (embeddedPreview) return;
+    const onFoldRequest = () => {
+      if (expandedRef.current) {
+        closeIsland({ force: true });
+      }
+    };
+    window.addEventListener(NOVA_ISLAND_FOLD_EVENT, onFoldRequest);
+    return () => window.removeEventListener(NOVA_ISLAND_FOLD_EVENT, onFoldRequest);
+  }, [closeIsland, embeddedPreview]);
 
   const enterHover = useCallback(() => {
     if (supernovaActiveRef.current) return;
@@ -2532,7 +2543,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                     className="nova-icon-btn"
                     title="NOVA Settings"
                     aria-label="Open NOVA Settings"
-                    onClick={() => novaApi.openHubWindow()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void novaApi.openHubWindow();
+                    }}
                   >
                     <Settings size={14} />
                   </button>
