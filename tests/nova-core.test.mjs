@@ -21,6 +21,14 @@ test("Tauri security config enforces strict CSP, disables global Tauri object, a
   assert.match(conf.app.security.csp, /script-src 'self'/);
   assert.equal(conf.app.windows.length, 1, "Only the Island window should launch on startup");
   assert.equal(conf.app.windows[0].label, "island");
+
+  const mainTsx = fs.readFileSync(path.resolve("src/main.tsx"), "utf8");
+  assert.ok(
+    mainTsx.includes('"contextmenu"') &&
+      mainTsx.includes("event.preventDefault()") &&
+      mainTsx.includes('key === "p"'),
+    "main.tsx must disable native browser right-click context menu and Print shortcut"
+  );
 });
 
 test("nova-hook.exe fails open within <300ms when NOVA Core is offline", () => {
@@ -352,7 +360,7 @@ test("Interactive ask_question card, Artifact review cards, and live hook resolu
 
   assert.ok(
     questionCardSrc.includes("nova-qcard-pager") &&
-      questionCardSrc.includes("Other (write your answer)") &&
+      questionCardSrc.includes("nova-qcard-other-input") &&
       !questionCardSrc.includes("nova-qcard-mic-btn") &&
       questionCardSrc.includes("nova-qcard-skip-btn") &&
       questionCardSrc.includes("nova-qcard-continue-btn"),

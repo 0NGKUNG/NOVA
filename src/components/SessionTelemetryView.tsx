@@ -1011,7 +1011,7 @@ const SessionArtifactsList: React.FC<{
                   type="text"
                   className="nova-input nova-input-xs"
                   value={feedbackText}
-                  placeholder={`Write feedback on ${art.fileName}...`}
+                  placeholder={`Add feedback on ${art.fileName}…`}
                   onChange={(e) =>
                     setFeedbackDrafts((prev) => ({ ...prev, [key]: e.target.value }))
                   }

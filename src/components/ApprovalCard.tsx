@@ -94,7 +94,7 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval }) => {
         <input
           className="nova-input nova-input-xs"
           autoFocus
-          placeholder="Tell the agent what to do instead…"
+          placeholder="Suggest what to do instead…"
           value={reason}
           onChange={(e) => setReason(e.target.value)}
           onKeyDown={(e) => {

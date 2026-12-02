@@ -394,7 +394,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
               className="nova-qcard-other-input"
               disabled={busy}
               value={currentDraft.otherText}
-              placeholder="Other (write your answer)"
+              placeholder="Write a custom answer…"
               onFocus={() => {
                 if (!currentDraft.otherSelected) {
                   updateCurrentDraft((prev) => ({
