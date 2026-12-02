@@ -1490,18 +1490,16 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                   <CornerDownLeft size={13} strokeWidth={2.2} />
                 ) : (
                   <svg
-                    width="14"
-                    height="14"
+                    width="13"
+                    height="13"
                     viewBox="0 0 16 16"
                     fill="none"
                     aria-hidden="true"
+                    style={{ transform: "translateX(0.5px)" }}
                   >
                     <path
-                      d="M8 13V3.5M4.25 7.25L8 3.5L11.75 7.25"
-                      stroke="currentColor"
-                      strokeWidth="2.1"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
+                      d="M2.35 2.45C2.15 2.02 2.6 1.58 3.03 1.79L14.35 7.38C14.88 7.64 14.88 8.36 14.35 8.62L3.03 14.21C2.6 14.42 2.15 13.98 2.35 13.55L4.12 8.92C4.19 8.74 4.36 8.62 4.56 8.62H8.55C8.9 8.62 9.18 8.34 9.18 8C9.18 7.66 8.9 7.38 8.55 7.38H4.56C4.36 7.38 4.19 7.26 4.12 7.08L2.35 2.45Z"
+                      fill="currentColor"
                     />
                   </svg>
                 )}
