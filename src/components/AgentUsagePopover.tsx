@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, Gauge, LogIn, RefreshCw } from "lucide-react";
+import { AlertTriangle, ChevronDown, Gauge, LogIn, RefreshCw } from "lucide-react";
 import { AgentDefaultConfig, AgentDescriptor, AgentUsageSnapshot } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { notifyIslandPopoverSelect } from "../lib/islandHover";
@@ -12,6 +12,7 @@ import {
   formatSnapshotAge,
   syncActiveAgyAccountUsage,
   useAgyAccountLedger,
+  usePendingExternalAgySwitch,
 } from "../agents/agyAccountSnapshots";
 import { useIslandPopover } from "./IslandPopover";
 
@@ -199,12 +200,19 @@ export const AgentUsagePopover: React.FC<{
   });
 
   const agyLedger = useAgyAccountLedger();
+  const pendingExternalSwitch = usePendingExternalAgySwitch();
   const activeAgySlot = useMemo(
     () =>
       descriptor.id === "agy"
         ? agyLedger.slots.find((s) => s.id === agyLedger.activeSlotId) ?? agyLedger.slots[0] ?? null
         : null,
     [descriptor.id, agyLedger]
+  );
+  const hasExternalMismatch = Boolean(
+    descriptor.id === "agy" &&
+      activeAgySlot &&
+      pendingExternalSwitch &&
+      pendingExternalSwitch.previousSlotId === activeAgySlot.id
   );
   const otherAgySlots = useMemo(
     () =>
@@ -219,7 +227,10 @@ export const AgentUsagePopover: React.FC<{
   // Keep the active saved AGY account snapshot fresh whenever live usage updates in Island
   useEffect(() => {
     if (descriptor.id === "agy" && usage && fetchedAt > 0) {
-      syncActiveAgyAccountUsage(usage, fetchedAt, descriptor.accountTier);
+      const syncRes = syncActiveAgyAccountUsage(usage, fetchedAt, descriptor.accountTier);
+      if (syncRes.autoSwitched) {
+        void novaApi.resetAgyWorkers().catch(() => {});
+      }
     }
   }, [descriptor.id, descriptor.accountTier, usage, fetchedAt]);
 
@@ -257,7 +268,8 @@ export const AgentUsagePopover: React.FC<{
     minHeight: 100,
     gap: 7,
     margin: 8,
-    deps: [usage, loading, error, codexAccounts.length, otherAgySlots.length],
+    preferMoreSpace: true,
+    deps: [usage, loading, error, codexAccounts.length, otherAgySlots.length, hasExternalMismatch],
   });
 
   const showUsage = () => {
@@ -331,6 +343,22 @@ export const AgentUsagePopover: React.FC<{
                 <RefreshCw size={11} className={loading ? "spinning" : undefined} />
               </button>
             </div>
+            {hasExternalMismatch && (
+              <button
+                type="button"
+                className="agent-usage-ext-notice"
+                title="Live quota changed outside NOVA (for example, after switching accounts in the Antigravity app). Click to confirm the active account without losing your saved snapshot."
+                onClick={(e) => {
+                  notifyIslandPopoverSelect(e);
+                  setOpen(false);
+                  void novaApi.openHubWindow("agy_workspace");
+                }}
+              >
+                <AlertTriangle size={11} aria-hidden="true" />
+                <span>Account changed outside NOVA?</span>
+                <em>Confirm</em>
+              </button>
+            )}
             <AgentUsageWindowList
               usage={usage}
               loading={loading}
@@ -406,8 +434,7 @@ export const AgentUsagePopover: React.FC<{
                         type="button"
                         disabled={acc.active || switchingAccount}
                         className={`island-account-pill ${acc.active ? "is-active" : ""}`}
-                        onClick={async (e) => {
-                          notifyIslandPopoverSelect(e);
+                        onClick={async () => {
                           setSwitchingAccount(true);
                           try {
                             const r = await novaApi.selectAgentAccount("codex_cli", acc.id);

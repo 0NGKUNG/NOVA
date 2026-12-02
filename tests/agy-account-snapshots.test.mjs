@@ -205,3 +205,247 @@ test("applyAgyAccountSwitch preserves frozen previous snapshot and never duplica
   const archivedAlt = backRes.ledger.slots.find((s) => s.label === "alt@gmail.com");
   assert.equal(archivedAlt.usage.windows[0].remainingPercent, 100);
 });
+
+test("evaluateActiveAgyUsageSync preserves saved snapshot on external account switch and avoids false positives", async () => {
+  const mod = await loadSnapshotsModule();
+  const now = Date.UTC(2026, 11, 2, 8, 30, 0);
+  const futureResetA = new Date(now + 4 * 86400_000).toISOString();
+  const futureResetB = new Date(now + 7 * 86400_000).toISOString();
+  const pastReset = new Date(now - 60_000).toISOString();
+
+  const makeUsage = (pctWk, resetWk, pct5h = 100, reset5h = "1970-01-01T00:00:00Z") => ({
+    provider: "agy",
+    updatedAt: new Date(now).toISOString(),
+    windows: [
+      { id: "gemini-weekly", name: "Weekly Limit Remaining", remainingPercent: pctWk, resetsAt: resetWk },
+      { id: "gemini-5h", name: "Five Hour Limit Remaining", remainingPercent: pct5h, resetsAt: reset5h },
+    ],
+  });
+
+  const ledger = {
+    activeSlotId: "slot-main",
+    slots: [
+      {
+        id: "slot-main",
+        label: "ongkung2550@gmail.com",
+        tier: "Google AI Pro",
+        usage: makeUsage(18, futureResetA, 60, new Date(now + 3 * 3600_000).toISOString()),
+        capturedAt: now - 60_000,
+      },
+      {
+        id: "slot-alt",
+        label: "ong.chayathon@gmail.com",
+        tier: "Google AI Pro",
+        usage: makeUsage(100, new Date(now + 6 * 86400_000).toISOString()),
+        capturedAt: now - 22 * 3600_000,
+      },
+    ],
+  };
+
+  // 1. User switches accounts in Antigravity Desktop App: live quota jumps 18% -> 100% before reset
+  const freshExternalUsage = makeUsage(100, futureResetB, 100, new Date(now + 5 * 3600_000).toISOString());
+  const extRes = mod.evaluateActiveAgyUsageSync(ledger, freshExternalUsage, now, "Google AI Pro", null, now);
+  assert.equal(extRes.ledgerChanged, false);
+  assert.ok(extRes.pendingExternalSwitch, "Should detect external switch");
+  assert.equal(extRes.pendingExternalSwitch.previousSlotId, "slot-main");
+  // Critical: onkung2550's 18% weekly snapshot MUST remain completely untouched
+  assert.equal(extRes.ledger.slots[0].usage.windows[0].remainingPercent, 18);
+
+  // 2. Resolving the external switch to ong.chayathon archives onkung2550 at 18% and activates ong.chayathon at 100%
+  const resolved = mod.applyAgyAccountSwitch(extRes.ledger, {
+    action: { kind: "existing", slotId: "slot-alt" },
+    frozenPrevious: extRes.ledger.slots[0],
+    nextUsage: extRes.pendingExternalSwitch.nextUsage,
+    nextTier: extRes.pendingExternalSwitch.nextTier,
+    capturedAt: extRes.pendingExternalSwitch.nextFetchedAt,
+  });
+  assert.equal(resolved.ledger.activeSlotId, "slot-alt");
+  assert.equal(resolved.archivedLabel, "ongkung2550@gmail.com");
+  const preservedMain = resolved.ledger.slots.find((s) => s.id === "slot-main");
+  assert.equal(preservedMain.usage.windows[0].remainingPercent, 18);
+  assert.equal(resolved.activeSlot.usage.windows[0].remainingPercent, 100);
+
+  // 3. Normal heavy usage drop on the SAME account (18% -> 4% with SAME reset anchor) must NOT false-trigger
+  const normalDrop = makeUsage(4, futureResetA, 25, new Date(now + 3 * 3600_000).toISOString());
+  const dropRes = mod.evaluateActiveAgyUsageSync(ledger, normalDrop, now + 30_000, "Google AI Pro", null, now + 30_000);
+  assert.equal(dropRes.pendingExternalSwitch, null);
+  assert.equal(dropRes.ledgerChanged, true);
+  assert.equal(dropRes.ledger.slots[0].usage.windows[0].remainingPercent, 4);
+
+  // 4. Legitimate weekly reset after resetsAt has elapsed (18% -> 100%) must NOT false-trigger
+  const elapsedLedger = {
+    ...ledger,
+    slots: [
+      { ...ledger.slots[0], usage: makeUsage(18, pastReset, 10, pastReset) },
+      ledger.slots[1],
+    ],
+  };
+  const postResetRes = mod.evaluateActiveAgyUsageSync(elapsedLedger, freshExternalUsage, now, "Google AI Pro", null, now);
+  assert.equal(postResetRes.pendingExternalSwitch, null);
+  assert.equal(postResetRes.ledgerChanged, true);
+  assert.equal(postResetRes.ledger.slots[0].usage.windows[0].remainingPercent, 100);
+
+  // 5. Anchored reset schedule shift (80% on Reset A -> 40% on Reset B) MUST trigger external switch
+  const anchoredLedger = {
+    ...ledger,
+    slots: [
+      { ...ledger.slots[0], usage: makeUsage(80, futureResetA, 70, new Date(now + 2 * 3600_000).toISOString()) },
+      ledger.slots[1],
+    ],
+  };
+  const shiftedUsage = makeUsage(40, futureResetB, 90, new Date(now + 4 * 3600_000).toISOString());
+  const shiftedRes = mod.evaluateActiveAgyUsageSync(anchoredLedger, shiftedUsage, now, "Google AI Pro", null, now);
+  assert.ok(shiftedRes.pendingExternalSwitch, "Should catch different reset anchor");
+  assert.equal(shiftedRes.ledgerChanged, false);
+  assert.equal(shiftedRes.ledger.slots[0].usage.windows[0].remainingPercent, 80);
+
+  // 6. If user switches BACK to original account in Antigravity app while pending, clear pending and sync normally
+  const backToMainUsage = makeUsage(17, futureResetA, 58, new Date(now + 3 * 3600_000).toISOString());
+  const backRes = mod.evaluateActiveAgyUsageSync(
+    ledger,
+    backToMainUsage,
+    now + 60_000,
+    "Google AI Pro",
+    extRes.pendingExternalSwitch,
+    now + 60_000
+  );
+  assert.equal(backRes.pendingExternalSwitch, null);
+  assert.equal(backRes.ledgerChanged, true);
+  assert.equal(backRes.ledger.slots[0].usage.windows[0].remainingPercent, 17);
+});
+
+test("evaluateActiveAgyUsageSync auto-switches saved accounts on 100%-rounded reset anchors and respects 2-minute clock skew", async () => {
+  const mod = await loadSnapshotsModule();
+  const now = Date.UTC(2026, 11, 2, 8, 30, 0);
+  const resetA = new Date(now + 4 * 86400_000).toISOString();
+  const resetB = new Date(now + 6 * 86400_000 + 3600_000).toISOString(); // 6d 1h away
+  const resetC = new Date(now + 7 * 86400_000 - 1200_000).toISOString(); // unseen account reset
+
+  const makeUsage = (pctWk, resetWk, pct5h = 100, reset5h = "1970-01-01T00:00:00Z") => ({
+    provider: "agy",
+    updatedAt: new Date(now).toISOString(),
+    windows: [
+      { id: "gemini-weekly", name: "Weekly Limit Remaining", remainingPercent: pctWk, resetsAt: resetWk },
+      { id: "gemini-5h", name: "Five Hour Limit Remaining", remainingPercent: pct5h, resetsAt: reset5h },
+    ],
+  });
+
+  // 1. Active slot onkung2550 (18%, resetA) + Other slot ong.chayathon (100% rounded, resetB, expired 5h window)
+  const ledger = {
+    activeSlotId: "slot-main",
+    slots: [
+      {
+        id: "slot-main",
+        label: "ongkung2550@gmail.com",
+        tier: "Google AI Pro",
+        usage: makeUsage(18, resetA, 60, new Date(now + 3 * 3600_000).toISOString()),
+        capturedAt: now - 60_000,
+      },
+      {
+        id: "slot-alt",
+        label: "ong.chayathon@gmail.com",
+        tier: "Google AI Pro",
+        usage: makeUsage(100, resetB, 92, new Date(now - 17 * 3600_000).toISOString()),
+        capturedAt: now - 22 * 3600_000,
+      },
+    ],
+  };
+
+  // Incoming live usage has 100% (or 85%) with ong.chayathon's exact weekly resetB -> AUTO-SWITCH cleanly!
+  const incomingB = makeUsage(100, resetB, 100, new Date(now + 5 * 3600_000).toISOString());
+  const autoRes = mod.evaluateActiveAgyUsageSync(ledger, incomingB, now, "Google AI Pro", null, now);
+  assert.equal(autoRes.ledgerChanged, true);
+  assert.equal(autoRes.pendingExternalSwitch, null);
+  assert.ok(autoRes.autoSwitched, "Should auto-switch to ong.chayathon using weekly reset anchor");
+  assert.equal(autoRes.autoSwitched.toLabel, "ong.chayathon@gmail.com");
+  assert.equal(autoRes.ledger.activeSlotId, "slot-alt");
+  const preservedMain = autoRes.ledger.slots.find((s) => s.id === "slot-main");
+  assert.equal(preservedMain.usage.windows[0].remainingPercent, 18);
+
+  // Also test heavy usage after switching (85% with same resetB) still auto-switches
+  const incomingBUsed = makeUsage(85, resetB, 70, new Date(now + 4 * 3600_000).toISOString());
+  const autoUsedRes = mod.evaluateActiveAgyUsageSync(ledger, incomingBUsed, now, "Google AI Pro", null, now);
+  assert.ok(autoUsedRes.autoSwitched);
+  assert.equal(autoUsedRes.autoSwitched.toLabel, "ong.chayathon@gmail.com");
+
+  // 2. Both accounts at 100% with distinct active future resets (unseen resetC) -> flagged as external switch without clobbering
+  const fullAnchoredLedger = {
+    activeSlotId: "slot-main",
+    slots: [
+      {
+        id: "slot-main",
+        label: "ongkung2550@gmail.com",
+        tier: "Google AI Pro",
+        usage: makeUsage(100, resetA),
+        capturedAt: now - 60_000,
+      },
+    ],
+  };
+  const incomingFullC = makeUsage(100, resetC);
+  const fullExtRes = mod.evaluateActiveAgyUsageSync(
+    fullAnchoredLedger,
+    incomingFullC,
+    now,
+    "Google AI Pro",
+    null,
+    now
+  );
+  assert.equal(fullExtRes.ledgerChanged, false);
+  assert.equal(fullExtRes.autoSwitched, null);
+  assert.ok(fullExtRes.pendingExternalSwitch, "Should catch distinct reset anchor even when both round to 100%");
+  assert.equal(fullExtRes.ledger.slots[0].usage.windows[0].resetsAt, resetA);
+
+  // 3. Active slot completely unused (100% / 1970 epoch) -> switches to saved Other account with active resetB -> auto-switch
+  const unusedActiveLedger = {
+    activeSlotId: "slot-main",
+    slots: [
+      {
+        id: "slot-main",
+        label: "unused@gmail.com",
+        tier: "Google AI Pro",
+        usage: makeUsage(100, "1970-01-01T00:00:00Z"),
+        capturedAt: now - 60_000,
+      },
+      ledger.slots[1],
+    ],
+  };
+  const unusedToB = mod.evaluateActiveAgyUsageSync(
+    unusedActiveLedger,
+    incomingB,
+    now,
+    "Google AI Pro",
+    null,
+    now
+  );
+  assert.equal(unusedToB.ledgerChanged, true);
+  assert.equal(unusedToB.pendingExternalSwitch, null);
+  assert.ok(unusedToB.autoSwitched);
+  assert.equal(unusedToB.autoSwitched.toLabel, "ong.chayathon@gmail.com");
+
+  // 4. Clock-skew safety within 2 minutes of reset expiry (resetsAt = now + 60s -> 100%): must NOT false-trigger
+  const nearlyResetLedger = {
+    activeSlotId: "slot-main",
+    slots: [
+      {
+        id: "slot-main",
+        label: "ongkung2550@gmail.com",
+        tier: "Google AI Pro",
+        usage: makeUsage(18, new Date(now + 60_000).toISOString()),
+        capturedAt: now - 60_000,
+      },
+    ],
+  };
+  const naturalResetUsage = makeUsage(100, "1970-01-01T00:00:00Z");
+  const skewSafeRes = mod.evaluateActiveAgyUsageSync(
+    nearlyResetLedger,
+    naturalResetUsage,
+    now,
+    "Google AI Pro",
+    null,
+    now
+  );
+  assert.equal(skewSafeRes.pendingExternalSwitch, null);
+  assert.equal(skewSafeRes.autoSwitched, null);
+  assert.equal(skewSafeRes.ledgerChanged, true);
+  assert.equal(skewSafeRes.ledger.slots[0].usage.windows[0].remainingPercent, 100);
+});

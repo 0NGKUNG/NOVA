@@ -322,7 +322,7 @@ export const AgySwitchAccountModal: React.FC<AgySwitchAccountModalProps> = ({
                 className="nova-input"
                 autoFocus
                 disabled={isBusyStep1}
-                placeholder="Or paste code / callback URL manually"
+                placeholder="Paste authorization code or callback URL"
                 value={authCodeInput}
                 onChange={(e) => onAuthCodeChange(e.target.value)}
                 onKeyDown={(e) => {
@@ -453,7 +453,7 @@ export const AgySwitchAccountModal: React.FC<AgySwitchAccountModalProps> = ({
                       type="text"
                       className="nova-input"
                       maxLength={40}
-                      placeholder={`Email or label (e.g. work@gmail.com)`}
+                      placeholder="Email or account label"
                       value={newAccountLabel}
                       onChange={(e) => setNewAccountLabel(e.target.value)}
                       onKeyDown={(e) => {
@@ -485,7 +485,7 @@ export const AgySwitchAccountModal: React.FC<AgySwitchAccountModalProps> = ({
                     type="text"
                     className="nova-input"
                     maxLength={40}
-                    placeholder={`e.g. work@gmail.com (defaults to ${nextDefaultLabel})`}
+                    placeholder={`Account name (default: ${nextDefaultLabel})`}
                     value={newAccountLabel}
                     onChange={(e) => setNewAccountLabel(e.target.value)}
                     onKeyDown={(e) => {
