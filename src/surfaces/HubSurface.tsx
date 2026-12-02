@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  CalendarDays,
   Check,
   ChevronRight,
   Cpu,
@@ -20,7 +21,7 @@ interface HubSurfaceProps {
   snapshot: NovaSnapshot;
 }
 
-type SettingsSection = "general" | "agents";
+type SettingsSection = "general" | "agents" | "calendar";
 
 function formatAppPresetLabel(preset?: string): string {
   switch (preset) {
@@ -56,7 +57,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
       };
       if (
         parsed.section &&
-        ["general", "agents", "agy_workspace", "hooks"].includes(parsed.section) &&
+        ["general", "agents", "calendar", "agy_workspace", "hooks"].includes(parsed.section) &&
         (!parsed.ts || Date.now() - parsed.ts < 15_000)
       ) {
         if (parsed.section === "agy_workspace") {
@@ -153,7 +154,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
       id: "general",
       label: "General",
       keywords:
-        "general island collapse delay hover sound audio fullscreen calendar week start monday sunday tags repeat time format 24h 12h clock am pm",
+        "general island collapse delay hover sound audio fullscreen time format 24h 12h clock am pm",
       icon: <SlidersHorizontal size={15} />,
     },
     {
@@ -162,6 +163,13 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
       keywords:
         "agents cli agy codex antigravity app desktop hooks.json backup rules auto-approve risk turbo preset activity pill chime coucou default model effort permission usage sandbox accounts plugins skills mcp servers settings.json tier version update switch account login custom agents",
       icon: <Cpu size={15} />,
+    },
+    {
+      id: "calendar",
+      label: "Calendar",
+      keywords:
+        "calendar week start monday sunday tags repeat dots reminders notifications upcoming events",
+      icon: <CalendarDays size={15} />,
     },
   ];
 
@@ -631,12 +639,21 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
                   </SettingRow>
                 </div>
               </section>
+            </div>
+          )}
+
+          {/* 2. CALENDAR */}
+          {section === "calendar" && (
+            <div className="hub-section">
+              <header className="hub-page-header">
+                <h2>Calendar</h2>
+              </header>
 
               <section className="hub-card settings-group-card general-v5-card">
                 <div className="general-v5-card-head">
-                  <h3>Calendar</h3>
+                  <h3>Schedule &amp; Reminders</h3>
                   <p className="agent-rail-panel-desc">
-                    Configure week layout and custom tags for repeating schedules.
+                    Configure week layout and upcoming event notifications for the Calendar tab.
                   </p>
                 </div>
                 <div className="settings-rows agent-rail-settings-rows">
@@ -662,55 +679,46 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
                   </SettingRow>
 
                   <SettingRow
-                    title="Repeat tags"
-                    description="Click a tag to toggle whether its tasks count as dots on the Calendar month view."
+                    title="Event reminders"
+                    description="Show upcoming scheduled events in the idle pill badge and notification inbox."
                   >
-                    <div className="nova-cal-settings-tags-col">
-                      <div className="nova-cal-settings-tag-chips">
-                        {calendarTags.map((tg) => {
-                          const isCounted = calendarDotTags.some(
-                            (t) => t.toLowerCase() === tg.toLowerCase()
-                          );
-                          return (
-                            <span
-                              key={tg}
-                              className={`nova-cal-settings-tag-chip ${
-                                isCounted ? "is-counted" : ""
-                              }`}
-                            >
-                              <button
-                                type="button"
-                                role="switch"
-                                aria-checked={isCounted}
-                                className="nova-cal-settings-tag-toggle"
-                                title={
-                                  isCounted
-                                    ? `${tg}: counted on Calendar view (click to hide dots)`
-                                    : `${tg}: hidden on Calendar view (click to count dots)`
-                                }
-                                onClick={() => handleToggleCalendarDotTag(tg)}
-                              >
-                                <span
-                                  className={`nova-cal-settings-tag-dot ${
-                                    isCounted ? "is-on" : ""
-                                  }`}
-                                  aria-hidden="true"
-                                />
-                                <span>{tg}</span>
-                              </button>
-                              {calendarTags.length > 1 && (
-                                <button
-                                  type="button"
-                                  className="nova-cal-settings-tag-remove"
-                                  aria-label={`Remove tag ${tg}`}
-                                  onClick={() => handleRemoveCalendarTag(tg)}
-                                >
-                                  <X size={11} />
-                                </button>
-                              )}
-                            </span>
-                          );
-                        })}
+                    <NovaSelect
+                      className="settings-compact-select"
+                      ariaLabel="Calendar event reminders"
+                      value={String(settings.calendarReminderMinutes ?? 15)}
+                      options={[
+                        { value: "0", label: "Off" },
+                        { value: "5", label: "5 minutes before" },
+                        { value: "10", label: "10 minutes before" },
+                        { value: "15", label: "15 minutes before" },
+                        { value: "30", label: "30 minutes before" },
+                      ]}
+                      onChange={(next) =>
+                        void novaApi.saveSettings({
+                          ...settings,
+                          calendarReminderMinutes: Number(next),
+                        })
+                      }
+                    />
+                  </SettingRow>
+                </div>
+              </section>
+
+              <section className="hub-card settings-group-card general-v5-card">
+                <div className="general-v5-card-head">
+                  <h3>Repeat Tags</h3>
+                  <p className="agent-rail-panel-desc">
+                    Organize repeating schedules and choose which tags show indicator dots on Month view.
+                  </p>
+                </div>
+                <div className="settings-rows agent-rail-settings-rows">
+                  <div className="setting-row nova-cal-settings-tags-row">
+                    <div className="nova-cal-settings-tags-head">
+                      <div className="setting-copy">
+                        <div className="setting-title">Repeat tags</div>
+                        <div className="setting-desc">
+                          Click a tag to toggle whether its tasks count as dots on the Calendar month view.
+                        </div>
                       </div>
                       <div className="nova-cal-settings-tag-add">
                         <input
@@ -734,7 +742,54 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
                         </button>
                       </div>
                     </div>
-                  </SettingRow>
+
+                    <div className="nova-cal-settings-tag-chips">
+                      {calendarTags.map((tg) => {
+                        const isCounted = calendarDotTags.some(
+                          (t) => t.toLowerCase() === tg.toLowerCase()
+                        );
+                        return (
+                          <span
+                            key={tg}
+                            className={`nova-cal-settings-tag-chip ${
+                              isCounted ? "is-counted" : ""
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={isCounted}
+                              className="nova-cal-settings-tag-toggle"
+                              title={
+                                isCounted
+                                  ? `${tg}: counted on Calendar view (click to hide dots)`
+                                  : `${tg}: hidden on Calendar view (click to count dots)`
+                              }
+                              onClick={() => handleToggleCalendarDotTag(tg)}
+                            >
+                              <span
+                                className={`nova-cal-settings-tag-dot ${
+                                  isCounted ? "is-on" : ""
+                                }`}
+                                aria-hidden="true"
+                              />
+                              <span>{tg}</span>
+                            </button>
+                            {calendarTags.length > 1 && (
+                              <button
+                                type="button"
+                                className="nova-cal-settings-tag-remove"
+                                aria-label={`Remove tag ${tg}`}
+                                onClick={() => handleRemoveCalendarTag(tg)}
+                              >
+                                <X size={11} />
+                              </button>
+                            )}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               </section>
             </div>
