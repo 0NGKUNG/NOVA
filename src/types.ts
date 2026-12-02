@@ -179,6 +179,7 @@ export interface NovaSettings {
   calendarWeekStart?: CalendarWeekStart;
   calendarTags?: string[];
   calendarDotTags?: string[];
+  calendarReminderMinutes?: number;
   timeFormat?: TimeFormat;
 }
 

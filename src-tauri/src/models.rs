@@ -67,6 +67,10 @@ fn default_calendar_week_start() -> String {
     "monday".to_string()
 }
 
+fn default_calendar_reminder_minutes() -> u32 {
+    15
+}
+
 fn default_time_format() -> String {
     "24h".to_string()
 }
@@ -218,6 +222,9 @@ pub struct NovaSettings {
     /// Repeat tags whose occurrences count as dots on the Calendar month grid
     #[serde(default)]
     pub calendar_dot_tags: Vec<String>,
+    /// Minutes before a scheduled Calendar event to show a reminder (0 = off)
+    #[serde(default = "default_calendar_reminder_minutes")]
+    pub calendar_reminder_minutes: u32,
     /// Clock & Calendar time display format: "24h" (default) | "12h"
     #[serde(default = "default_time_format")]
     pub time_format: String,
@@ -239,6 +246,7 @@ impl Default for NovaSettings {
             calendar_week_start: default_calendar_week_start(),
             calendar_tags: default_calendar_tags(),
             calendar_dot_tags: Vec::new(),
+            calendar_reminder_minutes: default_calendar_reminder_minutes(),
             time_format: default_time_format(),
         }
     }
