@@ -3,6 +3,7 @@ import {
   computePopoverPlacement,
   computeRightDockedPopoverPlacement,
   ISLAND_HOVER_REGION_EVENT,
+  notifyIslandModalClose,
 } from "../lib/islandHover";
 
 export interface PopoverPosition {
@@ -49,24 +50,65 @@ export function useCloseWhenIslandFolds(open: boolean, close: () => void): void 
   }, [open]);
 }
 
-export function useUpdateIslandPopoverHitRegion(
+/**
+ * Universal modal/popover hover-region lifecycle for every floating Island surface:
+ * - While open, registers the modal DOM rect into the Island hover detection area
+ *   (`main island ∪ modal`) and keeps it synced on resize.
+ * - When closed (or shrunk out from under the cursor) while the Island is still expanded
+ *   (not because of Island collapse), notifies `IslandSurface` BEFORE shrinking the Win32
+ *   hit-region so a cursor left outside `mainRect` must return to the main Island before
+ *   collapse is allowed, while a cursor already inside `mainRect` collapses immediately.
+ */
+export function useIslandHoverRegion(
   open: boolean,
-  position: unknown,
-  menuRef: React.RefObject<HTMLElement | null>
+  regionRef: React.RefObject<HTMLElement | null>,
+  ready: unknown = true
 ): void {
+  const isActive = Boolean(open && ready);
+
   useLayoutEffect(() => {
-    if (!open || !position) return;
+    if (!isActive) return;
+    return () => {
+      notifyIslandModalClose({ fromRegionUnmount: true });
+    };
+  }, [isActive]);
+
+  useLayoutEffect(() => {
+    if (!isActive) return;
     const notify = () => window.dispatchEvent(new Event(ISLAND_HOVER_REGION_EVENT));
     notify();
-    const el = menuRef.current;
+    const el = regionRef.current;
+    let lastW = el ? el.getBoundingClientRect().width : 0;
+    let lastH = el ? el.getBoundingClientRect().height : 0;
     const ro =
-      el && typeof ResizeObserver !== "undefined" ? new ResizeObserver(notify) : null;
+      el && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => {
+            const rect = el.getBoundingClientRect();
+            const shrunk =
+              (lastW > 0 && rect.width < lastW - 1) ||
+              (lastH > 0 && rect.height < lastH - 1);
+            lastW = rect.width;
+            lastH = rect.height;
+            if (shrunk) {
+              notifyIslandModalClose({ fromRegionUnmount: true });
+            }
+            notify();
+          })
+        : null;
     if (el && ro) ro.observe(el);
     return () => {
       ro?.disconnect();
       notify();
     };
-  }, [open, position, menuRef]);
+  }, [isActive, ready, regionRef]);
+}
+
+export function useUpdateIslandPopoverHitRegion(
+  open: boolean,
+  position: unknown,
+  menuRef: React.RefObject<HTMLElement | null>
+): void {
+  useIslandHoverRegion(open, menuRef, position);
 }
 
 /**

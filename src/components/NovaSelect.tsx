@@ -30,6 +30,7 @@ export interface NovaSelectProps {
   menuClassName?: string;
   compact?: boolean;
   insideIslandPopover?: boolean;
+  leadingIcon?: React.ReactNode;
 }
 
 interface MenuCoords {
@@ -69,6 +70,7 @@ export const NovaSelect: React.FC<NovaSelectProps> = ({
   menuClassName = "",
   compact = false,
   insideIslandPopover = false,
+  leadingIcon,
 }) => {
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<MenuCoords | null>(null);
@@ -88,9 +90,13 @@ export const NovaSelect: React.FC<NovaSelectProps> = ({
     [options, value]
   );
   const selectedOption = selectedIndex >= 0 ? options[selectedIndex] : null;
+  const isIslandManaged =
+    insideIslandPopover ||
+    (typeof document !== "undefined" &&
+      document.documentElement.getAttribute("data-surface") === "island");
 
-  useCloseWhenIslandFolds(open && insideIslandPopover, () => setOpen(false));
-  useUpdateIslandPopoverHitRegion(open && insideIslandPopover, coords, menuRef);
+  useCloseWhenIslandFolds(open && isIslandManaged, () => setOpen(false));
+  useUpdateIslandPopoverHitRegion(open && isIslandManaged, coords, menuRef);
 
   const measureCoords = useCallback((): MenuCoords | null => {
     const triggerEl = triggerRef.current;
@@ -168,14 +174,14 @@ export const NovaSelect: React.FC<NovaSelectProps> = ({
   const commitOption = useCallback(
     (opt: NovaSelectOption, event?: React.MouseEvent) => {
       if (opt.disabled) return;
-      if (insideIslandPopover) {
+      if (isIslandManaged) {
         notifyIslandPopoverSelect(event);
       }
       onChangeRef.current(opt.value);
       setOpen(false);
       requestAnimationFrame(() => triggerRef.current?.focus());
     },
-    [insideIslandPopover]
+    [isIslandManaged]
   );
 
   const openMenu = useCallback(() => {
@@ -310,6 +316,7 @@ export const NovaSelect: React.FC<NovaSelectProps> = ({
         onClick={() => (open ? setOpen(false) : openMenu())}
         onKeyDown={handleTriggerKeyDown}
       >
+        {leadingIcon}
         <span className={`nova-select-value ${selectedOption ? "" : "is-placeholder"}`}>
           {selectedOption ? selectedOption.label : placeholder}
         </span>
@@ -328,7 +335,7 @@ export const NovaSelect: React.FC<NovaSelectProps> = ({
             aria-label={ariaLabel}
             data-nova-select-menu="true"
             data-nova-island-hover-region={
-              insideIslandPopover && coords ? "true" : undefined
+              isIslandManaged && coords ? "true" : undefined
             }
             className={`nova-select-menu is-portaled ${compact ? "is-compact" : ""} ${coords?.dropDown === false ? "is-dropup" : ""} ${menuClassName}`}
             style={{
