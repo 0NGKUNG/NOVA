@@ -58,7 +58,6 @@ test("computeShortestBottomArcDelta lands Nova's moon cleanly at 6 o'clock", asy
 test("computePillTransitionKind routes every state pair to its expected motion choreography", async () => {
   const { computePillTransitionKind } = await loadPillIndicatorModule();
 
-  assert.equal(computePillTransitionKind("welcome", "idle", "active"), "dock");
   assert.equal(computePillTransitionKind("working", "idle", "active"), "dock");
   assert.equal(computePillTransitionKind("done", "idle", "active"), "dock");
   assert.equal(computePillTransitionKind("focus", "idle", "active"), "dock");
@@ -135,8 +134,12 @@ test("Phase 1 pill indicator enforces zero yellow Nova clash, zero hazy glow, an
   assert.ok(
     islandSrc.includes("formatIdleDateTime") &&
       islandSrc.includes("recentCompletion") &&
-      islandSrc.includes("welcomeActive") &&
       islandSrc.includes("pillInnerWidthRef"),
-    "IslandSurface must wire Welcome -> Idle Date/Time, Done confirmation, and right-locked width tracking"
+    "IslandSurface must wire direct Idle Date/Time, Done confirmation, and right-locked width tracking"
+  );
+  assert.equal(
+    islandSrc.includes("welcomeActive") || islandSrc.includes("NOVA Ready"),
+    false,
+    "Startup intro should unfurl directly into Idle without a redundant NOVA Ready spinner stage"
   );
 });

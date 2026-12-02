@@ -1,5 +1,4 @@
 export type PillIndicatorMode =
-  | "welcome"
   | "idle"
   | "working"
   | "done"
@@ -194,7 +193,6 @@ export function computeLocalMoteTargets(
   mediaBands: readonly [number, number, number, number] = [6.4, 10.2, 8.2, 5.6]
 ): MoteTarget {
   const idx = Math.max(0, Math.min(3, index));
-  if (mode === "welcome") return computeOrbitMoteTarget(idx, timeSec, orbitAngle, false);
   if (mode === "working") return computeOrbitMoteTarget(idx, timeSec, orbitAngle, true);
 
   if (mode === "done") {

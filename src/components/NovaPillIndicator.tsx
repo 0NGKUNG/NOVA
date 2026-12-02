@@ -132,7 +132,7 @@ export const NovaPillIndicator: React.FC<NovaPillIndicatorProps> = ({
     prevMode: mode as PillIndicatorMode,
     dockingFromFocus: false,
     orbitAngle: 0,
-    orbitLockBlend: mode === "working" || mode === "welcome" ? 1 : 0,
+    orbitLockBlend: mode === "working" ? 1 : 0,
     focusPieScale: mode === "focus" ? 1 : 0,
     focusPieVel: 0,
     transfer: {
@@ -195,7 +195,7 @@ export const NovaPillIndicator: React.FC<NovaPillIndicatorProps> = ({
         eng.focusPieScale = 0;
       } else {
         eng.motePhase = "active";
-        eng.orbitLockBlend = mode === "working" || mode === "welcome" ? 1 : 0;
+        eng.orbitLockBlend = mode === "working" ? 1 : 0;
         eng.focusPieScale = mode === "focus" ? 1 : 0;
         const t = now * 0.001;
         eng.motes.forEach((m, idx) => {
@@ -234,7 +234,7 @@ export const NovaPillIndicator: React.FC<NovaPillIndicatorProps> = ({
       eng.transfer.startMs = now;
       eng.transfer.color = resolvePillIndicatorColor(mode);
       eng.transfer.splitDur = mode === "media" ? 440 : mode === "focus" ? 460 : 340;
-      if (mode === "working" || mode === "welcome") {
+      if (mode === "working") {
         eng.orbitLockBlend = 1;
       }
       if (mode === "focus") {
@@ -253,11 +253,11 @@ export const NovaPillIndicator: React.FC<NovaPillIndicatorProps> = ({
       eng.transfer.startMs = now;
       eng.transfer.color = resolvePillIndicatorColor(mode);
       eng.transfer.splitDur = mode === "media" ? 440 : 340;
-      if (mode === "working" || mode === "welcome") {
+      if (mode === "working") {
         eng.orbitLockBlend = 1;
       }
     } else if (kind === "morph") {
-      if (mode === "working" || mode === "welcome") {
+      if (mode === "working") {
         eng.orbitLockBlend = 0;
       }
     }
@@ -621,7 +621,7 @@ export const NovaPillIndicator: React.FC<NovaPillIndicatorProps> = ({
           let rot = 0;
           let alpha = Math.min(1, popP * 1.4);
 
-          if (curMode === "working" || curMode === "welcome") {
+          if (curMode === "working") {
             const targetR = Math.hypot(target.tx, target.ty);
             const targetAng = Math.atan2(target.ty, target.tx);
             const spiralAng = targetAng - (1 - easeSplit) * 1.65;
@@ -698,7 +698,7 @@ export const NovaPillIndicator: React.FC<NovaPillIndicatorProps> = ({
         }
 
         if (splitP >= 1) {
-          if (curMode === "working" || curMode === "welcome") eng.orbitLockBlend = 1;
+          if (curMode === "working") eng.orbitLockBlend = 1;
           eng.motePhase = "active";
         }
         return true;
@@ -718,7 +718,7 @@ export const NovaPillIndicator: React.FC<NovaPillIndicatorProps> = ({
         return true;
       }
 
-      const isOrbitState = curMode === "working" || curMode === "welcome";
+      const isOrbitState = curMode === "working";
       if (isOrbitState) {
         eng.orbitLockBlend = Math.min(1, eng.orbitLockBlend + dt * 3.8);
       } else {

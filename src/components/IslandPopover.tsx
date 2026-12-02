@@ -1,10 +1,12 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   computePopoverPlacement,
   computeRightDockedPopoverPlacement,
   ISLAND_HOVER_REGION_EVENT,
   notifyIslandModalClose,
 } from "../lib/islandHover";
+
+export const ISLAND_RIGHT_DOCK_OPEN_EVENT = "nova:island-right-dock-open";
 
 export interface PopoverPosition {
   top: number;
@@ -161,11 +163,35 @@ export function useIslandPopover(params: {
 
   const [position, setPosition] = useState<PopoverPosition | null>(null);
   const [layoutTick, setLayoutTick] = useState(0);
+  const rightDockOwnerId = useId();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
   useCloseWhenIslandFolds(open, () => onCloseRef.current());
   useUpdateIslandPopoverHitRegion(open, position, menuRef);
+
+  useLayoutEffect(() => {
+    if (!open || !dockRightOfSelector) return;
+    window.dispatchEvent(
+      new CustomEvent<{ ownerId: string }>(ISLAND_RIGHT_DOCK_OPEN_EVENT, {
+        detail: { ownerId: rightDockOwnerId },
+      })
+    );
+  }, [open, dockRightOfSelector, rightDockOwnerId]);
+
+  useEffect(() => {
+    if (!open || !dockRightOfSelector) return;
+    const onOtherRightDockOpen = (event: Event) => {
+      const ownerId = (event as CustomEvent<{ ownerId?: string }>).detail?.ownerId;
+      if (ownerId && ownerId !== rightDockOwnerId) {
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener(ISLAND_RIGHT_DOCK_OPEN_EVENT, onOtherRightDockOpen);
+    return () => {
+      window.removeEventListener(ISLAND_RIGHT_DOCK_OPEN_EVENT, onOtherRightDockOpen);
+    };
+  }, [open, dockRightOfSelector, rightDockOwnerId]);
 
   useEffect(() => {
     if (!open || !dockRightOfSelector) return;

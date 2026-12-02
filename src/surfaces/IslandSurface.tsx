@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  Bell,
   BellRing,
   CalendarDays,
   Check,
@@ -12,10 +13,21 @@ import {
   Settings,
   X,
 } from "lucide-react";
-import { AgentSession, NovaSnapshot } from "../types";
+import { AgentSession, CalendarItem, NovaSnapshot } from "../types";
 import { isTauriRuntime, NOVA_ISLAND_FOLD_EVENT, novaApi } from "../lib/novaClient";
 import { getRecentProjectPaths, rememberRecentProjectPath } from "../lib/projectHistory";
 import { listenForNativeDialogState, withNativeDialog } from "../lib/nativeDialog";
+import {
+  loadCachedCalendarItems,
+  saveCachedCalendarItems,
+} from "../lib/calendarStore";
+import {
+  AgentCompletionNotification,
+  buildNotificationFeed,
+  CalendarNotificationItem,
+  computeCalendarNotifications,
+  MAX_AGENT_COMPLETION_NOTIFICATIONS,
+} from "../lib/notifications";
 import {
   buildPopoverExtraRects,
   computePopoverPlacement,
@@ -62,6 +74,7 @@ import {
 } from "../agents/agyAccountSnapshots";
 import { ProjectSelectHero } from "../components/ProjectSelectHero";
 import { CalendarPanel } from "../components/CalendarPanel";
+import { NotificationsPopover } from "../components/NotificationsPopover";
 
 interface IslandSurfaceProps {
   snapshot: NovaSnapshot;
@@ -166,11 +179,31 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const pillInnerWidthRef = useRef<number>(MIN_PILL_WIDTH - 2);
   const isMorphingRef = useRef<boolean>(false);
   const [islandExpandedVisual, setIslandExpandedVisual] = useState<boolean>(embeddedPreview);
-  const [welcomeActive, setWelcomeActive] = useState<boolean>(() => !embeddedPreview);
   const use12HourTime = settings.timeFormat === "12h";
   const [idleClockText, setIdleClockText] = useState<string>(() =>
     formatIdleDateTime(new Date(), use12HourTime)
   );
+  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
+  const [calendarItems, setCalendarItems] = useState<CalendarItem[]>(() =>
+    loadCachedCalendarItems()
+  );
+  const [calendarHydrated, setCalendarHydrated] = useState(false);
+  const [dismissedCalNotiIds, setDismissedCalNotiIds] = useState<string[]>([]);
+  const [snoozedCalNotiUntil, setSnoozedCalNotiUntil] = useState<Record<string, number>>({});
+  const [agentCompletionNotis, setAgentCompletionNotis] = useState<AgentCompletionNotification[]>(
+    []
+  );
+  const [notiPopoverOpen, setNotiPopoverOpen] = useState(false);
+  const [calendarJumpTarget, setCalendarJumpTarget] = useState<{
+    dateKey: string;
+    seq: number;
+  } | null>(null);
+  const activeModuleTabRef = useRef<IslandModuleTabId>(activeModuleTab);
+  activeModuleTabRef.current = activeModuleTab;
+  const selectedSessionIdRef = useRef<string | null>(selectedSessionId);
+  selectedSessionIdRef.current = selectedSessionId;
+  const seenCalNotiIdsRef = useRef<Set<string>>(new Set());
+  const postHydrationSeededRef = useRef<boolean>(false);
   const [workingElapsedSec, setWorkingElapsedSec] = useState<number>(0);
   const workingStartedAtRef = useRef<number | null>(null);
   const [recentCompletion, setRecentCompletion] = useState<{
@@ -344,23 +377,113 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     return () => window.clearInterval(id);
   }, [embeddedPreview, agyDesc?.available, agyDesc?.accountTier]);
 
-  // Brief launch welcome ("NOVA Ready") after Supernova intro finishes, then smoothly docks into Idle Date & Time
+  // Hydrate persisted Calendar items from NOVA Core once on mount
   useEffect(() => {
-    if (!welcomeActive) return;
-    if (supernovaIntro.active) return;
-    if (totalUrgentCount > 0 || isAnyAgentWorking) {
-      setWelcomeActive(false);
+    let cancelled = false;
+    void novaApi
+      .getCalendarItems()
+      .then((res) => {
+        if (cancelled || !res || !Array.isArray(res.items)) return;
+        setCalendarItems((current) => {
+          if (res.items.length === 0 && current.length > 0) {
+            void novaApi.saveCalendarItems(current).catch(() => {});
+            return current;
+          }
+          saveCachedCalendarItems(res.items);
+          return res.items;
+        });
+      })
+      .catch(() => {
+        // Fallback to cached localStorage items when core is offline
+      })
+      .finally(() => {
+        if (!cancelled) setCalendarHydrated(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const commitCalendarItems = useCallback((updater: (prev: CalendarItem[]) => CalendarItem[]) => {
+    setCalendarItems((prev) => {
+      const next = updater(prev);
+      saveCachedCalendarItems(next);
+      void novaApi.saveCalendarItems(next).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const dismissedCalNotiSet = useMemo(
+    () => new Set(dismissedCalNotiIds),
+    [dismissedCalNotiIds]
+  );
+
+  const calendarReminderMinutes = settings.calendarReminderMinutes ?? 15;
+  const calendarWeekStart = settings.calendarWeekStart === "sunday" ? "sunday" : "monday";
+
+  const calendarNotifications = useMemo(
+    () =>
+      computeCalendarNotifications({
+        items: calendarItems,
+        now: new Date(nowTickMs),
+        leadMinutes: calendarReminderMinutes,
+        weekStart: calendarWeekStart,
+        dismissedIds: dismissedCalNotiSet,
+        snoozedUntilMs: snoozedCalNotiUntil,
+      }),
+    [
+      calendarItems,
+      calendarReminderMinutes,
+      calendarWeekStart,
+      dismissedCalNotiSet,
+      nowTickMs,
+      snoozedCalNotiUntil,
+    ]
+  );
+
+  const notificationFeed = useMemo(
+    () =>
+      buildNotificationFeed({
+        pendingQuestions,
+        pendingApprovals,
+        calendarNotifications,
+        agentCompletions: agentCompletionNotis,
+      }),
+    [agentCompletionNotis, calendarNotifications, pendingApprovals, pendingQuestions]
+  );
+
+  // Softly chime once when a newly due Calendar reminder enters the feed after initial hydration
+  useEffect(() => {
+    const nextIds = new Set(calendarNotifications.map((entry) => entry.id));
+    if (!calendarHydrated) {
+      seenCalNotiIdsRef.current = nextIds;
       return;
     }
-    const timer = window.setTimeout(() => setWelcomeActive(false), 2600);
-    return () => window.clearTimeout(timer);
-  }, [welcomeActive, supernovaIntro.active, totalUrgentCount, isAnyAgentWorking]);
+    if (!postHydrationSeededRef.current) {
+      postHydrationSeededRef.current = true;
+      seenCalNotiIdsRef.current = nextIds;
+      return;
+    }
+    let hasNewReminder = false;
+    for (const id of nextIds) {
+      if (!seenCalNotiIdsRef.current.has(id)) {
+        hasNewReminder = true;
+        break;
+      }
+    }
+    seenCalNotiIdsRef.current = nextIds;
+    if (hasNewReminder && !suppressFullscreenRef.current && !supernovaActiveRef.current) {
+      playNovaCue("ready", soundEnabledRef.current);
+    }
+  }, [calendarHydrated, calendarNotifications]);
 
-  // Minute-aligned clock ticker for the Idle pill Date & Time readout
+  // Minute-aligned clock + 15s live notification ticker
   useEffect(() => {
     const syncClock = () => {
-      const formatted = formatIdleDateTime(new Date(), use12HourTime);
+      const now = new Date();
+      const formatted = formatIdleDateTime(now, use12HourTime);
       setIdleClockText((prev) => (prev === formatted ? prev : formatted));
+      setNowTickMs(now.getTime());
     };
     syncClock();
     const now = new Date();
@@ -375,6 +498,23 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       if (intervalId !== null) window.clearInterval(intervalId);
     };
   }, [use12HourTime]);
+
+  // Auto-clear unread agent completion notifications when user actively views that session
+  useEffect(() => {
+    if (
+      !islandExpandedVisual ||
+      islandMode !== "workspace" ||
+      activeModuleTab !== "agents" ||
+      !selectedSessionId
+    ) {
+      return;
+    }
+    setAgentCompletionNotis((prev) =>
+      prev.some((entry) => entry.conversationId === selectedSessionId)
+        ? prev.filter((entry) => entry.conversationId !== selectedSessionId)
+        : prev
+    );
+  }, [activeModuleTab, islandExpandedVisual, islandMode, selectedSessionId]);
 
   // 1-second elapsed timer strictly while an agent is actively running
   useEffect(() => {
@@ -405,7 +545,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     return () => window.clearInterval(id);
   }, [isAnyAgentWorking, visibleCliSessions]);
 
-  // Detect clean CLI agent completion to show a brief ~4.2s "Done · N files" confirmation pill
+  // Detect clean CLI agent completion for both the ~4.2s "Done" pill and persistent notifications
   useEffect(() => {
     const currentActiveIds = new Set(
       visibleCliSessions
@@ -413,6 +553,71 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         .map((s) => s.conversationId)
     );
     const prevActiveIds = prevActiveCliIdsRef.current;
+
+    if (currentActiveIds.size > 0) {
+      setAgentCompletionNotis((prev) =>
+        prev.some((entry) => currentActiveIds.has(entry.conversationId))
+          ? prev.filter((entry) => !currentActiveIds.has(entry.conversationId))
+          : prev
+      );
+    }
+
+    if (prevActiveIds.size > 0) {
+      const finishedSessions = visibleCliSessions.filter(
+        (s) =>
+          prevActiveIds.has(s.conversationId) &&
+          s.status === "completed" &&
+          !s.stopRequested &&
+          !manuallyClosedIdsRef.current.has(s.conversationId)
+      );
+      if (finishedSessions.length > 0) {
+        const unreadToAdd: AgentCompletionNotification[] = [];
+        for (const s of finishedSessions) {
+          const isCurrentlyViewed =
+            expandedRef.current &&
+            islandModeRef.current === "workspace" &&
+            activeModuleTabRef.current === "agents" &&
+            selectedSessionIdRef.current === s.conversationId;
+          if (isCurrentlyViewed) continue;
+
+          const filesCount = s.diffs?.length || s.filesTouchedCount || 0;
+          const summary =
+            filesCount > 0
+              ? `${filesCount} ${filesCount === 1 ? "file" : "files"} updated`
+              : "Turn finished";
+          const completedAt = s.updatedAt || new Date().toISOString();
+          const parsedTs = Date.parse(completedAt);
+          unreadToAdd.push({
+            id: `agent_done:${s.conversationId}`,
+            kind: "agent_done",
+            conversationId: s.conversationId,
+            workspacePath: s.workspacePath,
+            workspaceName:
+              s.workspaceName ||
+              s.workspacePath.split(/[\\/]/).filter(Boolean).pop() ||
+              "Workspace",
+            title:
+              s.customTitle ||
+              s.lastUserInput ||
+              s.workspaceName ||
+              "Agent finished",
+            summary,
+            completedAt,
+            timestampMs: Number.isFinite(parsedTs) ? parsedTs : Date.now(),
+          });
+        }
+        if (unreadToAdd.length > 0) {
+          setAgentCompletionNotis((prev) => {
+            const incomingIds = new Set(unreadToAdd.map((item) => item.conversationId));
+            const merged = [
+              ...unreadToAdd,
+              ...prev.filter((item) => !incomingIds.has(item.conversationId)),
+            ];
+            return merged.slice(0, MAX_AGENT_COMPLETION_NOTIFICATIONS);
+          });
+        }
+      }
+    }
 
     if (totalUrgentCount > 0 || currentActiveIds.size > 0) {
       if (recentCompletion) setRecentCompletion(null);
@@ -518,14 +723,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         sub: recentCompletion.sub,
       };
     }
-    if (welcomeActive) {
-      return {
-        mode: "welcome",
-        cls: "closed-welcome-text",
-        text: "NOVA Ready",
-        sub: "",
-      };
-    }
     return {
       mode: "idle",
       cls: "closed-idle-text",
@@ -540,13 +737,18 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     pendingQuestions.length,
     recentCompletion,
     visibleCliSessions,
-    welcomeActive,
     workingElapsedSec,
   ]);
 
   const [displayedClosedStatus, setDisplayedClosedStatus] = useState(liveClosedStatus);
   const [pillAwaitingExpand, setPillAwaitingExpand] = useState(false);
   const [pillTextAnimSeq, setPillTextAnimSeq] = useState(0);
+  const showIdleNotiBadge = liveClosedStatus.mode === "idle" && notificationFeed.totalCount > 0;
+  const displayedShowIdleNotiBadge =
+    displayedClosedStatus.mode === "idle" && notificationFeed.totalCount > 0;
+  const idleNotiCountLabel =
+    notificationFeed.totalCount > 99 ? "99+" : String(notificationFeed.totalCount);
+  const hasUrgentNotifications = notificationFeed.urgentCount > 0;
   const pendingClosedStatusRef = useRef(liveClosedStatus);
   const isExpandingPillContentRef = useRef(false);
   const pillExpandStartWRef = useRef(MIN_PILL_WIDTH);
@@ -1109,6 +1311,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       openedForAlertOnlyRef.current = false;
       suppressCollapseUntilMainReturnRef.current = false;
       setProjectMenuOpen(false);
+      setNotiPopoverOpen(false);
       expandedRef.current = false;
       isSettledExpandedRef.current = false;
       setIslandExpandedVisual(false);
@@ -2162,6 +2365,75 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     }
   };
 
+  const handleMarkCalendarNotiDone = useCallback(
+    (entry: CalendarNotificationItem) => {
+      commitCalendarItems((prev) =>
+        prev.map((it) =>
+          it.id === entry.itemId
+            ? { ...it, doneDates: { ...(it.doneDates || {}), [entry.doneKey]: true } }
+            : it
+        )
+      );
+      setDismissedCalNotiIds((prev) => (prev.includes(entry.id) ? prev : [...prev, entry.id]));
+    },
+    [commitCalendarItems]
+  );
+
+  const handleSnoozeCalendarNoti = useCallback((entry: CalendarNotificationItem) => {
+    const wakeAt = Date.now() + 5 * 60_000;
+    setSnoozedCalNotiUntil((prev) => ({ ...prev, [entry.id]: wakeAt }));
+  }, []);
+
+  const handleDismissCalendarNoti = useCallback((entry: CalendarNotificationItem) => {
+    setDismissedCalNotiIds((prev) => (prev.includes(entry.id) ? prev : [...prev, entry.id]));
+  }, []);
+
+  const handleOpenCalendarNoti = useCallback(
+    (entry: CalendarNotificationItem) => {
+      islandModeRef.current = "workspace";
+      setIslandMode("workspace");
+      setProjectMenuOpen(false);
+      switchModuleTab("calendar");
+      setCalendarJumpTarget((prev) => ({
+        dateKey: entry.dateKey,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+    },
+    [switchModuleTab]
+  );
+
+  const handleOpenAgentCompletionNoti = useCallback(
+    (entry: AgentCompletionNotification) => {
+      islandModeRef.current = "workspace";
+      setIslandMode("workspace");
+      setProjectMenuOpen(false);
+      switchModuleTab("agents");
+      const target = cliSessions.find(
+        (s) => s.conversationId === entry.conversationId || s.cliConversationId === entry.conversationId
+      );
+      if (target) {
+        handleResumePastSession(target);
+      } else if (entry.workspacePath) {
+        selectWorkspaceForMission(entry.workspacePath);
+        setIsNewChatDraft(false);
+        setSelectedSessionId(entry.conversationId);
+      }
+      setAgentCompletionNotis((prev) => prev.filter((item) => item.id !== entry.id));
+    },
+    [cliSessions, handleResumePastSession, selectWorkspaceForMission, switchModuleTab]
+  );
+
+  const handleClearAllNotifications = useCallback(() => {
+    setDismissedCalNotiIds((prev) => {
+      const next = new Set(prev);
+      for (const item of calendarNotifications) {
+        next.add(item.id);
+      }
+      return Array.from(next);
+    });
+    setAgentCompletionNotis([]);
+  }, [calendarNotifications]);
+
   return (
     <div
       ref={viewportRef}
@@ -2398,7 +2670,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
             <div
               className={`nova-closed-status ${
                 liveClosedStatus.mode === "idle" ? "is-idle-pill" : ""
-              }`}
+              }${showIdleNotiBadge ? " has-idle-noti" : ""}`}
             >
               <span className={`nova-closed-label ${liveClosedStatus.cls}`}>
                 <span>{liveClosedStatus.text}</span>
@@ -2406,6 +2678,14 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                   <span className="nova-closed-sub">{liveClosedStatus.sub}</span>
                 )}
               </span>
+              {showIdleNotiBadge && (
+                <span
+                  className={`nova-pill-noti-badge ${hasUrgentNotifications ? "is-urgent" : ""}`}
+                >
+                  {hasUrgentNotifications ? <BellRing size={10} /> : <Bell size={10} />}
+                  <span>{idleNotiCountLabel}</span>
+                </span>
+              )}
               {liveClosedStatus.mode !== "idle" && (
                 <span className="nova-pill-indicator-slot" />
               )}
@@ -2418,7 +2698,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
               ref={closedStatusRef}
               className={`nova-closed-status ${
                 displayedClosedStatus.mode === "idle" ? "is-idle-pill" : ""
-              }`}
+              }${displayedShowIdleNotiBadge ? " has-idle-noti" : ""}`}
             >
               <span
                 key={pillTextAnimSeq}
@@ -2435,6 +2715,26 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                   <span className="nova-closed-sub">{displayedClosedStatus.sub}</span>
                 )}
               </span>
+              {displayedShowIdleNotiBadge && (
+                <button
+                  type="button"
+                  className={`nova-pill-noti-badge ${hasUrgentNotifications ? "is-urgent" : ""}`}
+                  aria-label={`Open notifications (${notificationFeed.totalCount})`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openedByUrgentRef.current = false;
+                    openedForAlertOnlyRef.current = false;
+                    islandModeRef.current = "workspace";
+                    setIslandMode("workspace");
+                    setProjectMenuOpen(false);
+                    setNotiPopoverOpen(true);
+                    openIsland();
+                  }}
+                >
+                  {hasUrgentNotifications ? <BellRing size={10} /> : <Bell size={10} />}
+                  <span>{idleNotiCountLabel}</span>
+                </button>
+              )}
               <span
                 className={`nova-pill-indicator-slot ${
                   displayedClosedStatus.mode === "idle" ? "is-idle" : ""
@@ -2519,23 +2819,29 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
               </div>
 
               <div ref={topbarControlsRef} className="nova-header-controls">
-                {totalUrgentCount > 0 && (
-                  <button
-                    type="button"
-                    className="nova-alert-return-btn"
-                    title="View pending notification"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      islandModeRef.current = "alert";
-                      setIslandMode("alert");
-                    }}
-                  >
-                    <BellRing size={12} />
-                    <span>
-                      {totalUrgentCount} {totalUrgentCount === 1 ? "alert" : "alerts"}
-                    </span>
-                  </button>
-                )}
+                <NotificationsPopover
+                  open={notiPopoverOpen}
+                  onOpenChange={(nextOpen) => {
+                    if (nextOpen) setProjectMenuOpen(false);
+                    setNotiPopoverOpen(nextOpen);
+                  }}
+                  feed={notificationFeed}
+                  nowMs={nowTickMs}
+                  use12Hour={use12HourTime}
+                  onOpenAlertMode={() => {
+                    islandModeRef.current = "alert";
+                    setIslandMode("alert");
+                  }}
+                  onOpenCalendarEvent={handleOpenCalendarNoti}
+                  onMarkCalendarDone={handleMarkCalendarNotiDone}
+                  onSnoozeCalendar={handleSnoozeCalendarNoti}
+                  onDismissCalendar={handleDismissCalendarNoti}
+                  onOpenAgentSession={handleOpenAgentCompletionNoti}
+                  onDismissAgentCompletion={(id) =>
+                    setAgentCompletionNotis((prev) => prev.filter((item) => item.id !== id))
+                  }
+                  onClearAll={handleClearAllNotifications}
+                />
 
                 {!embeddedPreview && (
                   <button
@@ -2600,7 +2906,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                                 className="nova-project-switcher-select"
                                 aria-haspopup="menu"
                                 aria-expanded={projectMenuOpen}
-                                onClick={() => setProjectMenuOpen((open) => !open)}
+                                onClick={() => {
+                                  setNotiPopoverOpen(false);
+                                  setProjectMenuOpen((open) => !open);
+                                }}
                                 title={activeWorkspacePath}
                               >
                                 <FolderGit2 size={12} />
@@ -2881,6 +3190,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                   settings={settings}
                   isActive={activeModuleTab === "calendar" && islandMode === "workspace"}
                   isExpanded={islandExpandedVisual}
+                  items={calendarItems}
+                  onCommitItems={commitCalendarItems}
+                  focusDateKey={calendarJumpTarget?.dateKey ?? null}
+                  focusDateSeq={calendarJumpTarget?.seq}
                 />
               )}
               </div>
