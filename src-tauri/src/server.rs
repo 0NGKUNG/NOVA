@@ -1,12 +1,13 @@
 use crate::agy_admin::{
-    cancel_agy_acp_login, complete_agy_acp_login, inspect_agy_admin_overview, manage_agy_mcp,
-    mutate_agy_cli_permission_rule, run_agy_cli_update, start_agy_acp_login, toggle_agy_plugin,
-    warm_agy_cli_metadata_async, AgyLoginStartOutcome,
+    cached_account_tier, cancel_agy_acp_login, complete_agy_acp_login, inspect_agy_admin_overview,
+    manage_agy_mcp, mutate_agy_cli_permission_rule, probe_agy_account_tier, run_agy_cli_update,
+    start_agy_acp_login, toggle_agy_plugin, warm_agy_cli_metadata_async, AgyLoginStartOutcome,
 };
 use crate::agy_hooks::apply_antigravity_hooks;
 use crate::agents::AgentProvider;
 use crate::models::{
-    AgentAccountProfile, AgentAccountUsageEntry, ApprovalRule, NormalizedHookEnvelope, NovaSettings,
+    AgentAccountProfile, AgentAccountUsageEntry, ApprovalRule, CalendarItem,
+    NormalizedHookEnvelope, NovaSettings,
 };
 use crate::state::{AppCore, CORE_PORT};
 use crate::system_tools::{
@@ -179,6 +180,7 @@ pub async fn start_core_http_server(
         .route("/rules/add", post(api_add_rule))
         .route("/rules/delete", post(api_delete_rule))
         .route("/settings", post(api_save_settings))
+        .route("/calendar", get(api_get_calendar).post(api_save_calendar))
         .route("/agent-usage/refresh", post(api_refresh_agent_usage))
         .route("/agent/accounts/usage", post(api_agent_accounts_usage))
         .route("/agent/accounts/add", post(api_agent_account_add))
@@ -606,6 +608,55 @@ async fn api_save_settings(
     core.persist();
     core.broadcast_snapshot(None);
     Json(json!({ "ok": true }))
+}
+
+fn calendar_store_path() -> std::path::PathBuf {
+    crate::agy_hooks::nova_data_dir().join("calendar.json")
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveCalendarReq {
+    items: Vec<CalendarItem>,
+}
+
+async fn api_get_calendar() -> Json<Value> {
+    let path = calendar_store_path();
+    let items: Vec<CalendarItem> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Vec<CalendarItem>>(&raw).ok())
+        .unwrap_or_default();
+    Json(json!({ "ok": true, "items": items }))
+}
+
+async fn api_save_calendar(Json(req): Json<SaveCalendarReq>) -> impl IntoResponse {
+    let path = calendar_store_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("json.tmp");
+    match serde_json::to_string_pretty(&req.items) {
+        Ok(serialized) => {
+            if let Err(e) = std::fs::write(&tmp, serialized) {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "ok": false, "error": e.to_string() })),
+                );
+            }
+            let _ = std::fs::remove_file(&path);
+            if let Err(e) = std::fs::rename(&tmp, &path) {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "ok": false, "error": e.to_string() })),
+                );
+            }
+            (StatusCode::OK, Json(json!({ "ok": true })))
+        }
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        ),
+    }
 }
 
 #[derive(Deserialize)]
@@ -1275,8 +1326,12 @@ async fn api_workspace_exec(Json(req): Json<WorkspaceExecReq>) -> impl IntoRespo
     }
 }
 
-async fn api_agy_admin_overview() -> impl IntoResponse {
+async fn api_agy_admin_overview(State(core): State<AppCore>) -> impl IntoResponse {
+    let had_tier = cached_account_tier().is_some();
     let overview = inspect_agy_admin_overview().await;
+    if !had_tier && overview.account_tier.is_some() {
+        core.broadcast_snapshot(None);
+    }
     (StatusCode::OK, Json(json!({ "ok": true, "overview": overview })))
 }
 
@@ -1460,6 +1515,8 @@ async fn api_agy_login_cancel() -> impl IntoResponse {
 async fn api_agy_workers_reset(State(core): State<AppCore>) -> impl IntoResponse {
     let (recycled, active_skipped) = core.reset_agy_workers().await;
     crate::agents::clear_usage_cache(AgentProvider::Agy);
+    let _ = probe_agy_account_tier().await;
+    core.broadcast_snapshot(None);
     (
         StatusCode::OK,
         Json(json!({

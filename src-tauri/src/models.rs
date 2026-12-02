@@ -63,6 +63,60 @@ fn default_model_mode() -> String {
     "last_used".to_string()
 }
 
+fn default_calendar_week_start() -> String {
+    "monday".to_string()
+}
+
+fn default_time_format() -> String {
+    "24h".to_string()
+}
+
+fn default_calendar_tags() -> Vec<String> {
+    vec![
+        "Class".to_string(),
+        "Work".to_string(),
+        "Personal".to_string(),
+    ]
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarRepeatSlot {
+    #[serde(default)]
+    pub days: Vec<u8>,
+    #[serde(default)]
+    pub start: String,
+    #[serde(default)]
+    pub end: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub gcal: bool,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub start: String,
+    #[serde(default)]
+    pub end: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(default)]
+    pub slots: Vec<CalendarRepeatSlot>,
+    #[serde(default)]
+    pub done_dates: std::collections::BTreeMap<String, bool>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentAccountProfile {
@@ -155,6 +209,18 @@ pub struct NovaSettings {
     pub last_used_agent_provider: Option<String>,
     #[serde(default)]
     pub agent_configs: std::collections::BTreeMap<String, AgentDefaultConfig>,
+    /// Calendar week start day: "monday" (default) | "sunday"
+    #[serde(default = "default_calendar_week_start")]
+    pub calendar_week_start: String,
+    /// Custom Calendar repeat tags (editable in Settings)
+    #[serde(default = "default_calendar_tags")]
+    pub calendar_tags: Vec<String>,
+    /// Repeat tags whose occurrences count as dots on the Calendar month grid
+    #[serde(default)]
+    pub calendar_dot_tags: Vec<String>,
+    /// Clock & Calendar time display format: "24h" (default) | "12h"
+    #[serde(default = "default_time_format")]
+    pub time_format: String,
 }
 
 impl Default for NovaSettings {
@@ -170,6 +236,10 @@ impl Default for NovaSettings {
             default_agent_provider: default_agent_provider_setting(),
             last_used_agent_provider: None,
             agent_configs: std::collections::BTreeMap::new(),
+            calendar_week_start: default_calendar_week_start(),
+            calendar_tags: default_calendar_tags(),
+            calendar_dot_tags: Vec::new(),
+            time_format: default_time_format(),
         }
     }
 }

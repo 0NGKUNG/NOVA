@@ -141,6 +141,30 @@ export interface AgyAdminOverview {
   permissions: AgyCliPermissionsConfig;
 }
 
+export type CalendarWeekStart = "monday" | "sunday";
+export type TimeFormat = "24h" | "12h";
+
+export interface CalendarRepeatSlot {
+  days: number[]; // 0=Sun..6=Sat
+  start: string;
+  end: string;
+  note: string;
+}
+
+export interface CalendarItem {
+  id: string;
+  title: string;
+  color: string;
+  gcal: boolean;
+  date?: string | null; // "YYYY-MM-DD" for dated one-off items
+  start?: string;
+  end?: string;
+  note?: string;
+  tag?: string | null;
+  slots?: CalendarRepeatSlot[];
+  doneDates: Record<string, boolean>;
+}
+
 export interface NovaSettings {
   islandCollapseDelayMs?: number;
   suppressFullscreen: boolean;
@@ -152,6 +176,10 @@ export interface NovaSettings {
   defaultAgentProvider?: AgentProvider | "last_used" | string;
   lastUsedAgentProvider?: string | null;
   agentConfigs?: Record<string, AgentDefaultConfig>;
+  calendarWeekStart?: CalendarWeekStart;
+  calendarTags?: string[];
+  calendarDotTags?: string[];
+  timeFormat?: TimeFormat;
 }
 
 export interface RiskAssessment {

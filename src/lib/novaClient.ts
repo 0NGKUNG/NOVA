@@ -7,6 +7,7 @@ import {
   AgyAdminOverview,
   AgyCliPermissionsConfig,
   ApprovalRule,
+  CalendarItem,
   ChatHistoryMeta,
   CodexLoginStatus,
   InlineShellResult,
@@ -221,6 +222,9 @@ async function getJson<T>(path: string): Promise<T> {
 
 export const novaApi = {
   fetchSnapshot: () => getJson<NovaSnapshot>("/api/snapshot"),
+  getCalendarItems: () => getJson<{ ok: boolean; items: CalendarItem[] }>("/api/calendar"),
+  saveCalendarItems: (items: CalendarItem[]) =>
+    postJson<{ ok: boolean; error?: string }>("/api/calendar", { items }),
 
   resolveApproval: (
     approvalId: string,
