@@ -12,7 +12,6 @@ import {
   FolderPlus,
   ImagePlus,
   Plus,
-  Send,
   ShieldCheck,
   Square,
   Terminal,
@@ -237,6 +236,7 @@ const PermissionPresetPicker = <T extends string>({
     minHeight: 90,
     gap: 7,
     margin: 8,
+    preferMoreSpace: true,
     deps: [options.length],
   });
 
@@ -327,6 +327,7 @@ const AgentProviderPicker: React.FC<{
     minHeight: 82,
     gap: 7,
     margin: 8,
+    preferMoreSpace: true,
     deps: [agents.length],
   });
 
@@ -556,6 +557,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
     minHeight: 76,
     gap: 9,
     margin: 8,
+    preferMoreSpace: true,
     deps: [provider, descriptor.customAgents?.length ?? 0, sandboxEnabled],
   });
 
@@ -868,12 +870,12 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       : defaultModelOptionLabel;
 
   const placeholder = isNewChat
-    ? "Message your agent…"
+    ? "Ask anything…"
     : compact
-      ? "Message your agent…"
+      ? "Ask anything…"
       : running
-        ? "Steer running agent or Ctrl+V paste image… (Shift+Enter new line)"
-        : "Reply, continue, or Ctrl+V paste image…";
+        ? "Steer agent or queue a follow-up…"
+        : "Reply or continue…";
 
   const showControls = !running && (!isNewChat || Boolean(effectiveWs));
 
@@ -1373,8 +1375,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                           role="menuitemcheckbox"
                           aria-checked={sandboxEnabled}
                           className={`nova-composer-menu-toggle ${sandboxEnabled ? "is-checked" : ""}`}
-                          onClick={(e) => {
-                            notifyIslandPopoverSelect(e);
+                          onClick={() => {
                             setSandboxEnabled((v) => !v);
                           }}
                         >
@@ -1383,24 +1384,22 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                           {sandboxEnabled && <Check size={13} className="nova-composer-menu-check" />}
                         </button>
                         {(descriptor.customAgents?.length ?? 0) > 0 && (
-                          <div className="nova-composer-menu-agent-row">
-                            <Bot size={14} />
-                            <NovaSelect
-                              compact
-                              insideIslandPopover
-                              className="nova-composer-menu-select"
-                              ariaLabel="Custom AGY agent"
-                              value={customAgent}
-                              options={[
-                                { value: "", label: "Default agent" },
-                                ...descriptor.customAgents!.map((ag) => ({
-                                  value: ag,
-                                  label: ag,
-                                })),
-                              ]}
-                              onChange={setCustomAgent}
-                            />
-                          </div>
+                          <NovaSelect
+                            compact
+                            insideIslandPopover
+                            className="nova-composer-menu-select"
+                            ariaLabel="Custom AGY agent"
+                            leadingIcon={<Bot size={13} />}
+                            value={customAgent}
+                            options={[
+                              { value: "", label: "Default agent" },
+                              ...descriptor.customAgents!.map((ag) => ({
+                                value: ag,
+                                label: ag,
+                              })),
+                            ]}
+                            onChange={setCustomAgent}
+                          />
                         )}
                       </>
                     )}
@@ -1484,18 +1483,38 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                   (!text.trim() && images.length === 0)
                 }
                 onClick={() => void send()}
+                aria-label={isInlineShellDraft ? "Run shell command" : "Send message"}
                 title={isInlineShellDraft ? "Run shell command" : "Send message"}
               >
-                <Send size={15} />
+                {isInlineShellDraft ? (
+                  <CornerDownLeft size={13} strokeWidth={2.2} />
+                ) : (
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M8 13V3.5M4.25 7.25L8 3.5L11.75 7.25"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                )}
               </button>
               {running && session && (
                 <button
                   type="button"
                   className="nova-composer-stop"
+                  aria-label="Stop this run"
                   title="Stop this run"
                   onClick={() => void novaApi.stopSession(session.conversationId)}
                 >
-                  <Square size={11} />
+                  <Square size={10} fill="currentColor" strokeWidth={0} />
                 </button>
               )}
             </div>

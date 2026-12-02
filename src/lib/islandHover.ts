@@ -11,6 +11,8 @@ export const ISLAND_POPOVER_SELECT_EVENT = "nova-island-popover-select";
 export interface IslandPopoverSelectDetail {
   clientX: number;
   clientY: number;
+  /** True when emitted automatically as a modal/popover hover region unmounts or shrinks. */
+  fromRegionUnmount?: boolean;
 }
 
 export function isPointInRect(x: number, y: number, rect: HoverRect): boolean {
@@ -231,6 +233,97 @@ export function resolvePopoverSelectCollapseLock(
 }
 
 /**
+ * Universal modal/popover close collapse-lock decision:
+ * - Never suppresses collapse when the modal closed because the Island itself collapsed
+ *   (`isIslandExpanded === false`).
+ * - When the pointer is already inside `mainRect`, keeps collapse enabled immediately
+ *   (`shouldSuppress: false, onMain: true`) so moving out of the main Island collapses right away.
+ * - On automatic hover-region unmount/shrink (`fromRegionUnmount === true`), also respects any
+ *   remaining open modal region (`remainingExtraRects`) and avoids canceling an already-started
+ *   collapse when the pointer had already left (`pointerWasInside === false`).
+ * - Otherwise, when the closed modal extended outside `mainRect` and the pointer is left outside
+ *   `mainRect`, returns `shouldSuppress: true` so the pointer must return to `mainRect` first.
+ */
+export function resolveModalCloseCollapseLock(params: {
+  isIslandExpanded: boolean;
+  clickX: number;
+  clickY: number;
+  fallbackPointer: { x: number; y: number } | null;
+  mainRect: HoverRect;
+  remainingExtraRects?: readonly HoverRect[];
+  fromRegionUnmount?: boolean;
+  pointerWasInside?: boolean;
+}): {
+  shouldSuppress: boolean;
+  onMain: boolean;
+  inRemainingModal: boolean;
+  pointer: { x: number; y: number } | null;
+} {
+  const {
+    isIslandExpanded,
+    clickX,
+    clickY,
+    fallbackPointer,
+    mainRect,
+    remainingExtraRects = [],
+    fromRegionUnmount = false,
+    pointerWasInside = true,
+  } = params;
+
+  const hasClickCoords =
+    Number.isFinite(clickX) &&
+    Number.isFinite(clickY) &&
+    (clickX > 0 || clickY > 0);
+  const pt = hasClickCoords ? { x: clickX, y: clickY } : fallbackPointer;
+
+  if (!isIslandExpanded || !pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) {
+    return {
+      shouldSuppress: false,
+      onMain: false,
+      inRemainingModal: false,
+      pointer: pt ?? null,
+    };
+  }
+
+  const onMain = isPointInRect(pt.x, pt.y, mainRect);
+  if (onMain) {
+    return {
+      shouldSuppress: false,
+      onMain: true,
+      inRemainingModal: false,
+      pointer: pt,
+    };
+  }
+
+  if (fromRegionUnmount) {
+    const inRemainingModal = remainingExtraRects.some((r) => isPointInRect(pt.x, pt.y, r));
+    if (inRemainingModal) {
+      return {
+        shouldSuppress: false,
+        onMain: false,
+        inRemainingModal: true,
+        pointer: pt,
+      };
+    }
+    if (!pointerWasInside) {
+      return {
+        shouldSuppress: false,
+        onMain: false,
+        inRemainingModal: false,
+        pointer: pt,
+      };
+    }
+  }
+
+  return {
+    shouldSuppress: true,
+    onMain: false,
+    inRemainingModal: false,
+    pointer: pt,
+  };
+}
+
+/**
  * Pure hover state-machine transition for every pointer update:
  * - While `suppressCollapseUntilMainReturn` is active, leaving/staying outside `mainRect`
  *   holds the island open; entering `mainRect` clears the lock and resumes normal hover behavior.
@@ -275,15 +368,24 @@ export function stepIslandPointerHoverState(params: {
   };
 }
 
+export function notifyIslandModalClose(
+  options?:
+    | { clientX?: number; clientY?: number; fromRegionUnmount?: boolean }
+    | null
+): void {
+  if (typeof window === "undefined") return;
+  const clientX = typeof options?.clientX === "number" ? options.clientX : -1;
+  const clientY = typeof options?.clientY === "number" ? options.clientY : -1;
+  const fromRegionUnmount = Boolean(options?.fromRegionUnmount);
+  window.dispatchEvent(
+    new CustomEvent<IslandPopoverSelectDetail>(ISLAND_POPOVER_SELECT_EVENT, {
+      detail: { clientX, clientY, fromRegionUnmount },
+    })
+  );
+}
+
 export function notifyIslandPopoverSelect(
   event?: { clientX?: number; clientY?: number } | null
 ): void {
-  if (typeof window === "undefined") return;
-  const clientX = typeof event?.clientX === "number" ? event.clientX : -1;
-  const clientY = typeof event?.clientY === "number" ? event.clientY : -1;
-  window.dispatchEvent(
-    new CustomEvent<IslandPopoverSelectDetail>(ISLAND_POPOVER_SELECT_EVENT, {
-      detail: { clientX, clientY },
-    })
-  );
+  notifyIslandModalClose(event);
 }

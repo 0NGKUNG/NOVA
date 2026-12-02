@@ -79,6 +79,7 @@ export const ModelEffortPicker: React.FC<ModelEffortPickerProps> = ({
     minHeight: 110,
     gap: 6,
     margin: 8,
+    preferMoreSpace: true,
     captureEscape: true,
     deps: [models.length, focusedModelId, Boolean(focusedModel)],
   });

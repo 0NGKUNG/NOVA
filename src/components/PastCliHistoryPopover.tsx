@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 import {
   Check,
+  ChevronDown,
   Folder,
   History,
   MessageSquare,
@@ -14,10 +15,18 @@ import {
 import { AgentSession, PastCliSession } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { notifyIslandPopoverSelect } from "../lib/islandHover";
+import {
+  buildHistoryProjectChips,
+  filterAndSliceHistorySessions,
+  getHistoryProjectName,
+  HISTORY_CHATS_BROWSE_CAP,
+  HISTORY_CHATS_PAGE_SIZE,
+  normalizeHistoryProjectKey,
+} from "../lib/historyFilter";
 import { useIslandPopover } from "./IslandPopover";
 
-type HistoryScope = "all" | "workspace";
-const HISTORY_SCOPE_STORAGE_KEY = "nova_history_scope";
+const HISTORY_PROJECT_STORAGE_KEY = "nova_history_project_filter";
+const LEGACY_HISTORY_SCOPE_STORAGE_KEY = "nova_history_scope";
 
 interface PastCliHistoryPopoverProps {
   workspacePath: string;
@@ -38,19 +47,14 @@ function formatRelativeIso(iso: string): string {
   return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-function getProjectName(cwd?: string, explicitName?: string): string {
-  const cleanExplicit = explicitName?.trim();
-  if (cleanExplicit) return cleanExplicit;
-  const trimmed = (cwd || "").trim().replace(/[\\/]+$/, "");
-  if (!trimmed) return "";
-  const parts = trimmed.split(/[\\/]/);
-  return parts[parts.length - 1] || trimmed;
-}
-
-function readStoredHistoryScope(): HistoryScope {
+function readStoredProjectFilter(activeWorkspacePath: string): string {
   try {
-    const raw = localStorage.getItem(HISTORY_SCOPE_STORAGE_KEY);
-    if (raw === "workspace" || raw === "all") return raw;
+    const raw = localStorage.getItem(HISTORY_PROJECT_STORAGE_KEY);
+    if (raw) return raw;
+    const legacy = localStorage.getItem(LEGACY_HISTORY_SCOPE_STORAGE_KEY);
+    if (legacy === "workspace" && activeWorkspacePath) {
+      return normalizeHistoryProjectKey(activeWorkspacePath) || "all";
+    }
   } catch {}
   return "all";
 }
@@ -81,7 +85,11 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
   const [busyMetaId, setBusyMetaId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingValue, setEditingValue] = useState("");
-  const [scope, setScope] = useState<HistoryScope>(() => readStoredHistoryScope());
+  const [selectedProjectKey, setSelectedProjectKey] = useState<string>(() =>
+    readStoredProjectFilter(workspacePath)
+  );
+  const [showMoreProjects, setShowMoreProjects] = useState(false);
+  const [recentLimit, setRecentLimit] = useState<number>(HISTORY_CHATS_PAGE_SIZE);
   const [error, setError] = useState<string | null>(null);
   const [items, setItems] = useState<PastCliSession[]>([]);
   const [query, setQuery] = useState("");
@@ -92,16 +100,12 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const renameSettledRef = useRef(false);
 
-  const effectiveScope: HistoryScope = workspacePath ? scope : "all";
-  const currentProjectName = useMemo(() => getProjectName(workspacePath), [workspacePath]);
-
   const loadHistory = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const targetWorkspace =
-        effectiveScope === "workspace" && workspacePath ? workspacePath : undefined;
-      const res = await novaApi.listPastCliSessions("agy", targetWorkspace);
+      // Load all saved sessions once so switching between any project filter is instant (0ms)
+      const res = await novaApi.listPastCliSessions("agy", undefined);
       if (res.ok) {
         setItems(sortHistoryItems(res.sessions ?? []));
       } else {
@@ -112,12 +116,13 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [effectiveScope, workspacePath]);
+  }, []);
 
   useEffect(() => {
     if (open) {
       setQuery("");
       setEditingId(null);
+      setRecentLimit(HISTORY_CHATS_PAGE_SIZE);
       void loadHistory();
     }
   }, [open, loadHistory]);
@@ -131,31 +136,61 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
     }
   }, [editingId]);
 
-  const handleSelectScope = (nextScope: HistoryScope) => {
-    setScope(nextScope);
+  const projectChips = useMemo(
+    () => buildHistoryProjectChips(items, workspacePath),
+    [items, workspacePath]
+  );
+
+  // If the stored project filter no longer exists in loaded chips (after load finishes), reset cleanly to "all"
+  const effectiveProjectKey = useMemo(() => {
+    if (selectedProjectKey === "all") return "all";
+    if (projectChips.allCapped.some((p) => p.key === selectedProjectKey)) {
+      return selectedProjectKey;
+    }
+    return loading ? selectedProjectKey : "all";
+  }, [loading, projectChips.allCapped, selectedProjectKey]);
+
+  const selectedProjectChip = useMemo(
+    () => projectChips.allCapped.find((p) => p.key === effectiveProjectKey) ?? null,
+    [effectiveProjectKey, projectChips.allCapped]
+  );
+
+  // Keep "+N more" expanded automatically if the selected project lives in the hidden slice
+  const selectedIsInHidden = useMemo(
+    () => projectChips.hidden.some((p) => p.key === effectiveProjectKey),
+    [effectiveProjectKey, projectChips.hidden]
+  );
+  const expandedProjects = showMoreProjects || selectedIsInHidden;
+  const displayedProjects = expandedProjects ? projectChips.allCapped : projectChips.visible;
+
+  const handleSelectProject = (nextKey: string) => {
+    const resolved = nextKey === effectiveProjectKey && nextKey !== "all" ? "all" : nextKey;
+    setSelectedProjectKey(resolved);
     setEditingId(null);
+    setRecentLimit(HISTORY_CHATS_PAGE_SIZE);
     try {
-      localStorage.setItem(HISTORY_SCOPE_STORAGE_KEY, nextScope);
+      localStorage.setItem(HISTORY_PROJECT_STORAGE_KEY, resolved);
     } catch {}
   };
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter((s) => {
-      const proj = getProjectName(s.cwd, s.workspaceName).toLowerCase();
-      return (
-        s.title.toLowerCase().includes(q) ||
-        (s.originalTitle || "").toLowerCase().includes(q) ||
-        proj.includes(q) ||
-        s.cwd.toLowerCase().includes(q) ||
-        s.sessionId.toLowerCase().includes(q)
-      );
-    });
-  }, [items, query]);
-
-  const pinnedItems = useMemo(() => filtered.filter((s) => Boolean(s.pinned)), [filtered]);
-  const recentItems = useMemo(() => filtered.filter((s) => !s.pinned), [filtered]);
+  const historySlice = useMemo(
+    () =>
+      filterAndSliceHistorySessions({
+        sessions: items,
+        selectedProjectKey: effectiveProjectKey,
+        query,
+        recentLimit,
+      }),
+    [effectiveProjectKey, items, query, recentLimit]
+  );
+  const {
+    matchedTotal,
+    pinned: pinnedItems,
+    visibleRecent: recentItems,
+    remainingBrowsable,
+    hiddenBeyondBrowseCap,
+    isSearching,
+  } = historySlice;
 
   const position = useIslandPopover({
     open,
@@ -185,7 +220,17 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
     dockRightPreferredWidth: 372,
     dockRightMinWidth: 310,
     dockRightGap: 10,
-    deps: [filtered.length, loading, error, query, effectiveScope, editingId, pinnedItems.length],
+    deps: [
+      matchedTotal,
+      recentItems.length,
+      pinnedItems.length,
+      loading,
+      error,
+      query,
+      effectiveProjectKey,
+      expandedProjects,
+      editingId,
+    ],
   });
 
   const handleToggle = () => {
@@ -357,7 +402,8 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
     const isBusy = openingId === item.sessionId;
     const isEditing = editingId === item.sessionId;
     const relTime = formatRelativeIso(item.updatedAt);
-    const projectName = getProjectName(item.cwd, item.workspaceName);
+    const projectName = getHistoryProjectName(item.cwd, item.workspaceName);
+    const showProjectBadge = Boolean(projectName && effectiveProjectKey === "all");
 
     if (isEditing) {
       return (
@@ -379,7 +425,7 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
               className="history-item-rename-input"
               value={editingValue}
               maxLength={120}
-              placeholder={item.originalTitle || "Chat title (empty to reset)…"}
+              placeholder={item.originalTitle || "Rename chat…"}
               aria-label="Rename chat"
               onChange={(e) => setEditingValue(e.target.value)}
               onBlur={() => void commitRename(item)}
@@ -444,9 +490,9 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
           )}
           <span className="history-item-copy">
             <span className="history-item-title">{item.title}</span>
-            {(projectName || item.alreadyOpen || isBusy) && (
+            {(showProjectBadge || item.alreadyOpen || isBusy) && (
               <span className="history-item-badges">
-                {projectName && (
+                {showProjectBadge && (
                   <span className="history-item-project" title={item.cwd}>
                     <Folder size={9.5} />
                     <span>{projectName}</span>
@@ -533,7 +579,9 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
                 <span>Past AGY CLI chats</span>
                 {items.length > 0 && (
                   <span className="history-popover-count">
-                    {query.trim() ? `${filtered.length}/${items.length}` : items.length}
+                    {isSearching || effectiveProjectKey !== "all"
+                      ? `${matchedTotal}/${items.length}`
+                      : items.length}
                   </span>
                 )}
               </div>
@@ -566,28 +614,50 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
             </div>
 
             <div className="history-popover-controls">
-              {workspacePath && (
-                <div className="history-scope-tabs" role="tablist" aria-label="Chat history scope">
+              {projectChips.allCapped.length > 0 && (
+                <div className="history-scope-tabs" role="tablist" aria-label="Filter by project">
                   <button
                     type="button"
                     role="tab"
-                    aria-selected={effectiveScope === "all"}
-                    className={`history-scope-tab ${effectiveScope === "all" ? "is-active" : ""}`}
-                    onClick={() => handleSelectScope("all")}
+                    aria-selected={effectiveProjectKey === "all"}
+                    className={`history-scope-tab ${effectiveProjectKey === "all" ? "is-active" : ""}`}
+                    onClick={() => handleSelectProject("all")}
                   >
-                    All projects
+                    <span>All</span>
                   </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={effectiveScope === "workspace"}
-                    className={`history-scope-tab ${effectiveScope === "workspace" ? "is-active" : ""}`}
-                    title={workspacePath}
-                    onClick={() => handleSelectScope("workspace")}
-                  >
-                    <Folder size={10.5} />
-                    <span>{currentProjectName || "This project"}</span>
-                  </button>
+                  {displayedProjects.map((proj) => {
+                    const isActive = effectiveProjectKey === proj.key;
+                    return (
+                      <button
+                        key={proj.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        className={`history-scope-tab ${isActive ? "is-active" : ""}`}
+                        title={proj.path}
+                        onClick={() => handleSelectProject(proj.key)}
+                      >
+                        <Folder size={10} />
+                        <span>{proj.name}</span>
+                      </button>
+                    );
+                  })}
+                  {projectChips.hidden.length > 0 && (
+                    <button
+                      type="button"
+                      className="history-scope-more-btn"
+                      onClick={() => {
+                        if (expandedProjects) {
+                          setShowMoreProjects(false);
+                          if (selectedIsInHidden) handleSelectProject("all");
+                        } else {
+                          setShowMoreProjects(true);
+                        }
+                      }}
+                    >
+                      {expandedProjects ? "Less" : `+${projectChips.hidden.length} more`}
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -617,17 +687,17 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
             {!error && loading && items.length === 0 && (
               <div className="history-popover-empty">Loading saved AGY CLI chats…</div>
             )}
-            {!error && !loading && filtered.length === 0 && (
+            {!error && !loading && matchedTotal === 0 && (
               <div className="history-popover-empty">
                 {items.length === 0
-                  ? effectiveScope === "workspace"
-                    ? `No saved AGY CLI chats found for ${currentProjectName || "this project"}.`
-                    : "No saved AGY CLI chats found."
-                  : "No chats match your search."}
+                  ? "No saved AGY CLI chats found."
+                  : isSearching
+                    ? "No chats match your search."
+                    : `No saved AGY CLI chats found for ${selectedProjectChip?.name || "this project"}.`}
               </div>
             )}
 
-            {filtered.length > 0 && (
+            {matchedTotal > 0 && (
               <div
                 ref={listRef}
                 className="history-popover-list"
@@ -653,6 +723,30 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
                   </>
                 ) : (
                   recentItems.map(renderSessionRow)
+                )}
+
+                {remainingBrowsable > 0 && (
+                  <div className="history-load-more-wrap">
+                    <button
+                      type="button"
+                      className="history-load-more-btn"
+                      onClick={() =>
+                        setRecentLimit((prev) =>
+                          Math.min(HISTORY_CHATS_BROWSE_CAP, prev + HISTORY_CHATS_PAGE_SIZE)
+                        )
+                      }
+                    >
+                      <ChevronDown size={12} />
+                      <span>Show more</span>
+                      <span className="history-load-more-count">+{remainingBrowsable}</span>
+                    </button>
+                  </div>
+                )}
+                {remainingBrowsable === 0 && hiddenBeyondBrowseCap > 0 && !isSearching && (
+                  <div className="history-cap-hint">
+                    Showing latest {HISTORY_CHATS_BROWSE_CAP} · Search to find {hiddenBeyondBrowseCap} older{" "}
+                    {hiddenBeyondBrowseCap === 1 ? "chat" : "chats"}
+                  </div>
                 )}
               </div>
             )}
