@@ -383,6 +383,128 @@ test("Selecting modal option when cursor is ALREADY inside main island keeps col
   assert.deepEqual(stepOut, { nextSuppressCollapse: false, action: "leave" });
 });
 
+test("Universal modal close rule holds collapse when closed outside main island, collapses instantly when already inside, and never locks on island collapse", async () => {
+  const {
+    buildPopoverExtraRects,
+    hitTestIslandRegions,
+    resolveModalCloseCollapseLock,
+    stepIslandPointerHoverState,
+  } = await loadIslandHoverModule();
+
+  const mainRect = { x: 420, y: 8, w: 760, h: 352 }; // y: 8..360
+  const tallModal = { x: 520, y: 42, w: 560, h: 420 }; // y: 42..462 (protrudes below mainRect)
+  const smallModal = { x: 576, y: 42, w: 448, h: 180 }; // y: 42..222 (completely inside mainRect)
+
+  // 1. Tall modal open: hover region covers (mainRect U tallModal), outside collapses!
+  const tallExtras = buildPopoverExtraRects(mainRect, [tallModal], 2);
+  assert.equal(tallExtras.length, 1);
+  assert.deepEqual(hitTestIslandRegions(800, 440, mainRect, tallExtras, true), {
+    inside: true,
+    onMain: false,
+  });
+  assert.deepEqual(hitTestIslandRegions(450, 440, mainRect, tallExtras, true), {
+    inside: false,
+    onMain: false,
+  });
+
+  // 2. Tall modal closes via Save/Cancel/Escape (NOT island collapse) while cursor is at (800, 440) outside mainRect
+  const closeOutside = resolveModalCloseCollapseLock({
+    isIslandExpanded: true,
+    clickX: -1,
+    clickY: -1,
+    fallbackPointer: { x: 800, y: 440 },
+    mainRect,
+    remainingExtraRects: [],
+    fromRegionUnmount: true,
+    pointerWasInside: true,
+  });
+  assert.equal(closeOutside.shouldSuppress, true);
+  assert.equal(closeOutside.onMain, false);
+
+  // While cursor stays outside mainRect -> holds open
+  assert.deepEqual(
+    stepIslandPointerHoverState({
+      inside: false,
+      onMain: false,
+      suppressCollapseUntilMainReturn: closeOutside.shouldSuppress,
+      pointerInside: true,
+    }),
+    { nextSuppressCollapse: true, action: "hold" }
+  );
+  // Mouse moves back onto mainRect -> clears lock; then moving out collapses normally
+  const backOnMain = stepIslandPointerHoverState({
+    inside: true,
+    onMain: true,
+    suppressCollapseUntilMainReturn: closeOutside.shouldSuppress,
+    pointerInside: true,
+  });
+  assert.deepEqual(backOnMain, { nextSuppressCollapse: false, action: "enter" });
+  assert.deepEqual(
+    stepIslandPointerHoverState({
+      inside: false,
+      onMain: false,
+      suppressCollapseUntilMainReturn: backOnMain.nextSuppressCollapse,
+      pointerInside: true,
+    }),
+    { nextSuppressCollapse: false, action: "leave" }
+  );
+
+  // 3. Small modal fully inside mainRect closes via Confirm/Cancel -> cursor already on mainRect -> instant collapse on leave
+  assert.deepEqual(buildPopoverExtraRects(mainRect, [smallModal], 2), []);
+  const closeInside = resolveModalCloseCollapseLock({
+    isIslandExpanded: true,
+    clickX: -1,
+    clickY: -1,
+    fallbackPointer: { x: 800, y: 180 },
+    mainRect,
+    remainingExtraRects: [],
+    fromRegionUnmount: true,
+    pointerWasInside: true,
+  });
+  assert.equal(closeInside.shouldSuppress, false);
+  assert.equal(closeInside.onMain, true);
+
+  // 4. Modal closed BECAUSE the Island itself collapsed (isIslandExpanded: false) -> never locks
+  const closeByCollapse = resolveModalCloseCollapseLock({
+    isIslandExpanded: false,
+    clickX: -1,
+    clickY: -1,
+    fallbackPointer: { x: 800, y: 440 },
+    mainRect,
+    remainingExtraRects: [],
+    fromRegionUnmount: true,
+    pointerWasInside: true,
+  });
+  assert.equal(closeByCollapse.shouldSuppress, false);
+
+  // 5. Nested modal closes while cursor stays inside remaining parent modal -> does not prematurely lock
+  const closeIntoParent = resolveModalCloseCollapseLock({
+    isIslandExpanded: true,
+    clickX: -1,
+    clickY: -1,
+    fallbackPointer: { x: 800, y: 420 },
+    mainRect,
+    remainingExtraRects: tallExtras,
+    fromRegionUnmount: true,
+    pointerWasInside: true,
+  });
+  assert.equal(closeIntoParent.shouldSuppress, false);
+  assert.equal(closeIntoParent.inRemainingModal, true);
+
+  // 6. Modal unmounts while pointer had already left hover region (collapseDelayMs > 0) -> does not cancel leave
+  const closeAfterAlreadyLeft = resolveModalCloseCollapseLock({
+    isIslandExpanded: true,
+    clickX: -1,
+    clickY: -1,
+    fallbackPointer: { x: 100, y: 500 },
+    mainRect,
+    remainingExtraRects: [],
+    fromRegionUnmount: true,
+    pointerWasInside: false,
+  });
+  assert.equal(closeAfterAlreadyLeft.shouldSuppress, false);
+});
+
 test("Programmatically opened urgent island collapses cleanly once urgent items clear while cursor stays outside", async () => {
   const { stepIslandPointerHoverState } = await loadIslandHoverModule();
 
@@ -425,13 +547,18 @@ test("IslandSurface and modular popover components wire multi-rect hit-testing w
   assert.ok(
     islandSrc.includes("suppressCollapseUntilMainReturnRef") &&
       islandSrc.includes("ISLAND_POPOVER_SELECT_EVENT") &&
-      islandSrc.includes("collectPopoverExtraRects"),
-    "IslandSurface must track multi-rect popover regions and post-selection main-island return"
+      islandSrc.includes("resolveModalCloseCollapseLock") &&
+      islandSrc.includes("collectPopoverExtraRects") &&
+      islandSrc.includes("useIslandHoverRegion") &&
+      !islandSrc.includes("calendarModalOpenRef"),
+    "IslandSurface must enforce the universal multi-rect modal hover & close-return rule across all modals without ad-hoc calendarModalOpenRef locks"
   );
   assert.ok(
     popoverSrc.includes("computePopoverPlacement") &&
+      popoverSrc.includes("useIslandHoverRegion") &&
+      popoverSrc.includes("notifyIslandModalClose") &&
       composerSrc.includes("notifyIslandPopoverSelect"),
-    "Modular popovers must use upward-first placement and emit explicit option-select events"
+    "Modular popovers and modals must share useIslandHoverRegion for automatic open-region and close-return handling"
   );
   const historySrc = fs.readFileSync(
     path.resolve("src/components/PastCliHistoryPopover.tsx"),
@@ -507,6 +634,12 @@ test("IslandSurface and modular popover components wire multi-rect hit-testing w
   assert.ok(
     islandSrc.includes("if (!supernovaActiveRef.current) return;"),
     "Supernova onIntroFrame must bail out immediately if the user already opened the expanded Island"
+  );
+  assert.ok(
+    islandSrc.includes("isSettledExpandedRef") &&
+      islandSrc.includes("nova-module-tab-ink") &&
+      islandSrc.includes("nova-tab-panel-stage"),
+    "Already-expanded tab switches must lock Nova orb position (zero vertical bounce) and animate sliding tab ink + directional panel stage"
   );
 });
 

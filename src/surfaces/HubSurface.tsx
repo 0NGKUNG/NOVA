@@ -7,9 +7,11 @@ import {
   Search,
   SlidersHorizontal,
   Trash2,
+  X,
 } from "lucide-react";
-import { NovaSnapshot } from "../types";
+import { CalendarWeekStart, NovaSnapshot, TimeFormat } from "../types";
 import { novaApi } from "../lib/novaClient";
+import { normalizeCalendarDotTags, normalizeCalendarTags } from "../lib/calendarStore";
 import { Nova } from "../components/Nova";
 import { NovaSelect, NovaSwitch, SettingRow, StatusBanner } from "../components/NovaSwitch";
 import { AgentsFocusTarget, AgentsSettingsSection } from "../components/AgentsSettingsSection";
@@ -93,6 +95,54 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
   const [ruleScope, setRuleScope] = useState<"global" | "workspace">("global");
   const [diffPreviewOpen, setDiffPreviewOpen] = useState(false);
 
+  // Calendar tag editor state
+  const [newCalendarTag, setNewCalendarTag] = useState("");
+  const calendarTags = useMemo(
+    () => normalizeCalendarTags(settings.calendarTags),
+    [settings.calendarTags]
+  );
+  const calendarDotTags = useMemo(
+    () => normalizeCalendarDotTags(settings.calendarDotTags, calendarTags),
+    [settings.calendarDotTags, calendarTags]
+  );
+
+  const handleToggleCalendarDotTag = (tag: string) => {
+    const lower = tag.toLowerCase();
+    const exists = calendarDotTags.some((t) => t.toLowerCase() === lower);
+    const nextDotTags = exists
+      ? calendarDotTags.filter((t) => t.toLowerCase() !== lower)
+      : [...calendarDotTags, tag];
+    void novaApi.saveSettings({
+      ...settings,
+      calendarDotTags: nextDotTags,
+    });
+  };
+
+  const handleAddCalendarTag = () => {
+    const clean = newCalendarTag.trim().slice(0, 28);
+    if (!clean) return;
+    if (calendarTags.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+      setNewCalendarTag("");
+      return;
+    }
+    void novaApi.saveSettings({
+      ...settings,
+      calendarTags: [...calendarTags, clean],
+    });
+    setNewCalendarTag("");
+  };
+
+  const handleRemoveCalendarTag = (tagToRemove: string) => {
+    if (calendarTags.length <= 1) return;
+    void novaApi.saveSettings({
+      ...settings,
+      calendarTags: calendarTags.filter((t) => t !== tagToRemove),
+      calendarDotTags: calendarDotTags.filter(
+        (t) => t.toLowerCase() !== tagToRemove.toLowerCase()
+      ),
+    });
+  };
+
   const navItems: Array<{
     id: SettingsSection;
     label: string;
@@ -102,7 +152,8 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
     {
       id: "general",
       label: "General",
-      keywords: "general island collapse delay hover sound audio fullscreen",
+      keywords:
+        "general island collapse delay hover sound audio fullscreen calendar week start monday sunday tags repeat time format 24h 12h clock am pm",
       icon: <SlidersHorizontal size={15} />,
     },
     {
@@ -517,6 +568,27 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
                   </SettingRow>
 
                   <SettingRow
+                    title="Time format"
+                    description="Display times in 24-hour or 12-hour format across the folded pill and Calendar."
+                  >
+                    <NovaSelect
+                      className="settings-compact-select"
+                      ariaLabel="Time display format"
+                      value={settings.timeFormat === "12h" ? "12h" : "24h"}
+                      options={[
+                        { value: "24h", label: "24-hour (14:30)" },
+                        { value: "12h", label: "12-hour (2:30 PM)" },
+                      ]}
+                      onChange={(next) =>
+                        void novaApi.saveSettings({
+                          ...settings,
+                          timeFormat: next as TimeFormat,
+                        })
+                      }
+                    />
+                  </SettingRow>
+
+                  <SettingRow
                     title="Pause on fullscreen"
                     description="Keep NOVA tucked away automatically while watching videos or gaming in fullscreen."
                   >
@@ -556,6 +628,112 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
                         })
                       }
                     />
+                  </SettingRow>
+                </div>
+              </section>
+
+              <section className="hub-card settings-group-card general-v5-card">
+                <div className="general-v5-card-head">
+                  <h3>Calendar</h3>
+                  <p className="agent-rail-panel-desc">
+                    Configure week layout and custom tags for repeating schedules.
+                  </p>
+                </div>
+                <div className="settings-rows agent-rail-settings-rows">
+                  <SettingRow
+                    title="Week starts on"
+                    description="Choose the first day shown in the Calendar grid and repeat schedule."
+                  >
+                    <NovaSelect
+                      className="settings-compact-select"
+                      ariaLabel="Calendar week start day"
+                      value={settings.calendarWeekStart === "sunday" ? "sunday" : "monday"}
+                      options={[
+                        { value: "monday", label: "Monday" },
+                        { value: "sunday", label: "Sunday" },
+                      ]}
+                      onChange={(next) =>
+                        void novaApi.saveSettings({
+                          ...settings,
+                          calendarWeekStart: next as CalendarWeekStart,
+                        })
+                      }
+                    />
+                  </SettingRow>
+
+                  <SettingRow
+                    title="Repeat tags"
+                    description="Click a tag to toggle whether its tasks count as dots on the Calendar month view."
+                  >
+                    <div className="nova-cal-settings-tags-col">
+                      <div className="nova-cal-settings-tag-chips">
+                        {calendarTags.map((tg) => {
+                          const isCounted = calendarDotTags.some(
+                            (t) => t.toLowerCase() === tg.toLowerCase()
+                          );
+                          return (
+                            <span
+                              key={tg}
+                              className={`nova-cal-settings-tag-chip ${
+                                isCounted ? "is-counted" : ""
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={isCounted}
+                                className="nova-cal-settings-tag-toggle"
+                                title={
+                                  isCounted
+                                    ? `${tg}: counted on Calendar view (click to hide dots)`
+                                    : `${tg}: hidden on Calendar view (click to count dots)`
+                                }
+                                onClick={() => handleToggleCalendarDotTag(tg)}
+                              >
+                                <span
+                                  className={`nova-cal-settings-tag-dot ${
+                                    isCounted ? "is-on" : ""
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                <span>{tg}</span>
+                              </button>
+                              {calendarTags.length > 1 && (
+                                <button
+                                  type="button"
+                                  className="nova-cal-settings-tag-remove"
+                                  aria-label={`Remove tag ${tg}`}
+                                  onClick={() => handleRemoveCalendarTag(tg)}
+                                >
+                                  <X size={11} />
+                                </button>
+                              )}
+                            </span>
+                          );
+                        })}
+                      </div>
+                      <div className="nova-cal-settings-tag-add">
+                        <input
+                          type="text"
+                          className="nova-input"
+                          placeholder="Tag name"
+                          value={newCalendarTag}
+                          maxLength={28}
+                          onChange={(e) => setNewCalendarTag(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") handleAddCalendarTag();
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="nova-btn nova-btn-primary nova-btn-xs"
+                          disabled={!newCalendarTag.trim()}
+                          onClick={handleAddCalendarTag}
+                        >
+                          <Plus size={12} /> Add
+                        </button>
+                      </div>
+                    </div>
                   </SettingRow>
                 </div>
               </section>

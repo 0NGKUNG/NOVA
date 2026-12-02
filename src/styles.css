@@ -22,7 +22,7 @@
   --nova-overlay-hover: rgba(255, 255, 255, 0.055);
   --nova-overlay-active: rgba(255, 255, 255, 0.085);
   --nova-overlay-shadow: 0 18px 44px rgba(0, 0, 0, 0.74), 0 0 0 1px rgba(0, 0, 0, 0.36);
-  --font-sans: "Segoe UI Variable Display", "Segoe UI", "Noto Sans Thai", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter Variable", "Segoe UI Variable Text", "Segoe UI", "Noto Sans Thai", system-ui, -apple-system, sans-serif;
   --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
 }
 
@@ -62,9 +62,29 @@
 html,
 body {
   font-family: var(--font-sans);
+  font-optical-sizing: auto;
+  font-feature-settings: "cv05" 1, "ss01" 1;
+  text-rendering: optimizeLegibility;
   color: var(--text-main);
   background: transparent;
   -webkit-font-smoothing: antialiased;
+}
+
+input,
+textarea,
+button,
+select {
+  font-family: inherit;
+  font-feature-settings: inherit;
+}
+
+input::placeholder,
+textarea::placeholder {
+  font-family: var(--font-sans);
+  font-weight: 430;
+  color: #6b6a7d;
+  letter-spacing: -0.006em;
+  opacity: 1;
 }
 
 html[data-surface="hub"],
@@ -1922,7 +1942,7 @@ select:focus-visible,
   }
 
   .nova-hub-main {
-    padding: 28px 22px;
+    padding: 28px 17px 28px 22px;
   }
 }
 
@@ -1956,7 +1976,7 @@ select:focus-visible,
   }
 
   .nova-hub-main {
-    padding: 22px 15px 34px;
+    padding: 22px 10px 34px 15px;
   }
 
   .hub-grid-2 {
@@ -2986,9 +3006,16 @@ select:focus-visible,
 .nova-agent-composer .cockpit-input {
   min-height: 36px !important;
   padding: 6px 3px 7px;
-  color: #e8e7eb;
-  font-size: 12px;
-  line-height: 1.45;
+  color: #f1f0f5;
+  font-size: 13px;
+  font-weight: 430;
+  letter-spacing: -0.008em;
+  line-height: 1.48;
+}
+.nova-agent-composer .cockpit-input::placeholder {
+  color: #6e6d80;
+  font-weight: 430;
+  letter-spacing: -0.008em;
 }
 .nova-composer-toolbar { gap: 10px; padding: 1px 0 0; }
 .nova-composer-tools-left, .nova-composer-tools-right { gap: 7px; }
@@ -6602,6 +6629,7 @@ select:focus-visible,
 }
 
 .nova-island-module-tabs {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 16px;
@@ -6628,7 +6656,7 @@ select:focus-visible,
   font-weight: 560;
   white-space: nowrap;
   cursor: pointer;
-  transition: color 130ms ease;
+  transition: color 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .nova-island-module-tab:hover {
@@ -6639,15 +6667,69 @@ select:focus-visible,
   color: #f4f3f0;
 }
 
-.nova-island-module-tab.is-active::after {
-  content: "";
+.nova-module-tab-ink {
   position: absolute;
   left: 0;
-  right: 0;
   bottom: 0;
   height: 2px;
+  width: 0;
   border-radius: 999px;
   background: #f4f3f0;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, width;
+}
+
+.nova-module-tab-ink.is-ready {
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 140ms ease;
+}
+
+.nova-tab-panel-stage {
+  width: 100%;
+  min-width: 0;
+}
+
+.nova-tab-panel-stage.is-forward {
+  animation: novaTabEnterForward 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nova-tab-panel-stage.is-backward {
+  animation: novaTabEnterBackward 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes novaTabEnterForward {
+  from {
+    opacity: 0;
+    transform: translate3d(10px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes novaTabEnterBackward {
+  from {
+    opacity: 0;
+    transform: translate3d(-10px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nova-module-tab-ink.is-ready {
+    transition: none;
+  }
+  .nova-tab-panel-stage.is-forward,
+  .nova-tab-panel-stage.is-backward {
+    animation: none;
+  }
 }
 
 .nova-island-module-tab:focus-visible {
@@ -7025,23 +7107,60 @@ select:focus-visible,
 }
 
 .nova-composer-send {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border-radius: 999px;
   border: 0;
   background: #f4f3f0;
   color: #0a0a0e;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  transition:
+    background 130ms ease,
+    color 130ms ease,
+    border-color 130ms ease,
+    box-shadow 130ms ease,
+    transform 110ms ease;
 }
 
 .nova-composer-send:hover:not(:disabled) {
   background: #ffffff;
+  transform: translateY(-0.5px);
+  box-shadow: 0 3px 10px rgba(255, 255, 255, 0.14);
+}
+
+.nova-composer-send:active:not(:disabled) {
+  transform: scale(0.94);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
 }
 
 .nova-composer-send:disabled {
   opacity: 1;
-  background: #17171f;
-  color: #6d6c7d;
+  border: 1px solid rgba(255, 255, 255, 0.065);
+  background: rgba(255, 255, 255, 0.045);
+  color: #5b5a6c;
+  box-shadow: none;
+  transform: none;
   cursor: default;
+}
+
+.nova-composer-stop {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid rgba(248, 113, 113, 0.28);
+  background: rgba(248, 113, 113, 0.12);
+  color: #fda4af;
+  transition: background 130ms ease, border-color 130ms ease, color 130ms ease, transform 110ms ease;
+}
+
+.nova-composer-stop:hover {
+  background: rgba(248, 113, 113, 0.22);
+  border-color: rgba(248, 113, 113, 0.44);
+  color: #fecdd3;
+}
+
+.nova-composer-stop:active {
+  transform: scale(0.94);
 }
 
 /* Harmonized Alert Notification Surface */
@@ -7143,14 +7262,19 @@ select:focus-visible,
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
-  padding: clamp(20px, 2.4vw, 28px) clamp(24px, 3vw, 38px);
+  padding: clamp(20px, 2.4vw, 28px) calc(clamp(24px, 3vw, 38px) - 5px) clamp(20px, 2.4vw, 28px)
+    clamp(24px, 3vw, 38px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
   background-color: #08080b;
   background-image: none;
 }
 
 .nova-hub-main.is-agents-view,
 .nova-hub-main:has(.agents-hub-section) {
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .nova-hub-main .hub-section {
@@ -7558,16 +7682,19 @@ select:focus-visible,
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 22px 24px 20px;
+  padding: 22px 19px 20px 24px;
   background: #0b0b0f;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
 }
 
 .agent-rail-content:has(.agy-plugin-list) {
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .agent-rail-panel {
@@ -7593,7 +7720,8 @@ select:focus-visible,
   min-height: 0;
   max-height: none;
   overflow-y: auto;
-  padding-right: 6px;
+  scrollbar-gutter: stable;
+  padding-right: 4px;
 }
 
 .agent-rail-panel-head {
@@ -8048,6 +8176,12 @@ select:focus-visible,
   flex-wrap: wrap;
 }
 
+.agy-active-slot-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
 .agy-active-slot-pill {
   display: inline-flex;
   align-items: center;
@@ -8070,14 +8204,87 @@ select:focus-visible,
   transition: color 120ms ease;
 }
 
-.agy-active-slot-pill:hover {
+.agy-active-slot-pill:hover,
+.agy-active-slot-pill.is-open {
   background: #181822;
   border-color: rgba(255, 255, 255, 0.16);
   color: #f4f3f0;
 }
 
-.agy-active-slot-pill:hover svg {
+.agy-active-slot-pill:hover svg,
+.agy-active-slot-pill.is-open svg {
   color: #d4d3de;
+}
+
+.agy-active-slot-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  min-width: 220px;
+  max-width: 300px;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #12121a;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agy-active-slot-menu-head {
+  padding: 4px 8px 3px;
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #6f6e7f;
+}
+
+.agy-active-slot-menu-sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.agy-active-slot-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #dcdbe6;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.agy-active-slot-menu-item svg {
+  color: #7c7b8c;
+  flex-shrink: 0;
+}
+
+.agy-active-slot-menu-item span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agy-active-slot-menu-item:hover {
+  background: rgba(255, 255, 255, 0.065);
+  color: #f4f3f0;
+}
+
+.agy-active-slot-menu-item:hover svg {
+  color: #c4b5fd;
 }
 
 .agy-slot-inline-input {
@@ -8166,6 +8373,78 @@ select:focus-visible,
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
+}
+
+.agent-rail-mini-dot.is-warn {
+  background: #fbbf24;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.18);
+}
+
+.agy-ext-switch-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  border: 1px solid rgba(251, 191, 36, 0.24);
+  background: rgba(251, 191, 36, 0.06);
+}
+
+.agy-ext-switch-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.agy-ext-switch-ico {
+  color: #fbbf24;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.agy-ext-switch-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.agy-ext-switch-copy strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f4f3f0;
+}
+
+.agy-ext-switch-copy p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #b4b3c2;
+}
+
+.agy-ext-switch-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.agy-ext-switch-same-btn {
+  color: #9e9dae;
+}
+
+.agy-ext-switch-new-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.agy-ext-switch-new-row .nova-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  font-size: 12px;
 }
 
 .agy-saved-account-icon-btn {
@@ -8773,6 +9052,50 @@ select:focus-visible,
   border-radius: 8px;
 }
 
+/* Island Usage Popover: External Switch Notice */
+.agent-usage-ext-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin-bottom: 7px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(251, 191, 36, 0.24);
+  background: rgba(251, 191, 36, 0.08);
+  color: #f5e6be;
+  font: inherit;
+  font-size: 10.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 110ms ease, border-color 110ms ease;
+}
+
+.agent-usage-ext-notice:hover {
+  background: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.36);
+}
+
+.agent-usage-ext-notice svg {
+  color: #fbbf24;
+  flex-shrink: 0;
+}
+
+.agent-usage-ext-notice span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-usage-ext-notice em {
+  font-style: normal;
+  font-weight: 620;
+  color: #fcd34d;
+  flex-shrink: 0;
+}
+
 /* Island Usage Popover: Other Saved AGY Accounts */
 .agent-usage-other-accounts {
   display: flex;
@@ -9011,37 +9334,38 @@ select:focus-visible,
 .history-scope-tabs {
   flex: 0 0 auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 9px;
-  background: #08080b;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 .history-scope-tab {
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 132px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 25px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: 6.5px;
-  background: transparent;
-  color: #8f8e9d;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #8f8e9f;
   font: inherit;
   font-size: 11px;
   font-weight: 550;
   cursor: pointer;
-  transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
+  transition: background 110ms ease, color 110ms ease, box-shadow 110ms ease;
 }
 
 .history-scope-tab svg {
   flex: 0 0 auto;
-  opacity: 0.78;
+  opacity: 0.72;
 }
 
 .history-scope-tab span {
@@ -9051,13 +9375,102 @@ select:focus-visible,
 }
 
 .history-scope-tab:hover {
+  background: rgba(255, 255, 255, 0.08);
   color: #e4e4e7;
 }
 
 .history-scope-tab.is-active {
-  background: #14141c;
-  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(167, 139, 250, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.34);
   color: #f4f3f0;
+}
+
+.history-scope-tab.is-active svg {
+  color: #c4b5fd;
+  opacity: 1;
+}
+
+.history-scope-more-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #7c7b90;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.history-scope-more-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #d4d3e0;
+}
+
+.history-load-more-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: 6px;
+  padding: 10px 0 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.055);
+}
+
+.history-load-more-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.045);
+  color: #9e9db2;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease;
+}
+
+.history-load-more-btn svg {
+  opacity: 0.75;
+  transition: transform 140ms ease, opacity 130ms ease;
+}
+
+.history-load-more-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: #747388;
+  transition: color 130ms ease;
+}
+
+.history-load-more-btn:hover {
+  background: rgba(167, 139, 250, 0.14);
+  color: #f4f3f0;
+}
+
+.history-load-more-btn:hover svg {
+  opacity: 1;
+  transform: translateY(1px);
+}
+
+.history-load-more-btn:hover .history-load-more-count {
+  color: #c4b5fd;
+}
+
+.history-cap-hint {
+  margin-top: 6px;
+  padding: 6px 8px 4px;
+  text-align: center;
+  font-size: 10.5px;
+  color: #6b6a7d;
 }
 
 .history-search-box {
@@ -9107,9 +9520,10 @@ select:focus-visible,
   min-height: 0;
   max-height: none;
   gap: 2px;
-  padding: 8px;
+  padding: 8px 3px 8px 8px;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
   overscroll-behavior: none;
   touch-action: pan-y;
   user-select: none;
@@ -9489,6 +9903,40 @@ select:focus-visible,
   color: #f4f3f0;
 }
 
+.nova-composer-menu > button.nova-select-trigger.nova-composer-menu-select {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  height: auto;
+  min-height: 29px;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #c9c8cf;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 550;
+  text-align: left;
+}
+
+.nova-composer-menu > button.nova-select-trigger.nova-composer-menu-select:hover:not(:disabled),
+.nova-composer-menu > button.nova-select-trigger.nova-composer-menu-select.is-open,
+.nova-composer-menu > button.nova-select-trigger.nova-composer-menu-select:focus-visible {
+  border-color: transparent;
+  background: var(--nova-overlay-hover);
+  color: #f4f3f0;
+}
+
+.nova-composer-menu > button.nova-select-trigger.nova-composer-menu-select .nova-select-chev {
+  width: 12px;
+  height: 12px;
+  color: #85848d;
+  margin-left: auto;
+}
+
 .nova-project-menu-separator,
 .nova-composer-menu-sep {
   background: var(--nova-overlay-divider);
@@ -9825,8 +10273,1633 @@ select:focus-visible,
 }
 
 .port-row {
-  background: #09090d;
-  border-color: rgba(255, 255, 255, 0.08);
+  background: transparent;
+  border-color: transparent;
+  border-radius: 9px;
+}
+
+.port-row:hover {
+  background: rgba(255, 255, 255, 0.045);
+}
+
+/* ============================================================================
+   V5.1 Zero-Cage Borderless Live UI Polish + Calendar Module & Floating Modals
+   ============================================================================ */
+
+.nova-island-topbar.nova-instrument-topbar {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+}
+
+.nova-agents-context-bar {
+  border-bottom: 0;
+  padding: 9px 10px 4px 14px;
+}
+
+.nova-session-composer-dock:not(.nova-session-composer-dock-empty) {
+  margin: 2px 12px 10px;
+  padding: 8px 10px 8px 12px;
+  border-top: 0;
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  border-radius: 12px;
+  background: #12121a;
+  transition: border-color 140ms ease;
+}
+
+.nova-session-composer-dock:not(.nova-session-composer-dock-empty):focus-within {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.history-popover-controls {
+  border-bottom: 0;
+  padding-bottom: 6px;
+}
+
+.settings-list-row {
+  background: transparent;
+  border-color: transparent;
+  border-radius: 9px;
+  transition: background 120ms ease;
+}
+
+.settings-list-row:hover {
+  background: rgba(255, 255, 255, 0.045);
+}
+
+/* Calendar Settings (HubSurface) */
+.nova-cal-settings-tags-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 340px;
+}
+
+.nova-cal-settings-tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.nova-cal-settings-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 25px;
+  padding: 0 6px 0 7px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.045);
+  color: #a6a5b8;
+  font-size: 11.5px;
+  font-weight: 560;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.nova-cal-settings-tag-chip.is-counted {
+  background: rgba(167, 139, 250, 0.14);
+  color: #f4f3f0;
+}
+
+.nova-cal-settings-tag-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.nova-cal-settings-tag-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  border: 1.2px solid rgba(166, 165, 184, 0.5);
+  background: transparent;
+  flex-shrink: 0;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.nova-cal-settings-tag-dot.is-on {
+  border-color: #a78bfa;
+  background: #a78bfa;
+}
+
+.nova-cal-settings-tag-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #8c8b9b;
+  cursor: pointer;
+  padding: 0;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.nova-cal-settings-tag-remove:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f4f3f0;
+}
+
+.nova-cal-settings-tag-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nova-cal-settings-tag-add .nova-input {
+  width: 156px;
+  height: 28px;
+  font-size: 12px;
+  padding: 0 9px;
+}
+
+/* Calendar Island Panel */
+.nova-cal-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: #0b0b0f;
+  color: #f4f3f0;
+  user-select: none;
+}
+
+.nova-cal-panel-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  background: rgba(5, 5, 8, 0.64);
+  backdrop-filter: blur(2px);
+  animation: novaCalFadeIn 130ms ease-out;
+}
+
+@keyframes novaCalFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.nova-cal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px 4px;
+  background: #0b0b0f;
+}
+
+.nova-cal-toolbar-left,
+.nova-cal-toolbar-right,
+.nova-cal-title-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nova-cal-title-nav {
+  gap: 2px;
+}
+
+.nova-cal-range-title {
+  font-size: 13px;
+  font-weight: 620;
+  color: #f4f3f0;
+  padding: 0 2px;
+  white-space: nowrap;
+}
+
+.nova-cal-icon-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: #8c8b9b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.nova-cal-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.065);
+  color: #f4f3f0;
+}
+
+.nova-cal-today-btn {
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #a78bfa;
+  font-size: 11px;
+  font-weight: 580;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.nova-cal-today-btn:hover {
+  background: rgba(167, 139, 250, 0.12);
+  color: #d8ccff;
+}
+
+.nova-cal-repeat-toggle {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: #6e6d80;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.nova-cal-repeat-toggle:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: #e4e4e7;
+}
+
+.nova-cal-repeat-toggle.is-active {
+  background: rgba(167, 139, 250, 0.14);
+  color: #c4b5fd;
+}
+
+.nova-cal-seg-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.nova-cal-seg-btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: #6e6d80;
+  font-size: 11px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.nova-cal-seg-btn:hover {
+  background: rgba(255, 255, 255, 0.045);
+  color: #d4d3e0;
+}
+
+.nova-cal-seg-btn.is-active {
+  background: rgba(167, 139, 250, 0.11);
+  color: #f4f3f0;
+}
+
+.nova-cal-add-btn {
+  height: 26px !important;
+  min-height: 26px !important;
+  padding: 0 10px !important;
+  border-radius: 7px !important;
+  font-size: 11px !important;
+  gap: 3px !important;
+}
+
+/* Day Agenda Stage & Rows */
+.nova-cal-day-stage-inner {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  animation: novaCalSwapFade 130ms ease-out;
+}
+
+@keyframes novaCalSwapFade {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+
+.nova-cal-day-scroll {
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 2px 3px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nova-cal-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 16px 22px;
+  text-align: center;
+  font-size: 12px;
+  color: #636275;
+}
+
+.nova-cal-empty-ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.032);
+  color: #6b6a7e;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nova-cal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 110ms ease;
+}
+
+.nova-cal-row:hover {
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.nova-cal-row-main {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.nova-cal-row-time {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: #777686;
+  min-width: 78px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.nova-cal-row-time.is-compact {
+  min-width: 42px;
+}
+
+.nova-cal-row-title {
+  font-size: 12.5px;
+  color: #f4f3f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nova-cal-row-title.is-done {
+  color: #6c6b7b;
+  text-decoration: line-through;
+}
+
+.nova-cal-row-note {
+  font-size: 11px;
+  color: #6c6b7b;
+  flex-shrink: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+.nova-cal-row-trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.nova-cal-repeat-mark {
+  display: inline-flex;
+  align-items: center;
+  color: #6c6b7b;
+}
+
+.nova-cal-row-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.06);
+  color: #dedde8;
+  font-size: 10.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.nova-cal-row-link:hover {
+  background: rgba(255, 255, 255, 0.13);
+  color: #ffffff;
+}
+
+/* Task Checkbox — 26×26px Hitbox, Centered Vector Checkmark, Matches Task Color */
+.nova-cal-check {
+  width: 26px;
+  height: 26px;
+  margin: -5px -3px -5px -5px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.nova-cal-check-box {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  border-radius: 4.5px;
+  border: 1.5px solid var(--chk-border, rgba(167, 139, 250, 0.65));
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+
+.nova-cal-check:hover .nova-cal-check-box {
+  border-color: var(--chk, #a78bfa);
+  background: var(--chk-hover, rgba(167, 139, 250, 0.16));
+}
+
+.nova-cal-check:active .nova-cal-check-box {
+  transform: scale(0.9);
+}
+
+.nova-cal-check.is-checked .nova-cal-check-box {
+  background: var(--chk, #a78bfa);
+  border-color: var(--chk, #a78bfa);
+}
+
+.nova-cal-check-svg {
+  width: 10px;
+  height: 10px;
+  display: block;
+  opacity: 0;
+  transform: scale(0.65);
+  transition: opacity 110ms ease, transform 130ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nova-cal-check.is-checked .nova-cal-check-svg {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* Month View — Compact Borderless Grid (~292px) + Inset Hairline + Wide Live Day Agenda */
+.nova-cal-month-wrap {
+  display: grid;
+  grid-template-columns: 292px minmax(0, 1fr);
+  height: 240px;
+  background: #0b0b0f;
+}
+
+.nova-cal-month-wrap.is-six-weeks {
+  height: 280px;
+}
+
+.nova-cal-month-grid-pane {
+  position: relative;
+  padding: 8px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+}
+
+.nova-cal-month-grid-pane::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 8px;
+  bottom: 12px;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.055);
+}
+
+.nova-cal-month-head {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  align-items: center;
+  height: 16px;
+  gap: 2px;
+  margin-bottom: 6px;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  color: #656475;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.nova-cal-month-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.nova-cal-month-day {
+  position: relative;
+  height: 38px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #d4d3e0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+.nova-cal-month-day:hover {
+  background: rgba(255, 255, 255, 0.055);
+  color: #ffffff;
+}
+
+.nova-cal-month-day.is-muted {
+  color: #434252;
+}
+
+.nova-cal-month-day.is-today:not(.is-selected) {
+  color: #a78bfa;
+  font-weight: 700;
+}
+
+.nova-cal-month-day.is-selected {
+  background: rgba(167, 139, 250, 0.16);
+  border-color: rgba(167, 139, 250, 0.48);
+  color: #ffffff;
+  font-weight: 650;
+}
+
+.nova-cal-month-dots {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 4.5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2.5px;
+  pointer-events: none;
+}
+
+.nova-cal-month-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 99px;
+  flex: 0 0 auto;
+  background: rgba(167, 139, 250, 0.88);
+  opacity: 0.9;
+}
+
+.nova-cal-month-dot.is-done {
+  opacity: 0.3;
+}
+
+.nova-cal-month-day.is-muted .nova-cal-month-dot {
+  opacity: 0.36;
+}
+
+.nova-cal-month-day-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.nova-cal-month-day-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px 6px;
+  line-height: 16px;
+}
+
+.nova-cal-month-day-title {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: #dedde8;
+}
+
+.nova-cal-today-tag {
+  font-size: 10.5px;
+  color: #a78bfa;
+  font-weight: 560;
+}
+
+/* Repeat Schedule Manager */
+.nova-cal-repeat-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 316px;
+  background: #0b0b0f;
+}
+
+.nova-cal-repeat-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 14px 6px;
+}
+
+.nova-cal-tag-filters {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.nova-cal-tag-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 23px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: #6e6d80;
+  font-size: 11px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.nova-cal-tag-filter-dot {
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 99px;
+  background: #a78bfa;
+  flex-shrink: 0;
+}
+
+.nova-cal-tag-filter:hover {
+  color: #d4d3e0;
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.nova-cal-tag-filter.is-active {
+  background: rgba(167, 139, 250, 0.11);
+  color: #f4f3f0;
+}
+
+.nova-cal-repeat-group-hdr-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 10px 4px;
+}
+
+.nova-cal-repeat-group-hdr-row:first-child {
+  padding-top: 2px;
+}
+
+.nova-cal-repeat-group-hdr-row.is-standalone {
+  padding-bottom: 6px;
+}
+
+.nova-cal-repeat-group-title {
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  color: #666577;
+}
+
+.nova-cal-dot-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 4px 0 7px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #706f82;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.nova-cal-dot-toggle:hover {
+  background: rgba(255, 255, 255, 0.045);
+  color: #c8c7d8;
+}
+
+.nova-cal-dot-toggle.is-on {
+  color: #c4b5fd;
+}
+
+.nova-cal-mini-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 24px;
+  height: 14px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.13);
+  transition: background 140ms ease;
+}
+
+.nova-cal-mini-switch-thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #b8b7c8;
+  transform: translateX(0);
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background 140ms ease;
+}
+
+.nova-cal-dot-toggle.is-on .nova-cal-mini-switch {
+  background: #8b5cf6;
+}
+
+.nova-cal-dot-toggle.is-on .nova-cal-mini-switch-thumb {
+  transform: translateX(10px);
+  background: #ffffff;
+}
+
+.nova-cal-repeat-group-hdr {
+  padding: 10px 10px 3px;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  color: #666577;
+}
+
+.nova-cal-repeat-group-hdr:first-child {
+  padding-top: 2px;
+}
+
+.nova-cal-repeat-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 110ms ease;
+}
+
+.nova-cal-repeat-row.is-compact {
+  align-items: center;
+}
+
+.nova-cal-repeat-row:hover {
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.nova-cal-repeat-row-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.nova-cal-repeat-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  flex-shrink: 0;
+  margin-top: 5px;
+}
+
+.nova-cal-repeat-dot.is-inline {
+  margin-top: 0;
+}
+
+.nova-cal-repeat-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.nova-cal-repeat-title {
+  font-size: 12.5px;
+  font-weight: 580;
+  color: #f4f3f0;
+}
+
+.nova-cal-repeat-title.is-ellipsis {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nova-cal-repeat-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nova-cal-slot-line {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.nova-cal-slot-days {
+  color: #c8c7d8;
+  font-weight: 540;
+  min-width: 74px;
+  flex-shrink: 0;
+}
+
+.nova-cal-slot-time {
+  color: #9291a4;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  min-width: 82px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.nova-cal-slot-note {
+  color: #6b6a7c;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nova-cal-repeat-sync {
+  font-size: 10px;
+  color: #5e5d70;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.nova-cal-repeat-sync.is-gcal {
+  color: #34d399;
+}
+
+.nova-cal-repeat-byday-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.nova-cal-repeat-byday-trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.nova-cal-tag-pill {
+  font-size: 10px;
+  font-weight: 560;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.055);
+  color: #9e9db0;
+}
+
+/* Portaled Floating Modals (Float freely above & taller than NOVA Island!) */
+.nova-cal-modal-card {
+  position: fixed;
+  top: 42px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10050;
+  width: min(448px, calc(100vw - 28px));
+  max-height: calc(100vh - 60px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #12121a;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  box-shadow: 0 26px 64px rgba(0, 0, 0, 0.86), 0 0 0 1px rgba(0, 0, 0, 0.4);
+  padding: 18px 20px;
+  color: #f4f3f0;
+  pointer-events: auto;
+  animation: novaCalModalIn 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nova-cal-modal-card.is-wide {
+  width: min(560px, calc(100vw - 28px));
+}
+
+@keyframes novaCalModalIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+.nova-cal-modal-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+}
+
+.nova-cal-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.nova-cal-modal-title-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.nova-cal-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 99px;
+  flex-shrink: 0;
+}
+
+.nova-cal-modal-title {
+  font-size: 14.5px;
+  font-weight: 620;
+  color: #f4f3f0;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.nova-cal-modal-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.nova-cal-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.nova-cal-swatch {
+  width: 13px;
+  height: 13px;
+  border-radius: 99px;
+  border: 0;
+  cursor: pointer;
+  padding: 0;
+  opacity: 0.72;
+  transition: transform 120ms ease, opacity 120ms ease, box-shadow 120ms ease;
+}
+
+.nova-cal-swatch:hover {
+  opacity: 1;
+  transform: scale(1.08);
+}
+
+.nova-cal-swatch.is-active {
+  opacity: 1;
+  box-shadow: 0 0 0 2px #12121a, 0 0 0 3.5px currentColor;
+}
+
+.nova-cal-info-box {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.028);
+  font-size: 12px;
+}
+
+.nova-cal-info-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.nova-cal-info-k {
+  color: #777686;
+}
+
+.nova-cal-info-v {
+  color: #e4e4e7;
+}
+
+.nova-cal-info-v.is-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.nova-cal-info-note-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #c4c3d3;
+  min-width: 0;
+}
+
+.nova-cal-sync-on {
+  color: #34d399;
+  font-size: 11.5px;
+}
+
+.nova-cal-sync-off {
+  color: #8c8b9b;
+  font-size: 11.5px;
+}
+
+/* Soft Recessed Modal Inputs */
+.nova-cal-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.036);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  color: #f4f3f0;
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+  user-select: text;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.nova-cal-input::placeholder {
+  color: #636275;
+}
+
+.nova-cal-input:hover {
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.nova-cal-input:focus,
+.nova-cal-input:focus-visible {
+  background: rgba(255, 255, 255, 0.048);
+  border-color: rgba(161, 161, 170, 0.42);
+  outline: none;
+}
+
+.nova-cal-input.is-lg {
+  height: 36px;
+  padding: 0 12px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+/* Unified Precision Time Pill ([ 🕒 Start – End ]) */
+.nova-cal-time-pill {
+  display: grid;
+  grid-template-columns: auto 1fr 12px 1fr;
+  align-items: center;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.036);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.nova-cal-time-pill.is-wide {
+  height: 34px;
+  padding: 0 11px;
+}
+
+.nova-cal-time-pill:hover {
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.nova-cal-time-pill:focus-within {
+  background: rgba(255, 255, 255, 0.048);
+  border-color: rgba(161, 161, 170, 0.42);
+}
+
+.nova-cal-time-ico {
+  color: #656478;
+  margin-right: 4px;
+  flex-shrink: 0;
+}
+
+.nova-cal-time-cell {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: #f4f3f0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+  user-select: text;
+}
+
+.nova-cal-time-cell::placeholder {
+  color: #636275;
+}
+
+.nova-cal-time-cell:focus,
+.nova-cal-time-cell:focus-visible {
+  outline: none;
+}
+
+.nova-cal-dash {
+  text-align: center;
+  color: #555466;
+  font-size: 12px;
+  user-select: none;
+}
+
+/* Inline Header Date Picker Trigger & Mini Calendar */
+.nova-cal-date-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.055);
+  color: #c8c7d8;
+  font-size: 11.5px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.nova-cal-date-trigger:hover,
+.nova-cal-date-trigger.is-open {
+  background: rgba(167, 139, 250, 0.15);
+  color: #f4f3f0;
+}
+
+.nova-cal-mini-picker {
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.028);
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.nova-cal-mini-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nova-cal-mini-picker-month {
+  font-size: 12px;
+  font-weight: 600;
+  color: #e9e8f2;
+  padding: 0 4px;
+}
+
+.nova-cal-mini-picker-quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nova-cal-mini-head {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  text-align: center;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #5b5a6e;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.nova-cal-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  justify-items: center;
+}
+
+.nova-cal-mini-day {
+  width: 32px;
+  height: 27px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: #c8c7d5;
+  font-size: 11.5px;
+  font-weight: 520;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  padding: 0;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.nova-cal-mini-day:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #ffffff;
+}
+
+.nova-cal-mini-day.is-muted {
+  color: #424152;
+}
+
+.nova-cal-mini-day.is-today:not(.is-selected) {
+  color: #a78bfa;
+  font-weight: 700;
+}
+
+.nova-cal-mini-day.is-selected {
+  background: rgba(167, 139, 250, 0.24);
+  color: #ffffff;
+  font-weight: 660;
+}
+
+/* Field Sections & Dedicated Tag Picker Row */
+.nova-cal-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nova-cal-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.nova-cal-section-lbl {
+  font-size: 10.5px;
+  font-weight: 620;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #706f82;
+}
+
+.nova-cal-section-lbl .is-opt {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+  opacity: 0.65;
+}
+
+.nova-cal-time-mode {
+  font-size: 10.5px;
+  color: #a78bfa;
+  font-weight: 560;
+}
+
+.nova-cal-tag-picker-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.nova-cal-tag-choice {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.04);
+  color: #8c8b9f;
+  font-size: 11.5px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.nova-cal-tag-choice:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e4e3ec;
+}
+
+.nova-cal-tag-choice.is-active {
+  background: rgba(167, 139, 250, 0.18);
+  color: #f4f3f0;
+  box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.35);
+}
+
+/* Upgraded Repeat Schedule Slots */
+.nova-cal-slots-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nova-cal-slots-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.nova-cal-add-slot-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 0;
+  background: rgba(167, 139, 250, 0.1);
+  color: #c4b5fd;
+  font-size: 11px;
+  font-weight: 580;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.nova-cal-add-slot-btn:hover {
+  background: rgba(167, 139, 250, 0.18);
+  color: #ffffff;
+}
+
+.nova-cal-slots-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  max-height: 268px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding-right: 2px;
+}
+
+.nova-cal-slot-box {
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.028);
+  border: 1px solid rgba(255, 255, 255, 0.055);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.nova-cal-slot-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nova-cal-slot-summary {
+  font-size: 11.5px;
+  font-weight: 580;
+  color: #c8c7d8;
+}
+
+.nova-cal-slot-summary.is-empty {
+  color: #5f5e72;
+  font-weight: 500;
+}
+
+.nova-cal-dow-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+}
+
+.nova-cal-dow-btn {
+  height: 30px;
+  padding: 0;
+  border-radius: 8px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.04);
+  color: #828196;
+  font-size: 11px;
+  font-weight: 580;
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease, box-shadow 110ms ease;
+}
+
+.nova-cal-dow-btn:hover {
+  background: rgba(255, 255, 255, 0.085);
+  color: #e4e4e7;
+}
+
+.nova-cal-dow-btn.is-active {
+  background: rgba(167, 139, 250, 0.22);
+  color: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.42);
+}
+
+.nova-cal-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.nova-cal-preset-btn {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.045);
+  color: #9b9aaf;
+  font-size: 10.5px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.nova-cal-preset-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.095);
+  color: #f4f3f0;
+}
+
+.nova-cal-preset-btn.is-active {
+  background: rgba(167, 139, 250, 0.18);
+  color: #d8ccff;
+}
+
+.nova-cal-preset-btn.is-reset {
+  background: transparent;
+  color: #77768a;
+}
+
+.nova-cal-preset-btn.is-reset:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.nova-cal-slot-remove {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #8c8b9b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  margin-left: 2px;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.nova-cal-slot-remove:hover {
+  background: rgba(248, 113, 113, 0.14);
+  color: #fca5a5;
+}
+
+.nova-cal-slot-bottom-grid {
+  display: grid;
+  grid-template-columns: 174px 1fr;
+  gap: 8px;
+  align-items: center;
+}
+
+.nova-cal-form-err {
+  font-size: 11.5px;
+  color: #fca5a5;
+}
+
+/* Modal Footer & Compact Violet Sync Switch */
+.nova-cal-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.nova-cal-modal-foot.is-bordered {
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.055);
+}
+
+.nova-cal-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #9b9aae;
+  cursor: pointer;
+}
+
+.nova-cal-switch-label .nova-switch {
+  width: 30px;
+  height: 17px;
+  padding: 2px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.nova-cal-switch-label .nova-switch:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: transparent;
+}
+
+.nova-cal-switch-label .nova-switch .nova-switch-thumb {
+  width: 13px;
+  height: 13px;
+  background: #d4d3e0;
+}
+
+.nova-cal-switch-label .nova-switch.is-on {
+  background: #8b5cf6;
+  border: 0;
+}
+
+.nova-cal-switch-label .nova-switch.is-on:hover:not(:disabled) {
+  background: #966ef8;
+}
+
+.nova-cal-switch-label .nova-switch.is-on .nova-switch-thumb {
+  transform: translateX(13px);
+  background: #ffffff;
+}
+
+.nova-cal-foot-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nova-cal-cancel-btn {
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #8c8b9f;
+  font-size: 11.5px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.nova-cal-cancel-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #f4f3f0;
+}
+
+.nova-cal-save-btn {
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 14px !important;
+  border-radius: 8px !important;
+}
+
+/* Universal Stable Scrollbar Gutter — prevents left-edge shift across pages/sections */
+.nova-stable-scroll,
+.nova-hub-sidebar,
+.agent-rail-sidebar,
+.ide-conversation-feed,
+.nova-alert-body,
+.agy-switch-modal {
+  scrollbar-gutter: stable;
 }
 
 @media (max-width: 620px) {

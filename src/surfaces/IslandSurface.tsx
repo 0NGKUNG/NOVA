@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from "react-dom";
 import {
   BellRing,
+  CalendarDays,
   Check,
   ChevronDown,
   Cpu,
@@ -24,9 +25,10 @@ import {
   ISLAND_POPOVER_SELECT_EVENT,
   IslandPopoverSelectDetail,
   notifyIslandPopoverSelect,
-  resolvePopoverSelectCollapseLock,
+  resolveModalCloseCollapseLock,
   stepIslandPointerHoverState,
 } from "../lib/islandHover";
+import { useIslandHoverRegion } from "../components/IslandPopover";
 import { playNovaCue, warmNovaAudio } from "../lib/soundEngine";
 import {
   clamp,
@@ -53,7 +55,13 @@ import { AgentBrandIcon } from "../components/AgentComposer";
 import { NewRunBar, SessionCockpit } from "../components/SessionCockpit";
 import { PastCliHistoryPopover } from "../components/PastCliHistoryPopover";
 import { getAgentDescriptor, isNovaCliSession } from "../agents/registry";
+import { fetchAgentUsage } from "../agents/usageCache";
+import {
+  isAgyAccountSyncPaused,
+  syncActiveAgyAccountUsage,
+} from "../agents/agyAccountSnapshots";
 import { ProjectSelectHero } from "../components/ProjectSelectHero";
+import { CalendarPanel } from "../components/CalendarPanel";
 
 interface IslandSurfaceProps {
   snapshot: NovaSnapshot;
@@ -61,7 +69,7 @@ interface IslandSurfaceProps {
 }
 
 type IslandSurfaceMode = "workspace" | "alert";
-type IslandModuleTabId = "agents";
+type IslandModuleTabId = "agents" | "calendar";
 
 interface IslandModuleTabDef {
   id: IslandModuleTabId;
@@ -70,6 +78,7 @@ interface IslandModuleTabDef {
 
 const ISLAND_MODULE_TABS: readonly IslandModuleTabDef[] = [
   { id: "agents", label: "Agents" },
+  { id: "calendar", label: "Calendar" },
 ];
 
 const PILL_HEIGHT = 34;
@@ -95,6 +104,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const [islandMode, setIslandMode] = useState<IslandSurfaceMode>("workspace");
   const islandModeRef = useRef<IslandSurfaceMode>("workspace");
   const [activeModuleTab, setActiveModuleTab] = useState<IslandModuleTabId>("agents");
+  const [tabTransitionDir, setTabTransitionDir] = useState<"forward" | "backward">("forward");
+  const [tabSwitchSeq, setTabSwitchSeq] = useState(0);
+  const tabButtonRefs = useRef<Partial<Record<IslandModuleTabId, HTMLButtonElement | null>>>({});
+  const tabInkRef = useRef<HTMLSpanElement | null>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [isNewChatDraft, setIsNewChatDraft] = useState(true);
   const [selectedWorkspacePath, setSelectedWorkspacePath] = useState("");
@@ -154,7 +167,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const isMorphingRef = useRef<boolean>(false);
   const [islandExpandedVisual, setIslandExpandedVisual] = useState<boolean>(embeddedPreview);
   const [welcomeActive, setWelcomeActive] = useState<boolean>(() => !embeddedPreview);
-  const [idleClockText, setIdleClockText] = useState<string>(() => formatIdleDateTime(new Date()));
+  const use12HourTime = settings.timeFormat === "12h";
+  const [idleClockText, setIdleClockText] = useState<string>(() =>
+    formatIdleDateTime(new Date(), use12HourTime)
+  );
   const [workingElapsedSec, setWorkingElapsedSec] = useState<number>(0);
   const workingStartedAtRef = useRef<number | null>(null);
   const [recentCompletion, setRecentCompletion] = useState<{
@@ -162,6 +178,8 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     sub: string;
   } | null>(null);
   const prevActiveCliIdsRef = useRef<Set<string>>(new Set());
+  const prevAgyBusyRef = useRef<boolean>(false);
+  const lastBgAgyUsageSyncRef = useRef<number>(0);
   const manuallyClosedIdsRef = useRef<Set<string>>(new Set());
   const dockCommitTimerRef = useRef<number | null>(null);
 
@@ -176,6 +194,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const pillWidthRef = useRef<number>(MIN_PILL_WIDTH);
   const expandedHeightRef = useRef<number>(240);
   const expandedRef = useRef<boolean>(embeddedPreview);
+  const isSettledExpandedRef = useRef<boolean>(embeddedPreview);
   const isClosingFromExpandedRef = useRef<boolean>(false);
   const startupIntroPlayedRef = useRef(false);
   const pillHoveredRef = useRef<boolean>(false);
@@ -259,6 +278,71 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   }, [sessions, settings.showAppActivityInPill]);
 
   const isAnyAgentWorking = activeAgentCount > 0 || Boolean(activeAppSession);
+  const agyDesc = useMemo(
+    () => getAgentDescriptor(snapshot, "agy"),
+    [snapshot]
+  );
+  const anyAgyBusy = useMemo(
+    () =>
+      sessions.some((s) => {
+        const active = s.status === "active" || s.status === "waiting_approval";
+        if (!active) return false;
+        if (!isNovaCliSession(s)) return true;
+        return (s.runtimeProvider ?? "agy") === "agy";
+      }),
+    [sessions]
+  );
+
+  // Sync live AGY account quota & reset anchors right after AGY turns finish (App or CLI)
+  useEffect(() => {
+    const wasBusy = prevAgyBusyRef.current;
+    prevAgyBusyRef.current = anyAgyBusy;
+    if (embeddedPreview || !agyDesc?.available || !wasBusy || anyAgyBusy) return;
+
+    const timer = window.setTimeout(() => {
+      if (isAgyAccountSyncPaused()) return;
+      const now = Date.now();
+      if (now - lastBgAgyUsageSyncRef.current < 45_000) return;
+      lastBgAgyUsageSyncRef.current = now;
+      void fetchAgentUsage("agy", { force: true })
+        .then((entry) => {
+          const syncRes = syncActiveAgyAccountUsage(
+            entry.data,
+            entry.fetchedAt,
+            agyDesc.accountTier
+          );
+          if (syncRes.autoSwitched) {
+            void novaApi.resetAgyWorkers().catch(() => {});
+          }
+        })
+        .catch(() => {});
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [anyAgyBusy, embeddedPreview, agyDesc?.available, agyDesc?.accountTier]);
+
+  // Gentle background sync every 5 minutes to catch Antigravity App switches & keep snapshots fresh
+  useEffect(() => {
+    if (embeddedPreview || !agyDesc?.available) return;
+    const id = window.setInterval(() => {
+      if (isAgyAccountSyncPaused()) return;
+      const now = Date.now();
+      if (now - lastBgAgyUsageSyncRef.current < 45_000) return;
+      lastBgAgyUsageSyncRef.current = now;
+      void fetchAgentUsage("agy", { force: true })
+        .then((entry) => {
+          const syncRes = syncActiveAgyAccountUsage(
+            entry.data,
+            entry.fetchedAt,
+            agyDesc.accountTier
+          );
+          if (syncRes.autoSwitched) {
+            void novaApi.resetAgyWorkers().catch(() => {});
+          }
+        })
+        .catch(() => {});
+    }, 300_000);
+    return () => window.clearInterval(id);
+  }, [embeddedPreview, agyDesc?.available, agyDesc?.accountTier]);
 
   // Brief launch welcome ("NOVA Ready") after Supernova intro finishes, then smoothly docks into Idle Date & Time
   useEffect(() => {
@@ -275,7 +359,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   // Minute-aligned clock ticker for the Idle pill Date & Time readout
   useEffect(() => {
     const syncClock = () => {
-      const formatted = formatIdleDateTime(new Date());
+      const formatted = formatIdleDateTime(new Date(), use12HourTime);
       setIdleClockText((prev) => (prev === formatted ? prev : formatted));
     };
     syncClock();
@@ -290,7 +374,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       window.clearTimeout(alignTimer);
       if (intervalId !== null) window.clearInterval(intervalId);
     };
-  }, []);
+  }, [use12HourTime]);
 
   // 1-second elapsed timer strictly while an agent is actively running
   useEffect(() => {
@@ -606,13 +690,26 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       const isOpening = expandedRef.current;
       const isFoldedWidthMorph =
         !isOpening && !isClosingFromExpandedRef.current && h <= PILL_HEIGHT + 0.5;
-      const pw = isFoldedWidthMorph ? 0 : clamp((w - basePillW) / spanW, 0, 1);
-      const ph = isFoldedWidthMorph ? 0 : clamp((h - PILL_HEIGHT) / spanH, 0, 1);
+      const isExpandedResize = isOpening && isSettledExpandedRef.current;
+      const pw = isExpandedResize
+        ? 1
+        : isFoldedWidthMorph
+          ? 0
+          : clamp((w - basePillW) / spanW, 0, 1);
+      const ph = isExpandedResize
+        ? 1
+        : isFoldedWidthMorph
+          ? 0
+          : clamp((h - PILL_HEIGHT) / spanH, 0, 1);
+      if (isOpening && !isSettledExpandedRef.current && pw > 0.96 && ph > 0.96) {
+        isSettledExpandedRef.current = true;
+      }
       const p = isOpening ? pw : Math.min(pw, ph);
       const smoothW = pw * pw * (3 - 2 * pw);
       const smoothH = ph * ph * (3 - 2 * ph);
       const { rx: shellX, ry: shellY } = computeZoneRect(w);
       const wakeScale = 1;
+      const shellPosMoving = stillMoving && (!isExpandedResize || widthTrackRef.current.animating);
 
       const renderedW = stillMoving ? w : Math.round(w);
       const renderedH = stillMoving ? h : Math.round(h);
@@ -629,7 +726,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       if (shell.style.pointerEvents) shell.style.pointerEvents = "";
       applyProximityBorder();
       if (!embeddedPreview) {
-        if (stillMoving || wakeScale > 1.0005) {
+        if (shellPosMoving || wakeScale > 1.0005) {
           shell.style.left = "0px";
           shell.style.top = "0px";
           shell.style.transform =
@@ -659,8 +756,8 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       if (!embeddedPreview && shadowRef.current) {
         const sx = (w + 36) / SHADOW_BASE_W;
         const sy = (h + 36) / SHADOW_BASE_H;
-        const shX = (stillMoving ? shellX : Math.round(shellX)) - 18;
-        const shY = (stillMoving ? shellY : Math.round(shellY)) - 8;
+        const shX = (shellPosMoving ? shellX : Math.round(shellX)) - 18;
+        const shY = (shellPosMoving ? shellY : Math.round(shellY)) - 8;
         const shAlpha = 0.56 + 0.44 * p;
         shadowRef.current.style.opacity = shAlpha.toFixed(3);
         shadowRef.current.style.transform = `translate3d(${shX.toFixed(2)}px, ${shY.toFixed(
@@ -671,14 +768,16 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       // Single Persistent Living Nova Mascot:
       // 24px box with transform-origin 50% 50% glides seamlessly from folded pill orb center
       // (18, 16) -> (nx=6, ny=4, scale=22/24) to expanded/alert topbar center (26, 20) -> (nx=14, ny=8, scale=1).
+      // During already-expanded height resizes (tab switch, chat growth), Nova stays pixel-locked at (14, 8).
       const nx = lerp(6, 14, smoothW);
       const ny = lerp(4, 8, smoothH);
       const nScale = lerp(22 / 24, 1, smoothW);
+      const novaMoving = stillMoving && !isExpandedResize;
       if (persistentNovaRef.current) {
         persistentNovaRef.current.style.visibility = "visible";
         persistentNovaRef.current.style.opacity = "1";
         persistentNovaRef.current.style.pointerEvents = "auto";
-        if (stillMoving) {
+        if (novaMoving) {
           persistentNovaRef.current.style.left = "0px";
           persistentNovaRef.current.style.top = "0px";
           persistentNovaRef.current.style.transform = `translate3d(${nx.toFixed(2)}px, ${ny.toFixed(
@@ -725,6 +824,8 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         expandedLayer.style.transform = stillMoving ? `translate3d(${expX.toFixed(2)}px, 0, 0)` : "";
         if (topbarTabsRef.current) {
           topbarTabsRef.current.style.clipPath = "";
+          topbarTabsRef.current.style.maskImage = "";
+          topbarTabsRef.current.style.webkitMaskImage = "";
         }
       } else {
         expandedLayer.style.visibility = "visible";
@@ -733,24 +834,58 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         expandedLayer.style.transform =
           !stillMoving && Math.abs(expX) < 0.05 ? "" : `translate3d(${expX.toFixed(2)}px, 0, 0)`;
 
-        if (isOpening) {
-          // Option 3 (Nova Unzip): tabs stay 100% stationary at final screen coords and unveil right behind Nova's wake
+        if (isExpandedResize) {
+          if (topbarRef.current) {
+            topbarRef.current.style.opacity = "1";
+            topbarRef.current.style.transform = "";
+          }
+          if (topbarTabsRef.current) {
+            topbarTabsRef.current.style.clipPath = "";
+            topbarTabsRef.current.style.maskImage = "";
+            topbarTabsRef.current.style.webkitMaskImage = "";
+            topbarTabsRef.current.style.opacity = "1";
+            topbarTabsRef.current.style.transform = "";
+          }
+          if (topbarControlsRef.current) {
+            topbarControlsRef.current.style.opacity = "1";
+            topbarControlsRef.current.style.transform = "";
+          }
+          if (islandBodyRef.current) {
+            islandBodyRef.current.style.opacity = "1";
+            islandBodyRef.current.style.transform = "";
+          }
+        } else if (isOpening) {
+          // Nova Feathered Unzip: tabs stay stationary at final coords and emerge through a soft
+          // gradient fade mask behind Nova's wake (never a hard vertical clip-path cut!)
           const topBgAlpha = revealCurve(clamp((pw - 0.10) / 0.35, 0, 1));
-          const tabsAlpha = revealCurve(clamp((pw - 0.16) / 0.32, 0, 1));
-          const rightAlpha = revealCurve(clamp((pw - 0.56) / 0.40, 0, 1));
-          const bodyAlpha = revealCurve(clamp((ph - 0.22) / 0.68, 0, 1));
+          const tabsAlpha = revealCurve(clamp((pw - 0.24) / 0.44, 0, 1));
+          const rightAlpha = revealCurve(clamp((pw - 0.58) / 0.38, 0, 1));
+          const bodyAlpha =
+            revealCurve(clamp((ph - 0.22) / 0.62, 0, 1)) *
+            revealCurve(clamp((pw - 0.42) / 0.44, 0, 1));
 
           const novaRightLocal = nx + 12 + 12 * nScale;
           const tabsOffsetInExp = islandModeRef.current === "alert" ? 47 : 52;
-          const clipLeft = Math.max(0, novaRightLocal + 8 - (expX + tabsOffsetInExp));
+          const wakeEdge = novaRightLocal + 4 - (expX + tabsOffsetInExp);
+          const featherPx = 44 * (1 - revealCurve(clamp((pw - 0.80) / 0.20, 0, 1)));
+          const fadeEnd = wakeEdge + featherPx;
 
           if (topbarRef.current) {
             topbarRef.current.style.opacity = topBgAlpha.toFixed(4);
             topbarRef.current.style.transform = stillMoving ? "translate3d(0, 0, 0)" : "";
           }
           if (topbarTabsRef.current) {
-            topbarTabsRef.current.style.clipPath =
-              clipLeft > 0.5 ? `inset(0px 0px 0px ${clipLeft.toFixed(1)}px)` : "";
+            topbarTabsRef.current.style.clipPath = "";
+            if (stillMoving && fadeEnd > 0.5) {
+              const fadeStart = wakeEdge;
+              const fadeMid = fadeStart + featherPx * 0.52;
+              const grad = `linear-gradient(to right, transparent ${fadeStart.toFixed(1)}px, rgba(0, 0, 0, 0.42) ${fadeMid.toFixed(1)}px, #000 ${fadeEnd.toFixed(1)}px)`;
+              topbarTabsRef.current.style.maskImage = grad;
+              topbarTabsRef.current.style.webkitMaskImage = grad;
+            } else {
+              topbarTabsRef.current.style.maskImage = "";
+              topbarTabsRef.current.style.webkitMaskImage = "";
+            }
             topbarTabsRef.current.style.opacity = tabsAlpha.toFixed(4);
             topbarTabsRef.current.style.transform = stillMoving ? "translate3d(0, 0, 0)" : "";
           }
@@ -780,6 +915,8 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
           }
           if (topbarTabsRef.current) {
             topbarTabsRef.current.style.clipPath = "";
+            topbarTabsRef.current.style.maskImage = "";
+            topbarTabsRef.current.style.webkitMaskImage = "";
             topbarTabsRef.current.style.opacity = tabsAlpha.toFixed(4);
             topbarTabsRef.current.style.transform = stillMoving
               ? `translate3d(0, ${liftY.toFixed(2)}px, 0)`
@@ -850,6 +987,9 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         rafIdRef.current = 0;
         isMorphingRef.current = false;
         isClosingFromExpandedRef.current = false;
+        if (expandedRef.current) {
+          isSettledExpandedRef.current = true;
+        }
         shellRef.current?.classList.remove("is-morphing");
         persistentNovaActiveRef.current = true;
         persistentNovaWakeRef.current?.();
@@ -870,6 +1010,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
 
       if (reduced) {
         isClosingFromExpandedRef.current = false;
+        isSettledExpandedRef.current = isExp;
         widthTrackRef.current.jump(targetW);
         heightTrackRef.current.jump(targetH);
         radiusTrackRef.current.jump(targetR);
@@ -878,9 +1019,11 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       }
 
       // Expand: width leads (0.24s) then height follows (0.30s)
+      // Already-expanded tab/content resize: crisp critically-damped 0.22s height glide (zero bounce)
       // Collapse A (Mirror Tuck): height tucks up first (0.23s), width cinches smoothly (0.32s)
+      const isExpResize = isExp && isSettledExpandedRef.current;
       const wResponse = isExp ? 0.24 : ISLAND_CLOSE_RESPONSE;
-      const hResponse = isExp ? ISLAND_OPEN_RESPONSE : 0.23;
+      const hResponse = isExpResize ? 0.22 : isExp ? ISLAND_OPEN_RESPONSE : 0.23;
       const rResponse = isExp ? 0.27 : 0.28;
       const damping = isExp ? ISLAND_OPEN_DAMPING : ISLAND_CLOSE_DAMPING;
 
@@ -914,6 +1057,9 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         commitPendingPillContentRef.current?.();
       }
       expandedRef.current = true;
+      if (!alreadyOpen) {
+        isSettledExpandedRef.current = false;
+      }
       setIslandExpandedVisual(true);
       isClosingFromExpandedRef.current = false;
       pillHoveredRef.current = false;
@@ -964,6 +1110,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       suppressCollapseUntilMainReturnRef.current = false;
       setProjectMenuOpen(false);
       expandedRef.current = false;
+      isSettledExpandedRef.current = false;
       setIslandExpandedVisual(false);
       if (wasOpen) {
         isClosingFromExpandedRef.current = true;
@@ -1021,29 +1168,54 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   }, [openIsland]);
 
   useEffect(() => {
-    const onPopoverSelect = (event: Event) => {
+    const onModalClose = (event: Event) => {
       if (!expandedRef.current) return;
       const detail = (event as CustomEvent<IslandPopoverSelectDetail>).detail;
       const mainRect = getSettledMainIslandRect();
-      const shouldSuppress = resolvePopoverSelectCollapseLock(
-        detail?.clientX ?? -1,
-        detail?.clientY ?? -1,
-        lastPointerPosRef.current,
-        mainRect
-      );
-      suppressCollapseUntilMainReturnRef.current = shouldSuppress;
-      if (shouldSuppress) {
+      const remainingExtraRects = detail?.fromRegionUnmount
+        ? collectPopoverExtraRects(mainRect)
+        : [];
+      const res = resolveModalCloseCollapseLock({
+        isIslandExpanded: expandedRef.current,
+        clickX: detail?.clientX ?? -1,
+        clickY: detail?.clientY ?? -1,
+        fallbackPointer: lastPointerPosRef.current,
+        mainRect,
+        remainingExtraRects,
+        fromRegionUnmount: Boolean(detail?.fromRegionUnmount),
+        pointerWasInside:
+          pointerInsideRef.current || suppressCollapseUntilMainReturnRef.current,
+      });
+      if (res.pointer) {
+        lastPointerPosRef.current = res.pointer;
+      }
+      suppressCollapseUntilMainReturnRef.current = res.shouldSuppress;
+      if (res.shouldSuppress) {
         if (foldTimerRef.current) {
           window.clearTimeout(foldTimerRef.current);
           foldTimerRef.current = null;
         }
-      } else {
+      } else if (res.onMain || res.inRemainingModal) {
         pointerInsideRef.current = true;
       }
     };
-    window.addEventListener(ISLAND_POPOVER_SELECT_EVENT, onPopoverSelect);
-    return () => window.removeEventListener(ISLAND_POPOVER_SELECT_EVENT, onPopoverSelect);
-  }, [getSettledMainIslandRect]);
+    const onWindowPointerDownCapture = (e: PointerEvent) => {
+      if (!expandedRef.current) return;
+      if (Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
+        lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+      }
+      const target = e.target as Element | null;
+      if (target?.closest("[data-nova-island-hover-region='true']")) {
+        pointerInsideRef.current = true;
+      }
+    };
+    window.addEventListener(ISLAND_POPOVER_SELECT_EVENT, onModalClose);
+    window.addEventListener("pointerdown", onWindowPointerDownCapture, true);
+    return () => {
+      window.removeEventListener(ISLAND_POPOVER_SELECT_EVENT, onModalClose);
+      window.removeEventListener("pointerdown", onWindowPointerDownCapture, true);
+    };
+  }, [collectPopoverExtraRects, getSettledMainIslandRect]);
 
   const leaveHover = useCallback(() => {
     if (!pointerInsideRef.current && !expandedRef.current) return;
@@ -1446,11 +1618,11 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     if (expandedRef.current) {
       if (topbarRef.current) {
         topbarRef.current.style.opacity = "1";
-        topbarRef.current.style.transform = "translate3d(0, 0, 0)";
+        topbarRef.current.style.transform = "";
       }
       if (islandBodyRef.current) {
         islandBodyRef.current.style.opacity = "1";
-        islandBodyRef.current.style.transform = "translate3d(0, 0, 0)";
+        islandBodyRef.current.style.transform = "";
       }
       if (!embeddedPreview) {
         const { rx, ry } = computeZoneRect(targetExpW);
@@ -1459,6 +1631,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       retargetGeometry();
     }
   }, [
+    activeModuleTab,
     computeZoneRect,
     embeddedPreview,
     getMaxExpandedWidth,
@@ -1466,6 +1639,36 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     pushHitRectIfNeeded,
     retargetGeometry,
   ]);
+
+  const switchModuleTab = useCallback(
+    (nextTab: IslandModuleTabId) => {
+      if (nextTab === activeModuleTab) return;
+      const curIdx = ISLAND_MODULE_TABS.findIndex((t) => t.id === activeModuleTab);
+      const nextIdx = ISLAND_MODULE_TABS.findIndex((t) => t.id === nextTab);
+      setTabTransitionDir(nextIdx >= curIdx ? "forward" : "backward");
+      setTabSwitchSeq((n) => n + 1);
+      setActiveModuleTab(nextTab);
+    },
+    [activeModuleTab]
+  );
+
+  // Glide active tab underline smoothly via layout-space offsetLeft/offsetWidth (zero rAF reflows)
+  useLayoutEffect(() => {
+    const ink = tabInkRef.current;
+    const btn = tabButtonRefs.current[activeModuleTab];
+    if (!ink || !btn) return;
+    const left = btn.offsetLeft;
+    const width = btn.offsetWidth;
+    if (width <= 0) return;
+    ink.style.transform = `translate3d(${left}px, 0, 0)`;
+    ink.style.width = `${width}px`;
+    ink.style.opacity = "1";
+    if (!ink.classList.contains("is-ready")) {
+      window.requestAnimationFrame(() => {
+        tabInkRef.current?.classList.add("is-ready");
+      });
+    }
+  }, [activeModuleTab, activeAgentCount, islandMode]);
 
   useEffect(() => {
     const prevUrgent = prevUrgentCountRef.current;
@@ -1763,18 +1966,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     });
   }, [projectMenuOpen, projectPaths.length]);
 
-  useLayoutEffect(() => {
-    if (!projectMenuOpen || !projectMenuPosition) return;
-    const notify = () => window.dispatchEvent(new Event(ISLAND_HOVER_REGION_EVENT));
-    notify();
-    const el = projectMenuRef.current;
-    const ro = el && typeof ResizeObserver !== "undefined" ? new ResizeObserver(notify) : null;
-    if (el && ro) ro.observe(el);
-    return () => {
-      ro?.disconnect();
-      notify();
-    };
-  }, [projectMenuOpen, projectMenuPosition]);
+  useIslandHoverRegion(projectMenuOpen, projectMenuRef, projectMenuPosition);
 
   useEffect(() => {
     if (!projectMenuOpen) return;
@@ -2292,15 +2484,18 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                     return (
                       <button
                         key={tab.id}
+                        ref={(el) => {
+                          tabButtonRefs.current[tab.id] = el;
+                        }}
                         type="button"
                         role="tab"
                         id={`island-module-tab-${tab.id}`}
                         aria-selected={isActive}
                         aria-controls={`island-module-panel-${tab.id}`}
                         className={`nova-island-module-tab ${isActive ? "is-active" : ""}`}
-                        onClick={() => setActiveModuleTab(tab.id)}
+                        onClick={() => switchModuleTab(tab.id)}
                       >
-                        <Cpu size={13} />
+                        {tab.id === "calendar" ? <CalendarDays size={13} /> : <Cpu size={13} />}
                         <span>{tab.label}</span>
                         {tab.id === "agents" && activeAgentCount > 0 && (
                           <span className="nova-module-tab-badge">{activeAgentCount}</span>
@@ -2308,6 +2503,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                       </button>
                     );
                   })}
+                  <span ref={tabInkRef} className="nova-module-tab-ink" aria-hidden="true" />
                 </div>
               </div>
 
@@ -2358,6 +2554,12 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
             </div>
 
             <div ref={islandBodyRef} className="nova-island-body">
+              <div
+                key={activeModuleTab}
+                className={`nova-tab-panel-stage ${
+                  tabSwitchSeq > 0 ? `is-${tabTransitionDir}` : ""
+                }`}
+              >
               {activeModuleTab === "agents" && (
                 <div
                   className="nova-mission-layout"
@@ -2659,6 +2861,15 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                   )}
                 </div>
               )}
+
+              {activeModuleTab === "calendar" && (
+                <CalendarPanel
+                  settings={settings}
+                  isActive={activeModuleTab === "calendar" && islandMode === "workspace"}
+                  isExpanded={islandExpandedVisual}
+                />
+              )}
+              </div>
             </div>
               </>
             )}
