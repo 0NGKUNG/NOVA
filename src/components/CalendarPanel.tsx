@@ -84,12 +84,20 @@ export interface CalendarPanelProps {
   settings: NovaSettings;
   isActive: boolean;
   isExpanded: boolean;
+  items?: CalendarItem[];
+  onCommitItems?: (updater: (prev: CalendarItem[]) => CalendarItem[]) => void;
+  focusDateKey?: string | null;
+  focusDateSeq?: number;
 }
 
 export const CalendarPanel: React.FC<CalendarPanelProps> = ({
   settings,
   isActive,
   isExpanded,
+  items: controlledItems,
+  onCommitItems,
+  focusDateKey: externalFocusDateKey,
+  focusDateSeq,
 }) => {
   const weekStart: CalendarWeekStart =
     settings.calendarWeekStart === "sunday" ? "sunday" : "monday";
@@ -128,8 +136,12 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
   );
   const dayOrder = useMemo(() => getDayOrder(weekStart), [weekStart]);
 
+  const isControlled = controlledItems !== undefined && onCommitItems !== undefined;
   const [todayKey, setTodayKey] = useState<string>(() => formatLocalDateKey(new Date()));
-  const [items, setItems] = useState<CalendarItem[]>(() => loadCachedCalendarItems());
+  const [internalItems, setInternalItems] = useState<CalendarItem[]>(() =>
+    isControlled ? [] : loadCachedCalendarItems()
+  );
+  const items = isControlled ? controlledItems : internalItems;
   const [calView, setCalView] = useState<CalendarView>("month");
   const [focusedDateKey, setFocusedDateKey] = useState<string>(() => formatLocalDateKey(new Date()));
   const [viewYear, setViewYear] = useState<number>(() => new Date().getFullYear());
@@ -154,14 +166,15 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
     return () => window.clearInterval(id);
   }, []);
 
-  // Load persisted calendar items from NOVA Core on mount
+  // Load persisted calendar items from NOVA Core on mount (only when uncontrolled)
   useEffect(() => {
+    if (isControlled) return;
     let cancelled = false;
     void novaApi
       .getCalendarItems()
       .then((res) => {
         if (cancelled || !res || !Array.isArray(res.items)) return;
-        setItems((current) => {
+        setInternalItems((current) => {
           if (res.items.length === 0 && current.length > 0) {
             void novaApi.saveCalendarItems(current).catch(() => {});
             return current;
@@ -176,7 +189,7 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [isControlled]);
 
   // Keep filter tag valid if user deletes a tag in Settings
   useEffect(() => {
@@ -213,14 +226,21 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
     }
   }, [modalOpenKey]);
 
-  const commitItems = useCallback((updater: (prev: CalendarItem[]) => CalendarItem[]) => {
-    setItems((prev) => {
-      const next = updater(prev);
-      saveCachedCalendarItems(next);
-      void novaApi.saveCalendarItems(next).catch(() => {});
-      return next;
-    });
-  }, []);
+  const commitItems = useCallback(
+    (updater: (prev: CalendarItem[]) => CalendarItem[]) => {
+      if (onCommitItems) {
+        onCommitItems(updater);
+        return;
+      }
+      setInternalItems((prev) => {
+        const next = updater(prev);
+        saveCachedCalendarItems(next);
+        void novaApi.saveCalendarItems(next).catch(() => {});
+        return next;
+      });
+    },
+    [onCommitItems]
+  );
 
   const focusDate = useCallback((nextKey: string) => {
     setFocusedDateKey(nextKey);
@@ -228,6 +248,12 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
     setViewYear(dt.getFullYear());
     setViewMonth(dt.getMonth());
   }, []);
+
+  useEffect(() => {
+    if (!focusDateSeq || !externalFocusDateKey) return;
+    focusDate(externalFocusDateKey);
+    setCalView("month");
+  }, [externalFocusDateKey, focusDate, focusDateSeq]);
 
   const stepDay = useCallback(
     (delta: number) => {

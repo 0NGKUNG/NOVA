@@ -739,3 +739,28 @@ test("PastCliHistoryPopover list is strictly locked to vertical scrolling with z
     "PastCliHistoryPopover list should guard against non-zero scrollLeft"
   );
 });
+
+test("Right-docked Notifications and Chat History share the right space exclusively", () => {
+  const islandPopoverSrc = fs.readFileSync(
+    path.resolve("src/components/IslandPopover.tsx"),
+    "utf8"
+  );
+  const notiPopoverSrc = fs.readFileSync(
+    path.resolve("src/components/NotificationsPopover.tsx"),
+    "utf8"
+  );
+  const historyPopoverSrc = fs.readFileSync(
+    path.resolve("src/components/PastCliHistoryPopover.tsx"),
+    "utf8"
+  );
+
+  // Both right-docked popovers anchor to the right side of .nova-island-shell
+  assert.match(notiPopoverSrc, /dockRightOfSelector:\s*"\.nova-island-shell"/);
+  assert.match(historyPopoverSrc, /dockRightOfSelector:\s*"\.nova-island-shell"/);
+
+  // IslandPopover coordinates mutual exclusion via ISLAND_RIGHT_DOCK_OPEN_EVENT
+  assert.match(islandPopoverSrc, /export const ISLAND_RIGHT_DOCK_OPEN_EVENT/);
+  assert.match(islandPopoverSrc, /window\.dispatchEvent\(/);
+  assert.match(islandPopoverSrc, /window\.addEventListener\(ISLAND_RIGHT_DOCK_OPEN_EVENT/);
+  assert.match(islandPopoverSrc, /ownerId\s*&&\s*ownerId\s*!==\s*rightDockOwnerId/);
+});
