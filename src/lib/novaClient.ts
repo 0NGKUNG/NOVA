@@ -17,6 +17,8 @@ import {
 } from "../types";
 import { playNovaCue, SoundCue } from "./soundEngine";
 
+export const NOVA_ISLAND_FOLD_EVENT = "nova-island-fold-request";
+
 declare global {
   interface Window {
     __TAURI_INTERNALS__?: unknown;
@@ -552,6 +554,9 @@ export const novaApi = {
     }
   },
   openHubWindow: async (section?: "general" | "agents" | "agy_workspace" | "hooks") => {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(NOVA_ISLAND_FOLD_EVENT));
+    }
     if (section) {
       try {
         localStorage.setItem(
