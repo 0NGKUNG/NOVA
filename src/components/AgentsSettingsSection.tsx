@@ -507,7 +507,8 @@ const AgentRailSummaryBox: React.FC<{
   isDefault: boolean;
   onSetDefault: () => void;
   desktopApp?: AgyDesktopAppRailIntegration;
-}> = ({ agent, isDefault, onSetDefault, desktopApp }) => {
+  agyAdmin?: AgyAdminHeaderActions;
+}> = ({ agent, isDefault, onSetDefault, desktopApp, agyAdmin }) => {
   const cliFileName = agent.cliPath?.split(/[\\/]/).filter(Boolean).pop();
   const capabilityPills: string[] = [];
   if (agent.capabilities.persistentStream) capabilityPills.push("Warm ACP");
@@ -592,6 +593,38 @@ const AgentRailSummaryBox: React.FC<{
           <Star size={12} fill={isDefault ? "currentColor" : "none"} />
           <span>{isDefault ? "Default agent" : "Set as default"}</span>
         </button>
+
+        {agyAdmin && (
+          <div
+            className="agent-rail-cli-actions"
+            role="group"
+            aria-label="Antigravity CLI maintenance"
+          >
+            <button
+              type="button"
+              className="agent-rail-cli-action-btn"
+              disabled={agyAdmin.resettingWorkers || !agyAdmin.cliAvailable}
+              title="Restart idle warm agy CLI workers so account, plugin, or MCP changes apply immediately"
+              onClick={agyAdmin.onResetWorkers}
+            >
+              <RotateCcw
+                size={11}
+                className={agyAdmin.resettingWorkers ? "spinning" : undefined}
+              />
+              <span>Restart</span>
+            </button>
+            <button
+              type="button"
+              className="agent-rail-cli-action-btn"
+              disabled={agyAdmin.updatingCli || !agyAdmin.cliAvailable}
+              title="Check for and install Antigravity CLI updates"
+              onClick={agyAdmin.onRunUpdate}
+            >
+              <ArrowUpCircle size={11} />
+              <span>{agyAdmin.updatingCli ? "Checking…" : "Update"}</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -1071,50 +1104,17 @@ const AgentQuotaPanel: React.FC<{
             </button>
           )}
 
-          <div
-            className="agent-action-group"
-            role="group"
-            aria-label={`${agent.shortName} maintenance and refresh actions`}
+          <button
+            type="button"
+            className="nova-btn nova-btn-ghost nova-btn-xs agent-account-action-btn"
+            disabled={loading}
+            title={`Refresh ${agent.shortName} usage quota now`}
+            aria-label={`Refresh ${agent.shortName} usage`}
+            onClick={onRefresh}
           >
-            {isAgy && agyAdmin && (
-              <>
-                <button
-                  type="button"
-                  className="agent-action-group-btn"
-                  disabled={agyAdmin.resettingWorkers || !agyAdmin.cliAvailable}
-                  title="Reload idle warm agy acp workers so account or MCP changes apply immediately"
-                  onClick={agyAdmin.onResetWorkers}
-                >
-                  <RotateCcw
-                    size={12}
-                    className={agyAdmin.resettingWorkers ? "spinning" : undefined}
-                  />
-                  <span>Reload</span>
-                </button>
-                <button
-                  type="button"
-                  className="agent-action-group-btn"
-                  disabled={agyAdmin.updatingCli || !agyAdmin.cliAvailable}
-                  title="Check for Antigravity CLI updates"
-                  onClick={agyAdmin.onRunUpdate}
-                >
-                  <ArrowUpCircle size={12} />
-                  <span>{agyAdmin.updatingCli ? "Checking…" : "Update"}</span>
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              className="agent-action-group-btn"
-              disabled={loading}
-              title={`Refresh ${agent.shortName} usage quota now`}
-              aria-label={`Refresh ${agent.shortName} usage`}
-              onClick={onRefresh}
-            >
-              <RefreshCw size={12} className={loading ? "spinning" : undefined} />
-              <span>Refresh</span>
-            </button>
-          </div>
+            <RefreshCw size={12} className={loading ? "spinning" : undefined} />
+            <span>Refresh</span>
+          </button>
         </div>
       </div>
 
@@ -1363,12 +1363,13 @@ const AgyAgentRailView: React.FC<{
       desktopApp={desktopApp}
       focusRequest={focusRequest}
       quotaBadge={quotaBadge}
-      renderRailHeader={() => (
+      renderRailHeader={(agyAdmin) => (
         <AgentRailSummaryBox
           agent={agent}
           isDefault={isDefault}
           onSetDefault={onSetDefault}
           desktopApp={desktopApp}
+          agyAdmin={agyAdmin}
         />
       )}
       renderDefaultsTab={() => (
