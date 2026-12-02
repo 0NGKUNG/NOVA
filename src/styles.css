@@ -3385,7 +3385,7 @@ select:focus-visible,
   margin: 3px 0 6px 14px;
   border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(9, 9, 12, 0.72);
+  background: #08080b;
   overflow: hidden;
 }
 .ide-step-diff-bar {
@@ -5388,7 +5388,7 @@ select:focus-visible,
 
 .nova-select-trigger:hover:not(:disabled) {
   border-color: rgba(255, 255, 255, 0.18);
-  background: #101016;
+  background: var(--nova-overlay-surface);
 }
 
 .nova-select-trigger.is-open,
@@ -5410,16 +5410,16 @@ select:focus-visible,
   min-height: 24px;
   padding: 0 7px;
   border-radius: 6px;
-  border-color: rgba(255, 255, 255, 0.1);
-  background: #121219;
+  border-color: rgba(255, 255, 255, 0.09);
+  background: var(--nova-overlay-input-bg);
   color: #e8e7ec;
   font-size: 10.5px;
 }
 
 .nova-select-trigger.is-compact:hover:not(:disabled),
 .nova-select-trigger.is-compact.is-open {
-  border-color: rgba(255, 255, 255, 0.22);
-  background: #181822;
+  border-color: rgba(255, 255, 255, 0.18);
+  background: var(--nova-overlay-surface);
 }
 
 .nova-select-value {
@@ -5581,7 +5581,7 @@ select:focus-visible,
   padding: 2px;
   border: 1px solid rgba(255, 255, 255, 0.11);
   border-radius: 999px;
-  background: #15151d;
+  background: var(--bg-elevated);
   cursor: pointer;
   flex: 0 0 auto;
   transition: background 160ms ease, border-color 160ms ease;
@@ -5611,7 +5611,7 @@ select:focus-visible,
 }
 
 .nova-switch.is-on .nova-switch-thumb {
-  background: #0b0b0e;
+  background: #08080b;
   transform: translateX(16px);
 }
 
@@ -5935,7 +5935,7 @@ select:focus-visible,
   left: 0;
   height: 2px;
   border-radius: 999px;
-  background: #f4f3f1;
+  background: #f4f3f0;
   pointer-events: none;
 }
 
@@ -6801,13 +6801,13 @@ select:focus-visible,
 .nova-agents-context-bar .nova-project-switcher {
   height: 27px;
   border-radius: 8px;
-  background: #101016;
+  background: var(--nova-overlay-surface);
   border-color: rgba(255, 255, 255, 0.09);
   box-shadow: none;
 }
 
 .nova-agents-context-bar .nova-project-switcher:hover {
-  background: #16161f;
+  background: var(--bg-elevated);
   border-color: rgba(255, 255, 255, 0.18);
 }
 
@@ -6826,7 +6826,7 @@ select:focus-visible,
 }
 
 .nova-agents-context-bar .nova-chat-tab.selected {
-  background: #121219;
+  background: var(--bg-elevated);
   border-color: rgba(255, 255, 255, 0.095);
   color: #f4f3f0;
   box-shadow: none;
@@ -6917,7 +6917,7 @@ select:focus-visible,
 }
 
 .nova-session-transcript-panel .ide-prompt-wrap {
-  background: #121219;
+  background: var(--nova-overlay-surface);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 13px 13px 4px 13px;
   padding: 7px 12px;
@@ -6944,14 +6944,14 @@ select:focus-visible,
 }
 
 .ide-jump-bottom-btn {
-  background: #0f0f15;
+  background: var(--nova-overlay-bg);
   border-color: rgba(255, 255, 255, 0.11);
   color: #d8d7e2;
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.65);
 }
 
 .ide-jump-bottom-btn:hover {
-  background: #16161f;
+  background: var(--bg-elevated);
   border-color: rgba(255, 255, 255, 0.2);
   color: #f4f3f0;
 }
@@ -7513,7 +7513,7 @@ select:focus-visible,
   grid-template-columns: 1fr 1fr;
   border: 1px solid rgba(255, 255, 255, 0.085);
   border-radius: 8px;
-  background: #0c0c12;
+  background: #08080b;
   overflow: hidden;
 }
 
@@ -7576,7 +7576,7 @@ select:focus-visible,
 }
 
 .agent-rail-default-btn:hover:not(:disabled) {
-  background: #181822;
+  background: var(--bg-elevated);
   border-color: rgba(255, 255, 255, 0.2);
   color: #ffffff;
 }
@@ -7918,9 +7918,9 @@ select:focus-visible,
 }
 
 .agent-seg-btn.is-active {
-  background: #15151d;
+  background: var(--bg-elevated);
   color: #f4f3f0;
-  border-color: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.09);
 }
 
 .agent-seg-btn:focus-visible {
@@ -7948,7 +7948,7 @@ select:focus-visible,
 }
 
 .nova-select-trigger.agent-rail-select:hover:not(:disabled) {
-  background: #101016;
+  background: var(--nova-overlay-surface);
   border-color: rgba(255, 255, 255, 0.18);
 }
 
@@ -8061,7 +8061,7 @@ select:focus-visible,
 }
 
 .agent-account-action-btn:hover:not(:disabled) {
-  background: #181822;
+  background: var(--bg-elevated);
   border-color: rgba(255, 255, 255, 0.2);
   color: #ffffff;
 }
@@ -8253,7 +8253,7 @@ select:focus-visible,
 
 .agy-active-slot-pill:hover,
 .agy-active-slot-pill.is-open {
-  background: #181822;
+  background: var(--bg-elevated);
   border-color: rgba(255, 255, 255, 0.16);
   color: #f4f3f0;
 }
@@ -8272,9 +8272,9 @@ select:focus-visible,
   max-width: 300px;
   padding: 5px;
   border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  background: #12121a;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+  border: 1px solid var(--nova-overlay-border);
+  background: var(--nova-overlay-bg);
+  box-shadow: var(--nova-overlay-shadow);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -8326,7 +8326,7 @@ select:focus-visible,
 }
 
 .agy-active-slot-menu-item:hover {
-  background: rgba(255, 255, 255, 0.065);
+  background: var(--nova-overlay-hover);
   color: #f4f3f0;
 }
 
@@ -8715,7 +8715,7 @@ select:focus-visible,
 
 .agy-switch-step.is-active .agy-switch-step-dot {
   background: #f4f3f0;
-  color: #0b0b0e;
+  color: #08080b;
 }
 
 .agy-switch-step.is-done .agy-switch-step-dot {
@@ -9304,14 +9304,14 @@ select:focus-visible,
   max-width: min(440px, calc(100vw - 24px));
   padding: 0;
   gap: 0;
-  background: #0b0b0f;
-  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: var(--nova-overlay-bg);
+  border: 1px solid var(--nova-overlay-border);
   border-radius: 16px;
 }
 
 .history-popover-menu.is-docked-right {
-  background: #0b0b0f;
-  border-color: rgba(255, 255, 255, 0.11);
+  background: var(--nova-overlay-bg);
+  border-color: var(--nova-overlay-border);
   border-radius: 24px;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.56);
 }
@@ -9621,7 +9621,7 @@ select:focus-visible,
 }
 
 .history-popover-item.is-editing {
-  background: #121219;
+  background: var(--bg-card);
   border-color: rgba(255, 255, 255, 0.1);
   align-items: center;
   gap: 8px;
@@ -9694,7 +9694,7 @@ select:focus-visible,
   height: 18px;
   padding: 0 6px;
   border-radius: 6px;
-  background: #101016;
+  background: var(--nova-overlay-surface);
   border: 1px solid rgba(255, 255, 255, 0.08);
   color: #9c9bac;
   font-size: 10px;
@@ -9896,7 +9896,7 @@ select:focus-visible,
 
 .agent-usage-switch-btn:hover:not(:disabled),
 .context-compact-btn:hover:not(:disabled) {
-  background: #181822;
+  background: var(--bg-elevated);
   border-color: rgba(255, 255, 255, 0.16);
   color: #f4f3f0;
 }
@@ -10095,7 +10095,7 @@ select:focus-visible,
 }
 
 .nova-btn-ghost:hover:not(:disabled) {
-  background: #181822;
+  background: var(--bg-elevated);
   border-color: rgba(255, 255, 255, 0.18);
   color: #f4f3f0;
 }
@@ -10107,7 +10107,7 @@ select:focus-visible,
 }
 
 .nova-btn-rule:hover:not(:disabled) {
-  background: #1b1b26;
+  background: #171720;
   border-color: rgba(255, 255, 255, 0.2);
 }
 
@@ -10125,7 +10125,7 @@ select:focus-visible,
 .nova-new-chat-empty > svg {
   color: #a6a5b4;
   border-color: rgba(255, 255, 255, 0.09);
-  background: #101016;
+  background: var(--bg-card);
 }
 
 .project-picker-card,
@@ -10141,7 +10141,7 @@ select:focus-visible,
 
 .nova-alert-source.is-nova,
 .nova-alert-source.is-app {
-  background: #121219;
+  background: var(--nova-overlay-surface);
   border-color: rgba(255, 255, 255, 0.1);
   color: #f4f3f0;
 }
@@ -10178,7 +10178,7 @@ select:focus-visible,
 }
 
 .nova-diff-header {
-  background: #0a0a0e;
+  background: var(--bg-surface);
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
 }
 
@@ -10201,7 +10201,7 @@ select:focus-visible,
 
 .nova-qcard-option.is-selected,
 .nova-qcard-other-row.is-selected {
-  background: #16161f;
+  background: var(--bg-elevated);
   border-color: rgba(255, 255, 255, 0.15);
   color: #f4f3f0;
 }
@@ -10348,7 +10348,7 @@ select:focus-visible,
   border-top: 0;
   border: 1px solid rgba(255, 255, 255, 0.085);
   border-radius: 12px;
-  background: #12121a;
+  background: var(--nova-overlay-input-bg);
   transition: border-color 140ms ease;
 }
 
@@ -10481,8 +10481,8 @@ select:focus-visible,
   position: absolute;
   inset: 0;
   z-index: 25;
-  background: rgba(5, 5, 8, 0.64);
-  backdrop-filter: blur(2px);
+  background: rgba(3, 3, 6, 0.72);
+  backdrop-filter: blur(3px);
   animation: novaCalFadeIn 130ms ease-out;
 }
 
@@ -10587,19 +10587,23 @@ select:focus-visible,
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: #08080b;
+  border: 1px solid rgba(255, 255, 255, 0.065);
 }
 
 .nova-cal-seg-btn {
-  height: 24px;
+  height: 22px;
   padding: 0 9px;
-  border-radius: 7px;
-  border: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
   background: transparent;
   color: #6e6d80;
   font-size: 11px;
   font-weight: 560;
   cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
 }
 
 .nova-cal-seg-btn:hover {
@@ -10608,7 +10612,8 @@ select:focus-visible,
 }
 
 .nova-cal-seg-btn.is-active {
-  background: rgba(167, 139, 250, 0.11);
+  background: var(--bg-elevated);
+  border-color: rgba(255, 255, 255, 0.09);
   color: #f4f3f0;
 }
 
@@ -10973,7 +10978,7 @@ select:focus-visible,
 .nova-cal-repeat-wrap {
   display: flex;
   flex-direction: column;
-  height: 316px;
+  height: 240px;
   background: #0b0b0f;
 }
 
@@ -10982,7 +10987,13 @@ select:focus-visible,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 4px 14px 6px;
+  padding: 4px 14px 9px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+}
+
+.nova-cal-repeat-scroll {
+  padding: 8px 9px 10px 14px;
+  gap: 6px;
 }
 
 .nova-cal-tag-filters {
@@ -11031,11 +11042,12 @@ select:focus-visible,
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 10px 4px;
+  min-height: 22px;
+  padding: 6px 2px 2px;
 }
 
 .nova-cal-repeat-group-hdr-row:first-child {
-  padding-top: 2px;
+  padding-top: 0;
 }
 
 .nova-cal-repeat-group-hdr-row.is-standalone {
@@ -11106,62 +11118,44 @@ select:focus-visible,
   background: #ffffff;
 }
 
-.nova-cal-repeat-group-hdr {
-  padding: 10px 10px 3px;
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: 0.055em;
-  text-transform: uppercase;
-  color: #666577;
-}
-
-.nova-cal-repeat-group-hdr:first-child {
-  padding-top: 2px;
-}
-
 .nova-cal-repeat-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 10px;
-  border-radius: 9px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid rgba(255, 255, 255, 0.06);
   cursor: pointer;
-  transition: background 110ms ease;
-}
-
-.nova-cal-repeat-row.is-compact {
-  align-items: center;
+  transition: background 110ms ease, border-color 110ms ease;
 }
 
 .nova-cal-repeat-row:hover {
-  background: rgba(255, 255, 255, 0.045);
+  background: var(--bg-elevated);
+  border-color: rgba(255, 255, 255, 0.11);
 }
 
 .nova-cal-repeat-row-left {
   display: flex;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 10px;
   min-width: 0;
   flex: 1;
 }
 
 .nova-cal-repeat-dot {
-  width: 7px;
-  height: 7px;
+  width: 3px;
+  min-height: 28px;
   border-radius: 99px;
   flex-shrink: 0;
-  margin-top: 5px;
-}
-
-.nova-cal-repeat-dot.is-inline {
   margin-top: 0;
 }
 
 .nova-cal-repeat-copy {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 5px;
   min-width: 0;
   flex: 1;
 }
@@ -11172,30 +11166,32 @@ select:focus-visible,
   color: #f4f3f0;
 }
 
-.nova-cal-repeat-title.is-ellipsis {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .nova-cal-repeat-slots {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .nova-cal-slot-line {
   display: flex;
-  align-items: baseline;
-  gap: 12px;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
   font-size: 11.5px;
   line-height: 1.45;
 }
 
 .nova-cal-slot-days {
-  color: #c8c7d8;
-  font-weight: 540;
-  min-width: 74px;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.055);
+  color: #d4d3e0;
+  font-size: 10.5px;
+  font-weight: 560;
+  line-height: 1;
   flex-shrink: 0;
 }
 
@@ -11203,7 +11199,6 @@ select:focus-visible,
   color: #9291a4;
   font-family: var(--font-mono);
   font-size: 11px;
-  min-width: 82px;
   flex-shrink: 0;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -11218,29 +11213,24 @@ select:focus-visible,
 }
 
 .nova-cal-repeat-sync {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.065);
   font-size: 10px;
-  color: #5e5d70;
+  font-weight: 550;
+  color: #7c7b90;
   flex-shrink: 0;
-  margin-top: 2px;
+  margin-top: 0;
 }
 
 .nova-cal-repeat-sync.is-gcal {
+  background: rgba(52, 211, 153, 0.1);
+  border-color: rgba(52, 211, 153, 0.22);
   color: #34d399;
-}
-
-.nova-cal-repeat-byday-main {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  flex: 1;
-}
-
-.nova-cal-repeat-byday-trail {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  flex-shrink: 0;
 }
 
 .nova-cal-tag-pill {
@@ -11264,10 +11254,10 @@ select:focus-visible,
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: #12121a;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--nova-overlay-bg);
+  border: 1px solid var(--nova-overlay-border);
   border-radius: 16px;
-  box-shadow: 0 26px 64px rgba(0, 0, 0, 0.86), 0 0 0 1px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--nova-overlay-shadow);
   padding: 18px 20px;
   color: #f4f3f0;
   pointer-events: auto;
@@ -11355,7 +11345,7 @@ select:focus-visible,
 
 .nova-cal-swatch.is-active {
   opacity: 1;
-  box-shadow: 0 0 0 2px #12121a, 0 0 0 3.5px currentColor;
+  box-shadow: 0 0 0 2px var(--nova-overlay-bg), 0 0 0 3.5px currentColor;
 }
 
 .nova-cal-info-box {
@@ -11364,7 +11354,8 @@ select:focus-visible,
   gap: 9px;
   padding: 12px 14px;
   border-radius: 11px;
-  background: rgba(255, 255, 255, 0.028);
+  background: var(--nova-overlay-input-bg);
+  border: 1px solid rgba(255, 255, 255, 0.065);
   font-size: 12px;
 }
 
@@ -11412,8 +11403,8 @@ select:focus-visible,
   height: 32px;
   padding: 0 11px;
   border-radius: 9px;
-  background: rgba(255, 255, 255, 0.036);
-  border: 1px solid rgba(255, 255, 255, 0.075);
+  background: var(--nova-overlay-input-bg);
+  border: 1px solid rgba(255, 255, 255, 0.08);
   color: #f4f3f0;
   font: inherit;
   font-size: 12.5px;
@@ -11432,7 +11423,7 @@ select:focus-visible,
 
 .nova-cal-input:focus,
 .nova-cal-input:focus-visible {
-  background: rgba(255, 255, 255, 0.048);
+  background: var(--nova-overlay-bg);
   border-color: rgba(161, 161, 170, 0.42);
   outline: none;
 }
@@ -11452,8 +11443,8 @@ select:focus-visible,
   height: 32px;
   padding: 0 9px;
   border-radius: 9px;
-  background: rgba(255, 255, 255, 0.036);
-  border: 1px solid rgba(255, 255, 255, 0.075);
+  background: var(--nova-overlay-input-bg);
+  border: 1px solid rgba(255, 255, 255, 0.08);
   transition: background 120ms ease, border-color 120ms ease;
 }
 
@@ -11467,7 +11458,7 @@ select:focus-visible,
 }
 
 .nova-cal-time-pill:focus-within {
-  background: rgba(255, 255, 255, 0.048);
+  background: var(--nova-overlay-bg);
   border-color: rgba(161, 161, 170, 0.42);
 }
 
@@ -11534,8 +11525,8 @@ select:focus-visible,
 .nova-cal-mini-picker {
   padding: 11px 12px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.028);
-  border: 0;
+  background: var(--nova-overlay-input-bg);
+  border: 1px solid rgba(255, 255, 255, 0.065);
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -11725,8 +11716,8 @@ select:focus-visible,
 .nova-cal-slot-box {
   padding: 11px 12px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.028);
-  border: 1px solid rgba(255, 255, 255, 0.055);
+  background: var(--bg-card);
+  border: 1px solid rgba(255, 255, 255, 0.07);
   display: flex;
   flex-direction: column;
   gap: 9px;
@@ -11760,24 +11751,26 @@ select:focus-visible,
   height: 30px;
   padding: 0;
   border-radius: 8px;
-  border: 0;
-  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.065);
+  background: #08080b;
   color: #828196;
   font-size: 11px;
   font-weight: 580;
   cursor: pointer;
-  transition: background 110ms ease, color 110ms ease, box-shadow 110ms ease;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
 }
 
 .nova-cal-dow-btn:hover {
-  background: rgba(255, 255, 255, 0.085);
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.12);
   color: #e4e4e7;
 }
 
 .nova-cal-dow-btn.is-active {
   background: rgba(167, 139, 250, 0.22);
+  border-color: rgba(167, 139, 250, 0.42);
   color: #ffffff;
-  box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.42);
+  box-shadow: none;
 }
 
 .nova-cal-preset-row {

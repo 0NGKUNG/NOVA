@@ -1486,42 +1486,56 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
                 );
                 return (
                   <React.Fragment key={dow}>
-                    <div className="nova-cal-repeat-group-hdr">{FULL_DAYS[dow]}</div>
-                    {entries.map(({ item: it, slot, idx }) => (
-                      <div
-                        key={`${it.id}:${idx}:${dow}`}
-                        className="nova-cal-repeat-row is-compact"
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => openRepeatModal(it)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            openRepeatModal(it);
-                          }
-                        }}
-                      >
-                        <div className="nova-cal-repeat-byday-main">
-                          <span
-                            className="nova-cal-repeat-dot is-inline"
-                            style={{ background: it.color || CALENDAR_COLORS[1] }}
-                          />
-                          <span className="nova-cal-slot-time">
-                            {formatTimeSpan(slot.start, slot.end, use12Hour) || "All day"}
-                          </span>
-                          <span className="nova-cal-repeat-title is-ellipsis">{it.title}</span>
-                          {slot.note && (
-                            <span className="nova-cal-slot-note">· {slot.note}</span>
-                          )}
-                        </div>
-                        <div className="nova-cal-repeat-byday-trail">
-                          {it.tag && <span className="nova-cal-tag-pill">{it.tag}</span>}
+                    <div className="nova-cal-repeat-group-hdr-row">
+                      <span className="nova-cal-repeat-group-title">
+                        {FULL_DAYS[dow]} · {entries.length}
+                      </span>
+                    </div>
+                    {entries.map(({ item: it, slot, idx }) => {
+                      const resolvedTag =
+                        it.tag && calendarTags.includes(it.tag) ? it.tag : calendarTags[0];
+                      return (
+                        <div
+                          key={`${it.id}:${idx}:${dow}`}
+                          className="nova-cal-repeat-row"
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => openRepeatModal(it)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              openRepeatModal(it);
+                            }
+                          }}
+                        >
+                          <div className="nova-cal-repeat-row-left">
+                            <span
+                              className="nova-cal-repeat-dot"
+                              style={{ background: it.color || CALENDAR_COLORS[1] }}
+                            />
+                            <div className="nova-cal-repeat-copy">
+                              <div className="nova-cal-repeat-title">{it.title}</div>
+                              <div className="nova-cal-repeat-slots">
+                                <div className="nova-cal-slot-line">
+                                  {resolvedTag && (
+                                    <span className="nova-cal-slot-days">{resolvedTag}</span>
+                                  )}
+                                  <span className="nova-cal-slot-time">
+                                    {formatTimeSpan(slot.start, slot.end, use12Hour) || "All day"}
+                                  </span>
+                                  {slot.note && (
+                                    <span className="nova-cal-slot-note">{slot.note}</span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
                           <span className={`nova-cal-repeat-sync ${it.gcal ? "is-gcal" : ""}`}>
                             {it.gcal ? "GCal" : "Local"}
                           </span>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </React.Fragment>
                 );
               })
