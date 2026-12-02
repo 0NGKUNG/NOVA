@@ -83,7 +83,7 @@ export type AgyEmbeddedSubTab =
 interface AgyWorkspaceAdminSectionProps {
   snapshot: NovaSnapshot;
   embedded?: boolean;
-  renderRailHeader?: () => React.ReactNode;
+  renderRailHeader?: (admin: AgyAdminHeaderActions) => React.ReactNode;
   quotaBadge?: React.ReactNode;
   renderDefaultsTab?: () => React.ReactNode;
   renderQuotaTab?: (admin: AgyAdminHeaderActions) => React.ReactNode;
@@ -1017,7 +1017,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
         aria-labelledby="agent-tab-agy"
       >
         <aside className="agent-rail-sidebar">
-          {renderRailHeader?.()}
+          {renderRailHeader?.(adminActions)}
 
           <nav
             className="agent-rail-nav"
