@@ -1,6 +1,7 @@
-// Zero-Latency Pre-Baked WebAudio Chime Engine + Pure 1B Interstellar Supernova Boot Synth
+// Zero-Latency Pre-Baked Stereo Velvet WebAudio Chime Engine + Pure 1B Interstellar Supernova Boot Synth
 export type SoundCue =
   | "ready"
+  | "calendar_reminder"
   | "step"
   | "approval_needed"
   | "approved"
@@ -9,45 +10,86 @@ export type SoundCue =
   | "island_close"
   | "nova_boop";
 
-interface PartialNote {
-  freq: number;
+const ALL_SOUND_CUES: readonly SoundCue[] = [
+  "ready",
+  "calendar_reminder",
+  "step",
+  "approval_needed",
+  "approved",
+  "denied",
+  "island_open",
+  "island_close",
+  "nova_boop",
+];
+
+interface VelvetToneSpec {
+  f0: number;
+  f1?: number;
   start: number;
+  attack: number;
   dur: number;
   peak: number;
-  type: "sine" | "triangle" | "sawtooth";
+  pan?: number;
+  wet?: number;
+  type?: "sine" | "triangle";
+  decayFloor?: number;
 }
 
-const CUE_RECIPES: Record<SoundCue, PartialNote[]> = {
-  ready: [
-    { freq: 587.33, start: 0, dur: 0.14, peak: 0.06, type: "sine" },
-    { freq: 880.0, start: 0.07, dur: 0.22, peak: 0.07, type: "triangle" },
-  ],
-  step: [{ freq: 740.0, start: 0, dur: 0.08, peak: 0.035, type: "sine" }],
-  approval_needed: [
-    { freq: 523.25, start: 0, dur: 0.13, peak: 0.085, type: "triangle" },
-    { freq: 659.25, start: 0.09, dur: 0.13, peak: 0.085, type: "triangle" },
-    { freq: 1046.5, start: 0.18, dur: 0.28, peak: 0.095, type: "sine" },
-  ],
-  approved: [
-    { freq: 659.25, start: 0, dur: 0.1, peak: 0.06, type: "sine" },
-    { freq: 987.77, start: 0.06, dur: 0.18, peak: 0.065, type: "sine" },
-  ],
-  denied: [
-    { freq: 349.23, start: 0, dur: 0.12, peak: 0.065, type: "sawtooth" },
-    { freq: 261.63, start: 0.09, dur: 0.2, peak: 0.06, type: "triangle" },
-  ],
-  island_open: [
-    { freq: 392.0, start: 0, dur: 0.105, peak: 0.045, type: "sine" },
-    { freq: 587.33, start: 0.026, dur: 0.14, peak: 0.05, type: "sine" },
-  ],
-  island_close: [
-    { freq: 493.88, start: 0, dur: 0.095, peak: 0.042, type: "sine" },
-    { freq: 329.63, start: 0.024, dur: 0.13, peak: 0.038, type: "sine" },
-  ],
-  nova_boop: [
-    { freq: 466.16, start: 0, dur: 0.095, peak: 0.038, type: "sine" },
-    { freq: 698.46, start: 0.052, dur: 0.19, peak: 0.042, type: "sine" },
-  ],
+const VELVET_CUE_RECIPES: Record<
+  Exclude<SoundCue, "island_open" | "island_close" | "nova_boop">,
+  { totalSec: number; lpHz: number; tones: VelvetToneSpec[] }
+> = {
+  ready: {
+    totalSec: 0.34,
+    lpHz: 2300,
+    tones: [
+      { f0: 622.25, start: 0, attack: 0.007, dur: 0.145, peak: 0.044, pan: -0.14, wet: 0.18 },
+      { f0: 830.61, start: 0.068, attack: 0.008, dur: 0.22, peak: 0.046, pan: 0.14, wet: 0.26 },
+      { f0: 1244.51, start: 0.072, attack: 0.006, dur: 0.13, peak: 0.011, pan: 0.18, wet: 0.2 },
+    ],
+  },
+  calendar_reminder: {
+    totalSec: 0.42,
+    lpHz: 2400,
+    tones: [
+      { f0: 523.25, start: 0, attack: 0.008, dur: 0.15, peak: 0.036, pan: -0.18, wet: 0.2 },
+      { f0: 622.25, start: 0.075, attack: 0.008, dur: 0.17, peak: 0.038, pan: 0.0, wet: 0.24 },
+      { f0: 783.99, start: 0.15, attack: 0.009, dur: 0.23, peak: 0.04, pan: 0.18, wet: 0.28 },
+    ],
+  },
+  approval_needed: {
+    totalSec: 0.46,
+    lpHz: 2200,
+    tones: [
+      { f0: 523.25, start: 0, attack: 0.007, dur: 0.14, peak: 0.046, pan: -0.16, wet: 0.2, type: "triangle" },
+      { f0: 698.46, start: 0.085, attack: 0.007, dur: 0.15, peak: 0.048, pan: 0.0, wet: 0.22, type: "triangle" },
+      { f0: 932.33, start: 0.17, attack: 0.008, dur: 0.25, peak: 0.05, pan: 0.16, wet: 0.28 },
+    ],
+  },
+  approved: {
+    totalSec: 0.28,
+    lpHz: 2250,
+    tones: [
+      { f0: 622.25, start: 0, attack: 0.006, dur: 0.11, peak: 0.042, pan: -0.12, wet: 0.16 },
+      { f0: 932.33, start: 0.056, attack: 0.007, dur: 0.18, peak: 0.044, pan: 0.14, wet: 0.22 },
+    ],
+  },
+  denied: {
+    totalSec: 0.29,
+    lpHz: 1450,
+    tones: [
+      { f0: 311.13, f1: 293.66, start: 0, attack: 0.007, dur: 0.12, peak: 0.044, pan: -0.1, wet: 0.12, type: "triangle" },
+      { f0: 233.08, f1: 207.65, start: 0.075, attack: 0.008, dur: 0.17, peak: 0.042, pan: 0.1, wet: 0.15 },
+      { f0: 92.5, start: 0.075, attack: 0.008, dur: 0.14, peak: 0.028, pan: 0, wet: 0 },
+    ],
+  },
+  step: {
+    totalSec: 0.11,
+    lpHz: 2000,
+    tones: [
+      { f0: 783.99, start: 0, attack: 0.005, dur: 0.075, peak: 0.024, pan: 0.06, wet: 0.1 },
+    ],
+  },
 };
 
 let audioCtx: AudioContext | null = null;
@@ -60,216 +102,129 @@ let shouldHoldKeepAlive = false;
 let cachedCosmicNoise: AudioBuffer | null = null;
 let activeBootCleanup: (() => void) | null = null;
 
-function sampleWave(phase01: number, type: PartialNote["type"]): number {
+function sampleVelvetWave(phase01: number, type: "sine" | "triangle"): number {
   if (type === "sine") {
     return Math.sin(phase01 * Math.PI * 2);
   }
-  if (type === "triangle") {
-    return 1 - 4 * Math.abs(Math.round(phase01 - 0.25) - (phase01 - 0.25));
-  }
-  return 2 * (phase01 - Math.floor(phase01 + 0.5));
+  return 1 - 4 * Math.abs(Math.round(phase01 - 0.25) - (phase01 - 0.25));
 }
 
-// Pre-bakes the softened 2.90s Capsule Dock stem from Pure 1D ("Event Horizon Velvet Dark")
+function renderStereoVelvetBuffer(
+  ac: AudioContext,
+  opts: {
+    totalSec: number;
+    lpHz: number;
+    delayLSec?: number;
+    delayRSec?: number;
+    tailSec?: number;
+    tones: readonly VelvetToneSpec[];
+  }
+): AudioBuffer {
+  const sr = ac.sampleRate;
+  const len = Math.max(1, Math.ceil(opts.totalSec * sr));
+  const buf = ac.createBuffer(2, len, sr);
+  const outL = buf.getChannelData(0);
+  const outR = buf.getChannelData(1);
+  const wetSend = new Float32Array(len);
+
+  for (const tone of opts.tones) {
+    const f0 = tone.f0;
+    const f1 = tone.f1 ?? f0;
+    const sIdx = Math.max(0, Math.floor(tone.start * sr));
+    const eIdx = Math.min(len, Math.ceil((tone.start + tone.dur) * sr));
+    const decaySpan = Math.max(0.01, tone.dur - tone.attack);
+    const panAngle = (((tone.pan ?? 0) + 1) * Math.PI) / 4;
+    const gainL = Math.cos(panAngle);
+    const gainR = Math.sin(panAngle);
+    const waveType = tone.type ?? "sine";
+    const decayFloor = tone.decayFloor ?? 0.0014;
+    const wet = tone.wet ?? 0;
+    let phase = 0;
+
+    for (let i = sIdx; i < eIdx; i++) {
+      const t = (i - sIdx) / sr;
+      const prog = t / tone.dur;
+      const freq = f1 === f0 ? f0 : f0 * Math.pow(f1 / f0, prog);
+      let env: number;
+      if (t < tone.attack) {
+        env = tone.peak * 0.5 * (1 - Math.cos(Math.PI * (t / tone.attack)));
+      } else {
+        env = tone.peak * Math.pow(decayFloor, (t - tone.attack) / decaySpan);
+      }
+      const rem = tone.dur - t;
+      if (rem < 0.008) {
+        env *= Math.max(0, rem / 0.008);
+      }
+      const sample = sampleVelvetWave(phase, waveType) * env;
+      outL[i] += sample * gainL;
+      outR[i] += sample * gainR;
+      if (wet > 0) wetSend[i] += sample * wet;
+      phase += freq / sr;
+      if (phase >= 1) phase -= 1;
+    }
+  }
+
+  const rc = 1 / (2 * Math.PI * opts.lpHz);
+  const dt = 1 / sr;
+  const alpha = dt / (rc + dt);
+  let lp = 0;
+  for (let i = 0; i < len; i++) {
+    lp += alpha * (wetSend[i] - lp);
+    wetSend[i] = lp;
+  }
+
+  const delayL = Math.floor((opts.delayLSec ?? 0.022) * sr);
+  const delayR = Math.floor((opts.delayRSec ?? 0.034) * sr);
+  const endFadeSamples = Math.max(1, Math.floor((opts.tailSec ?? 0.04) * sr));
+  for (let i = 0; i < len; i++) {
+    const tailFade = i > len - endFadeSamples ? (len - i) / endFadeSamples : 1;
+    if (i >= delayL) outL[i] += wetSend[i - delayL] * tailFade;
+    if (i >= delayR) outR[i] += wetSend[i - delayR] * tailFade;
+    outL[i] *= tailFade;
+    outR[i] *= tailFade;
+  }
+
+  return buf;
+}
+
+// Pre-bakes the softened Capsule Dock stem from Pure 1D ("Event Horizon Velvet Dark")
 // into a zero-latency 2-channel stereo AudioBuffer:
 // - Expand (`island_open`): 46.25 -> 103.83 Hz velvet magnetic cushion + Eb4 -> Bb4 (311.13 -> 466.16 Hz) glide
 // - Collapse (`island_close`): 103.83 -> 46.25 Hz airlock settle + Bb4 -> Eb4 (466.16 -> 311.13 Hz) reverse glide
 function buildDockHoverBuffer(ac: AudioContext, direction: "open" | "close"): AudioBuffer {
-  const sr = ac.sampleRate;
-  const totalSec = direction === "open" ? 0.27 : 0.25;
-  const len = Math.max(1, Math.ceil(totalSec * sr));
-  const buf = ac.createBuffer(2, len, sr);
-  const outL = buf.getChannelData(0);
-  const outR = buf.getChannelData(1);
-  const wetSend = new Float32Array(len);
-
-  const addGlide = (opts: {
-    f0: number;
-    f1: number;
-    start: number;
-    attack: number;
-    dur: number;
-    peak: number;
-    pan: number;
-    wet: number;
-  }) => {
-    const { f0, f1, start, attack, dur, peak, pan, wet } = opts;
-    const sIdx = Math.max(0, Math.floor(start * sr));
-    const eIdx = Math.min(len, Math.ceil((start + dur) * sr));
-    const decaySpan = Math.max(0.01, dur - attack);
-    // Equal-power stereo panner gains
-    const panAngle = ((pan + 1) * Math.PI) / 4;
-    const gainL = Math.cos(panAngle);
-    const gainR = Math.sin(panAngle);
-    let phase = 0;
-
-    for (let i = sIdx; i < eIdx; i++) {
-      const t = (i - sIdx) / sr;
-      const prog = t / dur;
-      const freq = f0 * Math.pow(f1 / f0, prog);
-      let env: number;
-      if (t < attack) {
-        env = peak * 0.5 * (1 - Math.cos(Math.PI * (t / attack)));
-      } else {
-        // Matches WebAudio exponentialRampToValueAtTime(0.0001) with soft velvet taper
-        env = peak * Math.pow(0.0018, (t - attack) / decaySpan);
-      }
-      const rem = dur - t;
-      if (rem < 0.008) {
-        env *= Math.max(0, rem / 0.008);
-      }
-      const sample = Math.sin(phase * Math.PI * 2) * env;
-      outL[i] += sample * gainL;
-      outR[i] += sample * gainR;
-      if (wet > 0) wetSend[i] += sample * wet;
-      phase += freq / sr;
-      if (phase >= 1) phase -= 1;
-    }
-  };
-
-  if (direction === "open") {
-    addGlide({
-      f0: 46.25,
-      f1: 103.83,
-      start: 0,
-      attack: 0.012,
-      dur: 0.135,
-      peak: 0.036,
-      pan: 0,
-      wet: 0,
-    });
-    addGlide({
-      f0: 311.13,
-      f1: 466.16,
-      start: 0.008,
-      attack: 0.016,
-      dur: 0.215,
-      peak: 0.021,
-      pan: 0.08,
-      wet: 0.11,
-    });
-  } else {
-    addGlide({
-      f0: 103.83,
-      f1: 46.25,
-      start: 0,
-      attack: 0.01,
-      dur: 0.125,
-      peak: 0.034,
-      pan: 0,
-      wet: 0,
-    });
-    addGlide({
-      f0: 466.16,
-      f1: 311.13,
-      start: 0.006,
-      attack: 0.015,
-      dur: 0.195,
-      peak: 0.019,
-      pan: -0.08,
-      wet: 0.09,
-    });
-  }
-
-  // One-pole 1650 Hz velvet low-pass + subtle 28ms(L)/41ms(R) micro-room (zero long echo)
-  const rc = 1 / (2 * Math.PI * 1650);
-  const dt = 1 / sr;
-  const alpha = dt / (rc + dt);
-  let lp = 0;
-  for (let i = 0; i < len; i++) {
-    lp += alpha * (wetSend[i] - lp);
-    wetSend[i] = lp;
-  }
-  const delayL = Math.floor(0.028 * sr);
-  const delayR = Math.floor(0.041 * sr);
-  const endFadeSamples = Math.max(1, Math.floor(0.045 * sr));
-  for (let i = 0; i < len; i++) {
-    const tailFade = i > len - endFadeSamples ? (len - i) / endFadeSamples : 1;
-    if (i >= delayL) outL[i] += wetSend[i - delayL] * tailFade;
-    if (i >= delayR) outR[i] += wetSend[i - delayR] * tailFade;
-    outL[i] *= tailFade;
-    outR[i] *= tailFade;
-  }
-
-  return buf;
+  return renderStereoVelvetBuffer(ac, {
+    totalSec: direction === "open" ? 0.27 : 0.25,
+    lpHz: 1650,
+    delayLSec: 0.028,
+    delayRSec: 0.041,
+    tailSec: 0.045,
+    tones:
+      direction === "open"
+        ? [
+            { f0: 46.25, f1: 103.83, start: 0, attack: 0.012, dur: 0.135, peak: 0.036, pan: 0, wet: 0, decayFloor: 0.0018 },
+            { f0: 311.13, f1: 466.16, start: 0.008, attack: 0.016, dur: 0.215, peak: 0.021, pan: 0.08, wet: 0.11, decayFloor: 0.0018 },
+          ]
+        : [
+            { f0: 103.83, f1: 46.25, start: 0, attack: 0.01, dur: 0.125, peak: 0.034, pan: 0, wet: 0, decayFloor: 0.0018 },
+            { f0: 466.16, f1: 311.13, start: 0.006, attack: 0.015, dur: 0.195, peak: 0.019, pan: -0.08, wet: 0.09, decayFloor: 0.0018 },
+          ],
+  });
 }
 
 // Pre-bakes a soft, playful cosmic chirp in NOVA's Ab-Lydian signature palette (Bb4 -> C5 bounce + F5 frosted bell)
 function buildNovaBoopBuffer(ac: AudioContext): AudioBuffer {
-  const sr = ac.sampleRate;
-  const totalSec = 0.28;
-  const len = Math.max(1, Math.ceil(totalSec * sr));
-  const buf = ac.createBuffer(2, len, sr);
-  const outL = buf.getChannelData(0);
-  const outR = buf.getChannelData(1);
-  const wetSend = new Float32Array(len);
-
-  const addTone = (opts: {
-    f0: number;
-    f1: number;
-    start: number;
-    attack: number;
-    dur: number;
-    peak: number;
-    pan: number;
-    wet: number;
-  }) => {
-    const { f0, f1, start, attack, dur, peak, pan, wet } = opts;
-    const sIdx = Math.max(0, Math.floor(start * sr));
-    const eIdx = Math.min(len, Math.ceil((start + dur) * sr));
-    const decaySpan = Math.max(0.01, dur - attack);
-    const panAngle = ((pan + 1) * Math.PI) / 4;
-    const gainL = Math.cos(panAngle);
-    const gainR = Math.sin(panAngle);
-    let phase = 0;
-
-    for (let i = sIdx; i < eIdx; i++) {
-      const t = (i - sIdx) / sr;
-      const prog = t / dur;
-      const freq = f0 * Math.pow(f1 / f0, prog);
-      let env: number;
-      if (t < attack) {
-        env = peak * 0.5 * (1 - Math.cos(Math.PI * (t / attack)));
-      } else {
-        env = peak * Math.pow(0.0014, (t - attack) / decaySpan);
-      }
-      const rem = dur - t;
-      if (rem < 0.008) env *= Math.max(0, rem / 0.008);
-
-      const sample = Math.sin(phase * Math.PI * 2) * env;
-      outL[i] += sample * gainL;
-      outR[i] += sample * gainR;
-      if (wet > 0) wetSend[i] += sample * wet;
-      phase += freq / sr;
-      if (phase >= 1) phase -= 1;
-    }
-  };
-
-  // Gentle upward tactile boop (Bb4 -> C5) + warm frosted-glass harmonic (F5 + faint F6 sparkle)
-  addTone({ f0: 466.16, f1: 523.25, start: 0, attack: 0.006, dur: 0.095, peak: 0.036, pan: -0.1, wet: 0.14 });
-  addTone({ f0: 698.46, f1: 710.0, start: 0.048, attack: 0.008, dur: 0.195, peak: 0.04, pan: 0.12, wet: 0.24 });
-  addTone({ f0: 1396.91, f1: 1396.91, start: 0.052, attack: 0.006, dur: 0.11, peak: 0.009, pan: 0.16, wet: 0.2 });
-
-  const rc = 1 / (2 * Math.PI * 2200);
-  const dt = 1 / sr;
-  const alpha = dt / (rc + dt);
-  let lp = 0;
-  for (let i = 0; i < len; i++) {
-    lp += alpha * (wetSend[i] - lp);
-    wetSend[i] = lp;
-  }
-  const delayL = Math.floor(0.022 * sr);
-  const delayR = Math.floor(0.034 * sr);
-  const endFadeSamples = Math.max(1, Math.floor(0.04 * sr));
-  for (let i = 0; i < len; i++) {
-    const tailFade = i > len - endFadeSamples ? (len - i) / endFadeSamples : 1;
-    if (i >= delayL) outL[i] += wetSend[i - delayL] * tailFade;
-    if (i >= delayR) outR[i] += wetSend[i - delayR] * tailFade;
-    outL[i] *= tailFade;
-    outR[i] *= tailFade;
-  }
-
-  return buf;
+  return renderStereoVelvetBuffer(ac, {
+    totalSec: 0.28,
+    lpHz: 2200,
+    delayLSec: 0.022,
+    delayRSec: 0.034,
+    tailSec: 0.04,
+    tones: [
+      { f0: 466.16, f1: 523.25, start: 0, attack: 0.006, dur: 0.095, peak: 0.036, pan: -0.1, wet: 0.14 },
+      { f0: 698.46, f1: 710.0, start: 0.048, attack: 0.008, dur: 0.195, peak: 0.04, pan: 0.12, wet: 0.24 },
+      { f0: 1396.91, start: 0.052, attack: 0.006, dur: 0.11, peak: 0.009, pan: 0.16, wet: 0.2 },
+    ],
+  });
 }
 
 function buildCueBuffer(ac: AudioContext, cue: SoundCue): AudioBuffer {
@@ -277,54 +232,20 @@ function buildCueBuffer(ac: AudioContext, cue: SoundCue): AudioBuffer {
   if (cue === "island_close") return buildDockHoverBuffer(ac, "close");
   if (cue === "nova_boop") return buildNovaBoopBuffer(ac);
 
-  const notes = CUE_RECIPES[cue];
-  const sr = ac.sampleRate;
-  let totalSec = 0.05;
-  for (const n of notes) {
-    totalSec = Math.max(totalSec, n.start + n.dur + 0.008);
-  }
-  const len = Math.max(1, Math.ceil(totalSec * sr));
-  const buf = ac.createBuffer(1, len, sr);
-  const data = buf.getChannelData(0);
-
-  const attackSec = 0.0035;
-  const tailFadeSec = 0.003;
-
-  for (const n of notes) {
-    const startIdx = Math.max(0, Math.floor(n.start * sr));
-    const endIdx = Math.min(len, Math.ceil((n.start + n.dur) * sr));
-    const decaySpan = Math.max(0.005, n.dur - attackSec);
-    let phase = 0;
-    const phaseStep = n.freq / sr;
-
-    for (let i = startIdx; i < endIdx; i++) {
-      const t = (i - startIdx) / sr;
-      let env: number;
-      if (t < attackSec) {
-        env = n.peak * 0.5 * (1 - Math.cos(Math.PI * (t / attackSec)));
-      } else {
-        env = n.peak * Math.pow(0.0012, (t - attackSec) / decaySpan);
-      }
-      const rem = n.dur - t;
-      if (rem < tailFadeSec) {
-        env *= Math.max(0, rem / tailFadeSec);
-      }
-      data[i] += sampleWave(phase, n.type) * env;
-      phase += phaseStep;
-      if (phase >= 1) phase -= 1;
-    }
-  }
-
-  return buf;
+  const recipe = VELVET_CUE_RECIPES[cue];
+  return renderStereoVelvetBuffer(ac, {
+    totalSec: recipe.totalSec,
+    lpHz: recipe.lpHz,
+    tones: recipe.tones,
+  });
 }
 
 function ensureBuffers(ac: AudioContext) {
-  const cueCount = Object.keys(CUE_RECIPES).length;
-  if (cachedSampleRate === ac.sampleRate && bufferCache.size === cueCount) return;
+  if (cachedSampleRate === ac.sampleRate && bufferCache.size === ALL_SOUND_CUES.length) return;
   bufferCache.clear();
   cachedSampleRate = ac.sampleRate;
   cachedCosmicNoise = null;
-  (Object.keys(CUE_RECIPES) as SoundCue[]).forEach((cue) => {
+  ALL_SOUND_CUES.forEach((cue) => {
     bufferCache.set(cue, buildCueBuffer(ac, cue));
   });
 }
@@ -749,9 +670,9 @@ export function playSupernovaBootAudio(enabled: boolean) {
     synthVoice({ freq: 466.16, start: 1.76, attack: 0.008, dur: 0.34, peak: 0.042, type: "sine", pan: -0.2, fmRatio: 2, fmDepth: 16, wet: 0.82 });
     synthVoice({ freq: 698.46, start: 1.9, attack: 0.008, dur: 0.48, peak: 0.045, type: "sine", pan: 0.2, fmRatio: 2, fmDepth: 14, wet: 0.88 });
 
-    // 2.90s (Capsule Dock): Cushioned Magnetic Settle (Eb4 -> Bb4)
-    synthVoice({ freq: 103.83, endFreq: 46.25, start: 2.9, attack: 0.005, dur: 0.12, peak: 0.06, type: "sine", wet: 0 });
-    synthVoice({ freq: 311.13, endFreq: 466.16, start: 2.91, attack: 0.008, dur: 0.26, peak: 0.035, type: "sine", wet: 0.5 });
+    // 3.06s (Capsule Dock): Cushioned Magnetic Settle locked to the 3.08s visual dock & pill unfurl (Eb4 -> Bb4)
+    synthVoice({ freq: 103.83, endFreq: 46.25, start: 3.06, attack: 0.005, dur: 0.12, peak: 0.06, type: "sine", wet: 0 });
+    synthVoice({ freq: 311.13, endFreq: 466.16, start: 3.07, attack: 0.008, dur: 0.26, peak: 0.035, type: "sine", wet: 0.5 });
 
     let disposed = false;
     const dispose = () => {

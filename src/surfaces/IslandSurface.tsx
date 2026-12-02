@@ -473,7 +473,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     }
     seenCalNotiIdsRef.current = nextIds;
     if (hasNewReminder && !suppressFullscreenRef.current && !supernovaActiveRef.current) {
-      playNovaCue("ready", soundEnabledRef.current);
+      playNovaCue("calendar_reminder", soundEnabledRef.current);
     }
   }, [calendarHydrated, calendarNotifications]);
 
