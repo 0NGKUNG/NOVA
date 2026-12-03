@@ -3,7 +3,7 @@ use crate::risk::render_line_diff;
 use serde_json::{json, Map, Value};
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn nova_data_dir() -> PathBuf {
     let mut base = env::var_os("LOCALAPPDATA")
@@ -183,9 +183,17 @@ fn build_nova_hook_group(hook_exe: &str, approve_in_island: bool) -> Value {
 pub fn inspect_antigravity_hooks(approve_in_island: bool) -> AgyHookStatus {
     let hooks_path = antigravity_hooks_json_path();
     let hook_bin = sync_hook_binary();
+    inspect_antigravity_hooks_at(&hooks_path, &hook_bin, approve_in_island)
+}
+
+pub fn inspect_antigravity_hooks_at(
+    hooks_path: &Path,
+    hook_bin: &Path,
+    approve_in_island: bool,
+) -> AgyHookStatus {
     let hook_bin_str = hook_bin.to_string_lossy().to_string();
 
-    let raw_existing = fs::read_to_string(&hooks_path).unwrap_or_default();
+    let raw_existing = fs::read_to_string(hooks_path).unwrap_or_default();
     let mut root_map: Map<String, Value> = if raw_existing.trim().is_empty() {
         Map::new()
     } else {
@@ -247,11 +255,21 @@ pub fn apply_antigravity_hooks(
     approve_in_island: bool,
 ) -> Result<(AgyHookStatus, Option<String>), String> {
     let hooks_path = antigravity_hooks_json_path();
+    let hook_bin = sync_hook_binary();
+    apply_antigravity_hooks_at(&hooks_path, &hook_bin, action, approve_in_island)
+}
+
+pub fn apply_antigravity_hooks_at(
+    hooks_path: &Path,
+    hook_bin: &Path,
+    action: &str,
+    approve_in_island: bool,
+) -> Result<(AgyHookStatus, Option<String>), String> {
     if let Some(parent) = hooks_path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Failed to create config dir: {e}"))?;
     }
 
-    let raw_existing = fs::read_to_string(&hooks_path).unwrap_or_default();
+    let raw_existing = fs::read_to_string(hooks_path).unwrap_or_default();
     let mut root_map: Map<String, Value> = if raw_existing.trim().is_empty() {
         Map::new()
     } else {
@@ -267,12 +285,12 @@ pub fn apply_antigravity_hooks(
         let bak = hooks_path.with_file_name(format!("hooks.json.nova-bak-{stamp}"));
         fs::write(&bak, &raw_existing)
             .map_err(|e| format!("Failed to write dated backup before editing hooks.json: {e}"))?;
+        prune_old_nova_hook_backups(hooks_path, 3);
         Some(bak.to_string_lossy().to_string())
     } else {
         None
     };
 
-    let hook_bin = sync_hook_binary();
     let hook_bin_str = hook_bin.to_string_lossy().to_string();
 
     match action {
@@ -300,10 +318,13 @@ pub fn apply_antigravity_hooks(
 
     let serialized = serde_json::to_string_pretty(&Value::Object(root_map))
         .map_err(|e| format!("Serialization error: {e}"))?;
-    fs::write(&hooks_path, format!("{serialized}\n"))
+    fs::write(hooks_path, format!("{serialized}\n"))
         .map_err(|e| format!("Failed writing hooks.json: {e}"))?;
 
-    Ok((inspect_antigravity_hooks(approve_in_island), backup_path))
+    Ok((
+        inspect_antigravity_hooks_at(hooks_path, hook_bin, approve_in_island),
+        backup_path,
+    ))
 }
 
 fn gemini_config_dir() -> PathBuf {
@@ -325,7 +346,7 @@ fn normalize_fs_path_for_match(raw: &str) -> String {
     s.to_ascii_lowercase()
 }
 
-fn decode_file_uri_path(uri: &str) -> Option<String> {
+pub fn decode_file_uri_raw(uri: &str) -> Option<String> {
     let stripped = uri
         .trim()
         .strip_prefix("file:///")
@@ -347,7 +368,15 @@ fn decode_file_uri_path(uri: &str) -> Option<String> {
         i += 1;
     }
     let decoded = String::from_utf8(out).ok()?;
-    Some(normalize_fs_path_for_match(&decoded))
+    let mut s = decoded.trim().replace('/', "\\");
+    while s.len() > 3 && s.ends_with('\\') {
+        s.pop();
+    }
+    Some(s)
+}
+
+fn decode_file_uri_path(uri: &str) -> Option<String> {
+    decode_file_uri_raw(uri).map(|raw| normalize_fs_path_for_match(&raw))
 }
 
 pub fn normalize_antigravity_app_preset(raw: Option<&str>) -> &'static str {
@@ -361,6 +390,64 @@ pub fn normalize_antigravity_app_preset(raw: Option<&str>) -> &'static str {
     } else {
         "default"
     }
+}
+
+/// Keeps at most `keep_max` newest `hooks.json.nova-bak-*` files in the same directory.
+pub fn prune_old_nova_hook_backups(hooks_path: &Path, keep_max: usize) {
+    let Some(parent) = hooks_path.parent() else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    let mut backups: Vec<(String, std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.is_file() {
+                return None;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.starts_with("hooks.json.nova-bak-") {
+                return None;
+            }
+            let mtime = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            Some((name, mtime, path))
+        })
+        .collect();
+
+    if backups.len() <= keep_max {
+        return;
+    }
+    // Sort newest first (by mtime descending, then filename descending as tie-breaker)
+    backups.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+    for (_, _, old_path) in backups.into_iter().skip(keep_max) {
+        let _ = fs::remove_file(old_path);
+    }
+}
+
+/// Extracts all folder URIs from an Antigravity Desktop App `projects/*.json` payload,
+/// supporting both plain `{ "folderUri": ... }` and Git repo `{ "gitFolder": { "folderUri": ... } }`.
+pub fn extract_project_folder_uris(val: &Value) -> Vec<String> {
+    let Some(arr) = val
+        .get("projectResources")
+        .and_then(|pr| pr.get("resources"))
+        .and_then(|r| r.as_array())
+    else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|item| {
+            item.get("folderUri")
+                .or_else(|| item.get("gitFolder").and_then(|g| g.get("folderUri")))
+                .and_then(|u| u.as_str())
+                .map(str::to_string)
+        })
+        .collect()
 }
 
 /// Reads Antigravity Desktop App's effective permission preset (`turbo`, `auto`, `default`,
@@ -384,18 +471,9 @@ pub fn read_antigravity_app_permission_preset(workspace_path: &str) -> &'static 
                 let Ok(val) = serde_json::from_str::<Value>(&raw) else {
                     continue;
                 };
-                let matches_ws = val
-                    .get("projectResources")
-                    .and_then(|pr| pr.get("resources"))
-                    .and_then(|r| r.as_array())
-                    .is_some_and(|arr| {
-                        arr.iter().any(|item| {
-                            item.get("folderUri")
-                                .and_then(|u| u.as_str())
-                                .and_then(decode_file_uri_path)
-                                .is_some_and(|decoded| decoded == target_ws)
-                        })
-                    });
+                let matches_ws = extract_project_folder_uris(&val).iter().any(|uri| {
+                    decode_file_uri_path(uri).is_some_and(|decoded| decoded == target_ws)
+                });
                 if matches_ws {
                     if let Some(override_preset) = val
                         .get("settings")
@@ -434,6 +512,47 @@ mod tests {
     }
 
     #[test]
+    fn extracts_both_plain_and_git_folder_uris() {
+        let sample = json!({
+            "projectResources": {
+                "resources": [
+                    { "folderUri": "file:///c%3A/Users/ongch/Desktop/NOVA" },
+                    { "gitFolder": { "folderUri": "file:///c%3A/Users/ongch/Desktop/Project/Project-Nova" } }
+                ]
+            }
+        });
+        let uris = extract_project_folder_uris(&sample);
+        assert_eq!(uris.len(), 2);
+        assert_eq!(uris[0], "file:///c%3A/Users/ongch/Desktop/NOVA");
+        assert_eq!(uris[1], "file:///c%3A/Users/ongch/Desktop/Project/Project-Nova");
+    }
+
+    #[test]
+    fn prunes_old_nova_hook_backups_to_keep_max() {
+        let tmp = env::temp_dir().join(format!("nova-bak-prune-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let hooks_path = tmp.join("hooks.json");
+        fs::write(&hooks_path, "{}\n").unwrap();
+        for i in 1..=5 {
+            let bak = tmp.join(format!("hooks.json.nova-bak-20261203-00000{i}"));
+            fs::write(&bak, "{}\n").unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        prune_old_nova_hook_backups(&hooks_path, 3);
+        let remaining: Vec<String> = fs::read_dir(&tmp)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with("hooks.json.nova-bak-"))
+            .collect();
+        assert_eq!(remaining.len(), 3);
+        assert!(remaining.iter().any(|n| n.ends_with("000005")));
+        assert!(remaining.iter().any(|n| n.ends_with("000004")));
+        assert!(remaining.iter().any(|n| n.ends_with("000003")));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn normalizes_antigravity_app_permission_presets() {
         assert_eq!(
             normalize_antigravity_app_preset(Some("AGENT_PERMISSION_PRESET_TURBO")),
@@ -452,5 +571,60 @@ mod tests {
             "default"
         );
         assert_eq!(normalize_antigravity_app_preset(None), "default");
+    }
+
+    #[test]
+    fn hook_group_builder_and_full_install_uninstall_coucou_lifecycle() {
+        let tmp = env::temp_dir().join(format!("nova-hooks-life-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let hooks_path = tmp.join("hooks.json");
+        let hook_bin = tmp.join("Path With Spaces").join("nova-hook.exe");
+
+        // Group builder covers all 6 lifecycle hooks, quoting spaces, and approval timeout differences
+        let grp_island = build_nova_hook_group(&hook_bin.to_string_lossy(), true);
+        let pre_cmd = grp_island["PreToolUse"][0]["hooks"][0]["command"].as_str().unwrap();
+        assert!(pre_cmd.starts_with('"') && pre_cmd.contains("nova-hook.exe\" --agent antigravity PreToolUse"));
+        assert_eq!(grp_island["PreToolUse"][0]["hooks"][0]["timeout"], 300);
+        for key in ["SessionStart", "PreToolUse", "PostToolUse", "PreInvocation", "PostInvocation", "Stop"] {
+            assert!(grp_island.get(key).is_some(), "missing hook group key {key}");
+        }
+        let grp_no_island = build_nova_hook_group("nova-hook.exe", false);
+        assert_eq!(grp_no_island["PreToolUse"][0]["hooks"][0]["timeout"], 180);
+
+        // Seed existing coucou hooks file
+        fs::write(
+            &hooks_path,
+            serde_json::to_string_pretty(&json!({ "coucou": { "enabled": true } })).unwrap(),
+        )
+        .unwrap();
+
+        let (st_installed, bak1) =
+            apply_antigravity_hooks_at(&hooks_path, &hook_bin, "install", true).unwrap();
+        assert!(bak1.is_some());
+        assert!(st_installed.nova_installed);
+        assert!(st_installed.nova_enabled);
+        assert!(st_installed.coucou_detected);
+        assert!(st_installed.coucou_enabled);
+
+        let (st_disabled, _) =
+            apply_antigravity_hooks_at(&hooks_path, &hook_bin, "disable_coucou", true).unwrap();
+        assert!(!st_disabled.coucou_enabled);
+
+        let (st_enabled, _) =
+            apply_antigravity_hooks_at(&hooks_path, &hook_bin, "enable_coucou", true).unwrap();
+        assert!(st_enabled.coucou_enabled);
+
+        let (st_uninstalled, _) =
+            apply_antigravity_hooks_at(&hooks_path, &hook_bin, "uninstall", true).unwrap();
+        assert!(!st_uninstalled.nova_installed);
+        assert!(st_uninstalled.coucou_detected);
+
+        assert!(apply_antigravity_hooks_at(&hooks_path, &hook_bin, "invalid_op", true).is_err());
+
+        // Malformed hooks.json must be rejected without overwriting
+        fs::write(&hooks_path, "{ not valid json").unwrap();
+        assert!(apply_antigravity_hooks_at(&hooks_path, &hook_bin, "install", true).is_err());
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
