@@ -7,10 +7,12 @@ import {
   ChevronDown,
   Copy,
   CornerDownLeft,
+  File as FileIcon,
   FileCode2,
+  FileText,
   FolderOpen,
   FolderPlus,
-  ImagePlus,
+  Paperclip,
   Plus,
   ShieldCheck,
   Square,
@@ -27,7 +29,7 @@ import {
 } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { notifyIslandPopoverSelect } from "../lib/islandHover";
-import { withNativeDialog } from "../lib/nativeDialog";
+import { openNativeFilePicker, withNativeDialog } from "../lib/nativeDialog";
 import {
   getRecentProjectPaths,
   rememberRecentProjectPath,
@@ -47,6 +49,17 @@ import { ModelEffortPicker } from "./ModelEffortPicker";
 import { NovaSelect } from "./NovaSelect";
 import { AgentUsagePopover } from "./AgentUsagePopover";
 import { ContextMeterPopover } from "./ContextMeterPopover";
+import {
+  AGENT_DROP_FILES_EVENT,
+  AttachedFileItem,
+  MAX_ATTACHED_FILES,
+  consumePendingDroppedFiles,
+  extractFilesFromDataTransfer,
+  formatFileSize,
+  isSupportedImageFile,
+  readFileAsDataUrl,
+  readFilesToAttachments,
+} from "../lib/fileAttachments";
 
 type ComposerTrigger =
   | { kind: "slash"; query: string; start: number; end: number }
@@ -91,9 +104,7 @@ const NOVA_CLIENT_COMMANDS: SlashOptionItem[] = [
   },
 ];
 
-const MAX_IMAGES = 8;
-const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp)$/i;
+export { isSupportedImageFile };
 
 export interface AttachedImageItem {
   id: string;
@@ -101,60 +112,11 @@ export interface AttachedImageItem {
   name: string;
 }
 
-export function isSupportedImageFile(file: File): boolean {
-  return file.type.startsWith("image/") || IMAGE_EXT_RE.test(file.name || "");
-}
-
-export function fileToDataUrl(file: File): Promise<string | null> {
-  if (!isSupportedImageFile(file) || file.size <= 0 || file.size > MAX_IMAGE_BYTES) {
-    return Promise.resolve(null);
+export async function fileToDataUrl(file: File): Promise<string | null> {
+  if (!isSupportedImageFile(file) || file.size <= 0 || file.size > 20 * 1024 * 1024) {
+    return null;
   }
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
-    reader.onerror = () => resolve(null);
-    reader.readAsDataURL(file);
-  });
-}
-
-async function filesToAttachedImages(files: Iterable<File>): Promise<AttachedImageItem[]> {
-  const out: AttachedImageItem[] = [];
-  let idx = 0;
-  for (const f of files) {
-    if (out.length >= MAX_IMAGES) break;
-    const dataUrl = await fileToDataUrl(f);
-    if (dataUrl) {
-      idx += 1;
-      const fallbackExt = f.type.split("/")[1]?.replace("jpeg", "jpg") || "png";
-      out.push({
-        id: `img-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
-        dataUrl,
-        name: f.name?.trim() || `pasted-${idx}.${fallbackExt}`,
-      });
-    }
-  }
-  return out;
-}
-
-function extractImageFilesFromClipboard(dt: DataTransfer | null): File[] {
-  if (!dt) return [];
-  const collected: File[] = [];
-  if (dt.items && dt.items.length > 0) {
-    for (let i = 0; i < dt.items.length; i += 1) {
-      const item = dt.items[i];
-      if (item.kind === "file") {
-        const f = item.getAsFile();
-        if (f && isSupportedImageFile(f)) collected.push(f);
-      }
-    }
-  }
-  if (collected.length === 0 && dt.files && dt.files.length > 0) {
-    for (let i = 0; i < dt.files.length; i += 1) {
-      const f = dt.files[i];
-      if (isSupportedImageFile(f)) collected.push(f);
-    }
-  }
-  return collected;
+  return readFileAsDataUrl(file);
 }
 
 function autoResizeComposerTextarea(el: HTMLTextAreaElement | null, minHeight: number) {
@@ -175,11 +137,16 @@ export const AgentBrandIcon: React.FC<{
   />
 );
 
+const CODE_CHIP_EXT_RE =
+  /\.(ts|tsx|js|jsx|mjs|cjs|mts|cts|rs|py|go|java|kt|c|h|cc|cpp|hpp|cs|swift|rb|php|html?|css|scss|json|ya?ml|toml|sql|sh|ps1|xml|svg)$/i;
+
 export const AttachmentStrip: React.FC<{
   images: AttachedImageItem[];
+  files?: AttachedFileItem[];
   onRemove: (id: string) => void;
-}> = ({ images, onRemove }) => {
-  if (images.length === 0) return null;
+  onRemoveFile?: (id: string) => void;
+}> = ({ images, files = [], onRemove, onRemoveFile }) => {
+  if (images.length === 0 && files.length === 0) return null;
   return (
     <div className="cockpit-attachments">
       {images.map((img) => (
@@ -196,6 +163,34 @@ export const AttachmentStrip: React.FC<{
           </button>
         </div>
       ))}
+      {files.map((f) => {
+        const isCode = CODE_CHIP_EXT_RE.test(f.name);
+        return (
+          <div
+            key={f.id}
+            className="cockpit-file-card"
+            title={`${f.name} (${formatFileSize(f.size)})`}
+          >
+            {isCode ? (
+              <FileCode2 size={13} className="cockpit-file-icon" />
+            ) : f.kind === "text" ? (
+              <FileText size={13} className="cockpit-file-icon" />
+            ) : (
+              <FileIcon size={13} className="cockpit-file-icon" />
+            )}
+            <span className="cockpit-thumb-name">{f.name}</span>
+            <span className="cockpit-file-size">{formatFileSize(f.size)}</span>
+            <button
+              type="button"
+              className="cockpit-thumb-remove"
+              onClick={() => (onRemoveFile ?? onRemove)(f.id)}
+              title="Remove file"
+            >
+              <X size={11} />
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 };
@@ -520,7 +515,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
   const [fileMatches, setFileMatches] = useState<string[]>([]);
   const [fileLoading, setFileLoading] = useState(false);
   const [images, setImages] = useState<AttachedImageItem[]>([]);
-  const [dragOver, setDragOver] = useState(false);
+  const [files, setFiles] = useState<AttachedFileItem[]>([]);
   const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [shellRunning, setShellRunning] = useState(false);
@@ -572,7 +567,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       setAutocompleteDismissed(true);
     }
     if (Array.isArray(initialImages) && initialImages.length > 0) {
-      setImages(initialImages.slice(0, MAX_IMAGES));
+      setImages(initialImages.slice(0, MAX_ATTACHED_FILES));
     }
     window.requestAnimationFrame(() => {
       autoResizeComposerTextarea(inputRef.current, compact ? 42 : 48);
@@ -771,15 +766,64 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
 
   const appendImages = (incoming: AttachedImageItem[]) => {
     if (incoming.length === 0) return;
-    setImages((prev) => [...prev, ...incoming].slice(0, MAX_IMAGES));
+    setImages((prev) => [...prev, ...incoming].slice(0, MAX_ATTACHED_FILES));
   };
 
+  const appendIncomingFiles = async (incoming: File[]) => {
+    if (incoming.length === 0) return;
+    const remaining = Math.max(0, MAX_ATTACHED_FILES - images.length - files.length);
+    if (remaining <= 0) {
+      setNotice(`Up to ${MAX_ATTACHED_FILES} attachments can be added per message.`);
+      return;
+    }
+    const { items, warnings } = await readFilesToAttachments(incoming, {
+      maxCount: remaining,
+      allowBinary: true,
+      allowPdf: true,
+    });
+    const nextImgs: AttachedImageItem[] = [];
+    const nextFiles: AttachedFileItem[] = [];
+    for (const item of items) {
+      if (item.kind === "image") {
+        nextImgs.push({ id: item.id, dataUrl: item.dataUrl, name: item.name });
+      } else {
+        nextFiles.push(item);
+      }
+    }
+    if (nextImgs.length > 0) {
+      setImages((prev) => [...prev, ...nextImgs].slice(0, MAX_ATTACHED_FILES));
+    }
+    if (nextFiles.length > 0) {
+      setFiles((prev) => [...prev, ...nextFiles].slice(0, MAX_ATTACHED_FILES));
+    }
+    if (warnings.length > 0) {
+      setNotice(warnings[0]);
+    }
+  };
+
+  const appendIncomingFilesRef = useRef(appendIncomingFiles);
+  appendIncomingFilesRef.current = appendIncomingFiles;
+
+  useEffect(() => {
+    const pending = consumePendingDroppedFiles("agents");
+    if (pending.length > 0) {
+      void appendIncomingFilesRef.current(pending);
+    }
+    const onExternalDrop = (event: Event) => {
+      const detail = (event as CustomEvent<File[]>).detail;
+      if (Array.isArray(detail) && detail.length > 0) {
+        void appendIncomingFilesRef.current(detail);
+      }
+    };
+    window.addEventListener(AGENT_DROP_FILES_EVENT, onExternalDrop);
+    return () => window.removeEventListener(AGENT_DROP_FILES_EVENT, onExternalDrop);
+  }, []);
+
   const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const pastedFiles = extractImageFilesFromClipboard(e.clipboardData);
+    const pastedFiles = extractFilesFromDataTransfer(e.clipboardData);
     if (pastedFiles.length > 0) {
       e.preventDefault();
-      const loaded = await filesToAttachedImages(pastedFiles);
-      appendImages(loaded);
+      await appendIncomingFiles(pastedFiles);
       return;
     }
     const plain = e.clipboardData?.getData("text/plain") ?? "";
@@ -815,7 +859,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
 
   const sendRawPrompt = async (promptText: string, clearDraft: boolean) => {
     const cleaned = promptText.replace(/\r\n?/g, "\n").replace(/^\n+|\s+$/g, "");
-    if (!cleaned && (!clearDraft || images.length === 0)) return;
+    if (!cleaned && (!clearDraft || (images.length === 0 && files.length === 0))) return;
 
     const resetDraft = () => {
       if (!clearDraft) return;
@@ -823,6 +867,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       setCaretPos(0);
       setAutocompleteDismissed(false);
       setImages([]);
+      setFiles([]);
       if (inputRef.current) inputRef.current.style.height = `${minTextareaH}px`;
     };
 
@@ -912,6 +957,16 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
           : undefined,
       imageDataUrl: clearDraft ? images[0]?.dataUrl ?? null : null,
       images: clearDraft ? images.map((img) => ({ dataUrl: img.dataUrl, name: img.name })) : [],
+      files: clearDraft
+        ? files.map((f) => ({
+            name: f.name,
+            kind: f.kind === "text" ? "text" : "file",
+            mimeType: f.mimeType,
+            size: f.size,
+            dataUrl: f.dataUrl || undefined,
+            textContent: f.textContent,
+          }))
+        : [],
     });
 
     if (res.ok) {
@@ -962,27 +1017,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
 
   return (
     <div
-      className={`cockpit ${isNewChat ? "newrun" : "nova-session-agent-cockpit"} ${compact ? "is-compact" : ""} ${dragOver ? "is-dragover" : ""}`}
-      onDragOver={(e) => {
-        if (e.dataTransfer?.types?.includes("Files")) {
-          e.preventDefault();
-          e.stopPropagation();
-          setDragOver(true);
-        }
-      }}
-      onDragLeave={(e) => {
-        e.stopPropagation();
-        setDragOver(false);
-      }}
-      onDrop={async (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        setDragOver(false);
-        if (e.dataTransfer?.files?.length) {
-          const loaded = await filesToAttachedImages(Array.from(e.dataTransfer.files));
-          appendImages(loaded);
-        }
-      }}
+      className={`cockpit ${isNewChat ? "newrun" : "nova-session-agent-cockpit"} ${compact ? "is-compact" : ""}`}
     >
       {isNewChat && !workspacePath && (
         <div className="project-picker-topline">
@@ -1173,21 +1208,21 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
 
       <AttachmentStrip
         images={images}
+        files={files}
         onRemove={(id) => setImages((prev) => prev.filter((item) => item.id !== id))}
+        onRemoveFile={(id) => setFiles((prev) => prev.filter((item) => item.id !== id))}
       />
 
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/*"
         multiple
         hidden
         onChange={async (e) => {
           const picked = e.target.files ? Array.from(e.target.files) : [];
           e.target.value = "";
           if (picked.length > 0) {
-            const loaded = await filesToAttachedImages(picked);
-            appendImages(loaded);
+            await appendIncomingFiles(picked);
           }
         }}
       />
@@ -1349,14 +1384,14 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
             <div className="nova-composer-add-wrap" ref={attachWrapRef}>
               <button
                 type="button"
-                className={`nova-composer-add ${images.length > 0 || hasAgySessionOptions ? "has-attachments" : ""}`}
+                className={`nova-composer-add ${images.length + files.length > 0 || hasAgySessionOptions ? "has-attachments" : ""}`}
                 aria-label="Add attachment or options"
                 aria-expanded={attachmentMenuOpen}
                 title="Add attachment or CLI options"
                 onClick={() => setAttachmentMenuOpen((open) => !open)}
               >
                 <Plus size={17} />
-                {images.length > 0 && <span>{images.length}</span>}
+                {images.length + files.length > 0 && <span>{images.length + files.length}</span>}
               </button>
               {attachmentMenuOpen &&
                 createPortal(
@@ -1380,11 +1415,11 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                       onClick={(e) => {
                         notifyIslandPopoverSelect(e);
                         setAttachmentMenuOpen(false);
-                        fileInputRef.current?.click();
+                        openNativeFilePicker(fileInputRef.current);
                       }}
                     >
-                      <ImagePlus size={15} />
-                      <span>Attach image</span>
+                      <Paperclip size={15} />
+                      <span>Attach files</span>
                       <kbd>Ctrl V</kbd>
                     </button>
                     <button
@@ -1393,7 +1428,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                       onClick={async (e) => {
                         notifyIslandPopoverSelect(e);
                         setAttachmentMenuOpen(false);
-                        const r = await novaApi.captureScreenSnip();
+                        const r = await withNativeDialog(() => novaApi.captureScreenSnip());
                         if (r.ok && r.dataUrl) {
                           appendImages([
                             {
@@ -1573,7 +1608,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                   shellRunning ||
                   (isNewChat && !effectiveWs) ||
                   (!cliOk && !running && !isInlineShellDraft) ||
-                  (!text.trim() && images.length === 0)
+                  (!text.trim() && images.length === 0 && files.length === 0)
                 }
                 onClick={() => void send()}
                 aria-label={isInlineShellDraft ? "Run shell command" : "Send message"}

@@ -324,6 +324,19 @@ export interface ChatAttachment {
   id: string;
   name: string;
   dataUrl: string;
+  kind?: "image" | "text" | "file";
+  mimeType?: string;
+  size?: number;
+  textContent?: string;
+}
+
+export interface FileAttachmentPayload {
+  name: string;
+  kind: "text" | "file";
+  mimeType?: string;
+  size?: number;
+  dataUrl?: string;
+  textContent?: string;
 }
 
 export interface ChatMessage {

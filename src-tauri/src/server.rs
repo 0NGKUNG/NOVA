@@ -504,6 +504,7 @@ struct SessionSendReq {
     orchestrator_executor: Option<String>,
     image_data_url: Option<String>,
     images: Option<Vec<ImageAttachmentReq>>,
+    files: Option<Vec<crate::models::FileAttachmentInput>>,
 }
 
 async fn api_session_send(
@@ -532,6 +533,7 @@ async fn api_session_send(
         orchestrator_executor: req.orchestrator_executor.as_deref(),
         image_data_url: req.image_data_url.as_deref(),
         images: image_pairs.as_deref(),
+        files: req.files.as_deref(),
     }) {
         Ok(val) => (StatusCode::OK, Json(val)),
         Err(e) => (
@@ -820,12 +822,28 @@ struct AgentUsageReq {
     provider: AgentProvider,
     #[serde(default)]
     force: bool,
+    #[serde(default)]
+    background: bool,
 }
 
 async fn api_refresh_agent_usage(
     State(core): State<AppCore>,
     Json(req): Json<AgentUsageReq>,
 ) -> impl IntoResponse {
+    if req.provider == AgentProvider::Agy {
+        if req.background && crate::agents::agy::is_agy_auth_paused() {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({
+                    "ok": false,
+                    "error": "Antigravity sign-in required — sign in under Settings → Agents → Antigravity."
+                })),
+            );
+        }
+        if !req.background && req.force {
+            crate::agents::agy::clear_agy_auth_required();
+        }
+    }
     let account_home = if req.provider == AgentProvider::CodexCli {
         let settings = core.inner.lock().unwrap().settings.clone();
         crate::agents::codex_cli::resolve_active_codex_home(&settings)
@@ -1932,6 +1950,7 @@ async fn api_agy_login_complete(
 ) -> impl IntoResponse {
     match complete_agy_acp_login(&req.code_or_url).await {
         Ok(outcome) => {
+            crate::agents::agy::clear_agy_auth_required();
             let (recycled, active_skipped) = core.reset_agy_workers().await;
             crate::agents::clear_usage_cache(AgentProvider::Agy);
             let _ = warm_agy_cli_metadata_async().await;
@@ -1966,6 +1985,7 @@ async fn api_agy_login_cancel() -> impl IntoResponse {
 }
 
 async fn api_agy_workers_reset(State(core): State<AppCore>) -> impl IntoResponse {
+    crate::agents::agy::clear_agy_auth_required();
     let (recycled, active_skipped) = core.reset_agy_workers().await;
     crate::agents::clear_usage_cache(AgentProvider::Agy);
     let _ = probe_agy_account_tier().await;

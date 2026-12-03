@@ -2,7 +2,10 @@ use crate::agents::{adapter_for, AgentProvider, AgentStreamEvent, AgentTurnReque
 use crate::agy_hooks::nova_data_dir;
 use crate::models::{ChatAttachment, ChatMessage, ChatThread, NovaSettings};
 use crate::state::AppCore;
-use crate::system_tools::{kill_owned_child_tree, save_image_data_url_to_disk};
+use crate::system_tools::{
+    kill_owned_child_tree, parse_data_url_with_mime, sanitize_attachment_filename,
+    save_file_attachment_to_disk, save_image_data_url_to_disk,
+};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -177,13 +180,43 @@ pub fn validate_http_base_url(raw: &str) -> Result<String, String> {
 }
 
 pub fn parse_image_data_url(data_url: &str) -> Option<(String, String)> {
-    let trimmed = data_url.trim();
-    let (header, b64) = trimmed.split_once(";base64,")?;
-    let mime = header.strip_prefix("data:")?.trim();
-    if !mime.starts_with("image/") || b64.trim().is_empty() {
+    let (mime, b64) = parse_data_url_with_mime(data_url)?;
+    if !mime.starts_with("image/") {
         return None;
     }
-    Some((mime.to_string(), b64.trim().to_string()))
+    Some((mime, b64))
+}
+
+fn parse_pdf_data_url(data_url: &str) -> Option<String> {
+    let (mime, b64) = parse_data_url_with_mime(data_url)?;
+    if mime == "application/pdf" {
+        Some(b64)
+    } else {
+        None
+    }
+}
+
+fn attachment_is_image(att: &ChatAttachment) -> bool {
+    att.kind.as_deref().unwrap_or("image") == "image" && parse_image_data_url(&att.data_url).is_some()
+}
+
+fn format_text_file_attachment(att: &ChatAttachment) -> Option<String> {
+    let txt = att.text_content.as_deref()?;
+    if txt.is_empty() {
+        return None;
+    }
+    let capped: String = if txt.chars().count() > 48_000 {
+        format!(
+            "{}\n… (truncated)",
+            txt.chars().take(48_000).collect::<String>()
+        )
+    } else {
+        txt.to_string()
+    };
+    let name = sanitize_attachment_filename(&att.name);
+    Some(format!(
+        "<attached_file name=\"{name}\">\n{capped}\n</attached_file>"
+    ))
 }
 
 fn default_model_for_provider(provider: &str) -> &'static str {
@@ -601,31 +634,75 @@ pub fn stop_chat_run(run_id: &str) -> bool {
     true
 }
 
+fn format_cli_history_message(msg: &ChatMessage) -> String {
+    let mut parts = Vec::new();
+    let trimmed = msg.content.trim();
+    if !trimmed.is_empty() {
+        parts.push(trimmed.to_string());
+    }
+    for att in &msg.attachments {
+        if let Some(txt_block) = format_text_file_attachment(att) {
+            parts.push(txt_block);
+        } else if !attachment_is_image(att) {
+            let name = sanitize_attachment_filename(&att.name);
+            parts.push(format!("[Attached file: {name}]"));
+        }
+    }
+    parts.join("\n\n")
+}
+
 fn build_cli_chat_prompt(
     system_prompt: &str,
     history: &[ChatMessage],
     prompt: &str,
+    attached_files_block: Option<&str>,
+    has_images: bool,
     resuming_same_cli: bool,
 ) -> String {
+    let append_files = |base: String| -> String {
+        match attached_files_block.filter(|s| !s.trim().is_empty()) {
+            Some(block) => {
+                if base.trim().is_empty() {
+                    block.to_string()
+                } else {
+                    format!("{base}\n\n{block}")
+                }
+            }
+            None => base,
+        }
+    };
+
     if resuming_same_cli {
         let trimmed = prompt.trim();
-        if trimmed.is_empty() {
-            return "Please inspect the attached image(s) and help me.".to_string();
-        }
-        return trimmed.to_string();
+        let base = if trimmed.is_empty() {
+            if attached_files_block.is_some() {
+                "Please inspect the attached file(s) and help me.".to_string()
+            } else {
+                "Please inspect the attached image(s) and help me.".to_string()
+            }
+        } else {
+            trimmed.to_string()
+        };
+        return append_files(base);
     }
 
     let mut sections = Vec::new();
     sections.push(
-        "Mode: Everyday Conversational Chat (no workspace project attached). Answer the user directly in plain text/Markdown. Do NOT explore folders, run shell commands, or create/modify files unless the user explicitly attached an image path via read_file."
+        "Mode: Everyday Conversational Chat (no workspace project attached). Answer the user directly in plain text/Markdown. Do NOT explore folders, run shell commands, or create/modify files unless the user explicitly attached an image or file path to inspect via read_file."
             .to_string(),
     );
     if !system_prompt.trim().is_empty() {
         sections.push(format!("System instructions:\n{}", system_prompt.trim()));
     }
-    let recent: Vec<&ChatMessage> = history
+    let recent: Vec<(&ChatMessage, String)> = history
         .iter()
-        .filter(|m| m.error.is_none() && !m.content.trim().is_empty())
+        .filter(|m| m.error.is_none())
+        .filter_map(|m| {
+            let formatted = format_cli_history_message(m);
+            (!formatted.is_empty()).then_some((m, formatted))
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
         .rev()
         .take(12)
         .collect::<Vec<_>>()
@@ -634,29 +711,33 @@ fn build_cli_chat_prompt(
         .collect();
     if !recent.is_empty() {
         let mut hist_lines = Vec::new();
-        for msg in recent {
+        for (msg, body) in recent {
             let speaker = if msg.role == "assistant" {
                 "Assistant"
             } else {
                 "User"
             };
-            hist_lines.push(format!("{speaker}: {}", msg.content.trim()));
+            hist_lines.push(format!("{speaker}: {body}"));
         }
         sections.push(format!("Conversation history:\n{}", hist_lines.join("\n\n")));
     }
     let user_text = if prompt.trim().is_empty() {
-        "Inspect the attached image(s) and respond to what they show."
+        if attached_files_block.is_some() && !has_images {
+            "Inspect the attached file(s) and help me with them."
+        } else {
+            "Inspect the attached content and respond to what it shows."
+        }
     } else {
         prompt.trim()
     };
-    sections.push(format!("User: {user_text}"));
+    sections.push(format!("User: {}", append_files(user_text.to_string())));
     sections.join("\n\n")
 }
 
 pub fn start_chat_turn(core: AppCore, req: ChatSendRequest) -> Result<ChatSendStarted, String> {
     let provider = req.provider.trim().to_ascii_lowercase();
     if req.prompt.trim().is_empty() && req.attachments.is_empty() {
-        return Err("Enter a message or attach an image first.".to_string());
+        return Err("Enter a message or attach a file first.".to_string());
     }
 
     let settings = core.inner.lock().unwrap().settings.clone();
@@ -922,11 +1003,45 @@ async fn run_cli_relay_turn(
         .ok_or_else(|| adapter.missing_cli_error().to_string())?;
 
     let mut image_paths = Vec::new();
-    for att in &req.attachments {
-        if let Some(saved) = save_image_data_url_to_disk(&att.data_url, Some(&att.name)) {
-            image_paths.push(saved);
+    let mut file_blocks = Vec::new();
+    let mut remaining_inline_chars: usize = 6_000;
+    for att in req.attachments.iter().take(8) {
+        if attachment_is_image(att) {
+            if let Some(saved) = save_image_data_url_to_disk(&att.data_url, Some(&att.name)) {
+                image_paths.push(saved);
+            }
+            continue;
+        }
+        let clean_name = sanitize_attachment_filename(&att.name);
+        let data_opt = (!att.data_url.trim().is_empty()).then_some(att.data_url.as_str());
+        if let Some(saved) =
+            save_file_attachment_to_disk(&clean_name, att.text_content.as_deref(), data_opt)
+        {
+            let saved_str = saved.to_string_lossy();
+            let inline_opt = att.text_content.as_deref().and_then(|txt| {
+                let len = txt.chars().count();
+                if len > 0 && len <= remaining_inline_chars {
+                    remaining_inline_chars -= len;
+                    Some(txt)
+                } else {
+                    None
+                }
+            });
+            if let Some(inline) = inline_opt {
+                file_blocks.push(format!(
+                    "<attached_file name=\"{clean_name}\" path=\"{saved_str}\">\n{inline}\n</attached_file>"
+                ));
+            } else {
+                file_blocks.push(format!(
+                    "<attached_file name=\"{clean_name}\" path=\"{saved_str}\" />"
+                ));
+            }
+        } else if let Some(txt_block) = format_text_file_attachment(att) {
+            file_blocks.push(txt_block);
         }
     }
+    let attached_files_block = (!file_blocks.is_empty())
+        .then(|| format!("<attached_files>\n{}\n</attached_files>", file_blocks.join("\n")));
 
     let resuming_same_cli = req
         .cli_conversation_id
@@ -939,6 +1054,8 @@ async fn run_cli_relay_turn(
         system_prompt,
         &req.messages,
         &req.prompt,
+        attached_files_block.as_deref(),
+        !image_paths.is_empty(),
         resuming_same_cli,
     );
     let formatted_prompt = adapter.format_prompt_with_images(&composed_text, &image_paths);
@@ -1123,11 +1240,30 @@ fn build_gemini_interaction_content(text: &str, attachments: &[ChatAttachment]) 
         content.push(json!({ "type": "text", "text": text }));
     }
     for att in attachments {
-        if let Some((mime, b64)) = parse_image_data_url(&att.data_url) {
+        if attachment_is_image(att) {
+            if let Some((mime, b64)) = parse_image_data_url(&att.data_url) {
+                content.push(json!({
+                    "type": "image",
+                    "mime_type": mime,
+                    "data": b64,
+                }));
+            }
+        } else if let Some(pdf_b64) = parse_pdf_data_url(&att.data_url) {
             content.push(json!({
-                "type": "image",
-                "mime_type": mime,
-                "data": b64,
+                "type": "document",
+                "mime_type": "application/pdf",
+                "data": pdf_b64,
+            }));
+        } else if let Some(txt_block) = format_text_file_attachment(att) {
+            content.push(json!({
+                "type": "text",
+                "text": txt_block,
+            }));
+        } else {
+            let name = sanitize_attachment_filename(&att.name);
+            content.push(json!({
+                "type": "text",
+                "text": format!("[Attached file: {name}]"),
             }));
         }
     }
@@ -1268,14 +1404,33 @@ async fn run_anthropic_sse(
 fn build_anthropic_content_blocks(text: &str, attachments: &[ChatAttachment]) -> Vec<Value> {
     let mut blocks = Vec::new();
     for att in attachments {
-        if let Some((mime, b64)) = parse_image_data_url(&att.data_url) {
+        if attachment_is_image(att) {
+            if let Some((mime, b64)) = parse_image_data_url(&att.data_url) {
+                blocks.push(json!({
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": mime,
+                        "data": b64,
+                    }
+                }));
+            }
+        } else if let Some(pdf_b64) = parse_pdf_data_url(&att.data_url) {
             blocks.push(json!({
-                "type": "image",
+                "type": "document",
                 "source": {
                     "type": "base64",
-                    "media_type": mime,
-                    "data": b64,
+                    "media_type": "application/pdf",
+                    "data": pdf_b64,
                 }
+            }));
+        } else if let Some(txt_block) = format_text_file_attachment(att) {
+            blocks.push(json!({ "type": "text", "text": txt_block }));
+        } else {
+            let name = sanitize_attachment_filename(&att.name);
+            blocks.push(json!({
+                "type": "text",
+                "text": format!("[Attached file: {name}]"),
             }));
         }
     }
@@ -1367,15 +1522,48 @@ fn build_openai_message_content(text: &str, attachments: &[ChatAttachment]) -> V
     if attachments.is_empty() {
         return json!(text);
     }
+    let has_images = attachments.iter().any(attachment_is_image);
+    if !has_images {
+        let mut combined = String::new();
+        if !text.trim().is_empty() {
+            combined.push_str(text);
+        }
+        for att in attachments {
+            if let Some(txt_block) = format_text_file_attachment(att) {
+                if !combined.is_empty() {
+                    combined.push_str("\n\n");
+                }
+                combined.push_str(&txt_block);
+            } else {
+                let name = sanitize_attachment_filename(&att.name);
+                if !combined.is_empty() {
+                    combined.push_str("\n\n");
+                }
+                combined.push_str(&format!("[Attached file: {name}]"));
+            }
+        }
+        return json!(combined);
+    }
     let mut parts = Vec::new();
     if !text.trim().is_empty() {
         parts.push(json!({ "type": "text", "text": text }));
     }
     for att in attachments {
-        if parse_image_data_url(&att.data_url).is_some() {
+        if attachment_is_image(att) {
             parts.push(json!({
                 "type": "image_url",
                 "image_url": { "url": att.data_url }
+            }));
+        } else if let Some(txt_block) = format_text_file_attachment(att) {
+            parts.push(json!({
+                "type": "text",
+                "text": txt_block
+            }));
+        } else {
+            let name = sanitize_attachment_filename(&att.name);
+            parts.push(json!({
+                "type": "text",
+                "text": format!("[Attached file: {name}]")
             }));
         }
     }
@@ -1866,6 +2054,10 @@ mod tests {
                 id: "a1".to_string(),
                 name: "dot.png".to_string(),
                 data_url: "data:image/png;base64,iVBORw0KGgo=".to_string(),
+                kind: None,
+                mime_type: None,
+                size: None,
+                text_content: None,
             }],
         };
 
@@ -1905,5 +2097,82 @@ mod tests {
         let kept = filter_persistent_threads(&[mk("keep", false), mk("temp", true)]);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].id, "keep");
+    }
+
+    #[test]
+    fn encodes_text_and_pdf_attachments_across_chat_providers_and_cli() {
+        let img_att = ChatAttachment {
+            id: "a1".to_string(),
+            name: "shot.png".to_string(),
+            data_url: "data:image/png;base64,iVBORw0KGgo=".to_string(),
+            kind: Some("image".to_string()),
+            mime_type: Some("image/png".to_string()),
+            size: Some(128),
+            text_content: None,
+        };
+        let txt_att = ChatAttachment {
+            id: "a2".to_string(),
+            name: "../../src/main.rs".to_string(),
+            data_url: String::new(),
+            kind: Some("text".to_string()),
+            mime_type: Some("text/plain".to_string()),
+            size: Some(24),
+            text_content: Some("fn main() { println!(\"hi\"); }".to_string()),
+        };
+        let pdf_att = ChatAttachment {
+            id: "a3".to_string(),
+            name: "spec.pdf".to_string(),
+            data_url: "data:application/pdf;base64,JVBERi0xLjQ=".to_string(),
+            kind: Some("file".to_string()),
+            mime_type: Some("application/pdf".to_string()),
+            size: Some(1024),
+            text_content: None,
+        };
+
+        let req = ChatSendRequest {
+            thread_id: "t2".to_string(),
+            provider: "gemini".to_string(),
+            model: Some("gemini-3.8-flash".to_string()),
+            effort: None,
+            persona_id: None,
+            cli_conversation_id: None,
+            cli_provider: None,
+            messages: Vec::new(),
+            prompt: "Review these".to_string(),
+            attachments: vec![img_att.clone(), txt_att.clone(), pdf_att.clone()],
+        };
+
+        let gem_body = build_gemini_interactions_body("gemini-3.8-flash", "", &req);
+        let gem_parts = gem_body["input"][0]["content"].as_array().unwrap();
+        assert_eq!(gem_parts.len(), 4);
+        assert_eq!(gem_parts[1]["type"], "image");
+        assert_eq!(gem_parts[2]["type"], "text");
+        assert!(gem_parts[2]["text"]
+            .as_str()
+            .unwrap()
+            .contains("<attached_file name=\"main.rs\">"));
+        assert_eq!(gem_parts[3]["type"], "document");
+        assert_eq!(gem_parts[3]["mime_type"], "application/pdf");
+
+        let ant_blocks = build_anthropic_content_blocks(
+            "Check",
+            &[img_att.clone(), pdf_att.clone(), txt_att.clone()],
+        );
+        assert_eq!(ant_blocks[0]["type"], "image");
+        assert_eq!(ant_blocks[1]["type"], "document");
+        assert_eq!(ant_blocks[1]["source"]["media_type"], "application/pdf");
+        assert_eq!(ant_blocks[2]["type"], "text");
+        assert!(ant_blocks[2]["text"]
+            .as_str()
+            .unwrap()
+            .contains("fn main()"));
+
+        let oai_text_only = build_openai_message_content("Explain", &[txt_att.clone()]);
+        assert!(oai_text_only.as_str().unwrap().contains("<attached_file name=\"main.rs\">"));
+
+        let oai_mixed = build_openai_message_content("Explain", &[img_att, txt_att]);
+        let parts = oai_mixed.as_array().unwrap();
+        assert_eq!(parts[1]["type"], "image_url");
+        assert_eq!(parts[2]["type"], "text");
     }
 }
