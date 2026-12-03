@@ -361,7 +361,7 @@ pub async fn warm_agy_cli_metadata_async() -> bool {
 /// Probes the active Antigravity CLI account tier (e.g. `"Google AI Pro"`) using a fast
 /// ephemeral `agy acp --stdio` `initialize` + `authenticate` handshake, then cleans up.
 pub async fn probe_agy_account_tier() -> Option<String> {
-    if !agy::has_agy_auth_credential() {
+    if !agy::has_agy_auth_credential() || agy::is_agy_auth_paused() {
         return None;
     }
     let cli = agy::resolve_cli_path()?;
@@ -406,11 +406,19 @@ pub async fn probe_agy_account_tier() -> Option<String> {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string),
-        Err(_) => None,
+        Err(err) => {
+            if agy::looks_like_agy_auth_prompt(&err)
+                || err.to_ascii_lowercase().contains("timed out")
+            {
+                agy::mark_agy_auth_required();
+            }
+            None
+        }
     };
 
     let _ = kill_owned_child_tree(pid);
     if tier.is_some() {
+        agy::clear_agy_auth_required();
         set_cached_account_tier(tier.clone());
     }
     tier
@@ -418,6 +426,7 @@ pub async fn probe_agy_account_tier() -> Option<String> {
 
 async fn run_agy_subcommand(cli: &Path, args: &[&str], timeout_secs: u64) -> Result<String, String> {
     let mut cmd = silent_tokio_command(cli);
+    agy::apply_no_browser_tokio_env(&mut cmd);
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

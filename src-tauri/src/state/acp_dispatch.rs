@@ -1639,6 +1639,12 @@ impl AppCore {
                         .to_string(),
                 );
             }
+            if agy::is_agy_auth_paused() {
+                return Err(
+                    "Antigravity sign-in required — sign in under Settings → Agents → Antigravity."
+                        .to_string(),
+                );
+            }
             let cli_path = agy::resolve_cli_path().ok_or_else(|| {
                 "Antigravity CLI (agy.exe) not found in %LOCALAPPDATA%\\agy\\bin".to_string()
             })?;
@@ -1670,7 +1676,7 @@ impl AppCore {
                     Duration::from_secs(15),
                 )
                 .await;
-            if let Ok(auth_res) = c
+            match c
                 .call(
                     "authenticate",
                     json!({ "methodId": "oauth-personal" }),
@@ -1678,13 +1684,31 @@ impl AppCore {
                 )
                 .await
             {
-                let tier = auth_res
-                    .pointer("/_meta/antigravity/tier/name")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string);
-                crate::agy_admin::set_cached_account_tier(tier);
+                Ok(auth_res) => {
+                    agy::clear_agy_auth_required();
+                    let tier = auth_res
+                        .pointer("/_meta/antigravity/tier/name")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    crate::agy_admin::set_cached_account_tier(tier);
+                }
+                Err(err) => {
+                    if let Some(pid) = ephemeral_pid {
+                        let _ = kill_owned_child_tree(pid);
+                    }
+                    if agy::looks_like_agy_auth_prompt(&err)
+                        || err.to_ascii_lowercase().contains("timed out")
+                    {
+                        agy::mark_agy_auth_required();
+                        return Err(
+                            "Antigravity sign-in required — sign in under Settings → Agents → Antigravity."
+                                .to_string(),
+                        );
+                    }
+                    return Err(format!("Could not authenticate Antigravity CLI: {err}"));
+                }
             }
             c
         };
@@ -1693,7 +1717,22 @@ impl AppCore {
         if let Some(pid) = ephemeral_pid {
             let _ = kill_owned_child_tree(pid);
         }
-        let raw_sessions = listed?;
+        let raw_sessions = match listed {
+            Ok(sessions) => {
+                agy::clear_agy_auth_required();
+                sessions
+            }
+            Err(err) => {
+                if agy::looks_like_agy_auth_prompt(&err) {
+                    agy::mark_agy_auth_required();
+                    return Err(
+                        "Antigravity sign-in required — sign in under Settings → Agents → Antigravity."
+                            .to_string(),
+                    );
+                }
+                return Err(err);
+            }
+        };
 
         let target_ws_key = workspace_path
             .map(str::trim)

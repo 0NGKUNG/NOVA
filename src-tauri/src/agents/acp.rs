@@ -167,6 +167,7 @@ impl AcpClient {
         cfg: &AcpLaunchConfig,
     ) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<AcpNotification>), String> {
         let mut cmd = silent_std_command(cfg.program.as_os_str());
+        super::agy::apply_no_browser_std_env(&mut cmd);
         cmd.args(&cfg.args)
             .current_dir(&cfg.workspace_dir)
             .stdin(Stdio::piped())
