@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{OnceLock, RwLock};
 
 pub struct AgyAdapter;
@@ -281,6 +282,53 @@ pub fn has_agy_auth_credential() -> bool {
     has_generic_credential_target("gemini:antigravity")
 }
 
+static AGY_AUTH_PAUSED: AtomicBool = AtomicBool::new(false);
+
+pub fn is_agy_auth_paused() -> bool {
+    AGY_AUTH_PAUSED.load(Ordering::Acquire)
+}
+
+pub fn mark_agy_auth_required() {
+    AGY_AUTH_PAUSED.store(true, Ordering::Release);
+}
+
+pub fn clear_agy_auth_required() {
+    AGY_AUTH_PAUSED.store(false, Ordering::Release);
+}
+
+pub fn looks_like_agy_auth_prompt(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("accounts.google.com")
+        || lower.contains("oauth2")
+        || lower.contains("authorization code")
+        || lower.contains("manualauthurl")
+        || lower.contains("invalid_grant")
+        || lower.contains("unauthenticated")
+        || lower.contains("not authenticated")
+        || lower.contains("login required")
+        || lower.contains("please sign in")
+        || lower.contains("re-authenticate")
+        || lower.contains("token expired")
+}
+
+/// Prevents `agy.exe` from auto-launching Chrome (`rundll32 url.dll,FileProtocolHandler`)
+/// during non-interactive probes or headless turns when a stored token is expired/revoked.
+pub fn apply_no_browser_tokio_env(cmd: &mut tokio::process::Command) {
+    cmd.env("SSH_CONNECTION", "1")
+        .env("SSH_TTY", "1")
+        .env("SSH_CLIENT", "1")
+        .env("NO_BROWSER", "1")
+        .env("BROWSER", "none");
+}
+
+pub fn apply_no_browser_std_env(cmd: &mut std::process::Command) {
+    cmd.env("SSH_CONNECTION", "1")
+        .env("SSH_TTY", "1")
+        .env("SSH_CLIENT", "1")
+        .env("NO_BROWSER", "1")
+        .env("BROWSER", "none");
+}
+
 /// Resolves and caches the installed headless Antigravity CLI (`agy.exe`) path on Windows.
 pub fn resolve_cli_path() -> Option<PathBuf> {
     static AGY_CLI_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -499,31 +547,39 @@ pub fn parse_agy_models_output(raw: &str) -> Vec<AgentModelOption> {
 /// Refreshes the cached AGY model catalog asynchronously by running `agy.exe models`.
 /// Returns `true` if a non-empty live model list was parsed and stored.
 pub async fn refresh_live_models_async() -> bool {
-    if !has_agy_auth_credential() {
+    if !has_agy_auth_credential() || is_agy_auth_paused() {
         return false;
     }
     let Some(cli) = resolve_cli_path() else {
         return false;
     };
     let mut cmd = silent_tokio_command(cli);
+    apply_no_browser_tokio_env(&mut cmd);
     cmd.arg("models")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
 
-    let Ok(Ok(output)) = tokio::time::timeout(std::time::Duration::from_secs(10), cmd.output()).await
-    else {
-        return false;
+    let output = match tokio::time::timeout(std::time::Duration::from_secs(10), cmd.output()).await
+    {
+        Ok(Ok(out)) => out,
+        _ => return false,
     };
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if looks_like_agy_auth_prompt(&stdout) || looks_like_agy_auth_prompt(&stderr) {
+        mark_agy_auth_required();
+        return false;
+    }
     if !output.status.success() {
         return false;
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
     let parsed = parse_agy_models_output(&stdout);
     if parsed.is_empty() {
         return false;
     }
+    clear_agy_auth_required();
     if let Ok(mut guard) = live_models_store().write() {
         *guard = Some(parsed);
         return true;
@@ -1091,6 +1147,7 @@ impl AgentAdapter for AgyAdapter {
 
     fn spawn_turn(&self, cli_path: &Path, req: &AgentTurnRequest<'_>) -> Result<Child, String> {
         let mut cmd = silent_std_command(cli_path.as_os_str());
+        apply_no_browser_std_env(&mut cmd);
         cmd.current_dir(req.workspace_dir)
             .stdin(if req.persistent_stream {
                 Stdio::piped()
@@ -1231,8 +1288,15 @@ impl AgentAdapter for AgyAdapter {
                     "Antigravity is signed out — finish signing in to refresh usage.".to_string(),
                 );
             }
+            if is_agy_auth_paused() {
+                return Err(
+                    "Antigravity sign-in required — sign in under Settings → Agents → Antigravity."
+                        .to_string(),
+                );
+            }
             let cli = resolve_cli_path().ok_or_else(|| "AGY CLI was not found.".to_string())?;
             let mut command = silent_tokio_command(cli);
+            apply_no_browser_tokio_env(&mut command);
             command
                 .args(["--print", "/usage", "--output-format", "json"])
                 .stdin(Stdio::null())
@@ -1241,18 +1305,37 @@ impl AgentAdapter for AgyAdapter {
                 .kill_on_drop(true);
 
             let output =
-                tokio::time::timeout(std::time::Duration::from_secs(25), command.output())
+                tokio::time::timeout(std::time::Duration::from_secs(18), command.output())
                     .await
-                    .map_err(|_| "AGY usage refresh timed out.".to_string())?
+                    .map_err(|_| {
+                        mark_agy_auth_required();
+                        "AGY usage refresh timed out — sign in under Settings → Agents → Antigravity if your session expired.".to_string()
+                    })?
                     .map_err(|error| format!("Could not query AGY usage: {error}"))?;
-            parse_agy_usage_json(&output.stdout).map_err(|err| {
-                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-                if stderr.is_empty() || !err.starts_with("AGY returned unreadable usage data:") {
-                    err
-                } else {
-                    format!("AGY returned unreadable usage data: {stderr}")
+            let stdout_str = String::from_utf8_lossy(&output.stdout);
+            let stderr_str = String::from_utf8_lossy(&output.stderr);
+            if looks_like_agy_auth_prompt(&stdout_str) || looks_like_agy_auth_prompt(&stderr_str) {
+                mark_agy_auth_required();
+                return Err(
+                    "Antigravity sign-in required — sign in under Settings → Agents → Antigravity."
+                        .to_string(),
+                );
+            }
+            match parse_agy_usage_json(&output.stdout) {
+                Ok(snapshot) => {
+                    clear_agy_auth_required();
+                    Ok(snapshot)
                 }
-            })
+                Err(err) => {
+                    let stderr = stderr_str.trim().to_string();
+                    if stderr.is_empty() || !err.starts_with("AGY returned unreadable usage data:")
+                    {
+                        Err(err)
+                    } else {
+                        Err(format!("AGY returned unreadable usage data: {stderr}"))
+                    }
+                }
+            }
         })
     }
 }
@@ -1283,6 +1366,24 @@ mod tests {
     #[test]
     fn nonexistent_credential_target_returns_false_safely() {
         assert!(!has_generic_credential_target("__nova_nonexistent_test_target__"));
+    }
+
+    #[test]
+    fn auth_prompt_detector_and_circuit_breaker_work_accurately() {
+        assert!(looks_like_agy_auth_prompt(
+            "Open https://accounts.google.com/o/oauth2/auth in your browser"
+        ));
+        assert!(looks_like_agy_auth_prompt("oauth error: invalid_grant"));
+        assert!(looks_like_agy_auth_prompt("Please enter the authorization code."));
+        assert!(!looks_like_agy_auth_prompt(r#"{"models":[]}"#));
+        assert!(!looks_like_agy_auth_prompt("request timed out connecting to endpoint"));
+
+        clear_agy_auth_required();
+        assert!(!is_agy_auth_paused());
+        mark_agy_auth_required();
+        assert!(is_agy_auth_paused());
+        clear_agy_auth_required();
+        assert!(!is_agy_auth_paused());
     }
 
     #[test]
