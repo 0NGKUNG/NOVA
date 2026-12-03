@@ -8,7 +8,12 @@ import {
   AgyCliPermissionsConfig,
   ApprovalRule,
   CalendarItem,
+  ChatAttachment,
   ChatHistoryMeta,
+  ChatMessage,
+  ChatSecretsStatus,
+  ChatStreamEvent,
+  ChatThread,
   CodexLoginStatus,
   InlineShellResult,
   NovaSettings,
@@ -18,6 +23,7 @@ import {
 import { playNovaCue, SoundCue } from "./soundEngine";
 
 export const NOVA_ISLAND_FOLD_EVENT = "nova-island-fold-request";
+export const NOVA_CHAT_STREAM_EVENT = "nova:chat-stream";
 
 declare global {
   interface Window {
@@ -227,6 +233,48 @@ export const novaApi = {
   getCalendarItems: () => getJson<{ ok: boolean; items: CalendarItem[] }>("/api/calendar"),
   saveCalendarItems: (items: CalendarItem[]) =>
     postJson<{ ok: boolean; error?: string }>("/api/calendar", { items }),
+
+  getChatThreads: () => getJson<{ ok: boolean; threads: ChatThread[] }>("/api/chat/threads"),
+  saveChatThreads: (threads: ChatThread[]) =>
+    postJson<{ ok: boolean; error?: string }>("/api/chat/threads", { threads }),
+  sendChatMessage: (payload: {
+    threadId: string;
+    provider: string;
+    model?: string | null;
+    effort?: string | null;
+    personaId?: string;
+    cliConversationId?: string | null;
+    cliProvider?: string | null;
+    messages: ChatMessage[];
+    prompt: string;
+    attachments: ChatAttachment[];
+  }) =>
+    postJson<{
+      ok: boolean;
+      runId?: string;
+      messageId?: string;
+      provider?: string;
+      model?: string | null;
+      error?: string;
+    }>("/api/chat/send", payload),
+  stopChatRun: (runId: string) =>
+    postJson<{ ok: boolean; stopped?: boolean }>("/api/chat/stop", { runId }),
+  getChatSecretsStatus: () =>
+    getJson<{ ok: boolean; status: ChatSecretsStatus }>("/api/chat/secrets/status"),
+  setChatSecret: (provider: string, apiKey: string) =>
+    postJson<{ ok: boolean; status?: ChatSecretsStatus; error?: string }>("/api/chat/secrets", {
+      provider,
+      apiKey,
+    }),
+  testChatProvider: (payload: { provider: string; model?: string | null; baseUrl?: string | null }) =>
+    postJson<{ ok: boolean; latencyMs?: number; message?: string; error?: string }>(
+      "/api/chat/test",
+      payload
+    ),
+  listLocalChatModels: (baseUrl?: string | null) =>
+    postJson<{ ok: boolean; models?: string[]; error?: string }>("/api/chat/local-models", {
+      baseUrl,
+    }),
 
   resolveApproval: (
     approvalId: string,
@@ -553,7 +601,9 @@ export const novaApi = {
       // ignore
     }
   },
-  openHubWindow: async (section?: "general" | "agents" | "agy_workspace" | "hooks") => {
+  openHubWindow: async (
+    section?: "general" | "agents" | "chat" | "calendar" | "focus" | "agy_workspace" | "hooks"
+  ) => {
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent(NOVA_ISLAND_FOLD_EVENT));
     }
@@ -606,6 +656,12 @@ export function connectNovaRealtime(handlers: {
             if (msg.sound) {
               playNovaCue(msg.sound as SoundCue, soundEnabledRef);
             }
+          } else if (msg.type === "chat_stream") {
+            window.dispatchEvent(
+              new CustomEvent<ChatStreamEvent>(NOVA_CHAT_STREAM_EVENT, {
+                detail: msg as ChatStreamEvent,
+              })
+            );
           }
         } catch {
           // ignore malformed frame

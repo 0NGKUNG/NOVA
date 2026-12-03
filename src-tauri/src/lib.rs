@@ -1,6 +1,7 @@
 pub mod agy_admin;
 pub mod agy_hooks;
 pub mod agents;
+pub mod chat;
 pub mod models;
 pub mod risk;
 pub mod server;

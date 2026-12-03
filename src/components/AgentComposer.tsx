@@ -174,7 +174,7 @@ export const AgentBrandIcon: React.FC<{
   />
 );
 
-const AttachmentStrip: React.FC<{
+export const AttachmentStrip: React.FC<{
   images: AttachedImageItem[];
   onRemove: (id: string) => void;
 }> = ({ images, onRemove }) => {
@@ -411,6 +411,9 @@ interface UnifiedComposerProps {
   isNewChat?: boolean;
   onStarted?: () => void;
   onRequestNewChat?: () => void;
+  initialPrompt?: string;
+  initialPromptSeq?: number;
+  initialImages?: AttachedImageItem[];
 }
 
 /**
@@ -426,6 +429,9 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
   isNewChat = false,
   onStarted,
   onRequestNewChat,
+  initialPrompt,
+  initialPromptSeq,
+  initialImages,
 }) => {
   const enabledAgents = useMemo(() => getEnabledAgentDescriptors(snapshot), [snapshot]);
   const defaultProvider = useMemo(() => resolveDefaultAgentProvider(snapshot), [snapshot]);
@@ -539,6 +545,23 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
   ]);
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const lastHandoffSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!initialPromptSeq || initialPromptSeq === lastHandoffSeqRef.current) return;
+    lastHandoffSeqRef.current = initialPromptSeq;
+    if (typeof initialPrompt === "string" && initialPrompt.trim()) {
+      setText(initialPrompt);
+      setAutocompleteDismissed(true);
+    }
+    if (Array.isArray(initialImages) && initialImages.length > 0) {
+      setImages(initialImages.slice(0, MAX_IMAGES));
+    }
+    window.requestAnimationFrame(() => {
+      autoResizeComposerTextarea(inputRef.current, compact ? 42 : 48);
+      inputRef.current?.focus();
+    });
+  }, [initialPrompt, initialPromptSeq, initialImages, compact]);
   const inputRowRef = useRef<HTMLDivElement | null>(null);
   const autocompleteMenuRef = useRef<HTMLDivElement | null>(null);
   const fileSearchSeqRef = useRef(0);
@@ -1558,11 +1581,17 @@ export const NewRunBar: React.FC<{
   snapshot: NovaSnapshot;
   workspacePath?: string;
   onStarted?: () => void;
-}> = ({ snapshot, workspacePath, onStarted }) => (
+  initialPrompt?: string;
+  initialPromptSeq?: number;
+  initialImages?: AttachedImageItem[];
+}> = ({ snapshot, workspacePath, onStarted, initialPrompt, initialPromptSeq, initialImages }) => (
   <UnifiedAgentComposer
     snapshot={snapshot}
     workspacePath={workspacePath}
     isNewChat={true}
     onStarted={onStarted}
+    initialPrompt={initialPrompt}
+    initialPromptSeq={initialPromptSeq}
+    initialImages={initialImages}
   />
 );
