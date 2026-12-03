@@ -1595,6 +1595,12 @@ impl AppCore {
         let client = if let Some(c) = existing_client {
             c
         } else {
+            if !agy::has_agy_auth_credential() {
+                return Err(
+                    "Antigravity is signed out — finish signing in to view past sessions."
+                        .to_string(),
+                );
+            }
             let cli_path = agy::resolve_cli_path().ok_or_else(|| {
                 "Antigravity CLI (agy.exe) not found in %LOCALAPPDATA%\\agy\\bin".to_string()
             })?;

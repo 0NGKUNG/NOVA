@@ -258,6 +258,9 @@ pub async fn warm_agy_cli_metadata_async() -> bool {
 /// Probes the active Antigravity CLI account tier (e.g. `"Google AI Pro"`) using a fast
 /// ephemeral `agy acp --stdio` `initialize` + `authenticate` handshake, then cleans up.
 pub async fn probe_agy_account_tier() -> Option<String> {
+    if !agy::has_agy_auth_credential() {
+        return None;
+    }
     let cli = agy::resolve_cli_path()?;
     let cwd_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let launch = AcpLaunchConfig {
