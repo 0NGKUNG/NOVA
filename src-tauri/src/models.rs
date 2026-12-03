@@ -71,8 +71,196 @@ fn default_calendar_reminder_minutes() -> u32 {
     15
 }
 
+fn default_focus_minutes() -> u32 {
+    25
+}
+
+fn default_focus_short_break_minutes() -> u32 {
+    5
+}
+
+fn default_focus_long_break_minutes() -> u32 {
+    15
+}
+
 fn default_time_format() -> String {
     "24h".to_string()
+}
+
+fn default_chat_provider() -> String {
+    "cli_agy".to_string()
+}
+
+fn default_chat_persona_id() -> String {
+    "general".to_string()
+}
+
+fn default_chat_temperature() -> f32 {
+    0.7
+}
+
+fn default_chat_personas() -> Vec<ChatPersonaPreset> {
+    vec![
+        ChatPersonaPreset {
+            id: "general".to_string(),
+            name: "General".to_string(),
+            description: "Clear, concise everyday assistant for quick answers and ideas.".to_string(),
+            system_prompt: "You are NOVA, a helpful, concise everyday AI assistant. Answer directly, accurately, and clearly using clean Markdown when helpful.".to_string(),
+            built_in: true,
+        },
+        ChatPersonaPreset {
+            id: "study".to_string(),
+            name: "Study Tutor".to_string(),
+            description: "Step-by-step CS & Software Engineering explanations with intuition first.".to_string(),
+            system_prompt: "You are NOVA Study Tutor for a Software Engineering student. Explain concepts with clear intuition first, concrete examples, edge cases, and time/space complexity when relevant.".to_string(),
+            built_in: true,
+        },
+        ChatPersonaPreset {
+            id: "bilingual".to_string(),
+            name: "Bilingual EN/TH".to_string(),
+            description: "Natural Thai + English technical code-switching and translation.".to_string(),
+            system_prompt: "You are NOVA Bilingual Assistant fluent in Thai (ภาษาไทย) and English. Match the user's language naturally, keep technical terms in English when clearer, and help translate or proofread cleanly.".to_string(),
+            built_in: true,
+        },
+        ChatPersonaPreset {
+            id: "code".to_string(),
+            name: "Code Explainer".to_string(),
+            description: "Diagnose errors, trace bugs, and explain snippets without editing files.".to_string(),
+            system_prompt: "You are NOVA Code Explainer. Analyze code snippets, stack traces, and architecture questions concisely. Point out root causes, pitfalls, and clean fixes.".to_string(),
+            built_in: true,
+        },
+    ]
+}
+
+fn default_chat_providers() -> std::collections::BTreeMap<String, ChatProviderConfig> {
+    let mut map = std::collections::BTreeMap::new();
+    map.insert(
+        "ollama".to_string(),
+        ChatProviderConfig {
+            model: Some("gemma4:12b".to_string()),
+            base_url: Some("http://127.0.0.1:11434/v1".to_string()),
+        },
+    );
+    map
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatPersonaPreset {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub system_prompt: String,
+    #[serde(default)]
+    pub built_in: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatProviderConfig {
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSettings {
+    #[serde(default = "default_chat_provider")]
+    pub default_provider: String,
+    #[serde(default)]
+    pub default_model: Option<String>,
+    #[serde(default = "default_chat_persona_id")]
+    pub active_persona_id: String,
+    #[serde(default)]
+    pub system_prompt: String,
+    #[serde(default = "default_chat_personas")]
+    pub personas: Vec<ChatPersonaPreset>,
+    #[serde(default = "default_chat_temperature")]
+    pub temperature: f32,
+    #[serde(default)]
+    pub default_temporary_mode: bool,
+    #[serde(default = "default_true")]
+    pub enter_to_send: bool,
+    #[serde(default = "default_chat_providers")]
+    pub providers: std::collections::BTreeMap<String, ChatProviderConfig>,
+}
+
+impl Default for ChatSettings {
+    fn default() -> Self {
+        Self {
+            default_provider: default_chat_provider(),
+            default_model: None,
+            active_persona_id: default_chat_persona_id(),
+            system_prompt: String::new(),
+            personas: default_chat_personas(),
+            temperature: default_chat_temperature(),
+            default_temporary_mode: false,
+            enter_to_send: true,
+            providers: default_chat_providers(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatAttachment {
+    pub id: String,
+    pub name: String,
+    pub data_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessage {
+    pub id: String,
+    pub role: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub reasoning: Option<String>,
+    #[serde(default)]
+    pub attachments: Vec<ChatAttachment>,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatThread {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub ephemeral: bool,
+    #[serde(default = "default_chat_provider")]
+    pub provider: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default = "default_chat_persona_id")]
+    pub persona_id: String,
+    #[serde(default)]
+    pub cli_conversation_id: Option<String>,
+    #[serde(default)]
+    pub cli_provider: Option<String>,
+    #[serde(default)]
+    pub messages: Vec<ChatMessage>,
 }
 
 fn default_calendar_tags() -> Vec<String> {
@@ -225,9 +413,21 @@ pub struct NovaSettings {
     /// Minutes before a scheduled Calendar event to show a reminder (0 = off)
     #[serde(default = "default_calendar_reminder_minutes")]
     pub calendar_reminder_minutes: u32,
+    /// Novadoro focus block duration in minutes
+    #[serde(default = "default_focus_minutes")]
+    pub focus_minutes: u32,
+    /// Novadoro short break duration in minutes
+    #[serde(default = "default_focus_short_break_minutes")]
+    pub focus_short_break_minutes: u32,
+    /// Novadoro long break duration in minutes
+    #[serde(default = "default_focus_long_break_minutes")]
+    pub focus_long_break_minutes: u32,
     /// Clock & Calendar time display format: "24h" (default) | "12h"
     #[serde(default = "default_time_format")]
     pub time_format: String,
+    /// Everyday Chat tab configuration (never stores API keys)
+    #[serde(default)]
+    pub chat: ChatSettings,
 }
 
 impl Default for NovaSettings {
@@ -247,7 +447,11 @@ impl Default for NovaSettings {
             calendar_tags: default_calendar_tags(),
             calendar_dot_tags: Vec::new(),
             calendar_reminder_minutes: default_calendar_reminder_minutes(),
+            focus_minutes: default_focus_minutes(),
+            focus_short_break_minutes: default_focus_short_break_minutes(),
+            focus_long_break_minutes: default_focus_long_break_minutes(),
             time_format: default_time_format(),
+            chat: ChatSettings::default(),
         }
     }
 }

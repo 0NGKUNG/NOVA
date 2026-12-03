@@ -503,13 +503,12 @@ test("Removed features are completely deleted front-to-back (files, routes, Carg
   assert.equal(fs.existsSync(path.resolve("src/components/Nova.tsx")), true, "Nova mascot component must exist");
 
   const cargoToml = fs.readFileSync(path.resolve("src-tauri/Cargo.toml"), "utf8");
-  for (const removedDep of ["tauri-plugin-autostart", "tauri-plugin-global-shortcut", "reqwest", "keyring", "qrcode"]) {
+  for (const removedDep of ["tauri-plugin-autostart", "tauri-plugin-global-shortcut", "keyring", "qrcode"]) {
     assert.equal(cargoToml.includes(removedDep), false, `Removed dependency ${removedDep} must not exist in Cargo.toml`);
   }
 
   const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
   for (const removedRoute of [
-    "/chat/send",
     "/voice/transcribe",
     "/voice/paste",
     "/voice/notes",
@@ -519,12 +518,23 @@ test("Removed features are completely deleted front-to-back (files, routes, Carg
     "/media",
     "/github",
     "/quota",
-    "/secrets/",
+    '"/secrets/',
     "/account/switch",
     "/recap/devlog",
     "0.0.0.0",
   ]) {
     assert.equal(serverRs.includes(removedRoute), false, `Removed route/binding ${removedRoute} must not exist in server.rs`);
+  }
+
+  for (const chatRoute of ["/chat/threads", "/chat/send", "/chat/stop", "/chat/secrets/status"]) {
+    assert.equal(serverRs.includes(chatRoute), true, `Chat route ${chatRoute} must exist in server.rs`);
+  }
+  for (const chatFile of [
+    "src-tauri/src/chat.rs",
+    "src/components/ChatPanel.tsx",
+    "src/components/ChatSettingsSection.tsx",
+  ]) {
+    assert.equal(fs.existsSync(path.resolve(chatFile)), true, `${chatFile} must exist`);
   }
 
   const cap = JSON.parse(fs.readFileSync(path.resolve("src-tauri/capabilities/default.json"), "utf8"));

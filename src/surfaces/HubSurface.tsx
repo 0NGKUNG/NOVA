@@ -4,9 +4,11 @@ import {
   Check,
   ChevronRight,
   Cpu,
+  MessageSquare,
   Plus,
   Search,
   SlidersHorizontal,
+  Timer,
   Trash2,
   X,
 } from "lucide-react";
@@ -16,12 +18,13 @@ import { normalizeCalendarDotTags, normalizeCalendarTags } from "../lib/calendar
 import { Nova } from "../components/Nova";
 import { NovaSelect, NovaSwitch, SettingRow, StatusBanner } from "../components/NovaSwitch";
 import { AgentsFocusTarget, AgentsSettingsSection } from "../components/AgentsSettingsSection";
+import { ChatSettingsSection } from "../components/ChatSettingsSection";
 
 interface HubSurfaceProps {
   snapshot: NovaSnapshot;
 }
 
-type SettingsSection = "general" | "agents" | "calendar";
+type SettingsSection = "general" | "agents" | "chat" | "calendar" | "focus";
 
 function formatAppPresetLabel(preset?: string): string {
   switch (preset) {
@@ -57,7 +60,9 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
       };
       if (
         parsed.section &&
-        ["general", "agents", "calendar", "agy_workspace", "hooks"].includes(parsed.section) &&
+        ["general", "agents", "chat", "calendar", "focus", "agy_workspace", "hooks"].includes(
+          parsed.section
+        ) &&
         (!parsed.ts || Date.now() - parsed.ts < 15_000)
       ) {
         if (parsed.section === "agy_workspace") {
@@ -165,11 +170,25 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
       icon: <Cpu size={15} />,
     },
     {
+      id: "chat",
+      label: "Chat",
+      keywords:
+        "chat ai everyday gemini openai claude anthropic groq openrouter ollama lm studio local api key persona system prompt temporary ephemeral model temperature history",
+      icon: <MessageSquare size={15} />,
+    },
+    {
       id: "calendar",
       label: "Calendar",
       keywords:
         "calendar week start monday sunday tags repeat dots reminders notifications upcoming events",
       icon: <CalendarDays size={15} />,
+    },
+    {
+      id: "focus",
+      label: "Focus",
+      keywords:
+        "focus pomodoro novadoro timer break work block duration minutes",
+      icon: <Timer size={15} />,
     },
   ];
 
@@ -794,6 +813,88 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
               </section>
             </div>
           )}
+
+          {/* FOCUS / NOVADORO */}
+          {section === "focus" && (
+            <div className="hub-section">
+              <header className="hub-page-header">
+                <h2>Focus</h2>
+              </header>
+
+              <section className="hub-card settings-group-card general-v5-card">
+                <div className="general-v5-card-head">
+                  <h3>Novadoro Timer</h3>
+                  <p className="agent-rail-panel-desc">
+                    Configure default session durations for the compact Focus popover and live pill dial.
+                  </p>
+                </div>
+                <div className="settings-rows agent-rail-settings-rows">
+                  <SettingRow
+                    title="Focus block"
+                    description="Length of a single deep work session."
+                  >
+                    <NovaSelect
+                      ariaLabel="Focus block duration"
+                      value={String(settings.focusMinutes ?? 25)}
+                      options={[15, 20, 25, 30, 45, 50, 60].map((m) => ({
+                        value: String(m),
+                        label: `${m} min`,
+                      }))}
+                      onChange={(val) =>
+                        void novaApi.saveSettings({
+                          ...settings,
+                          focusMinutes: Number(val),
+                        })
+                      }
+                    />
+                  </SettingRow>
+
+                  <SettingRow
+                    title="Short break"
+                    description="Rest interval between standard focus blocks."
+                  >
+                    <NovaSelect
+                      ariaLabel="Short break duration"
+                      value={String(settings.focusShortBreakMinutes ?? 5)}
+                      options={[3, 5, 10, 15].map((m) => ({
+                        value: String(m),
+                        label: `${m} min`,
+                      }))}
+                      onChange={(val) =>
+                        void novaApi.saveSettings({
+                          ...settings,
+                          focusShortBreakMinutes: Number(val),
+                        })
+                      }
+                    />
+                  </SettingRow>
+
+                  <SettingRow
+                    title="Long break"
+                    description="Extended recharge interval after completing four focus blocks."
+                  >
+                    <NovaSelect
+                      ariaLabel="Long break duration"
+                      value={String(settings.focusLongBreakMinutes ?? 15)}
+                      options={[10, 15, 20, 30].map((m) => ({
+                        value: String(m),
+                        label: `${m} min`,
+                      }))}
+                      onChange={(val) =>
+                        void novaApi.saveSettings({
+                          ...settings,
+                          focusLongBreakMinutes: Number(val),
+                        })
+                      }
+                    />
+                  </SettingRow>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* CHAT */}
+          {section === "chat" && <ChatSettingsSection snapshot={snapshot} />}
 
           {/* 2. AGENTS (UNIFIED BRAND TABS: ANTIGRAVITY [CLI + APP] & CODEX) */}
           {section === "agents" && (

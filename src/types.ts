@@ -165,6 +165,96 @@ export interface CalendarItem {
   doneDates: Record<string, boolean>;
 }
 
+export type ChatProviderId =
+  | "cli_agy"
+  | "cli_codex"
+  | "gemini"
+  | "openai"
+  | "anthropic"
+  | "groq"
+  | "openrouter"
+  | "ollama";
+
+export interface ChatPersonaPreset {
+  id: string;
+  name: string;
+  description: string;
+  systemPrompt: string;
+  builtIn?: boolean;
+}
+
+export interface ChatProviderConfig {
+  model?: string | null;
+  baseUrl?: string | null;
+}
+
+export interface ChatSettings {
+  defaultProvider: ChatProviderId;
+  defaultModel?: string | null;
+  activePersonaId: string;
+  systemPrompt: string;
+  personas: ChatPersonaPreset[];
+  temperature: number;
+  defaultTemporaryMode: boolean;
+  enterToSend: boolean;
+  providers: Record<string, ChatProviderConfig>;
+}
+
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  dataUrl: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  reasoning?: string | null;
+  attachments: ChatAttachment[];
+  provider?: ChatProviderId | string | null;
+  model?: string | null;
+  createdAt: string;
+  error?: string | null;
+}
+
+export interface ChatThread {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  pinned: boolean;
+  ephemeral: boolean;
+  provider: ChatProviderId;
+  model?: string | null;
+  effort?: string | null;
+  personaId: string;
+  cliConversationId?: string | null;
+  cliProvider?: string | null;
+  messages: ChatMessage[];
+}
+
+export interface ChatSecretsStatus {
+  configured: Record<string, boolean>;
+  masked: Record<string, string | null>;
+}
+
+export interface ChatStreamEvent {
+  type: "chat_stream";
+  event: "start" | "delta" | "reasoning" | "done" | "error";
+  runId: string;
+  threadId: string;
+  messageId: string;
+  provider?: string;
+  model?: string | null;
+  delta?: string;
+  text?: string;
+  content?: string;
+  reasoning?: string | null;
+  cliConversationId?: string | null;
+  error?: string;
+}
+
 export interface NovaSettings {
   islandCollapseDelayMs?: number;
   suppressFullscreen: boolean;
@@ -180,7 +270,11 @@ export interface NovaSettings {
   calendarTags?: string[];
   calendarDotTags?: string[];
   calendarReminderMinutes?: number;
+  focusMinutes?: number;
+  focusShortBreakMinutes?: number;
+  focusLongBreakMinutes?: number;
   timeFormat?: TimeFormat;
+  chat?: ChatSettings;
 }
 
 export interface RiskAssessment {

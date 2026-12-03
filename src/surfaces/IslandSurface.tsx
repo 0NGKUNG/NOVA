@@ -9,12 +9,25 @@ import {
   Cpu,
   ExternalLink,
   FolderGit2,
+  MessageSquare,
   Plus,
   Settings,
   X,
 } from "lucide-react";
-import { AgentSession, CalendarItem, NovaSnapshot } from "../types";
-import { isTauriRuntime, NOVA_ISLAND_FOLD_EVENT, novaApi } from "../lib/novaClient";
+import {
+  AgentSession,
+  CalendarItem,
+  ChatSecretsStatus,
+  ChatStreamEvent,
+  ChatThread,
+  NovaSnapshot,
+} from "../types";
+import {
+  isTauriRuntime,
+  NOVA_CHAT_STREAM_EVENT,
+  NOVA_ISLAND_FOLD_EVENT,
+  novaApi,
+} from "../lib/novaClient";
 import { getRecentProjectPaths, rememberRecentProjectPath } from "../lib/projectHistory";
 import { listenForNativeDialogState, withNativeDialog } from "../lib/nativeDialog";
 import {
@@ -22,10 +35,29 @@ import {
   saveCachedCalendarItems,
 } from "../lib/calendarStore";
 import {
+  completeFocusBlock,
+  computeFocusProgress,
+  FocusPhase,
+  FocusTimerState,
+  formatFocusClock,
+  formatLocalDayKey,
+  getFocusPhaseTitle,
+  getPhaseDurationSec,
+  loadFocusState,
+  normalizeFocusDurations,
+  pauseFocusTimer,
+  resetFocusTimer,
+  resolveFocusRemainingSec,
+  saveFocusState,
+  selectFocusPhase,
+  startFocusTimer,
+} from "../lib/focusStore";
+import {
   AgentCompletionNotification,
   buildNotificationFeed,
   CalendarNotificationItem,
   computeCalendarNotifications,
+  FocusCompletionNotification,
   MAX_AGENT_COMPLETION_NOTIFICATIONS,
 } from "../lib/notifications";
 import {
@@ -74,6 +106,15 @@ import {
 } from "../agents/agyAccountSnapshots";
 import { ProjectSelectHero } from "../components/ProjectSelectHero";
 import { CalendarPanel } from "../components/CalendarPanel";
+import { ChatPanel } from "../components/ChatPanel";
+import { AttachedImageItem } from "../components/AgentComposer";
+import {
+  createChatThread,
+  loadCachedChatThreads,
+  normalizeChatSettings,
+  saveCachedChatThreads,
+} from "../lib/chatStore";
+import { FocusPopover } from "../components/FocusPopover";
 import { NotificationsPopover } from "../components/NotificationsPopover";
 
 interface IslandSurfaceProps {
@@ -82,7 +123,7 @@ interface IslandSurfaceProps {
 }
 
 type IslandSurfaceMode = "workspace" | "alert";
-type IslandModuleTabId = "agents" | "calendar";
+type IslandModuleTabId = "agents" | "chat" | "calendar";
 
 interface IslandModuleTabDef {
   id: IslandModuleTabId;
@@ -91,6 +132,7 @@ interface IslandModuleTabDef {
 
 const ISLAND_MODULE_TABS: readonly IslandModuleTabDef[] = [
   { id: "agents", label: "Agents" },
+  { id: "chat", label: "Chat" },
   { id: "calendar", label: "Calendar" },
 ];
 
@@ -188,12 +230,62 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     loadCachedCalendarItems()
   );
   const [calendarHydrated, setCalendarHydrated] = useState(false);
+
+  const normalizedChatSettings = useMemo(
+    () => normalizeChatSettings(settings.chat),
+    [settings.chat]
+  );
+  const [chatThreads, setChatThreads] = useState<ChatThread[]>(() => loadCachedChatThreads());
+  const [ephemeralChatThread, setEphemeralChatThread] = useState<ChatThread | null>(() =>
+    normalizedChatSettings.defaultTemporaryMode
+      ? createChatThread({
+          provider: normalizedChatSettings.defaultProvider,
+          model: normalizedChatSettings.defaultModel ?? null,
+          personaId: normalizedChatSettings.activePersonaId,
+          ephemeral: true,
+        })
+      : null
+  );
+  const [activeChatId, setActiveChatId] = useState<string>(() => {
+    const cached = loadCachedChatThreads();
+    return cached[0]?.id ?? "";
+  });
+  const [chatStreamingRun, setChatStreamingRun] = useState<{
+    runId: string;
+    threadId: string;
+    messageId: string;
+  } | null>(null);
+  const [chatSecretsStatus, setChatSecretsStatus] = useState<ChatSecretsStatus | null>(null);
+  const [agentHandoffDraft, setAgentHandoffDraft] = useState<{
+    prompt: string;
+    seq: number;
+    images: AttachedImageItem[];
+  } | null>(null);
   const [dismissedCalNotiIds, setDismissedCalNotiIds] = useState<string[]>([]);
   const [snoozedCalNotiUntil, setSnoozedCalNotiUntil] = useState<Record<string, number>>({});
   const [agentCompletionNotis, setAgentCompletionNotis] = useState<AgentCompletionNotification[]>(
     []
   );
+  const [focusCompletionNotis, setFocusCompletionNotis] = useState<FocusCompletionNotification[]>(
+    []
+  );
   const [notiPopoverOpen, setNotiPopoverOpen] = useState(false);
+  const [focusPopoverOpen, setFocusPopoverOpen] = useState(false);
+  const focusPopoverOpenRef = useRef<boolean>(false);
+  focusPopoverOpenRef.current = focusPopoverOpen;
+  const focusDurations = useMemo(
+    () =>
+      normalizeFocusDurations({
+        focusMinutes: settings.focusMinutes,
+        shortBreakMinutes: settings.focusShortBreakMinutes,
+        longBreakMinutes: settings.focusLongBreakMinutes,
+      }),
+    [settings.focusMinutes, settings.focusShortBreakMinutes, settings.focusLongBreakMinutes]
+  );
+  const [focusState, setFocusState] = useState<FocusTimerState>(() =>
+    loadFocusState(focusDurations)
+  );
+  const [focusTickMs, setFocusTickMs] = useState<number>(() => Date.now());
   const [calendarJumpTarget, setCalendarJumpTarget] = useState<{
     dateKey: string;
     seq: number;
@@ -413,6 +505,220 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     });
   }, []);
 
+  const refreshChatSecretsStatus = useCallback(() => {
+    void novaApi
+      .getChatSecretsStatus()
+      .then((res) => {
+        if (res?.ok && res.status) setChatSecretsStatus(res.status);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Hydrate persisted Chat threads and secrets status from NOVA Core on mount
+  useEffect(() => {
+    let cancelled = false;
+    void novaApi
+      .getChatThreads()
+      .then((res) => {
+        if (cancelled || !res || !Array.isArray(res.threads)) return;
+        setChatThreads((current) => {
+          if (res.threads.length === 0 && current.length > 0) {
+            void novaApi.saveChatThreads(current).catch(() => {});
+            return current;
+          }
+          saveCachedChatThreads(res.threads);
+          return res.threads;
+        });
+      })
+      .catch(() => {});
+    refreshChatSecretsStatus();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshChatSecretsStatus]);
+
+  // Keep at least one active thread available for ChatPanel
+  const activeChatThread = useMemo<ChatThread>(() => {
+    if (ephemeralChatThread && (activeChatId === ephemeralChatThread.id || !activeChatId)) {
+      return ephemeralChatThread;
+    }
+    const found = chatThreads.find((t) => t.id === activeChatId);
+    if (found) return found;
+    if (chatThreads.length > 0) return chatThreads[0];
+    if (ephemeralChatThread) return ephemeralChatThread;
+    return createChatThread({
+      provider: normalizedChatSettings.defaultProvider,
+      model: normalizedChatSettings.defaultModel ?? null,
+      personaId: normalizedChatSettings.activePersonaId,
+      ephemeral: normalizedChatSettings.defaultTemporaryMode,
+    });
+  }, [activeChatId, chatThreads, ephemeralChatThread, normalizedChatSettings]);
+
+  const commitChatThreads = useCallback((updater: (prev: ChatThread[]) => ChatThread[]) => {
+    setChatThreads((prev) => {
+      const next = updater(prev);
+      saveCachedChatThreads(next);
+      void novaApi.saveChatThreads(next).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const handleSelectChatThread = useCallback((threadId: string) => {
+    setActiveChatId(threadId);
+  }, []);
+
+  const handleCreateChatThread = useCallback(
+    (opts?: { ephemeral?: boolean }) => {
+      const isEph = Boolean(opts?.ephemeral);
+      const fresh = createChatThread({
+        provider: normalizedChatSettings.defaultProvider,
+        model: normalizedChatSettings.defaultModel ?? null,
+        personaId: normalizedChatSettings.activePersonaId,
+        ephemeral: isEph,
+      });
+      if (isEph) {
+        setEphemeralChatThread(fresh);
+        setActiveChatId(fresh.id);
+      } else {
+        setEphemeralChatThread(null);
+        commitChatThreads((prev) => [fresh, ...prev]);
+        setActiveChatId(fresh.id);
+      }
+    },
+    [commitChatThreads, normalizedChatSettings]
+  );
+
+  const handleUpdateChatThread = useCallback(
+    (threadId: string, updater: (prev: ChatThread) => ChatThread) => {
+      if (ephemeralChatThread && ephemeralChatThread.id === threadId) {
+        setEphemeralChatThread((prev) => (prev && prev.id === threadId ? updater(prev) : prev));
+        return;
+      }
+      commitChatThreads((prev) => {
+        const exists = prev.some((t) => t.id === threadId);
+        if (exists) {
+          return prev.map((t) => (t.id === threadId ? updater(t) : t));
+        }
+        const created = updater(activeChatThread);
+        return created.ephemeral ? prev : [created, ...prev];
+      });
+      setActiveChatId(threadId);
+    },
+    [activeChatThread, commitChatThreads, ephemeralChatThread]
+  );
+
+  const handleSaveEphemeralChatThread = useCallback(() => {
+    if (!ephemeralChatThread) return;
+    const saved: ChatThread = {
+      ...ephemeralChatThread,
+      ephemeral: false,
+      title:
+        ephemeralChatThread.title === "Temporary chat"
+          ? "Saved chat"
+          : ephemeralChatThread.title,
+      updatedAt: new Date().toISOString(),
+    };
+    setEphemeralChatThread(null);
+    commitChatThreads((prev) => [saved, ...prev.filter((t) => t.id !== saved.id)]);
+    setActiveChatId(saved.id);
+  }, [commitChatThreads, ephemeralChatThread]);
+
+  const handleDeleteChatThread = useCallback(
+    (threadId: string) => {
+      if (ephemeralChatThread && ephemeralChatThread.id === threadId) {
+        setEphemeralChatThread(null);
+        setActiveChatId(chatThreads[0]?.id ?? "");
+        return;
+      }
+      commitChatThreads((prev) => {
+        const remaining = prev.filter((t) => t.id !== threadId);
+        if (activeChatId === threadId) {
+          setActiveChatId(remaining[0]?.id ?? "");
+        }
+        return remaining;
+      });
+    },
+    [activeChatId, chatThreads, commitChatThreads, ephemeralChatThread]
+  );
+
+  // Listen for real-time Chat SSE/CLI deltas regardless of which Island tab is currently active
+  useEffect(() => {
+    const onChatStream = (ev: Event) => {
+      const detail = (ev as CustomEvent<ChatStreamEvent>).detail;
+      if (!detail || !detail.threadId || !detail.messageId) return;
+
+      const applyEventToThread = (thread: ChatThread): ChatThread => {
+        if (thread.id !== detail.threadId) return thread;
+        const nextMsgs = thread.messages.map((m) => {
+          if (m.id !== detail.messageId) return m;
+          if (detail.event === "delta") {
+            return { ...m, content: `${m.content}${detail.delta ?? ""}` };
+          }
+          if (detail.event === "reasoning") {
+            return {
+              ...m,
+              reasoning: `${m.reasoning ?? ""}${detail.text ?? ""}`,
+            };
+          }
+          if (detail.event === "done") {
+            return {
+              ...m,
+              content:
+                detail.content && detail.content.length >= m.content.length
+                  ? detail.content
+                  : m.content,
+              reasoning: detail.reasoning ?? m.reasoning ?? null,
+              model: detail.model ?? m.model ?? null,
+              error: null,
+            };
+          }
+          if (detail.event === "error") {
+            return {
+              ...m,
+              error: detail.error || "Chat request failed.",
+            };
+          }
+          return m;
+        });
+
+        return {
+          ...thread,
+          updatedAt: new Date().toISOString(),
+          cliConversationId: detail.cliConversationId ?? thread.cliConversationId ?? null,
+          cliProvider: detail.cliConversationId
+            ? detail.provider ?? thread.provider
+            : thread.cliProvider ?? null,
+          messages: nextMsgs,
+        };
+      };
+
+      const isFinal = detail.event === "done" || detail.event === "error";
+      setEphemeralChatThread((prev) => {
+        if (!prev || prev.id !== detail.threadId) return prev;
+        return applyEventToThread(prev);
+      });
+
+      setChatThreads((prev) => {
+        if (!prev.some((t) => t.id === detail.threadId)) return prev;
+        const next = prev.map(applyEventToThread);
+        if (isFinal) {
+          saveCachedChatThreads(next);
+          void novaApi.saveChatThreads(next).catch(() => {});
+        }
+        return next;
+      });
+
+      if (isFinal) {
+        setChatStreamingRun((cur) => (cur && cur.runId === detail.runId ? null : cur));
+      }
+    };
+
+    window.addEventListener(NOVA_CHAT_STREAM_EVENT, onChatStream);
+    return () => {
+      window.removeEventListener(NOVA_CHAT_STREAM_EVENT, onChatStream);
+    };
+  }, []);
+
   const dismissedCalNotiSet = useMemo(
     () => new Set(dismissedCalNotiIds),
     [dismissedCalNotiIds]
@@ -448,9 +754,95 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         pendingApprovals,
         calendarNotifications,
         agentCompletions: agentCompletionNotis,
+        focusCompletions: focusCompletionNotis,
       }),
-    [agentCompletionNotis, calendarNotifications, pendingApprovals, pendingQuestions]
+    [
+      agentCompletionNotis,
+      calendarNotifications,
+      focusCompletionNotis,
+      pendingApprovals,
+      pendingQuestions,
+    ]
   );
+
+  // Persist Focus timer state & keep idle duration aligned with Hub Settings
+  useEffect(() => {
+    saveFocusState(focusState);
+  }, [focusState]);
+
+  useEffect(() => {
+    setFocusState((prev) => {
+      if (prev.status !== "idle") return prev;
+      const targetSec = getPhaseDurationSec(prev.phase, focusDurations);
+      if (prev.totalSec === targetSec && prev.remainingSec === targetSec) return prev;
+      return {
+        ...prev,
+        totalSec: targetSec,
+        remainingSec: targetSec,
+      };
+    });
+  }, [focusDurations]);
+
+  useEffect(() => {
+    if (focusState.status !== "running") return;
+    setFocusTickMs(Date.now());
+    const id = window.setInterval(() => setFocusTickMs(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, [focusState.status]);
+
+  useEffect(() => {
+    if (focusState.status !== "running") return;
+    const rem = resolveFocusRemainingSec(focusState, focusTickMs);
+    if (rem > 0) return;
+
+    const { nextState, completedPhase } = completeFocusBlock(
+      focusState,
+      focusDurations,
+      formatLocalDayKey(new Date(focusTickMs))
+    );
+    setFocusState(nextState);
+    if (!suppressFullscreenRef.current && !supernovaActiveRef.current) {
+      playNovaCue("ready", soundEnabledRef.current);
+    }
+
+    const isViewingFocus =
+      expandedRef.current &&
+      islandModeRef.current === "workspace" &&
+      focusPopoverOpenRef.current;
+    if (!isViewingFocus) {
+      const doneTitle =
+        completedPhase === "focus"
+          ? focusState.label.trim() || "Focus block complete"
+          : `${getFocusPhaseTitle(completedPhase)} complete`;
+      const summary =
+        completedPhase === "focus"
+          ? `Up next: ${getFocusPhaseTitle(nextState.phase)}`
+          : "Ready for your next Focus block";
+      setFocusCompletionNotis((prev) => [
+        {
+          id: `focus_done:${focusTickMs}`,
+          kind: "focus_done",
+          phase: completedPhase,
+          title: doneTitle,
+          summary,
+          timestampMs: focusTickMs,
+        },
+        ...prev.slice(0, 5),
+      ]);
+    }
+  }, [focusDurations, focusState, focusTickMs]);
+
+  useEffect(() => {
+    if (
+      !islandExpandedVisual ||
+      islandMode !== "workspace" ||
+      !focusPopoverOpen ||
+      focusCompletionNotis.length === 0
+    ) {
+      return;
+    }
+    setFocusCompletionNotis([]);
+  }, [focusCompletionNotis.length, focusPopoverOpen, islandExpandedVisual, islandMode]);
 
   // Softly chime once when a newly due Calendar reminder enters the feed after initial hydration
   useEffect(() => {
@@ -723,6 +1115,17 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         sub: recentCompletion.sub,
       };
     }
+    if (focusState.status === "running") {
+      const remSec = resolveFocusRemainingSec(focusState, focusTickMs);
+      const rawTitle = focusState.label.trim() || getFocusPhaseTitle(focusState.phase);
+      const clipped = rawTitle.length > 18 ? `${rawTitle.slice(0, 18)}…` : rawTitle;
+      return {
+        mode: "focus",
+        cls: "closed-focus-text",
+        text: clipped,
+        sub: formatFocusClock(remSec),
+      };
+    }
     return {
       mode: "idle",
       cls: "closed-idle-text",
@@ -732,6 +1135,8 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   }, [
     activeAgentCount,
     activeAppSession,
+    focusState,
+    focusTickMs,
     idleClockText,
     pendingApprovals.length,
     pendingQuestions.length,
@@ -1312,6 +1717,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       suppressCollapseUntilMainReturnRef.current = false;
       setProjectMenuOpen(false);
       setNotiPopoverOpen(false);
+      setFocusPopoverOpen(false);
       expandedRef.current = false;
       isSettledExpandedRef.current = false;
       setIslandExpandedVisual(false);
@@ -1882,7 +2288,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         tabInkRef.current?.classList.add("is-ready");
       });
     }
-  }, [activeModuleTab, activeAgentCount, islandMode]);
+  }, [activeModuleTab, activeAgentCount, chatStreamingRun, islandMode]);
 
   useEffect(() => {
     const prevUrgent = prevUrgentCountRef.current;
@@ -2423,6 +2829,14 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     [cliSessions, handleResumePastSession, selectWorkspaceForMission, switchModuleTab]
   );
 
+  const handleOpenFocus = useCallback(() => {
+    islandModeRef.current = "workspace";
+    setIslandMode("workspace");
+    setProjectMenuOpen(false);
+    setNotiPopoverOpen(false);
+    setFocusPopoverOpen(true);
+  }, []);
+
   const handleClearAllNotifications = useCallback(() => {
     setDismissedCalNotiIds((prev) => {
       const next = new Set(prev);
@@ -2431,6 +2845,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       }
       return Array.from(next);
     });
+    setFocusCompletionNotis([]);
     setAgentCompletionNotis([]);
   }, [calendarNotifications]);
 
@@ -2749,6 +3164,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
             pillInnerWidthRef={pillInnerWidthRef}
             novaFxRef={novaFxRef}
             paused={islandExpandedVisual || supernovaIntro.active}
+            focusProgress={computeFocusProgress(focusState, focusTickMs)}
           />
         </div>
 
@@ -2806,10 +3222,19 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                         className={`nova-island-module-tab ${isActive ? "is-active" : ""}`}
                         onClick={() => switchModuleTab(tab.id)}
                       >
-                        {tab.id === "calendar" ? <CalendarDays size={13} /> : <Cpu size={13} />}
+                        {tab.id === "calendar" ? (
+                          <CalendarDays size={13} />
+                        ) : tab.id === "chat" ? (
+                          <MessageSquare size={13} />
+                        ) : (
+                          <Cpu size={13} />
+                        )}
                         <span>{tab.label}</span>
                         {tab.id === "agents" && activeAgentCount > 0 && (
                           <span className="nova-module-tab-badge">{activeAgentCount}</span>
+                        )}
+                        {tab.id === "chat" && chatStreamingRun && (
+                          <span className="nova-chat-tab-streaming-dot" aria-label="Streaming" />
                         )}
                       </button>
                     );
@@ -2819,10 +3244,50 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
               </div>
 
               <div ref={topbarControlsRef} className="nova-header-controls">
+                <FocusPopover
+                  open={focusPopoverOpen}
+                  onOpenChange={(nextOpen) => {
+                    if (nextOpen) {
+                      setProjectMenuOpen(false);
+                      setNotiPopoverOpen(false);
+                    }
+                    setFocusPopoverOpen(nextOpen);
+                  }}
+                  state={focusState}
+                  durations={focusDurations}
+                  nowMs={focusState.status === "running" ? focusTickMs : Date.now()}
+                  onStart={() => {
+                    const now = Date.now();
+                    setFocusTickMs(now);
+                    setFocusState((prev) => startFocusTimer(prev, focusDurations, now));
+                  }}
+                  onPause={() => {
+                    const now = Date.now();
+                    setFocusTickMs(now);
+                    setFocusState((prev) => pauseFocusTimer(prev, now));
+                  }}
+                  onReset={() => setFocusState((prev) => resetFocusTimer(prev, focusDurations))}
+                  onSkip={() => {
+                    const { nextState } = completeFocusBlock(
+                      focusState,
+                      focusDurations,
+                      formatLocalDayKey()
+                    );
+                    setFocusState(nextState);
+                  }}
+                  onSelectPhase={(phase: FocusPhase) =>
+                    setFocusState((prev) => selectFocusPhase(prev, phase, focusDurations))
+                  }
+                  onChangeLabel={(label) => setFocusState((prev) => ({ ...prev, label }))}
+                />
+
                 <NotificationsPopover
                   open={notiPopoverOpen}
                   onOpenChange={(nextOpen) => {
-                    if (nextOpen) setProjectMenuOpen(false);
+                    if (nextOpen) {
+                      setProjectMenuOpen(false);
+                      setFocusPopoverOpen(false);
+                    }
                     setNotiPopoverOpen(nextOpen);
                   }}
                   feed={notificationFeed}
@@ -2836,6 +3301,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                   onMarkCalendarDone={handleMarkCalendarNotiDone}
                   onSnoozeCalendar={handleSnoozeCalendarNoti}
                   onDismissCalendar={handleDismissCalendarNoti}
+                  onOpenFocus={handleOpenFocus}
+                  onDismissFocusCompletion={(id) =>
+                    setFocusCompletionNotis((prev) => prev.filter((item) => item.id !== id))
+                  }
                   onOpenAgentSession={handleOpenAgentCompletionNoti}
                   onDismissAgentCompletion={(id) =>
                     setAgentCompletionNotis((prev) => prev.filter((item) => item.id !== id))
@@ -2908,6 +3377,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                                 aria-expanded={projectMenuOpen}
                                 onClick={() => {
                                   setNotiPopoverOpen(false);
+                                  setFocusPopoverOpen(false);
                                   setProjectMenuOpen((open) => !open);
                                 }}
                                 title={activeWorkspacePath}
@@ -3152,6 +3622,9 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                           <NewRunBar
                             snapshot={snapshot}
                             workspacePath={activeWorkspacePath}
+                            initialPrompt={agentHandoffDraft?.prompt}
+                            initialPromptSeq={agentHandoffDraft?.seq}
+                            initialImages={agentHandoffDraft?.images}
                             onStarted={() => {
                               keepOpenAfterSendUntilRef.current = Date.now() + 1200;
                               setIsNewChatDraft(false);
@@ -3183,6 +3656,36 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                     </div>
                   )}
                 </div>
+              )}
+
+              {activeModuleTab === "chat" && (
+                <ChatPanel
+                  snapshot={snapshot}
+                  threads={chatThreads}
+                  activeThread={activeChatThread}
+                  streamingRun={chatStreamingRun}
+                  secretsStatus={chatSecretsStatus}
+                  onSelectThread={handleSelectChatThread}
+                  onCreateThread={handleCreateChatThread}
+                  onUpdateThread={handleUpdateChatThread}
+                  onSaveEphemeralThread={handleSaveEphemeralChatThread}
+                  onDeleteThread={handleDeleteChatThread}
+                  onRefreshSecrets={refreshChatSecretsStatus}
+                  onStartStreamingRun={(run) => setChatStreamingRun(run)}
+                  onKeepOpen={() => {
+                    keepOpenAfterSendUntilRef.current = Date.now() + 1400;
+                  }}
+                  onHandoffToAgent={(handoff) => {
+                    setAgentHandoffDraft({
+                      prompt: handoff.prompt,
+                      images: handoff.images,
+                      seq: Date.now(),
+                    });
+                    setSelectedSessionId(null);
+                    setIsNewChatDraft(true);
+                    switchModuleTab("agents");
+                  }}
+                />
               )}
 
               {activeModuleTab === "calendar" && (
