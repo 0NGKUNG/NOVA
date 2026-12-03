@@ -246,6 +246,113 @@ pub fn save_image_data_url_to_disk(data_url: &str, name_hint: Option<&str>) -> O
     Some(out_path)
 }
 
+/// Extracts `(mime_type, raw_base64)` from a `data:<mime>;base64,<payload>` URI.
+pub fn parse_data_url_with_mime(data_url: &str) -> Option<(String, String)> {
+    let trimmed = data_url.trim();
+    let (header, b64) = trimmed.split_once(";base64,")?;
+    let mime = header.strip_prefix("data:")?.trim();
+    let b64_clean = b64.trim();
+    if mime.is_empty() || b64_clean.is_empty() {
+        return None;
+    }
+    Some((mime.to_ascii_lowercase(), b64_clean.to_string()))
+}
+
+pub fn sanitize_attachment_filename(name: &str) -> String {
+    let raw = name.trim();
+    // Split on both Windows and POSIX separators to discard any directory traversal segments
+    let leaf = raw
+        .rsplit(['/', '\\'])
+        .find(|seg| !seg.trim().is_empty())
+        .unwrap_or("");
+    let cleaned: String = leaf
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .trim_matches([' ', '.'])
+        .chars()
+        .take(96)
+        .collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        "attachment.bin".to_string()
+    } else {
+        cleaned
+    }
+}
+
+pub fn save_file_attachment_to_dir(
+    base_dir: &Path,
+    name: &str,
+    text_content: Option<&str>,
+    data_url: Option<&str>,
+) -> Option<PathBuf> {
+    const MAX_BINARY_BYTES: usize = 20 * 1024 * 1024;
+    const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
+
+    let bytes: Vec<u8> = if let Some(raw_data) = data_url.map(str::trim).filter(|s| !s.is_empty()) {
+        let b64_part = match parse_data_url_with_mime(raw_data) {
+            Some((_, b64)) => b64,
+            None => raw_data.to_string(),
+        };
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(b64_part)
+            .ok()?;
+        if decoded.is_empty() || decoded.len() > MAX_BINARY_BYTES {
+            return None;
+        }
+        decoded
+    } else if let Some(text) = text_content {
+        if text.is_empty() || text.len() > MAX_TEXT_BYTES {
+            return None;
+        }
+        text.as_bytes().to_vec()
+    } else {
+        return None;
+    };
+
+    let _ = std::fs::create_dir_all(base_dir);
+    // Prune older attachment directories beyond 40 so disk stays clean
+    if let Ok(entries) = std::fs::read_dir(base_dir) {
+        let mut dirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        if dirs.len() > 40 {
+            dirs.sort();
+            for old in dirs.iter().take(dirs.len().saturating_sub(40)) {
+                let _ = std::fs::remove_dir_all(old);
+            }
+        }
+    }
+
+    let safe_name = sanitize_attachment_filename(name);
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let short_id = &uuid::Uuid::new_v4().simple().to_string()[..6];
+    let folder = base_dir.join(format!("{stamp}-{short_id}"));
+    std::fs::create_dir_all(&folder).ok()?;
+    let out_path = folder.join(safe_name);
+    std::fs::write(&out_path, bytes).ok()?;
+    Some(out_path)
+}
+
+/// Saves a dropped/picked file attachment (text or base64 binary/PDF) to
+/// `%LOCALAPPDATA%\NOVA\attachments\<stamp>-<id>\<filename>` for CLI/ACP `read_file` access.
+pub fn save_file_attachment_to_disk(
+    name: &str,
+    text_content: Option<&str>,
+    data_url: Option<&str>,
+) -> Option<PathBuf> {
+    let base_dir = nova_data_dir().join("attachments");
+    save_file_attachment_to_dir(&base_dir, name, text_content, data_url)
+}
+
 /// Normalizes active NOVA CLI session workspaces without scanning unrelated Desktop/GitHub folders.
 pub fn discover_recent_workspaces(active_paths: &[String]) -> Vec<WorkspaceEntry> {
     let mut seen = HashSet::new();
@@ -799,5 +906,46 @@ pub async fn exec_workspace_shell_command(
             duration_ms: started.elapsed().as_millis() as u64,
             timed_out: true,
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saves_text_and_binary_file_attachments_safely_with_sanitized_names() {
+        assert_eq!(sanitize_attachment_filename("../../etc/passwd"), "passwd");
+        assert_eq!(
+            sanitize_attachment_filename(r"C:\Users\me\Desktop\my<bad>:doc.pdf"),
+            "my_bad__doc.pdf"
+        );
+        assert_eq!(sanitize_attachment_filename("..."), "attachment.bin");
+
+        let root = std::env::temp_dir().join(format!(
+            "nova-att-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let txt_path =
+            save_file_attachment_to_dir(&root, "../notes/plan.md", Some("# Hello\nWorld"), None)
+                .expect("text attachment should save");
+        assert_eq!(txt_path.file_name().unwrap().to_str().unwrap(), "plan.md");
+        assert_eq!(std::fs::read_to_string(&txt_path).unwrap(), "# Hello\nWorld");
+
+        let bin_path = save_file_attachment_to_dir(
+            &root,
+            "spec.pdf",
+            None,
+            Some("data:application/pdf;base64,JVBERi0xLjQ="),
+        )
+        .expect("pdf base64 attachment should save");
+        assert_eq!(bin_path.file_name().unwrap().to_str().unwrap(), "spec.pdf");
+        assert_eq!(std::fs::read(&bin_path).unwrap(), b"%PDF-1.4");
+
+        let parsed = parse_data_url_with_mime("data:application/pdf;base64,JVBERi0=")
+            .expect("pdf data url should parse");
+        assert_eq!(parsed.0, "application/pdf");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -210,7 +210,32 @@ impl Default for ChatSettings {
 pub struct ChatAttachment {
     pub id: String,
     pub name: String,
+    #[serde(default)]
     pub data_url: String,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    #[serde(default)]
+    pub size: Option<u64>,
+    #[serde(default)]
+    pub text_content: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileAttachmentInput {
+    pub name: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    #[serde(default)]
+    pub size: Option<u64>,
+    #[serde(default)]
+    pub data_url: Option<String>,
+    #[serde(default)]
+    pub text_content: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
