@@ -7,6 +7,7 @@ import {
   Clock,
   ExternalLink,
   FolderGit2,
+  Timer,
   X,
 } from "lucide-react";
 import { novaApi } from "../lib/novaClient";
@@ -15,6 +16,7 @@ import { formatTimeSpan } from "../lib/calendarStore";
 import {
   AgentCompletionNotification,
   CalendarNotificationItem,
+  FocusCompletionNotification,
   formatCalendarCountdown,
   formatRelativeAgo,
   NotificationFeed,
@@ -32,6 +34,8 @@ interface NotificationsPopoverProps {
   onMarkCalendarDone: (entry: CalendarNotificationItem) => void;
   onSnoozeCalendar: (entry: CalendarNotificationItem) => void;
   onDismissCalendar: (entry: CalendarNotificationItem) => void;
+  onOpenFocus?: () => void;
+  onDismissFocusCompletion?: (id: string) => void;
   onOpenAgentSession: (entry: AgentCompletionNotification) => void;
   onDismissAgentCompletion: (id: string) => void;
   onClearAll: () => void;
@@ -48,6 +52,8 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
   onMarkCalendarDone,
   onSnoozeCalendar,
   onDismissCalendar,
+  onOpenFocus,
+  onDismissFocusCompletion,
   onOpenAgentSession,
   onDismissAgentCompletion,
   onClearAll,
@@ -71,7 +77,7 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
     measureWidth: () => 348,
     measureHeight: () => {
       if (feed.items.length === 0) return 156;
-      const rowsHeight = Math.min(340, feed.items.length * 66 + 14);
+      const rowsHeight = Math.min(340, feed.items.length * 78 + 20);
       return 44 + rowsHeight;
     },
     deps: [feed.items.length],
@@ -355,6 +361,59 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
                             >
                               <X size={11} />
                             </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  if (entry.kind === "focus_done") {
+                    const f: FocusCompletionNotification = entry;
+                    return (
+                      <div
+                        key={f.id}
+                        className="nova-noti-item is-focus"
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => {
+                          notifyIslandPopoverSelect(e);
+                          onOpenChange(false);
+                          onOpenFocus?.();
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            onOpenChange(false);
+                            onOpenFocus?.();
+                          }
+                        }}
+                      >
+                        <span className="nova-noti-dot" aria-hidden="true" />
+                        <div className="nova-noti-item-body">
+                          <div className="nova-noti-item-top">
+                            <span className="nova-noti-item-title">{f.title}</span>
+                            <div className="nova-noti-item-right">
+                              <span className="nova-noti-pill is-calendar">Focus</span>
+                              <button
+                                type="button"
+                                className="nova-noti-dismiss-btn"
+                                title="Dismiss"
+                                aria-label={`Dismiss ${f.title}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDismissFocusCompletion?.(f.id);
+                                }}
+                              >
+                                <X size={11} />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="nova-noti-item-sub">{f.summary}</div>
+                          <div className="nova-noti-item-meta">
+                            <Timer size={10} />
+                            <span>Novadoro</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{formatRelativeAgo(f.timestampMs, nowMs)}</span>
                           </div>
                         </div>
                       </div>

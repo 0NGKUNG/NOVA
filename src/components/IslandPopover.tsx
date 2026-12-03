@@ -16,6 +16,7 @@ export interface PopoverPosition {
   side: "left" | "right";
   width?: number;
   dockedSide?: "right";
+  anchorHeight?: number;
 }
 
 function samePopoverPosition(
@@ -30,7 +31,8 @@ function samePopoverPosition(
     a.maxHeight === b.maxHeight &&
     a.side === b.side &&
     a.width === b.width &&
-    a.dockedSide === b.dockedSide
+    a.dockedSide === b.dockedSide &&
+    a.anchorHeight === b.anchorHeight
   );
 }
 
@@ -245,6 +247,7 @@ export function useIslandPopover(params: {
             side: "right",
             width: docked.width,
             dockedSide: "right",
+            anchorHeight: Math.round(anchorRect.height),
           };
           setPosition((prev) => (samePopoverPosition(prev, nextPos) ? prev : nextPos));
           return;
