@@ -1156,4 +1156,133 @@ mod tests {
         let norm = normalize_acp_cwd("/C:/Users/ongch/Desktop/NOVA");
         assert!(norm.eq_ignore_ascii_case(r"C:\Users\ongch\Desktop\NOVA") || norm == "C:/Users/ongch/Desktop/NOVA");
     }
+
+    #[test]
+    fn extracts_config_options_and_picks_permission_options_accurately() {
+        let cfg = json!([
+            {
+                "id": "model",
+                "category": "model",
+                "currentValue": "gemini-4-neon",
+                "options": [
+                    { "value": "gemini-4-neon", "name": "Gemini 4 Neon" },
+                    { "value": "gemini-4-carbon", "name": "Gemini 4 Carbon" }
+                ]
+            },
+            {
+                "id": "thought_level",
+                "category": "thought_level",
+                "currentValue": "high",
+                "options": [
+                    { "value": "low" },
+                    { "value": "high" }
+                ]
+            }
+        ]);
+        assert_eq!(extract_config_current_value(&cfg, "model").as_deref(), Some("gemini-4-neon"));
+        assert_eq!(
+            extract_config_current_value(&cfg, "thought_level").as_deref(),
+            Some("high")
+        );
+        assert_eq!(
+            extract_config_allowed_values(&cfg, "model"),
+            vec!["gemini-4-neon", "gemini-4-carbon"]
+        );
+
+        let opts = vec![
+            AcpPermissionOption { option_id: "once".into(), name: "Allow once".into(), kind: "allow_once".into() },
+            AcpPermissionOption { option_id: "always".into(), name: "Allow always".into(), kind: "allow_always".into() },
+            AcpPermissionOption { option_id: "nope".into(), name: "Deny".into(), kind: "reject_once".into() },
+        ];
+        assert_eq!(pick_permission_option_id(&opts, "allow", false).as_deref(), Some("once"));
+        assert_eq!(pick_permission_option_id(&opts, "allow", true).as_deref(), Some("always"));
+        assert_eq!(pick_permission_option_id(&opts, "deny", false).as_deref(), Some("nope"));
+
+        let fallback_opts = vec![
+            AcpPermissionOption { option_id: "custom_allow".into(), name: "Yes".into(), kind: "other".into() },
+            AcpPermissionOption { option_id: "reject".into(), name: "No".into(), kind: "other".into() },
+        ];
+        assert_eq!(
+            pick_permission_option_id(&fallback_opts, "deny", false).as_deref(),
+            Some("reject")
+        );
+    }
+
+    #[test]
+    fn parses_all_acp_session_update_variants_and_diffs() {
+        let thought = parse_session_update(&json!({
+            "update": { "sessionUpdate": "agent_thought_chunk", "content": { "text": "Thinking..." } }
+        }));
+        assert!(matches!(thought, Some(AcpNotification::AgentThoughtChunk { text }) if text == "Thinking..."));
+
+        let info = parse_session_update(&json!({
+            "update": { "sessionUpdate": "session_info_update", "title": "Fix login" }
+        }));
+        assert!(matches!(info, Some(AcpNotification::SessionInfoUpdate { title: Some(t) }) if t == "Fix login"));
+
+        let plan = parse_session_update(&json!({
+            "update": {
+                "sessionUpdate": "plan",
+                "entries": [
+                    { "content": "A", "status": "completed" },
+                    { "content": "B", "status": "in_progress" },
+                    { "content": "C", "status": "failed" },
+                    { "content": "D", "status": "skipped" },
+                    { "content": "E", "status": "pending" }
+                ]
+            }
+        }));
+        match plan {
+            Some(AcpNotification::PlanUpdate { entries }) => {
+                assert_eq!(entries.len(), 5);
+                assert_eq!(entries[0].1, "done");
+                assert_eq!(entries[1].1, "in_progress");
+                assert_eq!(entries[2].1, "failed");
+                assert_eq!(entries[3].1, "skipped");
+                assert_eq!(entries[4].1, "pending");
+            }
+            other => panic!("unexpected plan: {other:?}"),
+        }
+
+        let diff_call = parse_session_update(&json!({
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "c9",
+                "name": "edit_file",
+                "args": { "TargetFile": "src/main.rs" },
+                "content": [
+                    { "type": "diff", "path": "src/main.rs", "oldText": "a", "newText": "b" },
+                    { "type": "content", "content": { "text": "Patched" } }
+                ]
+            }
+        }));
+        match diff_call {
+            Some(AcpNotification::ToolCall { target_file, output, diffs, .. }) => {
+                assert_eq!(target_file.as_deref(), Some("src/main.rs"));
+                assert_eq!(output.as_deref(), Some("Patched"));
+                assert_eq!(diffs.len(), 1);
+                assert_eq!(diffs[0].new_text, "b");
+            }
+            other => panic!("unexpected diff tool_call: {other:?}"),
+        }
+
+        let mode = parse_session_update(&json!({
+            "update": { "sessionUpdate": "current_mode_update", "currentModeId": "accept-edits" }
+        }));
+        assert!(matches!(mode, Some(AcpNotification::CurrentModeUpdated { mode_id }) if mode_id == "accept-edits"));
+
+        let usage = parse_session_update(&json!({
+            "update": { "sessionUpdate": "usage_update", "used": 1200, "size": 200000 }
+        }));
+        assert!(matches!(usage, Some(AcpNotification::UsageUpdate { used: 1200, size: 200000 })));
+
+        assert_eq!(
+            extract_tool_command_line(&json!({}), Some("git status"), Some("execute")).as_deref(),
+            Some("git status")
+        );
+        assert_eq!(
+            extract_tool_target_file(&json!({ "filePath": "src/lib.rs" })).as_deref(),
+            Some("src/lib.rs")
+        );
+    }
 }

@@ -2,11 +2,24 @@ import {
   AgentDefaultConfig,
   AgentDescriptor,
   AgentModelOption,
+  AgentOrchestratorRoleOption,
   AgentProvider,
   AgentSession,
   AgentUsageWindow,
   NovaSnapshot,
 } from "../types";
+
+export const ORCHESTRATOR_MODEL_ID = "gemini-pro-orchestrator";
+
+export function isOrchestratorModelId(id?: string | null): boolean {
+  const lower = (id ?? "").trim().toLowerCase();
+  return (
+    lower === "gemini-pro-orchestrator" ||
+    lower === "gemini-pro-orchestrator-neon" ||
+    lower === "gemini-pro-orchestrator-argon" ||
+    lower === "orchestrator"
+  );
+}
 
 export interface ModelEffortPair {
   modelId: string;
@@ -237,6 +250,53 @@ export function formatEffortLong(effort: string): string {
   return e[0].toUpperCase() + e.slice(1);
 }
 
+export function splitRoleSlug(
+  slug: string | null | undefined,
+  candidates: AgentOrchestratorRoleOption[]
+): { baseId: string; effort: string } {
+  const clean = (slug ?? "").trim().toLowerCase();
+  const suffixMatch = clean.match(/^(.*)-(low|medium|high|xhigh|max|ultra)$/);
+  if (suffixMatch) {
+    const found = candidates.find((c) => c.id.toLowerCase() === suffixMatch[1]);
+    if (found) {
+      const eff = found.supportedEfforts.includes(suffixMatch[2])
+        ? suffixMatch[2]
+        : found.defaultEffort || found.supportedEfforts[0] || "";
+      return { baseId: found.id, effort: eff };
+    }
+  }
+  const exact = candidates.find((c) => c.id.toLowerCase() === clean);
+  if (exact) {
+    return {
+      baseId: exact.id,
+      effort: exact.defaultEffort || exact.supportedEfforts[0] || "",
+    };
+  }
+  const fallback = candidates[0];
+  if (!fallback) return { baseId: clean, effort: "" };
+  return {
+    baseId: fallback.id,
+    effort: fallback.defaultEffort || fallback.supportedEfforts[0] || "",
+  };
+}
+
+export function joinRoleSlug(baseId: string, effort?: string | null): string {
+  const b = baseId.trim();
+  const e = (effort ?? "").trim().toLowerCase();
+  return b && e ? `${b}-${e}` : b;
+}
+
+function shortOrchestratorRoleName(
+  baseId: string,
+  candidates: AgentOrchestratorRoleOption[]
+): string {
+  const found = candidates.find((c) => c.id === baseId);
+  const raw = found?.name || baseId;
+  return raw
+    .replace(/^Gemini\s+\d+(?:\.\d+)?\s+/i, "")
+    .replace(/^Claude\s+/i, "");
+}
+
 /** Decodes a persisted/wire `(model, effort)` into UI `(modelId, effort)` for any agent descriptor. */
 export function decodeModelSelection(
   descriptor: AgentDescriptor,
@@ -247,6 +307,13 @@ export function decodeModelSelection(
   const cleanedEffort = (rawEffort ?? "").trim();
   if (!cleanedModel || cleanedModel.toLowerCase() === "auto") {
     return { modelId: "", effort: "" };
+  }
+
+  if (isOrchestratorModelId(cleanedModel)) {
+    const orchOpt = descriptor.models.find((m) => m.orchestrator || isOrchestratorModelId(m.id));
+    if (orchOpt) {
+      return { modelId: orchOpt.id, effort: "" };
+    }
   }
 
   // Exact match on base model id
@@ -286,6 +353,9 @@ export function encodeModelSelection(
   if (!cleanedId) {
     return { model: null, effort: null };
   }
+  if (isOrchestratorModelId(cleanedId)) {
+    return { model: ORCHESTRATOR_MODEL_ID, effort: null };
+  }
   const opt = descriptor.models.find((m) => m.id === cleanedId);
   if (opt?.effortInSlug && opt.supportedEfforts.length > 0) {
     const chosenEffort = cleanedEffort || opt.defaultEffort || opt.supportedEfforts[0];
@@ -300,7 +370,7 @@ export function encodeModelSelection(
   };
 }
 
-/** Resolves initial `(modelId, effort, permissionPreset)` for a new chat or existing session. */
+/** Resolves initial `(modelId, effort, permissionPreset, serviceTier, orchestratorPlanner, orchestratorExecutor)` for a new chat or existing session. */
 export function resolveInitialComposerState(
   snapshot: NovaSnapshot,
   provider: AgentProvider,
@@ -309,19 +379,70 @@ export function resolveInitialComposerState(
   modelId: string;
   effort: string;
   permissionPreset: string;
+  serviceTier: string;
+  orchestratorPlanner: string;
+  orchestratorExecutor: string;
 } {
   const descriptor = getAgentDescriptor(snapshot, provider);
   const cfg = getAgentConfig(snapshot, provider);
+  const orchOpt = descriptor.models.find((m) => m.orchestrator);
+  const orchMeta = orchOpt?.orchestrator;
 
   let pair: ModelEffortPair;
+  let serviceTier = "";
+  let orchestratorPlanner = "";
+  let orchestratorExecutor = "";
+
   if (session) {
     pair = decodeModelSelection(descriptor, session.runtimeModel, session.runtimeEffort);
+    serviceTier =
+      (session.runtimeServiceTier ?? "").trim() ||
+      (cfg.defaultServiceTier ?? "").trim() ||
+      (cfg.lastUsedServiceTier ?? "").trim();
+    orchestratorPlanner =
+      (session.runtimeOrchestratorPlanner ?? "").trim() ||
+      (cfg.orchestratorPlanner ?? "").trim() ||
+      (cfg.lastUsedOrchestratorPlanner ?? "").trim() ||
+      (orchMeta?.cliPlanner ?? "").trim() ||
+      (orchMeta?.defaultPlanner ?? "").trim();
+    orchestratorExecutor =
+      (session.runtimeOrchestratorExecutor ?? "").trim() ||
+      (cfg.orchestratorExecutor ?? "").trim() ||
+      (cfg.lastUsedOrchestratorExecutor ?? "").trim() ||
+      (orchMeta?.cliExecutor ?? "").trim() ||
+      (orchMeta?.defaultExecutor ?? "").trim();
   } else if (cfg.defaultModelMode === "pinned") {
     pair = decodeModelSelection(descriptor, cfg.defaultModel, cfg.defaultEffort);
+    serviceTier = (cfg.defaultServiceTier ?? "").trim();
+    orchestratorPlanner =
+      (cfg.orchestratorPlanner ?? "").trim() ||
+      (orchMeta?.cliPlanner ?? "").trim() ||
+      (orchMeta?.defaultPlanner ?? "").trim();
+    orchestratorExecutor =
+      (cfg.orchestratorExecutor ?? "").trim() ||
+      (orchMeta?.cliExecutor ?? "").trim() ||
+      (orchMeta?.defaultExecutor ?? "").trim();
   } else if (cfg.defaultModelMode === "last_used") {
     pair = decodeModelSelection(descriptor, cfg.lastUsedModel, cfg.lastUsedEffort);
+    serviceTier =
+      (cfg.lastUsedServiceTier ?? "").trim() || (cfg.defaultServiceTier ?? "").trim();
+    orchestratorPlanner =
+      (cfg.lastUsedOrchestratorPlanner ?? "").trim() ||
+      (cfg.orchestratorPlanner ?? "").trim() ||
+      (orchMeta?.cliPlanner ?? "").trim() ||
+      (orchMeta?.defaultPlanner ?? "").trim();
+    orchestratorExecutor =
+      (cfg.lastUsedOrchestratorExecutor ?? "").trim() ||
+      (cfg.orchestratorExecutor ?? "").trim() ||
+      (orchMeta?.cliExecutor ?? "").trim() ||
+      (orchMeta?.defaultExecutor ?? "").trim();
   } else {
     pair = { modelId: "", effort: "" };
+    serviceTier = (cfg.defaultServiceTier ?? "").trim();
+    orchestratorPlanner =
+      (orchMeta?.cliPlanner ?? "").trim() || (orchMeta?.defaultPlanner ?? "").trim();
+    orchestratorExecutor =
+      (orchMeta?.cliExecutor ?? "").trim() || (orchMeta?.defaultExecutor ?? "").trim();
   }
 
   let rawPermission: string | null | undefined;
@@ -348,6 +469,9 @@ export function resolveInitialComposerState(
     modelId: pair.modelId,
     effort: pair.effort,
     permissionPreset: normalizeAgentPermissionPreset(descriptor, rawPermission),
+    serviceTier,
+    orchestratorPlanner,
+    orchestratorExecutor,
   };
 }
 
@@ -355,16 +479,49 @@ export function formatModelTriggerLabel(
   descriptor: AgentDescriptor,
   modelId: string,
   effort: string,
-  fallbackLabel: string
+  fallbackLabel: string,
+  extras?: {
+    serviceTier?: string | null;
+    orchestratorPlanner?: string | null;
+    orchestratorExecutor?: string | null;
+  }
 ): string {
-  if (!modelId) return fallbackLabel;
-  const opt: AgentModelOption | undefined = descriptor.models.find((m) => m.id === modelId);
+  if (!modelId) {
+    if (extras?.serviceTier) {
+      const matched = descriptor.models
+        .flatMap((m) => m.serviceTiers ?? [])
+        .find((t) => t.id === extras.serviceTier);
+      if (matched) return `${fallbackLabel} · ${matched.name}`;
+    }
+    return fallbackLabel;
+  }
+  const opt: AgentModelOption | undefined = descriptor.models.find(
+    (m) => m.id === modelId || (isOrchestratorModelId(modelId) && isOrchestratorModelId(m.id))
+  );
   if (opt) {
+    if (opt.orchestrator) {
+      const p = splitRoleSlug(
+        extras?.orchestratorPlanner || opt.orchestrator.cliPlanner || opt.orchestrator.defaultPlanner,
+        opt.orchestrator.planners
+      );
+      const e = splitRoleSlug(
+        extras?.orchestratorExecutor || opt.orchestrator.cliExecutor || opt.orchestrator.defaultExecutor,
+        opt.orchestrator.executors
+      );
+      const pName = shortOrchestratorRoleName(p.baseId, opt.orchestrator.planners);
+      const eName = shortOrchestratorRoleName(e.baseId, opt.orchestrator.executors);
+      return pName && eName ? `${opt.name} · ${pName} → ${eName}` : opt.name;
+    }
+    const parts = [opt.name];
     if (opt.supportedEfforts.length > 0) {
       const eff = effort || opt.defaultEffort || "";
-      return eff ? `${opt.name} · ${formatEffortShort(eff)}` : opt.name;
+      if (eff) parts.push(formatEffortShort(eff));
     }
-    return opt.name;
+    if (extras?.serviceTier && (opt.serviceTiers?.length ?? 0) > 0) {
+      const tier = opt.serviceTiers!.find((t) => t.id === extras.serviceTier);
+      if (tier) parts.push(tier.name);
+    }
+    return parts.join(" · ");
   }
   const cleanModel = modelId.trim();
   return effort ? `${cleanModel} · ${formatEffortShort(effort)}` : cleanModel;

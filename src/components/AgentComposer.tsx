@@ -38,6 +38,7 @@ import {
   getAgentConfig,
   getAgentDescriptor,
   getEnabledAgentDescriptors,
+  isOrchestratorModelId,
   resolveDefaultAgentProvider,
   resolveInitialComposerState,
 } from "../agents/registry";
@@ -476,16 +477,29 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       session?.runtimePermissionPreset,
       session?.runtimeSandbox,
       session?.runtimeApproval,
+      session?.runtimeServiceTier,
+      session?.runtimeOrchestratorPlanner,
+      session?.runtimeOrchestratorExecutor,
       cfgForProvider?.defaultPermission,
       cfgForProvider?.defaultModelMode,
       cfgForProvider?.defaultModel,
       cfgForProvider?.defaultEffort,
+      cfgForProvider?.defaultServiceTier,
+      cfgForProvider?.orchestratorPlanner,
+      cfgForProvider?.orchestratorExecutor,
     ]
   );
 
   const [modelId, setModelId] = useState(initialSelection.modelId);
   const [effort, setEffort] = useState(initialSelection.effort);
   const [permissionPreset, setPermissionPreset] = useState(initialSelection.permissionPreset);
+  const [serviceTier, setServiceTier] = useState(initialSelection.serviceTier);
+  const [orchestratorPlanner, setOrchestratorPlanner] = useState(
+    initialSelection.orchestratorPlanner
+  );
+  const [orchestratorExecutor, setOrchestratorExecutor] = useState(
+    initialSelection.orchestratorExecutor
+  );
   const [sandboxEnabled, setSandboxEnabled] = useState<boolean>(
     () =>
       (!isNewChat ? session?.runtimeSandboxEnabled : undefined) ??
@@ -520,6 +534,9 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
     setModelId(initialSelection.modelId);
     setEffort(initialSelection.effort);
     setPermissionPreset(initialSelection.permissionPreset);
+    setServiceTier(initialSelection.serviceTier);
+    setOrchestratorPlanner(initialSelection.orchestratorPlanner);
+    setOrchestratorExecutor(initialSelection.orchestratorExecutor);
   }, [initialSelection]);
 
   const sessionExtraDirsKey = (session?.runtimeExtraDirs ?? []).join("|");
@@ -599,6 +616,31 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
   const cliOk = descriptor.available;
   const caps = descriptor.capabilities;
   const effectiveWs = isNewChat ? ws : session?.workspacePath ?? ws;
+  const [workspaceSkills, setWorkspaceSkills] = useState<SlashCommandItem[]>([]);
+
+  useEffect(() => {
+    if (provider !== "agy" || !effectiveWs?.trim()) {
+      setWorkspaceSkills([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void novaApi
+        .getAgyWorkspaceSkills(effectiveWs)
+        .then((res) => {
+          if (!cancelled && res.ok && Array.isArray(res.skills)) {
+            setWorkspaceSkills(res.skills);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setWorkspaceSkills([]);
+        });
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [provider, effectiveWs, descriptor.availableCommands?.length]);
 
   const activeTrigger = useMemo(
     () => (autocompleteDismissed ? null : detectComposerTrigger(text, caretPos)),
@@ -616,6 +658,13 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       seen.add(c.name.toLowerCase());
       merged.push(c);
     }
+    for (const c of workspaceSkills) {
+      const key = c.name.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(c);
+      }
+    }
     for (const c of base) {
       const key = c.name.toLowerCase();
       if (!seen.has(key)) {
@@ -624,7 +673,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       }
     }
     return merged;
-  }, [session?.availableCommands, descriptor.availableCommands]);
+  }, [session?.availableCommands, descriptor.availableCommands, workspaceSkills]);
 
   const filteredSlashCommands = useMemo(() => {
     if (activeTrigger?.kind !== "slash") return [];
@@ -852,6 +901,15 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       sandboxEnabled: provider === "agy" ? sandboxEnabled : undefined,
       extraDirs: provider === "agy" && extraDirs.length > 0 ? extraDirs : undefined,
       customAgent: provider === "agy" && customAgent.trim() ? customAgent.trim() : null,
+      serviceTier: provider === "codex_cli" ? serviceTier : undefined,
+      orchestratorPlanner:
+        provider === "agy" && isOrchestratorModelId(modelId)
+          ? orchestratorPlanner || undefined
+          : undefined,
+      orchestratorExecutor:
+        provider === "agy" && isOrchestratorModelId(modelId)
+          ? orchestratorExecutor || undefined
+          : undefined,
       imageDataUrl: clearDraft ? images[0]?.dataUrl ?? null : null,
       images: clearDraft ? images.map((img) => ({ dataUrl: img.dataUrl, name: img.name })) : [],
     });
@@ -1452,13 +1510,25 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                 descriptor={descriptor}
                 modelId={modelId}
                 effort={effort}
+                serviceTier={serviceTier}
+                orchestratorPlanner={orchestratorPlanner}
+                orchestratorExecutor={orchestratorExecutor}
                 defaultOptionLabel={defaultModelOptionLabel}
                 defaultMetaLabel="CLI config"
                 triggerFallbackLabel={triggerFallbackLabel}
                 onOpen={() => setAttachmentMenuOpen(false)}
-                onChange={(nextModel, nextEffort) => {
+                onChange={(nextModel, nextEffort, extras) => {
                   setModelId(nextModel);
                   setEffort(nextEffort);
+                  if (extras?.serviceTier !== undefined) {
+                    setServiceTier(extras.serviceTier);
+                  }
+                  if (extras?.orchestratorPlanner !== undefined) {
+                    setOrchestratorPlanner(extras.orchestratorPlanner);
+                  }
+                  if (extras?.orchestratorExecutor !== undefined) {
+                    setOrchestratorExecutor(extras.orchestratorExecutor);
+                  }
                 }}
               />
             )}

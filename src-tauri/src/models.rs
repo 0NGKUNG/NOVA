@@ -339,11 +339,23 @@ pub struct AgentDefaultConfig {
     #[serde(default)]
     pub default_permission: Option<String>,
     #[serde(default)]
+    pub default_service_tier: Option<String>,
+    #[serde(default)]
+    pub orchestrator_planner: Option<String>,
+    #[serde(default)]
+    pub orchestrator_executor: Option<String>,
+    #[serde(default)]
     pub last_used_model: Option<String>,
     #[serde(default)]
     pub last_used_effort: Option<String>,
     #[serde(default)]
     pub last_used_permission: Option<String>,
+    #[serde(default)]
+    pub last_used_service_tier: Option<String>,
+    #[serde(default)]
+    pub last_used_orchestrator_planner: Option<String>,
+    #[serde(default)]
+    pub last_used_orchestrator_executor: Option<String>,
     #[serde(default)]
     pub sandbox_enabled: bool,
     #[serde(default)]
@@ -362,9 +374,15 @@ impl Default for AgentDefaultConfig {
             default_model: None,
             default_effort: None,
             default_permission: None,
+            default_service_tier: None,
+            orchestrator_planner: None,
+            orchestrator_executor: None,
             last_used_model: None,
             last_used_effort: None,
             last_used_permission: None,
+            last_used_service_tier: None,
+            last_used_orchestrator_planner: None,
+            last_used_orchestrator_executor: None,
             sandbox_enabled: false,
             custom_agent: None,
             active_account_id: None,
@@ -754,6 +772,12 @@ pub struct AgentSession {
     pub runtime_extra_dirs: Vec<String>,
     #[serde(default)]
     pub runtime_custom_agent: Option<String>,
+    #[serde(default)]
+    pub runtime_service_tier: Option<String>,
+    #[serde(default)]
+    pub runtime_orchestrator_planner: Option<String>,
+    #[serde(default)]
+    pub runtime_orchestrator_executor: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -829,6 +853,43 @@ pub struct AgentCapabilities {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AgentServiceTierOption {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentOrchestratorRoleOption {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub supported_efforts: Vec<String>,
+    #[serde(default)]
+    pub default_effort: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentOrchestratorConfig {
+    #[serde(default)]
+    pub planners: Vec<AgentOrchestratorRoleOption>,
+    #[serde(default)]
+    pub executors: Vec<AgentOrchestratorRoleOption>,
+    #[serde(default)]
+    pub default_planner: Option<String>,
+    #[serde(default)]
+    pub default_executor: Option<String>,
+    #[serde(default)]
+    pub cli_planner: Option<String>,
+    #[serde(default)]
+    pub cli_executor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AgentModelOption {
     pub id: String,
     pub name: String,
@@ -842,6 +903,12 @@ pub struct AgentModelOption {
     /// When false, effort is passed via a separate effort flag/config (e.g. Codex).
     #[serde(default)]
     pub effort_in_slug: bool,
+    #[serde(default)]
+    pub service_tiers: Vec<AgentServiceTierOption>,
+    #[serde(default)]
+    pub default_service_tier: Option<String>,
+    #[serde(default)]
+    pub orchestrator: Option<AgentOrchestratorConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -889,11 +956,17 @@ pub struct AgyPluginEntry {
     #[serde(default)]
     pub source: String,
     #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub is_builtin: bool,
+    #[serde(default)]
     pub skills: Vec<String>,
     #[serde(default)]
     pub mcp_servers: Vec<String>,
     #[serde(default)]
     pub agents: Vec<String>,
+    #[serde(default)]
+    pub rules: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -906,6 +979,12 @@ pub struct AgyMcpServerEntry {
     pub command: Option<String>,
     #[serde(default)]
     pub url: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env_keys: Vec<String>,
+    #[serde(default)]
+    pub header_keys: Vec<String>,
     #[serde(default)]
     pub managed_by_plugin: bool,
 }
@@ -920,6 +999,128 @@ pub struct AgyCliPermissionsConfig {
     pub ask: Vec<String>,
     #[serde(default)]
     pub deny: Vec<String>,
+    #[serde(default)]
+    pub trusted_workspaces: Vec<String>,
+    #[serde(default)]
+    pub cli_model: Option<String>,
+    #[serde(default)]
+    pub enable_telemetry: Option<bool>,
+    #[serde(default)]
+    pub orchestrator_planner: Option<String>,
+    #[serde(default)]
+    pub orchestrator_executor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgySkillEntry {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub scope: String,
+    pub source_label: String,
+    pub file_path: String,
+    #[serde(default)]
+    pub editable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyCustomAgentEntry {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub scope: String,
+    #[serde(default)]
+    pub file_path: String,
+    #[serde(default)]
+    pub editable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyRuleFileEntry {
+    pub id: String,
+    pub label: String,
+    pub scope: String,
+    pub file_path: String,
+    pub exists: bool,
+    #[serde(default)]
+    pub line_count: usize,
+    #[serde(default)]
+    pub preview: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyConversationStorageItem {
+    pub id: String,
+    pub size: String,
+    pub modified: String,
+    pub status: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyConversationStorageOverview {
+    pub count: usize,
+    #[serde(default)]
+    pub total_size: String,
+    #[serde(default)]
+    pub items: Vec<AgyConversationStorageItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyRemoteControlStatus {
+    pub registered: bool,
+    pub running: bool,
+    #[serde(default)]
+    pub status_text: String,
+    #[serde(default)]
+    pub instance_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyDesktopProjectPolicy {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub folder_path: Option<String>,
+    #[serde(default)]
+    pub permission_preset: Option<String>,
+    #[serde(default)]
+    pub sandbox_enabled: Option<bool>,
+    #[serde(default)]
+    pub file_access_policy: Option<String>,
+    #[serde(default)]
+    pub internet_access_policy: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyDesktopAppPolicies {
+    pub config_path: String,
+    #[serde(default)]
+    pub permission_preset: String,
+    #[serde(default)]
+    pub auto_execution_policy: Option<String>,
+    #[serde(default)]
+    pub enable_terminal_sandbox: Option<bool>,
+    #[serde(default)]
+    pub non_workspace_file_access_policy: Option<String>,
+    #[serde(default)]
+    pub browser_js_execution_policy: Option<String>,
+    #[serde(default)]
+    pub remote_control_enabled: Option<bool>,
+    #[serde(default)]
+    pub global_allow_grants: Vec<String>,
+    #[serde(default)]
+    pub global_deny_grants: Vec<String>,
+    #[serde(default)]
+    pub projects: Vec<AgyDesktopProjectPolicy>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -931,12 +1132,26 @@ pub struct AgyAdminOverview {
     #[serde(default)]
     pub account_tier: Option<String>,
     #[serde(default)]
+    pub workspace_path: Option<String>,
+    #[serde(default)]
     pub custom_agents: Vec<String>,
+    #[serde(default)]
+    pub custom_agent_entries: Vec<AgyCustomAgentEntry>,
     #[serde(default)]
     pub plugins: Vec<AgyPluginEntry>,
     #[serde(default)]
+    pub skills: Vec<AgySkillEntry>,
+    #[serde(default)]
+    pub rules: Vec<AgyRuleFileEntry>,
+    #[serde(default)]
     pub mcp_servers: Vec<AgyMcpServerEntry>,
     pub permissions: AgyCliPermissionsConfig,
+    #[serde(default)]
+    pub conversations: AgyConversationStorageOverview,
+    #[serde(default)]
+    pub remote_control: AgyRemoteControlStatus,
+    #[serde(default)]
+    pub desktop_policies: AgyDesktopAppPolicies,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -972,6 +972,9 @@ async fn run_cli_relay_turn(
             images: &image_paths,
             persistent_stream: false,
             account_home: account_home.as_deref(),
+            service_tier: None,
+            orchestrator_planner: None,
+            orchestrator_executor: None,
         },
     )?;
 

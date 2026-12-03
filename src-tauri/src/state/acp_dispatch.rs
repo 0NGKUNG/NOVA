@@ -83,6 +83,8 @@ pub struct AcpTurnDispatch {
     pub sandbox_enabled: bool,
     pub extra_dirs: Vec<String>,
     pub custom_agent: Option<String>,
+    pub orchestrator_planner: Option<String>,
+    pub orchestrator_executor: Option<String>,
 }
 
 fn image_mime_for_path(path: &Path) -> &'static str {
@@ -277,7 +279,30 @@ impl AppCore {
             cfg.last_used_model = Some(req.model.clone().unwrap_or_default());
             cfg.last_used_effort = Some(req.effort.clone().unwrap_or_default());
             cfg.last_used_permission = Some(req.permission_preset.clone());
+            if req.orchestrator_planner.is_some() {
+                cfg.last_used_orchestrator_planner = req.orchestrator_planner.clone();
+            }
+            if req.orchestrator_executor.is_some() {
+                cfg.last_used_orchestrator_executor = req.orchestrator_executor.clone();
+            }
         }
+
+        // Sync AGY Orchestrator role config into ~/.gemini/antigravity-cli/settings.json
+        // before deciding whether an idle `agy acp` worker can be reused.
+        let orchestrator_settings_changed = if req
+            .model
+            .as_deref()
+            .is_some_and(agy::is_orchestrator_model_id)
+            && (req.orchestrator_planner.is_some() || req.orchestrator_executor.is_some())
+        {
+            crate::agy_admin::set_agy_cli_orchestrator(
+                req.orchestrator_planner.as_deref(),
+                req.orchestrator_executor.as_deref(),
+            )
+            .unwrap_or(false)
+        } else {
+            false
+        };
 
         // Check if target session is already actively running a turn -> queue cleanly for automatic follow-up
         let mut stale_pids_to_kill: Vec<u32> = Vec::new();
@@ -345,6 +370,7 @@ impl AppCore {
             let reusable = if let Some(w) = g.acp_workers.get_mut(&canon_cid) {
                 let same_ws = normalize_path_key(&w.workspace_path) == normalize_path_key(&clean_ws);
                 if w.client.is_alive()
+                    && !orchestrator_settings_changed
                     && !w.turn_active
                     && same_ws
                     && w.bypass_permissions == bypass_permissions
@@ -407,6 +433,12 @@ impl AppCore {
                 } else if let Some(ref rw) = reusable {
                     sess.runtime_model = rw.current_model.clone();
                     sess.runtime_effort = rw.current_effort.clone();
+                }
+                if req.orchestrator_planner.is_some() {
+                    sess.runtime_orchestrator_planner = req.orchestrator_planner.clone();
+                }
+                if req.orchestrator_executor.is_some() {
+                    sess.runtime_orchestrator_executor = req.orchestrator_executor.clone();
                 }
                 if requested_display_model.is_some() {
                     sess.model_name = requested_display_model.clone();
@@ -515,6 +547,9 @@ impl AppCore {
                         runtime_sandbox_enabled: req.sandbox_enabled,
                         runtime_extra_dirs: req.extra_dirs.clone(),
                         runtime_custom_agent: req.custom_agent.clone(),
+                        runtime_service_tier: None,
+                        runtime_orchestrator_planner: req.orchestrator_planner.clone(),
+                        runtime_orchestrator_executor: req.orchestrator_executor.clone(),
                     },
                 );
             }
@@ -746,9 +781,10 @@ impl AppCore {
 
         // 2. Apply model, thinking level, and native ACP mode via `session/set_config_option`
         let mut latest_config_options = worker.config_options.clone();
-        let (target_model, target_effort) = agy::resolve_acp_model_and_effort(
+        let (target_model, target_effort) = agy::resolve_acp_model_and_effort_with_orchestrator(
             req.model.as_deref(),
             req.effort.as_deref(),
+            req.orchestrator_planner.as_deref(),
             &latest_config_options,
         );
 
@@ -931,6 +967,8 @@ impl AppCore {
                 sandbox_enabled: req.sandbox_enabled,
                 extra_dirs: req.extra_dirs,
                 custom_agent: req.custom_agent,
+                orchestrator_planner: req.orchestrator_planner,
+                orchestrator_executor: req.orchestrator_executor,
             });
         }
     }
@@ -1828,6 +1866,9 @@ impl AppCore {
                 runtime_sandbox_enabled: false,
                 runtime_extra_dirs: Vec::new(),
                 runtime_custom_agent: None,
+                runtime_service_tier: None,
+                runtime_orchestrator_planner: None,
+                runtime_orchestrator_executor: None,
             };
             if let Some(ins) = insights {
                 apply_insights_to_session(&mut sess, ins, true);

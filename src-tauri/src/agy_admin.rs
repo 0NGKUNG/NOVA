@@ -10,15 +10,19 @@
 
 use crate::agents::acp::{AcpClient, AcpLaunchConfig};
 use crate::agents::{agy, silent_tokio_command};
+use crate::agy_hooks::{decode_file_uri_raw, extract_project_folder_uris, normalize_antigravity_app_preset};
 use crate::models::{
-    AgyAdminOverview, AgyCliPermissionsConfig, AgyMcpServerEntry, AgyPluginEntry, SlashCommandItem,
+    AgyAdminOverview, AgyCliPermissionsConfig, AgyConversationStorageItem,
+    AgyConversationStorageOverview, AgyCustomAgentEntry, AgyDesktopAppPolicies,
+    AgyDesktopProjectPolicy, AgyMcpServerEntry, AgyPluginEntry, AgyRemoteControlStatus,
+    AgyRuleFileEntry, AgySkillEntry, SlashCommandItem,
 };
 use crate::system_tools::{kill_owned_child_tree, open_url_or_path};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{OnceLock, RwLock};
 use std::time::Duration;
@@ -87,7 +91,7 @@ pub fn clear_cached_account_tier() {
     }
 }
 
-/// Parses `name:` and `description:` from YAML frontmatter of a `SKILL.md` file.
+/// Parses `name:` and `description:` from YAML frontmatter of a `SKILL.md` or agent `.md` file.
 pub fn parse_skill_md_frontmatter(raw: &str) -> Option<(String, String)> {
     let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
     if !trimmed.starts_with("---") {
@@ -99,9 +103,25 @@ pub fn parse_skill_md_frontmatter(raw: &str) -> Option<(String, String)> {
 
     let mut name: Option<String> = None;
     let mut desc: Option<String> = None;
+    let mut collecting_desc = false;
+    let mut desc_lines: Vec<String> = Vec::new();
 
     for raw_line in fm.lines() {
+        let is_indented = raw_line.starts_with(' ') || raw_line.starts_with('\t');
         let line = raw_line.trim();
+        if collecting_desc {
+            if !is_indented && line.contains(':') {
+                collecting_desc = false;
+                if !desc_lines.is_empty() {
+                    desc = Some(desc_lines.join(" "));
+                }
+            } else {
+                if !line.is_empty() {
+                    desc_lines.push(line.to_string());
+                }
+                continue;
+            }
+        }
         if let Some(rest) = line.strip_prefix("name:") {
             let v = rest.trim().trim_matches(|c| c == '"' || c == '\'').trim();
             if !v.is_empty() {
@@ -109,15 +129,25 @@ pub fn parse_skill_md_frontmatter(raw: &str) -> Option<(String, String)> {
             }
         } else if let Some(rest) = line.strip_prefix("description:") {
             let v = rest.trim().trim_matches(|c| c == '"' || c == '\'').trim();
-            if !v.is_empty() && v != ">" && v != "|" {
+            if matches!(v, ">" | ">-" | "|" | "|-") {
+                collecting_desc = true;
+                desc_lines.clear();
+            } else if !v.is_empty() {
                 desc = Some(v.to_string());
             }
         }
     }
+    if collecting_desc && !desc_lines.is_empty() && desc.is_none() {
+        desc = Some(desc_lines.join(" "));
+    }
     Some((name?, desc.unwrap_or_default()))
 }
 
-fn collect_skills_in_dir(dir: &Path, depth: usize, out: &mut Vec<SlashCommandItem>) {
+fn collect_skills_in_dir_with_paths(
+    dir: &Path,
+    depth: usize,
+    out: &mut Vec<(SlashCommandItem, PathBuf)>,
+) {
     if depth > 4 || !dir.is_dir() {
         return;
     }
@@ -125,7 +155,7 @@ fn collect_skills_in_dir(dir: &Path, depth: usize, out: &mut Vec<SlashCommandIte
     if skill_md.is_file() {
         if let Ok(raw) = fs::read_to_string(&skill_md) {
             if let Some((name, description)) = parse_skill_md_frontmatter(&raw) {
-                out.push(SlashCommandItem { name, description });
+                out.push((SlashCommandItem { name, description }, skill_md));
             }
         }
     }
@@ -134,9 +164,82 @@ fn collect_skills_in_dir(dir: &Path, depth: usize, out: &mut Vec<SlashCommandIte
     };
     for entry in entries.flatten() {
         if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
-            collect_skills_in_dir(&entry.path(), depth + 1, out);
+            collect_skills_in_dir_with_paths(&entry.path(), depth + 1, out);
         }
     }
+}
+
+fn collect_skills_in_dir(dir: &Path, depth: usize, out: &mut Vec<SlashCommandItem>) {
+    let mut pairs = Vec::new();
+    collect_skills_in_dir_with_paths(dir, depth, &mut pairs);
+    out.extend(pairs.into_iter().map(|(item, _)| item));
+}
+
+/// Walks from `workspace_path` up to the `.git` repository root (if any) and collects
+/// `.agents/skills/*/SKILL.md` and `.agent/skills/*/SKILL.md`.
+pub fn collect_workspace_skill_entries(workspace_path: &Path) -> Vec<AgySkillEntry> {
+    if !workspace_path.is_dir() {
+        return Vec::new();
+    }
+    let mut ancestor_dirs: Vec<PathBuf> = Vec::new();
+    let mut cur = Some(workspace_path.to_path_buf());
+    while let Some(dir) = cur {
+        ancestor_dirs.push(dir.clone());
+        if dir.join(".git").exists() {
+            break;
+        }
+        cur = dir.parent().map(Path::to_path_buf);
+    }
+
+    let mut out = Vec::new();
+    let mut seen_names: HashSet<String> = HashSet::new();
+    for base in ancestor_dirs {
+        for folder in [".agents", ".agent", "_agents", "_agent"] {
+            let skills_dir = base.join(folder).join("skills");
+            if !skills_dir.is_dir() {
+                continue;
+            }
+            let mut pairs = Vec::new();
+            collect_skills_in_dir_with_paths(&skills_dir, 0, &mut pairs);
+            for (item, path) in pairs {
+                let key = item.name.to_ascii_lowercase();
+                if seen_names.insert(key) {
+                    out.push(AgySkillEntry {
+                        name: item.name,
+                        description: item.description,
+                        scope: "workspace".to_string(),
+                        source_label: format!("Workspace ({folder})"),
+                        file_path: path.to_string_lossy().to_string(),
+                        editable: true,
+                    });
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    out
+}
+
+/// Returns merged `/` slash commands for a workspace (workspace skills first, then cached/preloaded global skills).
+pub fn collect_workspace_agy_skills(workspace_path: &Path) -> Vec<SlashCommandItem> {
+    let mut merged: Vec<SlashCommandItem> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for entry in collect_workspace_skill_entries(workspace_path) {
+        let key = entry.name.to_ascii_lowercase();
+        if seen.insert(key) {
+            merged.push(SlashCommandItem {
+                name: entry.name,
+                description: entry.description,
+            });
+        }
+    }
+    for item in preload_installed_agy_skills() {
+        let key = item.name.to_ascii_lowercase();
+        if seen.insert(key) {
+            merged.push(item);
+        }
+    }
+    merged
 }
 
 fn disabled_plugin_names() -> HashSet<String> {
@@ -341,38 +444,108 @@ async fn run_agy_subcommand(cli: &Path, args: &[&str], timeout_secs: u64) -> Res
     }
 }
 
-/// Reads `~/.gemini/antigravity-cli/settings.json` native `permissions.{allow,ask,deny}` lists.
+fn atomic_write_text_file(path: &Path, content: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed creating dir: {e}"))?;
+    }
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, content).map_err(|e| format!("Failed writing temp file: {e}"))?;
+    let _ = fs::remove_file(path);
+    fs::rename(&tmp, path).map_err(|e| format!("Failed committing file: {e}"))?;
+    Ok(())
+}
+
+fn read_string_array(val: &Value, key: &str) -> Vec<String> {
+    val.get(key)
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| item.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn load_agy_cli_settings_root() -> Result<(PathBuf, Map<String, Value>), String> {
+    let path = agy_cli_settings_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed creating settings dir: {e}"))?;
+    }
+    let raw = fs::read_to_string(&path).unwrap_or_default();
+    let root: Map<String, Value> = if raw.trim().is_empty() {
+        Map::new()
+    } else {
+        serde_json::from_str::<Value>(&raw)
+            .map_err(|e| format!("Malformed settings.json: {e}"))?
+            .as_object()
+            .cloned()
+            .ok_or_else(|| "settings.json root must be a JSON object".to_string())?
+    };
+    Ok((path, root))
+}
+
+fn save_agy_cli_settings_root(path: &Path, root: Map<String, Value>) -> Result<(), String> {
+    let serialized = serde_json::to_string_pretty(&Value::Object(root))
+        .map_err(|e| format!("Failed serializing settings.json: {e}"))?;
+    atomic_write_text_file(path, &format!("{serialized}\n"))
+}
+
+/// Reads `orchestrator.planner` and `orchestrator.executor` from `~/.gemini/antigravity-cli/settings.json`.
+pub fn read_agy_cli_orchestrator() -> (Option<String>, Option<String>) {
+    let path = agy_cli_settings_path();
+    let raw = fs::read_to_string(&path).unwrap_or_default();
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return (None, None);
+    };
+    let Some(orch) = val.get("orchestrator").and_then(|v| v.as_object()) else {
+        return (None, None);
+    };
+    let planner = orch
+        .get("planner")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let executor = orch
+        .get("executor")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    (planner, executor)
+}
+
+/// Reads `~/.gemini/antigravity-cli/settings.json` native permissions, trusted workspaces, model, telemetry, and orchestrator config.
 pub fn read_agy_cli_permissions() -> AgyCliPermissionsConfig {
     let path = agy_cli_settings_path();
     let raw = fs::read_to_string(&path).unwrap_or_default();
     let val = serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({}));
     let perms = val.get("permissions").unwrap_or(&Value::Null);
-    let read_list = |key: &str| -> Vec<String> {
-        perms
-            .get(key)
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|item| item.as_str().map(|s| s.trim().to_string()))
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
+    let (orchestrator_planner, orchestrator_executor) = read_agy_cli_orchestrator();
     AgyCliPermissionsConfig {
         settings_path: path.to_string_lossy().to_string(),
-        allow: read_list("allow"),
-        ask: read_list("ask"),
-        deny: read_list("deny"),
+        allow: read_string_array(perms, "allow"),
+        ask: read_string_array(perms, "ask"),
+        deny: read_string_array(perms, "deny"),
+        trusted_workspaces: read_string_array(&val, "trustedWorkspaces"),
+        cli_model: val
+            .get("model")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        enable_telemetry: val.get("enableTelemetry").and_then(|v| v.as_bool()),
+        orchestrator_planner,
+        orchestrator_executor,
     }
 }
 
-/// Adds or removes a native `agy` CLI rule in `~/.gemini/antigravity-cli/settings.json`.
-pub fn mutate_agy_cli_permission_rule(
+fn apply_permission_rule_to_settings_map(
+    root: &mut Map<String, Value>,
     action: &str,
     list_name: &str,
     rule: &str,
-) -> Result<AgyCliPermissionsConfig, String> {
+) -> Result<(), String> {
     if !matches!(action, "add" | "remove") {
         return Err("Action must be `add` or `remove`".into());
     }
@@ -383,21 +556,6 @@ pub fn mutate_agy_cli_permission_rule(
     if clean_rule.is_empty() {
         return Err("Permission rule cannot be empty".into());
     }
-
-    let path = agy_cli_settings_path();
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Failed creating settings dir: {e}"))?;
-    }
-    let raw = fs::read_to_string(&path).unwrap_or_default();
-    let mut root: Map<String, Value> = if raw.trim().is_empty() {
-        Map::new()
-    } else {
-        serde_json::from_str::<Value>(&raw)
-            .map_err(|e| format!("Malformed settings.json: {e}"))?
-            .as_object()
-            .cloned()
-            .ok_or_else(|| "settings.json root must be a JSON object".to_string())?
-    };
 
     let mut perms_obj = root
         .get("permissions")
@@ -428,13 +586,158 @@ pub fn mutate_agy_cli_permission_rule(
         Value::Array(list.into_iter().map(Value::String).collect()),
     );
     root.insert("permissions".to_string(), Value::Object(perms_obj));
+    Ok(())
+}
 
-    let serialized = serde_json::to_string_pretty(&Value::Object(root))
-        .map_err(|e| format!("Failed serializing settings.json: {e}"))?;
-    fs::write(&path, format!("{serialized}\n"))
-        .map_err(|e| format!("Failed writing settings.json: {e}"))?;
-
+/// Adds or removes a native `agy` CLI rule in `~/.gemini/antigravity-cli/settings.json`.
+pub fn mutate_agy_cli_permission_rule(
+    action: &str,
+    list_name: &str,
+    rule: &str,
+) -> Result<AgyCliPermissionsConfig, String> {
+    let (path, mut root) = load_agy_cli_settings_root()?;
+    apply_permission_rule_to_settings_map(&mut root, action, list_name, rule)?;
+    save_agy_cli_settings_root(&path, root)?;
     Ok(read_agy_cli_permissions())
+}
+
+fn apply_trusted_workspace_to_settings_map(
+    root: &mut Map<String, Value>,
+    action: &str,
+    workspace_path: &str,
+) -> Result<(), String> {
+    if !matches!(action, "add" | "remove") {
+        return Err("Action must be `add` or `remove`".into());
+    }
+    let clean_path = workspace_path.trim().trim_end_matches(['\\', '/']).to_string();
+    if clean_path.is_empty() {
+        return Err("Workspace path cannot be empty".into());
+    }
+    let mut list = read_string_array(&Value::Object(root.clone()), "trustedWorkspaces");
+
+    if action == "add" {
+        if !list.iter().any(|existing| existing.eq_ignore_ascii_case(&clean_path)) {
+            list.push(clean_path);
+        }
+    } else {
+        list.retain(|existing| {
+            let norm = existing.trim().trim_end_matches(['\\', '/']);
+            !norm.eq_ignore_ascii_case(&clean_path)
+        });
+    }
+
+    root.insert(
+        "trustedWorkspaces".to_string(),
+        Value::Array(list.into_iter().map(Value::String).collect()),
+    );
+    Ok(())
+}
+
+/// Adds or removes a trusted workspace path in `~/.gemini/antigravity-cli/settings.json`.
+pub fn mutate_agy_cli_trusted_workspace(
+    action: &str,
+    workspace_path: &str,
+) -> Result<AgyCliPermissionsConfig, String> {
+    let (path, mut root) = load_agy_cli_settings_root()?;
+    apply_trusted_workspace_to_settings_map(&mut root, action, workspace_path)?;
+    save_agy_cli_settings_root(&path, root)?;
+    Ok(read_agy_cli_permissions())
+}
+
+/// Updates `enableTelemetry` in `~/.gemini/antigravity-cli/settings.json`.
+pub fn set_agy_cli_telemetry(enabled: bool) -> Result<AgyCliPermissionsConfig, String> {
+    let (path, mut root) = load_agy_cli_settings_root()?;
+    root.insert("enableTelemetry".to_string(), Value::Bool(enabled));
+    save_agy_cli_settings_root(&path, root)?;
+    Ok(read_agy_cli_permissions())
+}
+
+fn apply_orchestrator_to_settings_map(
+    root: &mut Map<String, Value>,
+    planner: Option<&str>,
+    executor: Option<&str>,
+) -> bool {
+    let clean_planner = planner
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let clean_executor = executor
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if clean_planner.is_none() && clean_executor.is_none() {
+        return false;
+    }
+
+    let mut orch_obj = root
+        .get("orchestrator")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+
+    let prev_planner = orch_obj
+        .get("planner")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let prev_executor = orch_obj
+        .get("executor")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let mut changed = false;
+    if let Some(p) = clean_planner {
+        if prev_planner.as_deref() != Some(p.as_str()) {
+            orch_obj.insert("planner".to_string(), Value::String(p));
+            changed = true;
+        }
+    }
+    if let Some(e) = clean_executor {
+        if prev_executor.as_deref() != Some(e.as_str()) {
+            orch_obj.insert("executor".to_string(), Value::String(e));
+            changed = true;
+        }
+    }
+
+    if changed {
+        root.insert("orchestrator".to_string(), Value::Object(orch_obj));
+    }
+    changed
+}
+
+/// Updates `orchestrator.planner` and/or `orchestrator.executor` in `~/.gemini/antigravity-cli/settings.json`.
+/// Returns `Ok(true)` if the on-disk orchestrator configuration changed, `Ok(false)` if unchanged.
+pub fn set_agy_cli_orchestrator(
+    planner: Option<&str>,
+    executor: Option<&str>,
+) -> Result<bool, String> {
+    let clean_planner = planner
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let clean_executor = executor
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if clean_planner.is_none() && clean_executor.is_none() {
+        return Ok(false);
+    }
+
+    let (path, mut root) = load_agy_cli_settings_root()?;
+    let changed = apply_orchestrator_to_settings_map(
+        &mut root,
+        clean_planner.as_deref(),
+        clean_executor.as_deref(),
+    );
+
+    if changed {
+        save_agy_cli_settings_root(&path, root)?;
+    }
+
+    Ok(changed)
 }
 
 fn read_user_mcp_servers() -> Vec<AgyMcpServerEntry> {
@@ -460,17 +763,50 @@ fn read_user_mcp_servers() -> Vec<AgyMcpServerEntry> {
             .or_else(|| cfg.get("url"))
             .and_then(|v| v.as_str())
             .map(str::to_string);
+        let args = read_string_array(cfg, "args");
+        let mut env_keys: Vec<String> = cfg
+            .get("env")
+            .and_then(|v| v.as_object())
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+        env_keys.sort();
+        let mut header_keys: Vec<String> = cfg
+            .get("headers")
+            .and_then(|v| v.as_object())
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+        header_keys.sort();
         out.push(AgyMcpServerEntry {
             name: name.clone(),
             source: "user".to_string(),
             enabled: !disabled,
             command,
             url,
+            args,
+            env_keys,
+            header_keys,
             managed_by_plugin: false,
         });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
+}
+
+fn discover_plugin_rules(plugin_path: &str) -> Vec<String> {
+    if plugin_path.trim().is_empty() {
+        return Vec::new();
+    }
+    let rules_dir = Path::new(plugin_path).join("rules");
+    let Ok(entries) = fs::read_dir(&rules_dir) else {
+        return Vec::new();
+    };
+    let mut rules: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
+    rules.sort();
+    rules
 }
 
 pub fn parse_agy_plugins_json(raw: &str) -> Vec<AgyPluginEntry> {
@@ -491,6 +827,14 @@ pub fn parse_agy_plugins_json(raw: &str) -> Vec<AgyPluginEntry> {
                 .and_then(|v| v.as_str())
                 .unwrap_or_default()
                 .to_string();
+            let path = item
+                .get("path")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let is_builtin = path.to_ascii_lowercase().contains("\\builtin\\")
+                || path.to_ascii_lowercase().contains("/builtin/");
+            let rules = discover_plugin_rules(&path);
             let str_list = |key: &str| -> Vec<String> {
                 item.get(key)
                     .and_then(|v| v.as_array())
@@ -506,34 +850,791 @@ pub fn parse_agy_plugins_json(raw: &str) -> Vec<AgyPluginEntry> {
                 enabled,
                 version,
                 source,
+                path,
+                is_builtin,
                 skills: str_list("skills"),
                 mcp_servers: str_list("mcpServers"),
                 agents: str_list("agents"),
+                rules,
             })
         })
         .collect()
 }
 
+/// Lists all discoverable skills across global, workspace, enabled plugins, and builtin directories.
+pub fn list_agy_skills(workspace_path: Option<&Path>) -> Vec<AgySkillEntry> {
+    let root = gemini_root_dir();
+    let disabled = disabled_plugin_names();
+    let mut entries: Vec<AgySkillEntry> = Vec::new();
+
+    if let Some(ws) = workspace_path {
+        entries.extend(collect_workspace_skill_entries(ws));
+    }
+
+    // Global user skills (~/.gemini/config/skills)
+    let mut global_pairs = Vec::new();
+    collect_skills_in_dir_with_paths(&root.join("config").join("skills"), 0, &mut global_pairs);
+    for (item, path) in global_pairs {
+        entries.push(AgySkillEntry {
+            name: item.name,
+            description: item.description,
+            scope: "global".to_string(),
+            source_label: "Global (~/.gemini/config/skills)".to_string(),
+            file_path: path.to_string_lossy().to_string(),
+            editable: true,
+        });
+    }
+
+    // Enabled plugin skills (~/.gemini/config/plugins/<plugin>/skills)
+    let plugins_dir = root.join("config").join("plugins");
+    if let Ok(dir_entries) = fs::read_dir(&plugins_dir) {
+        for entry in dir_entries.flatten() {
+            if !entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+                continue;
+            }
+            let plugin_name = entry.file_name().to_string_lossy().to_string();
+            if disabled.contains(&plugin_name.to_ascii_lowercase()) {
+                continue;
+            }
+            let skills_dir = entry.path().join("skills");
+            if skills_dir.is_dir() {
+                let mut plugin_pairs = Vec::new();
+                collect_skills_in_dir_with_paths(&skills_dir, 0, &mut plugin_pairs);
+                for (item, path) in plugin_pairs {
+                    entries.push(AgySkillEntry {
+                        name: item.name,
+                        description: item.description,
+                        scope: "plugin".to_string(),
+                        source_label: format!("Plugin: {plugin_name}"),
+                        file_path: path.to_string_lossy().to_string(),
+                        editable: false,
+                    });
+                }
+            }
+        }
+    }
+
+    // Built-in skills (~/.gemini/antigravity/builtin/skills)
+    let mut builtin_pairs = Vec::new();
+    collect_skills_in_dir_with_paths(
+        &root.join("antigravity").join("builtin").join("skills"),
+        0,
+        &mut builtin_pairs,
+    );
+    for (item, path) in builtin_pairs {
+        entries.push(AgySkillEntry {
+            name: item.name,
+            description: item.description,
+            scope: "builtin".to_string(),
+            source_label: "Built-in".to_string(),
+            file_path: path.to_string_lossy().to_string(),
+            editable: false,
+        });
+    }
+
+    entries
+}
+
+fn collect_agents_in_dir(
+    dir: &Path,
+    scope: &str,
+    editable: bool,
+    out: &mut Vec<AgyCustomAgentEntry>,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_file() || p.extension().and_then(|e| e.to_str()) != Some("md") {
+            continue;
+        }
+        let fallback_name = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        let (name, description) = fs::read_to_string(&p)
+            .ok()
+            .and_then(|raw| parse_skill_md_frontmatter(&raw))
+            .unwrap_or((fallback_name, String::new()));
+        if !name.is_empty() {
+            out.push(AgyCustomAgentEntry {
+                name,
+                description,
+                scope: scope.to_string(),
+                file_path: p.to_string_lossy().to_string(),
+                editable,
+            });
+        }
+    }
+}
+
+/// Lists custom agents from workspace `.agents/agents`, global `~/.gemini/config/agents`, enabled plugins,
+/// and merges any names returned by `agy agents`.
+pub fn list_agy_custom_agents(
+    workspace_path: Option<&Path>,
+    cli_agent_names: &[String],
+) -> Vec<AgyCustomAgentEntry> {
+    let root = gemini_root_dir();
+    let disabled = disabled_plugin_names();
+    let mut out = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    if let Some(ws) = workspace_path {
+        for folder in [".agents", ".agent"] {
+            collect_agents_in_dir(&ws.join(folder).join("agents"), "workspace", true, &mut out);
+        }
+    }
+    collect_agents_in_dir(&root.join("config").join("agents"), "global", true, &mut out);
+
+    let plugins_dir = root.join("config").join("plugins");
+    if let Ok(entries) = fs::read_dir(&plugins_dir) {
+        for entry in entries.flatten() {
+            if !entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+                continue;
+            }
+            let plugin_name = entry.file_name().to_string_lossy().to_string();
+            if disabled.contains(&plugin_name.to_ascii_lowercase()) {
+                continue;
+            }
+            collect_agents_in_dir(&entry.path().join("agents"), "plugin", false, &mut out);
+        }
+    }
+
+    for item in &out {
+        seen.insert(item.name.to_ascii_lowercase());
+    }
+    for name in cli_agent_names {
+        let key = name.to_ascii_lowercase();
+        if seen.insert(key) {
+            out.push(AgyCustomAgentEntry {
+                name: name.clone(),
+                description: String::new(),
+                scope: "plugin".to_string(),
+                file_path: String::new(),
+                editable: false,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    out
+}
+
+fn build_rule_entry(id: &str, label: &str, scope: &str, path: PathBuf) -> AgyRuleFileEntry {
+    let raw = fs::read_to_string(&path).ok();
+    let exists = path.is_file() && raw.is_some();
+    let content = raw.unwrap_or_default();
+    let line_count = if exists {
+        content.lines().count().max(1)
+    } else {
+        0
+    };
+    let preview: String = content
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let preview = preview.chars().take(140).collect();
+    AgyRuleFileEntry {
+        id: id.to_string(),
+        label: label.to_string(),
+        scope: scope.to_string(),
+        file_path: path.to_string_lossy().to_string(),
+        exists,
+        line_count,
+        preview,
+    }
+}
+
+/// Lists global and workspace rule files (`AGENTS.md`, `GEMINI.md`, `.agents/rules/*.md`).
+pub fn list_agy_rule_files(workspace_path: Option<&Path>) -> Vec<AgyRuleFileEntry> {
+    let cfg = gemini_root_dir().join("config");
+    let mut out = vec![
+        build_rule_entry(
+            "global:AGENTS.md",
+            "Global AGENTS.md",
+            "global",
+            cfg.join("AGENTS.md"),
+        ),
+        build_rule_entry(
+            "global:GEMINI.md",
+            "Global GEMINI.md",
+            "global",
+            cfg.join("GEMINI.md"),
+        ),
+    ];
+
+    let global_rules_dir = cfg.join("rules");
+    if let Ok(entries) = fs::read_dir(&global_rules_dir) {
+        let mut extra: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("md"))
+            .collect();
+        extra.sort();
+        for p in extra {
+            let fname = p
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("rule.md");
+            out.push(build_rule_entry(
+                &format!("global:rules/{fname}"),
+                &format!("Global rule · {fname}"),
+                "global",
+                p,
+            ));
+        }
+    }
+
+    if let Some(ws) = workspace_path.filter(|p| p.is_dir()) {
+        out.push(build_rule_entry(
+            "ws:AGENTS.md",
+            "Workspace AGENTS.md",
+            "workspace",
+            ws.join("AGENTS.md"),
+        ));
+        out.push(build_rule_entry(
+            "ws:GEMINI.md",
+            "Workspace GEMINI.md",
+            "workspace",
+            ws.join("GEMINI.md"),
+        ));
+
+        for folder in [".agents", ".agent"] {
+            let ws_rules = ws.join(folder).join("rules");
+            if let Ok(entries) = fs::read_dir(&ws_rules) {
+                let mut extra: Vec<PathBuf> = entries
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("md"))
+                    .collect();
+                extra.sort();
+                for p in extra {
+                    let fname = p
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("rule.md");
+                    out.push(build_rule_entry(
+                        &format!("ws:{folder}/rules/{fname}"),
+                        &format!("{folder}/rules/{fname}"),
+                        "workspace",
+                        p,
+                    ));
+                }
+            }
+        }
+    }
+
+    out
+}
+
+fn normalize_path_lexical(path: &Path) -> Result<PathBuf, String> {
+    if path.as_os_str().to_string_lossy().contains('\0') {
+        return Err("Path contains invalid null byte".into());
+    }
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::ParentDir => {
+                return Err("Parent directory traversal (`..`) is not permitted".into());
+            }
+            Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    Ok(out)
+}
+
+fn normalize_path_compare_str(path: &Path) -> String {
+    let s = path.to_string_lossy().replace('/', "\\");
+    let stripped = s.strip_prefix(r"\\?\").unwrap_or(&s);
+    stripped.trim_end_matches('\\').to_ascii_lowercase()
+}
+
+fn path_starts_with_ci(candidate: &Path, root: &Path) -> bool {
+    let c = normalize_path_compare_str(candidate);
+    let r = normalize_path_compare_str(root);
+    if c == r {
+        return true;
+    }
+    let prefix = format!("{r}\\");
+    c.starts_with(&prefix)
+}
+
+fn path_equals_ci(a: &Path, b: &Path) -> bool {
+    normalize_path_compare_str(a) == normalize_path_compare_str(b)
+}
+
+/// Canonicalizes the nearest existing ancestor of `candidate` and re-attaches the non-existent tail
+/// so nested new customization paths resolve cleanly against canonical `\\?\` roots on Windows.
+fn canonicalize_preserving_tail(candidate: &Path) -> PathBuf {
+    if candidate.exists() {
+        return fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());
+    }
+    let mut missing_tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut cursor = Some(candidate);
+    while let Some(cur) = cursor {
+        if cur.exists() {
+            let mut base = fs::canonicalize(cur).unwrap_or_else(|_| cur.to_path_buf());
+            for comp in missing_tail.iter().rev() {
+                base.push(comp);
+            }
+            return base;
+        }
+        if let Some(name) = cur.file_name() {
+            missing_tail.push(name.to_os_string());
+        } else {
+            break;
+        }
+        cursor = cur.parent();
+    }
+    candidate.to_path_buf()
+}
+
+/// Validates that `file_path` is strictly inside an allowed AGY customization root.
+/// When `allow_readonly_sources` is true, also permits reading plugin/builtin files.
+pub fn validate_customization_path(
+    file_path: &str,
+    workspace_path: Option<&str>,
+    allow_readonly_sources: bool,
+) -> Result<PathBuf, String> {
+    let raw = file_path.trim();
+    if raw.is_empty() {
+        return Err("File path cannot be empty".into());
+    }
+    let candidate = normalize_path_lexical(Path::new(raw))?;
+    let resolved = canonicalize_preserving_tail(&candidate);
+
+    let root = gemini_root_dir();
+    let cfg = root.join("config");
+    let canon_or_self = |p: PathBuf| -> PathBuf { canonicalize_preserving_tail(&p) };
+
+    let mut allowed_dirs = vec![
+        canon_or_self(cfg.join("skills")),
+        canon_or_self(cfg.join("agents")),
+        canon_or_self(cfg.join("rules")),
+    ];
+    let mut allowed_files = vec![
+        canon_or_self(cfg.join("AGENTS.md")),
+        canon_or_self(cfg.join("GEMINI.md")),
+    ];
+
+    if allow_readonly_sources {
+        allowed_dirs.push(canon_or_self(cfg.join("plugins")));
+        allowed_dirs.push(canon_or_self(root.join("antigravity").join("builtin")));
+    }
+
+    if let Some(ws_raw) = workspace_path.map(str::trim).filter(|s| !s.is_empty()) {
+        let ws = canon_or_self(normalize_path_lexical(Path::new(ws_raw))?);
+        if ws.is_dir() {
+            for folder in [".agents", ".agent", "_agents", "_agent"] {
+                allowed_dirs.push(canon_or_self(ws.join(folder)));
+            }
+            allowed_files.push(canon_or_self(ws.join("AGENTS.md")));
+            allowed_files.push(canon_or_self(ws.join("GEMINI.md")));
+        }
+    }
+
+    let ok_dir = allowed_dirs.iter().any(|dir| path_starts_with_ci(&resolved, dir));
+    let ok_file = allowed_files.iter().any(|file| path_equals_ci(&resolved, file));
+    if !ok_dir && !ok_file {
+        return Err("Refusing access outside allowed AGY customization directories.".into());
+    }
+    Ok(resolved)
+}
+
+pub fn read_customization_file(
+    file_path: &str,
+    workspace_path: Option<&str>,
+) -> Result<String, String> {
+    let path = validate_customization_path(file_path, workspace_path, true)?;
+    if !path.is_file() {
+        return Ok(String::new());
+    }
+    fs::read_to_string(&path).map_err(|e| format!("Failed reading customization file: {e}"))
+}
+
+pub fn write_customization_file(
+    file_path: &str,
+    content: &str,
+    workspace_path: Option<&str>,
+) -> Result<(), String> {
+    let path = validate_customization_path(file_path, workspace_path, false)?;
+    atomic_write_text_file(&path, content)?;
+    if let Ok(preloaded) = std::thread::spawn(preload_installed_agy_skills).join() {
+        agy::replace_live_commands(preloaded);
+    }
+    Ok(())
+}
+
+pub fn delete_customization_file(
+    file_path: &str,
+    workspace_path: Option<&str>,
+) -> Result<(), String> {
+    let path = validate_customization_path(file_path, workspace_path, false)?;
+    if path.is_file() {
+        fs::remove_file(&path).map_err(|e| format!("Failed deleting customization file: {e}"))?;
+        if path.file_name().and_then(|n| n.to_str()) == Some("SKILL.md") {
+            if let Some(parent) = path.parent() {
+                if fs::read_dir(parent)
+                    .map(|mut d| d.next().is_none())
+                    .unwrap_or(false)
+                {
+                    let _ = fs::remove_dir(parent);
+                }
+            }
+        }
+    }
+    let preloaded = preload_installed_agy_skills();
+    agy::replace_live_commands(preloaded);
+    Ok(())
+}
+
+fn slugify_kebab_name(raw: &str) -> Result<String, String> {
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in raw.trim().to_ascii_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch);
+            prev_dash = false;
+        } else if matches!(ch, '-' | '_' | ' ') && !slug.is_empty() && !prev_dash {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    let clean = slug.trim_matches('-').to_string();
+    if clean.is_empty() {
+        return Err("Name must contain at least one letter or digit".into());
+    }
+    Ok(clean)
+}
+
+pub fn create_agy_skill(
+    scope: &str,
+    workspace_path: Option<&str>,
+    name: &str,
+    description: &str,
+    body: &str,
+) -> Result<String, String> {
+    let slug = slugify_kebab_name(name)?;
+    let desc = description.trim();
+    if desc.is_empty() {
+        return Err("Skill description is required".into());
+    }
+    let base_dir = match scope {
+        "workspace" => {
+            let ws = workspace_path
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "Select a workspace folder for workspace skills".to_string())?;
+            PathBuf::from(ws).join(".agents").join("skills").join(&slug)
+        }
+        "global" => gemini_root_dir().join("config").join("skills").join(&slug),
+        _ => return Err("Scope must be `global` or `workspace`".into()),
+    };
+    let target = base_dir.join("SKILL.md");
+    if target.exists() {
+        return Err(format!("Skill `{slug}` already exists at {}", target.display()));
+    }
+    let safe_desc = desc.replace('"', "\\\"");
+    let body_text = if body.trim().is_empty() {
+        format!("# {slug}\n\nDescribe the steps for this workflow.\n")
+    } else {
+        format!("{}\n", body.trim_end())
+    };
+    let content = format!("---\nname: {slug}\ndescription: \"{safe_desc}\"\n---\n\n{body_text}");
+    write_customization_file(&target.to_string_lossy(), &content, workspace_path)?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+pub fn create_agy_custom_agent(
+    scope: &str,
+    workspace_path: Option<&str>,
+    name: &str,
+    description: &str,
+    body: &str,
+) -> Result<String, String> {
+    let slug = slugify_kebab_name(name)?;
+    let desc = description.trim();
+    let base_dir = match scope {
+        "workspace" => {
+            let ws = workspace_path
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "Select a workspace folder for workspace agents".to_string())?;
+            PathBuf::from(ws).join(".agents").join("agents")
+        }
+        "global" => gemini_root_dir().join("config").join("agents"),
+        _ => return Err("Scope must be `global` or `workspace`".into()),
+    };
+    let target = base_dir.join(format!("{slug}.md"));
+    if target.exists() {
+        return Err(format!("Agent `{slug}` already exists at {}", target.display()));
+    }
+    let safe_desc = if desc.is_empty() {
+        format!("Custom {slug} agent")
+    } else {
+        desc.replace('"', "\\\"")
+    };
+    let body_text = if body.trim().is_empty() {
+        format!("# {slug}\n\nYou are {slug}. Follow your domain instructions carefully.\n")
+    } else {
+        format!("{}\n", body.trim_end())
+    };
+    let content = format!("---\nname: {slug}\ndescription: \"{safe_desc}\"\n---\n\n{body_text}");
+    write_customization_file(&target.to_string_lossy(), &content, workspace_path)?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+/// Parses `agy conversations list` output into structured storage overview.
+pub fn parse_agy_conversations_list(raw: &str) -> AgyConversationStorageOverview {
+    let mut count: usize = 0;
+    let mut total_size = String::new();
+    let mut items = Vec::new();
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("Saved conversations:") {
+            let parts: Vec<&str> = rest.trim().split_whitespace().collect();
+            if let Some(num) = parts.first().and_then(|s| s.parse::<usize>().ok()) {
+                count = num;
+            }
+            if let Some(start) = trimmed.find("(total ") {
+                if let Some(end) = trimmed[start + 7..].find(')') {
+                    total_size = trimmed[start + 7..start + 7 + end].trim().to_string();
+                }
+            }
+            continue;
+        }
+        if trimmed.starts_with("ID ") || trimmed.starts_with("Showing ") {
+            continue;
+        }
+        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        if tokens.len() < 6 {
+            continue;
+        }
+        let id = tokens[0];
+        if id.len() < 8 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            continue;
+        }
+        // Format: <ID> <NUM> <UNIT> <YYYY-MM-DD> <HH:MM> <STATUS> <TITLE...>
+        let (size, date_idx) = if tokens.len() >= 7
+            && tokens[3].len() == 10
+            && tokens[3].contains('-')
+            && tokens[4].contains(':')
+        {
+            (format!("{} {}", tokens[1], tokens[2]), 3usize)
+        } else if tokens[2].len() == 10 && tokens[2].contains('-') && tokens[3].contains(':') {
+            (tokens[1].to_string(), 2usize)
+        } else {
+            continue;
+        };
+        if tokens.len() <= date_idx + 2 {
+            continue;
+        }
+        let modified = format!("{} {}", tokens[date_idx], tokens[date_idx + 1]);
+        let status = tokens[date_idx + 2].to_string();
+        let title = tokens[date_idx + 3..].join(" ");
+        items.push(AgyConversationStorageItem {
+            id: id.to_string(),
+            size,
+            modified,
+            status,
+            title,
+        });
+    }
+
+    AgyConversationStorageOverview {
+        count,
+        total_size,
+        items,
+    }
+}
+
+/// Parses `agy remote-control status` output.
+pub fn parse_agy_remote_control_status(raw: &str) -> AgyRemoteControlStatus {
+    let mut status_text = String::new();
+    let mut instance_name: Option<String> = None;
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("Daemon status:") {
+            status_text = rest.trim().to_string();
+        } else if let Some(rest) = trimmed.strip_prefix("Instance name:") {
+            let val = rest.trim();
+            if !val.is_empty() && !val.to_ascii_lowercase().starts_with("not assigned") {
+                instance_name = Some(val.to_string());
+            }
+        }
+    }
+
+    let lower = status_text.to_ascii_lowercase();
+    let registered = !lower.is_empty() && !lower.contains("not registered");
+    let running = lower.contains("running") || lower.contains("active") || lower.contains("online");
+    AgyRemoteControlStatus {
+        registered,
+        running,
+        status_text: if status_text.is_empty() {
+            "unknown".to_string()
+        } else {
+            status_text
+        },
+        instance_name,
+    }
+}
+
+/// Reads Antigravity Desktop App's effective policies from `~/.gemini/config/config.json` and `projects/*.json`.
+pub fn read_agy_desktop_app_policies() -> AgyDesktopAppPolicies {
+    let cfg_dir = gemini_root_dir().join("config");
+    read_agy_desktop_app_policies_from_dir(&cfg_dir)
+}
+
+pub fn read_agy_desktop_app_policies_from_dir(cfg_dir: &Path) -> AgyDesktopAppPolicies {
+    let cfg_path = cfg_dir.join("config.json");
+    let raw = fs::read_to_string(&cfg_path).unwrap_or_default();
+    let val = serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({}));
+    let user_settings = val.get("userSettings").unwrap_or(&Value::Null);
+
+    let preset_raw = user_settings
+        .get("permissionPreset")
+        .and_then(|v| v.as_str());
+    let permission_preset = normalize_antigravity_app_preset(preset_raw).to_string();
+
+    let str_opt = |obj: &Value, key: &str| -> Option<String> {
+        obj.get(key)
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+
+    let grants = user_settings
+        .get("globalPermissionGrants")
+        .unwrap_or(&Value::Null);
+    let global_allow_grants = read_string_array(grants, "allow");
+    let global_deny_grants = read_string_array(grants, "deny");
+
+    let mut projects = Vec::new();
+    let projects_dir = cfg_dir.join("projects");
+    if let Ok(entries) = fs::read_dir(&projects_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let Ok(p_raw) = fs::read_to_string(&p) else {
+                continue;
+            };
+            let Ok(p_val) = serde_json::from_str::<Value>(&p_raw) else {
+                continue;
+            };
+            let id = p_val
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let name = p_val
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            if name.is_empty() && id.is_empty() {
+                continue;
+            }
+            let uris = extract_project_folder_uris(&p_val);
+            let folder_path = uris.first().and_then(|u| decode_file_uri_raw(u));
+            let p_settings = p_val.get("settings").unwrap_or(&Value::Null);
+            let proj_preset = str_opt(p_settings, "permissionPreset")
+                .map(|raw_p| normalize_antigravity_app_preset(Some(&raw_p)).to_string());
+            let sandbox_enabled = p_settings
+                .get("enableTerminalSandbox")
+                .and_then(|v| v.as_bool());
+            let file_access_policy = str_opt(p_settings, "nonWorkspaceFileAccessPolicy");
+            let internet_access_policy = str_opt(p_settings, "internetAccessPolicy");
+            if folder_path.is_some()
+                || proj_preset.is_some()
+                || sandbox_enabled.is_some()
+                || file_access_policy.is_some()
+                || internet_access_policy.is_some()
+            {
+                projects.push(AgyDesktopProjectPolicy {
+                    id,
+                    name,
+                    folder_path,
+                    permission_preset: proj_preset,
+                    sandbox_enabled,
+                    file_access_policy,
+                    internet_access_policy,
+                });
+            }
+        }
+    }
+    projects.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+
+    AgyDesktopAppPolicies {
+        config_path: cfg_path.to_string_lossy().to_string(),
+        permission_preset,
+        auto_execution_policy: str_opt(user_settings, "autoExecutionPolicy"),
+        enable_terminal_sandbox: user_settings
+            .get("enableTerminalSandbox")
+            .and_then(|v| v.as_bool()),
+        non_workspace_file_access_policy: str_opt(
+            user_settings,
+            "nonWorkspaceFileAccessPolicy",
+        ),
+        browser_js_execution_policy: str_opt(user_settings, "browserJsExecutionPolicy"),
+        remote_control_enabled: user_settings
+            .get("remoteControlEnabled")
+            .and_then(|v| v.as_bool()),
+        global_allow_grants,
+        global_deny_grants,
+        projects,
+    }
+}
+
 /// Builds the full Antigravity CLI Admin Overview for Hub Settings -> Agents.
-pub async fn inspect_agy_admin_overview() -> AgyAdminOverview {
+pub async fn inspect_agy_admin_overview(workspace_path: Option<&str>) -> AgyAdminOverview {
     let cli = agy::resolve_cli_path();
     let mut version = cached_cli_version();
     let mut custom_agents = cached_custom_agents();
     let mut plugins = Vec::new();
+    let mut conversations = AgyConversationStorageOverview::default();
+    let mut remote_control = AgyRemoteControlStatus::default();
 
     if let Some(ref cli_path) = cli {
-        if version.is_none() {
-            if let Ok(out) = run_agy_subcommand(cli_path, &["--version"], 8).await {
-                let v = out.lines().next().unwrap_or("").trim().to_string();
-                if !v.is_empty() {
-                    if let Ok(mut g) = cached_cli_version_store().write() {
-                        *g = Some(v.clone());
-                    }
-                    version = Some(v);
+        let ver_fut = async {
+            if version.is_some() {
+                return None;
+            }
+            run_agy_subcommand(cli_path, &["--version"], 8).await.ok()
+        };
+        let agents_fut = run_agy_subcommand(cli_path, &["agents"], 10);
+        let plugins_fut = run_agy_subcommand(cli_path, &["plugin", "list", "--json"], 12);
+        let conv_fut = run_agy_subcommand(
+            cli_path,
+            &["conversations", "list", "--limit", "10", "--sort", "size"],
+            10,
+        );
+        let rc_fut = run_agy_subcommand(cli_path, &["remote-control", "status"], 8);
+
+        let (ver_out, agents_out, plugins_out, conv_out, rc_out) =
+            tokio::join!(ver_fut, agents_fut, plugins_fut, conv_fut, rc_fut);
+
+        if let Some(out) = ver_out {
+            let v = out.lines().next().unwrap_or("").trim().to_string();
+            if !v.is_empty() {
+                if let Ok(mut g) = cached_cli_version_store().write() {
+                    *g = Some(v.clone());
                 }
+                version = Some(v);
             }
         }
-        if let Ok(out) = run_agy_subcommand(cli_path, &["agents"], 10).await {
+        if let Ok(out) = agents_out {
             let list: Vec<String> = out
                 .lines()
                 .map(str::trim)
@@ -545,8 +1646,14 @@ pub async fn inspect_agy_admin_overview() -> AgyAdminOverview {
             }
             custom_agents = list;
         }
-        if let Ok(out) = run_agy_subcommand(cli_path, &["plugin", "list", "--json"], 12).await {
+        if let Ok(out) = plugins_out {
             plugins = parse_agy_plugins_json(&out);
+        }
+        if let Ok(out) = conv_out {
+            conversations = parse_agy_conversations_list(&out);
+        }
+        if let Ok(out) = rc_out {
+            remote_control = parse_agy_remote_control_status(&out);
         }
     }
 
@@ -567,6 +1674,9 @@ pub async fn inspect_agy_admin_overview() -> AgyAdminOverview {
                     enabled: p.enabled,
                     command: None,
                     url: None,
+                    args: Vec::new(),
+                    env_keys: Vec::new(),
+                    header_keys: Vec::new(),
                     managed_by_plugin: true,
                 });
             }
@@ -577,21 +1687,42 @@ pub async fn inspect_agy_admin_overview() -> AgyAdminOverview {
         let _ = probe_agy_account_tier().await;
     }
 
+    let ws_path_clean = workspace_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let ws_ref = ws_path_clean.as_deref();
+
     let permissions = read_agy_cli_permissions();
+    let skills = list_agy_skills(ws_ref);
+    let custom_agent_entries = list_agy_custom_agents(ws_ref, &custom_agents);
+    let rules = list_agy_rule_files(ws_ref);
+    let desktop_policies = read_agy_desktop_app_policies();
 
     AgyAdminOverview {
         cli_available: cli.is_some(),
         cli_version: version,
         account_tier: cached_account_tier(),
+        workspace_path: ws_path_clean.map(|p| p.to_string_lossy().to_string()),
         custom_agents,
+        custom_agent_entries,
         plugins,
+        skills,
+        rules,
         mcp_servers,
         permissions,
+        conversations,
+        remote_control,
+        desktop_policies,
     }
 }
 
 /// Enables or disables a plugin via `agy.exe plugin enable|disable <name>` and refreshes skills.
-pub async fn toggle_agy_plugin(name: &str, enable: bool) -> Result<AgyAdminOverview, String> {
+pub async fn toggle_agy_plugin(
+    name: &str,
+    enable: bool,
+    workspace_path: Option<&str>,
+) -> Result<AgyAdminOverview, String> {
     let clean = name.trim();
     if clean.is_empty() || clean.contains([' ', ';', '&', '|']) {
         return Err("Invalid plugin name".into());
@@ -604,7 +1735,121 @@ pub async fn toggle_agy_plugin(name: &str, enable: bool) -> Result<AgyAdminOverv
     if let Ok(preloaded) = tokio::task::spawn_blocking(preload_installed_agy_skills).await {
         agy::replace_live_commands(preloaded);
     }
-    Ok(inspect_agy_admin_overview().await)
+    Ok(inspect_agy_admin_overview(workspace_path).await)
+}
+
+/// Installs, uninstalls, imports, or validates AGY plugins via `agy.exe plugin ...`.
+pub async fn manage_agy_plugin(
+    action: &str,
+    target: &str,
+    workspace_path: Option<&str>,
+) -> Result<(String, AgyAdminOverview), String> {
+    let clean = target.trim();
+    if clean.is_empty() || clean.chars().any(|c| c.is_control()) || clean.contains([';', '&', '|']) {
+        return Err("Invalid plugin target".into());
+    }
+    let cli = agy::resolve_cli_path()
+        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+
+    let output = match action {
+        "install" => run_agy_subcommand(&cli, &["plugin", "install", clean], 45).await?,
+        "uninstall" => {
+            if clean.contains(' ') {
+                return Err("Invalid plugin name".into());
+            }
+            run_agy_subcommand(&cli, &["plugin", "uninstall", clean], 20).await?
+        }
+        "import" => {
+            if !matches!(clean, "gemini" | "claude") {
+                return Err("Import source must be `claude` or `gemini`".into());
+            }
+            run_agy_subcommand(&cli, &["plugin", "import", clean], 30).await?
+        }
+        "validate" => run_agy_subcommand(&cli, &["plugin", "validate", clean, "--json"], 20).await?,
+        other => return Err(format!("Unsupported plugin action: {other}")),
+    };
+
+    if let Ok(preloaded) = tokio::task::spawn_blocking(preload_installed_agy_skills).await {
+        agy::replace_live_commands(preloaded);
+    }
+    let overview = inspect_agy_admin_overview(workspace_path).await;
+    Ok((output, overview))
+}
+
+/// Builds exact CLI args for `agy.exe mcp add` with `--type`, `--header`, and `--env` before `<name>`.
+pub fn build_agy_mcp_add_args(
+    name: &str,
+    target: &str,
+    args: &[String],
+    env_vars: &[String],
+    headers: &[String],
+) -> Result<Vec<String>, String> {
+    let clean = name.trim();
+    if clean.is_empty() || clean.contains([' ', ';', '&', '|']) {
+        return Err("Invalid MCP server name".into());
+    }
+    let clean_target = target.trim();
+    if clean_target.is_empty() {
+        return Err("Command or URL is required to add an MCP server".into());
+    }
+
+    let is_http = clean_target.starts_with("http://") || clean_target.starts_with("https://");
+    let mut cli_args: Vec<String> = vec![
+        "mcp".into(),
+        "add".into(),
+        "--type".into(),
+        if is_http { "http" } else { "stdio" }.into(),
+    ];
+
+    for h in headers {
+        let trimmed = h.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.chars().any(|c| c.is_control()) {
+            return Err("HTTP header contains invalid control characters".into());
+        }
+        let Some((k, _)) = trimmed.split_once(':') else {
+            return Err(format!("Invalid HTTP header '{trimmed}' (expected Key: Value)"));
+        };
+        if k.trim().is_empty() {
+            return Err(format!("Invalid HTTP header '{trimmed}' (missing header name)"));
+        }
+        cli_args.push("--header".into());
+        cli_args.push(trimmed.to_string());
+    }
+
+    for e in env_vars {
+        let trimmed = e.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.chars().any(|c| c.is_control()) {
+            return Err("Environment variable contains invalid control characters".into());
+        }
+        let Some((k, _)) = trimmed.split_once('=') else {
+            return Err(format!("Invalid env entry '{trimmed}' (expected KEY=VALUE)"));
+        };
+        if k.trim().is_empty() {
+            return Err(format!("Invalid env entry '{trimmed}' (missing key name)"));
+        }
+        cli_args.push("--env".into());
+        cli_args.push(trimmed.to_string());
+    }
+
+    cli_args.push(clean.to_string());
+    if is_http {
+        cli_args.push(clean_target.to_string());
+    } else {
+        cli_args.push("--".into());
+        cli_args.push(clean_target.to_string());
+        for a in args {
+            if !a.trim().is_empty() {
+                cli_args.push(a.clone());
+            }
+        }
+    }
+    Ok(cli_args)
 }
 
 /// Manages a user MCP server via `agy.exe mcp enable|disable|remove|add`.
@@ -613,6 +1858,9 @@ pub async fn manage_agy_mcp(
     name: &str,
     command_or_url: Option<&str>,
     args: &[String],
+    env_vars: &[String],
+    headers: &[String],
+    workspace_path: Option<&str>,
 ) -> Result<AgyAdminOverview, String> {
     let clean = name.trim();
     if clean.is_empty() || clean.contains([' ', ';', '&', '|']) {
@@ -626,33 +1874,147 @@ pub async fn manage_agy_mcp(
             let _ = run_agy_subcommand(&cli, &["mcp", action, clean], 15).await?;
         }
         "add" => {
-            let target = command_or_url
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| "Command or URL is required to add an MCP server".to_string())?;
-            let mut cli_args: Vec<String> = vec!["mcp".into(), "add".into()];
-            if target.starts_with("http://") || target.starts_with("https://") {
-                cli_args.push("--transport".into());
-                cli_args.push("http".into());
-                cli_args.push(clean.to_string());
-                cli_args.push(target.to_string());
-            } else {
-                cli_args.push(clean.to_string());
-                cli_args.push("--".into());
-                cli_args.push(target.to_string());
-                for a in args {
-                    if !a.trim().is_empty() {
-                        cli_args.push(a.clone());
-                    }
-                }
-            }
+            let target = command_or_url.unwrap_or_default();
+            let cli_args = build_agy_mcp_add_args(clean, target, args, env_vars, headers)?;
             let refs: Vec<&str> = cli_args.iter().map(String::as_str).collect();
             let _ = run_agy_subcommand(&cli, &refs, 15).await?;
         }
         other => return Err(format!("Unsupported MCP action: {other}")),
     }
 
-    Ok(inspect_agy_admin_overview().await)
+    Ok(inspect_agy_admin_overview(workspace_path).await)
+}
+
+/// Runs `agy conversations compact|clean` safely with validation.
+pub async fn run_agy_conversations_action(
+    action: &str,
+    older_than: Option<&str>,
+    keep_recent: Option<u32>,
+    dry_run: bool,
+    ids: &[String],
+) -> Result<(String, AgyConversationStorageOverview), String> {
+    let cli = agy::resolve_cli_path()
+        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+
+    let mut cli_args: Vec<String> = vec!["conversations".into()];
+    match action {
+        "compact" => {
+            cli_args.push("compact".into());
+            if dry_run {
+                cli_args.push("--dry-run".into());
+            } else {
+                cli_args.push("--yes".into());
+            }
+        }
+        "delete_backups" => {
+            cli_args.push("compact".into());
+            cli_args.push("--delete-backups".into());
+            cli_args.push("--yes".into());
+        }
+        "undo_compact" => {
+            cli_args.push("compact".into());
+            cli_args.push("--undo".into());
+            cli_args.push("--yes".into());
+        }
+        "clean" => {
+            cli_args.push("clean".into());
+            if dry_run {
+                cli_args.push("--dry-run".into());
+            } else {
+                cli_args.push("--yes".into());
+            }
+            if let Some(dur) = older_than.map(str::trim).filter(|s| !s.is_empty()) {
+                if !dur.chars().all(|c| c.is_ascii_alphanumeric()) {
+                    return Err("Invalid duration format".into());
+                }
+                cli_args.push("--older-than".into());
+                cli_args.push(dur.to_string());
+            }
+            if let Some(keep) = keep_recent {
+                cli_args.push("--keep-recent".into());
+                cli_args.push(keep.to_string());
+            }
+        }
+        other => return Err(format!("Unsupported conversations action: {other}")),
+    }
+
+    for id in ids {
+        let clean_id = id.trim();
+        if !clean_id.is_empty() {
+            if !clean_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-')
+            {
+                return Err(format!("Invalid conversation ID '{clean_id}'"));
+            }
+            cli_args.push(clean_id.to_string());
+        }
+    }
+
+    let refs: Vec<&str> = cli_args.iter().map(String::as_str).collect();
+    let out = run_agy_subcommand(&cli, &refs, 45).await?;
+    let list_out = run_agy_subcommand(
+        &cli,
+        &["conversations", "list", "--limit", "10", "--sort", "size"],
+        10,
+    )
+    .await
+    .unwrap_or_default();
+    let overview = parse_agy_conversations_list(&list_out);
+    Ok((out, overview))
+}
+
+/// Starts or stops the `agy remote-control` background daemon.
+pub async fn manage_agy_remote_control(
+    action: &str,
+    instance_name: Option<&str>,
+    session_scoped: bool,
+) -> Result<(String, AgyRemoteControlStatus), String> {
+    let cli = agy::resolve_cli_path()
+        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+    let mut cli_args: Vec<String> = vec!["remote-control".into()];
+    match action {
+        "start" => {
+            cli_args.push("start".into());
+            if session_scoped {
+                cli_args.push("--session".into());
+            }
+            if let Some(name) = instance_name.map(str::trim).filter(|s| !s.is_empty()) {
+                if name.chars().any(|c| c.is_control()) || name.contains([';', '&', '|']) {
+                    return Err("Invalid instance name".into());
+                }
+                cli_args.push("--name".into());
+                cli_args.push(name.to_string());
+            }
+        }
+        "stop" => cli_args.push("stop".into()),
+        other => return Err(format!("Unsupported remote-control action: {other}")),
+    }
+    let refs: Vec<&str> = cli_args.iter().map(String::as_str).collect();
+    let out = run_agy_subcommand(&cli, &refs, 20).await?;
+    let status_raw = run_agy_subcommand(&cli, &["remote-control", "status"], 8)
+        .await
+        .unwrap_or_default();
+    Ok((out, parse_agy_remote_control_status(&status_raw)))
+}
+
+pub fn refresh_cached_custom_agents_from_cli() {
+    if let Some(cli_path) = agy::resolve_cli_path() {
+        if let Ok(out) = crate::agents::silent_std_command(&cli_path).arg("agents").output() {
+            if out.status.success() {
+                let raw = String::from_utf8_lossy(&out.stdout);
+                let list: Vec<String> = raw
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty() && !l.starts_with("No ") && !l.contains(' '))
+                    .map(str::to_string)
+                    .collect();
+                if let Ok(mut g) = cached_custom_agents_store().write() {
+                    *g = list;
+                }
+            }
+        }
+    }
 }
 
 /// Runs `agy.exe update` and refreshes the cached CLI version.
@@ -961,6 +2323,124 @@ mod tests {
         let (name, desc) = parse_skill_md_frontmatter(sample).unwrap();
         assert_eq!(name, "supabase");
         assert_eq!(desc, "Use when doing ANY task involving Supabase.");
+
+        let multiline = "---\nname: agy-custom\ndescription: >-\n  Multi-line description\n  with details.\n---\n# Body";
+        let (m_name, m_desc) = parse_skill_md_frontmatter(multiline).unwrap();
+        assert_eq!(m_name, "agy-custom");
+        assert_eq!(m_desc, "Multi-line description with details.");
+    }
+
+    #[test]
+    fn builds_agy_mcp_add_args_correctly_for_http_and_stdio() {
+        let http_args = build_agy_mcp_add_args(
+            "linear",
+            "https://mcp.linear.app/mcp",
+            &[],
+            &[],
+            &["Authorization: Bearer secret".to_string()],
+        )
+        .unwrap();
+        assert_eq!(
+            http_args,
+            vec![
+                "mcp",
+                "add",
+                "--type",
+                "http",
+                "--header",
+                "Authorization: Bearer secret",
+                "linear",
+                "https://mcp.linear.app/mcp"
+            ]
+        );
+        assert!(!http_args.contains(&"--transport".to_string()));
+
+        let stdio_args = build_agy_mcp_add_args(
+            "github",
+            "npx",
+            &["-y".to_string(), "@modelcontextprotocol/server-github".to_string()],
+            &["GITHUB_TOKEN=ghp_123".to_string()],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            stdio_args,
+            vec![
+                "mcp",
+                "add",
+                "--type",
+                "stdio",
+                "--env",
+                "GITHUB_TOKEN=ghp_123",
+                "github",
+                "--",
+                "npx",
+                "-y",
+                "@modelcontextprotocol/server-github"
+            ]
+        );
+    }
+
+    #[test]
+    fn collects_workspace_skills_and_enforces_path_containment() {
+        let tmp = env::temp_dir().join(format!("nova-ws-skill-{}", uuid::Uuid::new_v4()));
+        let skill_dir = tmp.join(".agents").join("skills").join("deploy-check");
+        fs::create_dir_all(&skill_dir).unwrap();
+        let skill_file = skill_dir.join("SKILL.md");
+        fs::write(
+            &skill_file,
+            "---\nname: deploy-check\ndescription: Run preflight checks\n---\n# Steps\n",
+        )
+        .unwrap();
+
+        let skills = collect_workspace_skill_entries(&tmp);
+        assert_eq!(skills.len(), 1);
+        assert_eq!(skills[0].name, "deploy-check");
+        assert_eq!(skills[0].scope, "workspace");
+
+        let ws_str = tmp.to_string_lossy().to_string();
+        assert!(validate_customization_path(
+            &skill_file.to_string_lossy(),
+            Some(&ws_str),
+            false
+        )
+        .is_ok());
+
+        let traversal = format!("{}\\.agents\\..\\outside.txt", tmp.display());
+        assert!(validate_customization_path(&traversal, Some(&ws_str), false).is_err());
+
+        let outside = env::temp_dir().join("outside-secret.txt");
+        assert!(
+            validate_customization_path(&outside.to_string_lossy(), Some(&ws_str), false).is_err()
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn parses_conversations_list_and_remote_control_status() {
+        let conv_raw = "Saved conversations: 93 (total 75.4 MB)\n\nID                                    SIZE     MODIFIED          STATUS  TITLE\n7a40568a-9360-471a-9c15-1592b917046e  11.5 MB  2026-11-25 14:13  idle    Nova Account Switcher\nShowing 1 of 93 conversations (use --limit 0 to show all).\n";
+        let conv = parse_agy_conversations_list(conv_raw);
+        assert_eq!(conv.count, 93);
+        assert_eq!(conv.total_size, "75.4 MB");
+        assert_eq!(conv.items.len(), 1);
+        assert_eq!(conv.items[0].id, "7a40568a-9360-471a-9c15-1592b917046e");
+        assert_eq!(conv.items[0].size, "11.5 MB");
+        assert_eq!(conv.items[0].title, "Nova Account Switcher");
+
+        let rc_stopped = parse_agy_remote_control_status(
+            "Daemon status: not registered\nInstance name: not assigned yet; the daemon generates one on its first start.\n",
+        );
+        assert!(!rc_stopped.registered);
+        assert!(!rc_stopped.running);
+        assert_eq!(rc_stopped.instance_name, None);
+
+        let rc_running = parse_agy_remote_control_status(
+            "Daemon status: running (pid 1234)\nInstance name: ONGKUNG-LAPTOP\n",
+        );
+        assert!(rc_running.registered);
+        assert!(rc_running.running);
+        assert_eq!(rc_running.instance_name.as_deref(), Some("ONGKUNG-LAPTOP"));
     }
 
     #[test]
@@ -1010,5 +2490,190 @@ mod tests {
             extract_email_from_login_output("Authentication complete."),
             None
         );
+    }
+
+    #[test]
+    fn customization_crud_creates_reads_writes_deletes_nested_skills_agents_and_rules() {
+        let tmp = env::temp_dir().join(format!("nova-agy-cust-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(tmp.join(".agents")).unwrap();
+        let ws = tmp.to_string_lossy().to_string();
+
+        // Slugify checks
+        assert_eq!(slugify_kebab_name("  Deploy Check_v2 ").unwrap(), "deploy-check-v2");
+        assert!(slugify_kebab_name("---").is_err());
+
+        // Create nested workspace skill inside already-existing `.agents` dir (Windows \\?\ bug guard)
+        let skill_path = create_agy_skill(
+            "workspace",
+            Some(&ws),
+            "Deploy Check",
+            "Run \"safe\" deploy",
+            "# Steps\n1. Check\n",
+        )
+        .unwrap();
+        assert!(Path::new(&skill_path).is_file());
+        let skill_body = read_customization_file(&skill_path, Some(&ws)).unwrap();
+        assert!(skill_body.contains("name: deploy-check"));
+
+        // Duplicate creation fails cleanly
+        assert!(create_agy_skill("workspace", Some(&ws), "Deploy Check", "Dup", "").is_err());
+
+        // Write update & read back
+        let updated_skill = format!("{skill_body}\n2. Verify\n");
+        write_customization_file(&skill_path, &updated_skill, Some(&ws)).unwrap();
+        assert!(read_customization_file(&skill_path, Some(&ws))
+            .unwrap()
+            .contains("2. Verify"));
+
+        // Delete skill cleans empty parent directory
+        let skill_parent = Path::new(&skill_path).parent().unwrap().to_path_buf();
+        delete_customization_file(&skill_path, Some(&ws)).unwrap();
+        assert!(!Path::new(&skill_path).exists());
+        assert!(!skill_parent.exists());
+
+        // Custom workspace agent create -> list -> delete
+        let agent_path = create_agy_custom_agent(
+            "workspace",
+            Some(&ws),
+            "Security Reviewer",
+            "",
+            "Review diffs carefully.",
+        )
+        .unwrap();
+        let listed_agents = list_agy_custom_agents(Some(&tmp), &[]);
+        assert!(listed_agents
+            .iter()
+            .any(|a| a.name == "security-reviewer" && a.scope == "workspace" && a.editable));
+        delete_customization_file(&agent_path, Some(&ws)).unwrap();
+
+        // Workspace rules listing + create/delete
+        let ws_agents_md = tmp.join("AGENTS.md");
+        write_customization_file(&ws_agents_md.to_string_lossy(), "# Workspace rules\nLine 2\n", Some(&ws))
+            .unwrap();
+        let rules = list_agy_rule_files(Some(&tmp));
+        let ws_rule_entry = rules.iter().find(|r| r.id == "ws:AGENTS.md").unwrap();
+        assert!(ws_rule_entry.exists);
+        assert_eq!(ws_rule_entry.line_count, 2);
+
+        // Path containment guards: null byte, traversal, outside path, readonly plugin write refusal
+        assert!(validate_customization_path("bad\0path.md", Some(&ws), false).is_err());
+        assert!(validate_customization_path(&format!("{}\\.agents\\..\\x.md", tmp.display()), Some(&ws), false).is_err());
+        let readonly_plugin = gemini_root_dir().join("config").join("plugins").join("fake").join("SKILL.md");
+        assert!(validate_customization_path(&readonly_plugin.to_string_lossy(), Some(&ws), false).is_err());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn settings_mutations_preserve_existing_keys_and_detect_orchestrator_changes() {
+        let mut root: Map<String, Value> = serde_json::from_value(json!({
+            "model": "Gemini 4 Neon (High)",
+            "colorScheme": "adaptive",
+            "orchestrator": { "customFlag": true }
+        }))
+        .unwrap();
+
+        // Orchestrator changes return true on first write, false on identical repeat
+        assert!(apply_orchestrator_to_settings_map(
+            &mut root,
+            Some("gemini-4-neon-xhigh"),
+            Some("claude-sonnet-5-5-high")
+        ));
+        assert!(!apply_orchestrator_to_settings_map(
+            &mut root,
+            Some("gemini-4-neon-xhigh"),
+            Some("claude-sonnet-5-5-high")
+        ));
+        assert!(!apply_orchestrator_to_settings_map(&mut root, Some("  "), None));
+        assert_eq!(root["orchestrator"]["planner"], "gemini-4-neon-xhigh");
+        assert_eq!(root["orchestrator"]["executor"], "claude-sonnet-5-5-high");
+        assert_eq!(root["orchestrator"]["customFlag"], true);
+        assert_eq!(root["colorScheme"], "adaptive");
+
+        // Permission rules add/dedup/remove & validation
+        apply_permission_rule_to_settings_map(&mut root, "add", "allow", "command(git status)").unwrap();
+        apply_permission_rule_to_settings_map(&mut root, "add", "allow", "command(git status)").unwrap();
+        apply_permission_rule_to_settings_map(&mut root, "add", "deny", "command(rm -rf)").unwrap();
+        assert_eq!(root["permissions"]["allow"], json!(["command(git status)"]));
+        assert_eq!(root["permissions"]["deny"], json!(["command(rm -rf)"]));
+        apply_permission_rule_to_settings_map(&mut root, "remove", "allow", "command(git status)").unwrap();
+        assert_eq!(root["permissions"]["allow"], json!([]));
+        assert!(apply_permission_rule_to_settings_map(&mut root, "add", "invalid", "x").is_err());
+        assert!(apply_permission_rule_to_settings_map(&mut root, "nope", "allow", "x").is_err());
+        assert!(apply_permission_rule_to_settings_map(&mut root, "add", "allow", "   ").is_err());
+
+        // Trusted workspace case-insensitive dedup + trailing slash trim + removal
+        apply_trusted_workspace_to_settings_map(&mut root, "add", r"C:\Repo\One\").unwrap();
+        apply_trusted_workspace_to_settings_map(&mut root, "add", r"c:\repo\one").unwrap();
+        assert_eq!(root["trustedWorkspaces"], json!([r"C:\Repo\One"]));
+        apply_trusted_workspace_to_settings_map(&mut root, "remove", r"C:\REPO\ONE/").unwrap();
+        assert_eq!(root["trustedWorkspaces"], json!([]));
+    }
+
+    #[test]
+    fn mcp_add_args_rejects_invalid_inputs_and_parses_desktop_app_policies() {
+        assert!(build_agy_mcp_add_args("", "npx", &[], &[], &[]).is_err());
+        assert!(build_agy_mcp_add_args("srv", "", &[], &[], &[]).is_err());
+        assert!(build_agy_mcp_add_args("srv", "npx", &[], &["NO_EQUALS".into()], &[]).is_err());
+        assert!(build_agy_mcp_add_args("srv", "https://mcp.example.com", &[], &[], &["BadHeader".into()]).is_err());
+
+        let tmp = env::temp_dir().join(format!("nova-app-pol-{}", uuid::Uuid::new_v4()));
+        let projects_dir = tmp.join("projects");
+        fs::create_dir_all(&projects_dir).unwrap();
+        fs::write(
+            tmp.join("config.json"),
+            serde_json::to_string_pretty(&json!({
+                "userSettings": {
+                    "permissionPreset": "AGENT_PERMISSION_PRESET_AUTO",
+                    "autoExecutionPolicy": "AUTO",
+                    "enableTerminalSandbox": true,
+                    "nonWorkspaceFileAccessPolicy": "ASK",
+                    "browserJsExecutionPolicy": "ALLOW_TRUSTED",
+                    "remoteControlEnabled": true,
+                    "globalPermissionGrants": {
+                        "allow": ["command(git status)"],
+                        "deny": ["command(sudo)"]
+                    }
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            projects_dir.join("p1.json"),
+            serde_json::to_string_pretty(&json!({
+                "id": "p1",
+                "name": "NOVA",
+                "projectResources": {
+                    "resources": [
+                        { "gitFolder": { "folderUri": "file:///c%3A/Users/ongch/Desktop/NOVA" } }
+                    ]
+                },
+                "settings": {
+                    "permissionPreset": "AGENT_PERMISSION_PRESET_TURBO",
+                    "enableTerminalSandbox": false
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let pol = read_agy_desktop_app_policies_from_dir(&tmp);
+        assert_eq!(pol.permission_preset, "auto");
+        assert_eq!(pol.enable_terminal_sandbox, Some(true));
+        assert_eq!(pol.global_allow_grants, vec!["command(git status)"]);
+        assert_eq!(pol.global_deny_grants, vec!["command(sudo)"]);
+        assert_eq!(pol.projects.len(), 1);
+        assert_eq!(pol.projects[0].name, "NOVA");
+        assert_eq!(pol.projects[0].permission_preset.as_deref(), Some("turbo"));
+        assert_eq!(pol.projects[0].sandbox_enabled, Some(false));
+        assert!(pol.projects[0]
+            .folder_path
+            .as_deref()
+            .unwrap()
+            .to_ascii_lowercase()
+            .ends_with("desktop\\nova"));
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

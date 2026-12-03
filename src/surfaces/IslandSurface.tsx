@@ -163,6 +163,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const [tabSwitchSeq, setTabSwitchSeq] = useState(0);
   const tabButtonRefs = useRef<Partial<Record<IslandModuleTabId, HTMLButtonElement | null>>>({});
   const tabInkRef = useRef<HTMLSpanElement | null>(null);
+  const tabPillRef = useRef<HTMLSpanElement | null>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [isNewChatDraft, setIsNewChatDraft] = useState(true);
   const [selectedWorkspacePath, setSelectedWorkspacePath] = useState("");
@@ -1626,11 +1627,11 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       }
 
       // Expand: width leads (0.24s) then height follows (0.30s)
-      // Already-expanded tab/content resize: crisp critically-damped 0.22s height glide (zero bounce)
+      // Already-expanded tab/content resize: crisp critically-damped 0.24s height glide (synced with 250ms tab reveal)
       // Collapse A (Mirror Tuck): height tucks up first (0.23s), width cinches smoothly (0.32s)
       const isExpResize = isExp && isSettledExpandedRef.current;
       const wResponse = isExp ? 0.24 : ISLAND_CLOSE_RESPONSE;
-      const hResponse = isExpResize ? 0.22 : isExp ? ISLAND_OPEN_RESPONSE : 0.23;
+      const hResponse = isExpResize ? 0.24 : isExp ? ISLAND_OPEN_RESPONSE : 0.23;
       const rResponse = isExp ? 0.27 : 0.28;
       const damping = isExp ? ISLAND_OPEN_DAMPING : ISLAND_CLOSE_DAMPING;
 
@@ -2272,20 +2273,28 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     [activeModuleTab]
   );
 
-  // Glide active tab underline smoothly via layout-space offsetLeft/offsetWidth (zero rAF reflows)
+  // Glide active tab underline & pill smoothly via layout-space offsetLeft/offsetWidth (zero rAF reflows)
   useLayoutEffect(() => {
     const ink = tabInkRef.current;
+    const pill = tabPillRef.current;
     const btn = tabButtonRefs.current[activeModuleTab];
     if (!ink || !btn) return;
     const left = btn.offsetLeft;
     const width = btn.offsetWidth;
     if (width <= 0) return;
-    ink.style.transform = `translate3d(${left}px, 0, 0)`;
+    const transform = `translate3d(${left}px, 0, 0)`;
+    ink.style.transform = transform;
     ink.style.width = `${width}px`;
     ink.style.opacity = "1";
+    if (pill) {
+      pill.style.transform = transform;
+      pill.style.width = `${width}px`;
+      pill.style.opacity = "1";
+    }
     if (!ink.classList.contains("is-ready")) {
       window.requestAnimationFrame(() => {
         tabInkRef.current?.classList.add("is-ready");
+        tabPillRef.current?.classList.add("is-ready");
       });
     }
   }, [activeModuleTab, activeAgentCount, chatStreamingRun, islandMode]);
@@ -3239,6 +3248,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                       </button>
                     );
                   })}
+                  <span ref={tabPillRef} className="nova-module-tab-pill" aria-hidden="true" />
                   <span ref={tabInkRef} className="nova-module-tab-ink" aria-hidden="true" />
                 </div>
               </div>
