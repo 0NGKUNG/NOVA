@@ -108,6 +108,49 @@ pub fn resolve_acp_model_and_effort(
     (Some(model_str.to_string()), clean_effort)
 }
 
+/// Returns `true` if the named Generic credential exists in Windows Credential Manager
+/// without inspecting or copying its secret blob.
+#[cfg(windows)]
+pub fn has_generic_credential_target(target_name: &str) -> bool {
+    use std::ffi::c_void;
+    use windows::core::PCWSTR;
+    use windows::Win32::Security::Credentials::{CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC};
+
+    let wide: Vec<u16> = target_name
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut cred_ptr: *mut CREDENTIALW = std::ptr::null_mut();
+    // SAFETY: `wide` is null-terminated and valid for the duration of `CredReadW`;
+    // any returned pointer is freed immediately via `CredFree` without reading `CredentialBlob`.
+    let ok = unsafe { CredReadW(PCWSTR(wide.as_ptr()), CRED_TYPE_GENERIC, 0, &mut cred_ptr) }.is_ok();
+    if !cred_ptr.is_null() {
+        unsafe { CredFree(cred_ptr as *const c_void) };
+    }
+    ok
+}
+
+#[cfg(not(windows))]
+pub fn has_generic_credential_target(_target_name: &str) -> bool {
+    true
+}
+
+/// Checks whether Antigravity CLI currently has non-interactive authentication
+/// configured (API key / ADC env var, or the shared `gemini:antigravity` Windows credential).
+/// Prevents background `agy.exe` calls from triggering an interactive browser OAuth popup
+/// while the user is signed out or switching accounts in Antigravity Desktop App.
+pub fn has_agy_auth_credential() -> bool {
+    for var in ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"] {
+        if std::env::var_os(var)
+            .map(|v| !v.to_string_lossy().trim().is_empty())
+            .unwrap_or(false)
+        {
+            return true;
+        }
+    }
+    has_generic_credential_target("gemini:antigravity")
+}
+
 /// Resolves and caches the installed headless Antigravity CLI (`agy.exe`) path on Windows.
 pub fn resolve_cli_path() -> Option<PathBuf> {
     static AGY_CLI_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -292,6 +335,9 @@ pub fn parse_agy_models_output(raw: &str) -> Vec<AgentModelOption> {
 /// Refreshes the cached AGY model catalog asynchronously by running `agy.exe models`.
 /// Returns `true` if a non-empty live model list was parsed and stored.
 pub async fn refresh_live_models_async() -> bool {
+    if !has_agy_auth_credential() {
+        return false;
+    }
     let Some(cli) = resolve_cli_path() else {
         return false;
     };
@@ -866,6 +912,11 @@ impl AgentAdapter for AgyAdapter {
 
     fn read_usage<'a>(&'a self) -> BoxFuture<'a, Result<AgentUsageSnapshot, String>> {
         Box::pin(async move {
+            if !has_agy_auth_credential() {
+                return Err(
+                    "Antigravity is signed out — finish signing in to refresh usage.".to_string(),
+                );
+            }
             let cli = resolve_cli_path().ok_or_else(|| "AGY CLI was not found.".to_string())?;
             let mut command = silent_tokio_command(cli);
             command
@@ -947,5 +998,15 @@ impl AgentAdapter for AgyAdapter {
                 updated_at: chrono::Utc::now().to_rfc3339(),
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nonexistent_credential_target_returns_false_safely() {
+        assert!(!has_generic_credential_target("__nova_nonexistent_test_target__"));
     }
 }
