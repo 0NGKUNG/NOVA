@@ -12,7 +12,9 @@ use crate::agents::{
 use crate::models::{
     AgentDefaultConfig, AgentSession, FileDiffPreview, FocusGroup, SessionStep, SessionTurn,
 };
-use crate::system_tools::{kill_owned_child_tree, save_image_data_url_to_disk};
+use crate::system_tools::{
+    kill_owned_child_tree, save_file_attachment_to_disk, save_image_data_url_to_disk,
+};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -47,6 +49,7 @@ pub struct DispatchPromptParams<'a> {
     pub orchestrator_executor: Option<&'a str>,
     pub image_data_url: Option<&'a str>,
     pub images: Option<&'a [(String, Option<String>)]>,
+    pub files: Option<&'a [crate::models::FileAttachmentInput]>,
 }
 
 fn ensure_stream_focus_group<'a>(sess: &'a mut AgentSession, now: &str) -> &'a mut FocusGroup {
@@ -354,6 +357,35 @@ impl AppCore {
             }
         }
 
+        // 0b. Save any non-image file attachments to disk and build a concise wire/summary suffix
+        let mut saved_files: Vec<(String, PathBuf, Option<String>)> = Vec::new();
+        let mut remaining_inline_chars: usize = 6_000;
+        if let Some(file_list) = params.files {
+            for f in file_list.iter().take(8) {
+                let display_name = crate::system_tools::sanitize_attachment_filename(&f.name);
+                if let Some(p) = save_file_attachment_to_disk(
+                    &display_name,
+                    f.text_content.as_deref(),
+                    f.data_url.as_deref(),
+                ) {
+                    let inline_text = if f.kind.eq_ignore_ascii_case("text") {
+                        f.text_content.as_deref().and_then(|txt| {
+                            let char_len = txt.chars().count();
+                            if char_len > 0 && char_len <= remaining_inline_chars {
+                                remaining_inline_chars -= char_len;
+                                Some(txt.to_string())
+                            } else {
+                                None
+                            }
+                        })
+                    } else {
+                        None
+                    };
+                    saved_files.push((display_name, p, inline_text));
+                }
+            }
+        }
+
         // 1. Resolve the runtime provider attached to this chat (or the requested default).
         let (
             runtime_provider,
@@ -392,13 +424,58 @@ impl AppCore {
         let adapter = adapter_for(runtime_provider);
         let caps = adapter.capabilities();
 
-        // Format prompt + images strictly through the owning adapter (Codex uses --image; AGY uses read_file notes)
-        let final_prompt = adapter.format_prompt_with_images(params.prompt, &saved_paths);
-        if final_prompt.is_empty() {
+        let raw_user_prompt = params.prompt.trim();
+        if raw_user_prompt.len() > 20_000 {
+            return Err("Prompt exceeds maximum length (20,000 chars)".to_string());
+        }
+        if raw_user_prompt.is_empty() && saved_paths.is_empty() && saved_files.is_empty() {
             return Err("Prompt cannot be empty".to_string());
         }
-        if final_prompt.len() > 20_000 {
-            return Err("Prompt exceeds maximum length (20,000 chars)".to_string());
+
+        let mut wire_user_prompt = if raw_user_prompt.is_empty() && !saved_files.is_empty() {
+            "Inspect the attached file(s) and help me with them.".to_string()
+        } else {
+            raw_user_prompt.to_string()
+        };
+        if !saved_files.is_empty() {
+            let mut file_blocks = Vec::new();
+            for (name, path, inline_opt) in &saved_files {
+                let escaped_path = path.to_string_lossy();
+                if let Some(text) = inline_opt {
+                    file_blocks.push(format!(
+                        "<attached_file name=\"{name}\" path=\"{escaped_path}\">\n{text}\n</attached_file>"
+                    ));
+                } else {
+                    file_blocks.push(format!(
+                        "<attached_file name=\"{name}\" path=\"{escaped_path}\" />"
+                    ));
+                }
+            }
+            if !wire_user_prompt.is_empty() {
+                wire_user_prompt.push_str("\n\n");
+            }
+            wire_user_prompt.push_str(&format!(
+                "<attached_files>\n{}\n</attached_files>",
+                file_blocks.join("\n")
+            ));
+        }
+
+        let attached_names_summary = if !saved_files.is_empty() {
+            let names: Vec<&str> = saved_files.iter().map(|(n, _, _)| n.as_str()).collect();
+            Some(format!("[Attached: {}]", names.join(", ")))
+        } else {
+            None
+        };
+        let display_prompt_raw = match (raw_user_prompt.is_empty(), &attached_names_summary) {
+            (false, Some(tag)) => format!("{raw_user_prompt}\n\n{tag}"),
+            (true, Some(tag)) => tag.clone(),
+            (_, None) => raw_user_prompt.to_string(),
+        };
+
+        // Format prompt + images strictly through the owning adapter (Codex uses --image; AGY uses read_file notes)
+        let final_prompt = adapter.format_prompt_with_images(&wire_user_prompt, &saved_paths);
+        if final_prompt.is_empty() {
+            return Err("Prompt cannot be empty".to_string());
         }
 
         // 2. If targeting an active/running session, queue for live hook injection ONLY when supported
@@ -682,8 +759,8 @@ impl AppCore {
                 (sb, dirs, custom_ag, orch_p, orch_e)
             };
 
-            let summary_prompt = clean_user_prompt(&final_prompt)
-                .unwrap_or_else(|| truncate_chars(&final_prompt, 16_000));
+            let summary_prompt = clean_user_prompt(&display_prompt_raw)
+                .unwrap_or_else(|| truncate_chars(&display_prompt_raw, 16_000));
             return self.dispatch_acp_prompt(super::acp_dispatch::AcpTurnDispatch {
                 provider: runtime_provider,
                 cli_path: agent_cli,
@@ -694,7 +771,7 @@ impl AppCore {
                     .map(str::to_string),
                 workspace_path: dir_buf,
                 workspace_name: ws_name,
-                prompt: params.prompt.trim().to_string(),
+                prompt: wire_user_prompt,
                 summary_prompt,
                 images: saved_paths,
                 model: req_model,
@@ -740,8 +817,8 @@ impl AppCore {
         );
 
         let now = chrono::Utc::now().to_rfc3339();
-        let summary_prompt = clean_user_prompt(&final_prompt)
-            .unwrap_or_else(|| truncate_chars(&final_prompt, 16_000));
+        let summary_prompt = clean_user_prompt(&display_prompt_raw)
+            .unwrap_or_else(|| truncate_chars(&display_prompt_raw, 16_000));
 
         // 3. Reuse an idle compatible persistent stream worker when the adapter supports it (AGY Turn 2+ in ~3-6s)
         let mut stale_worker_pids: Vec<u32> = Vec::new();

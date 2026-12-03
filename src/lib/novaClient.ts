@@ -17,6 +17,7 @@ import {
   ChatStreamEvent,
   ChatThread,
   CodexLoginStatus,
+  FileAttachmentPayload,
   InlineShellResult,
   NovaSettings,
   NovaSnapshot,
@@ -226,6 +227,10 @@ async function getJson<T>(path: string): Promise<T> {
     });
   }
   if (!res.ok) {
+    const payload = (await res.json().catch(() => null)) as { error?: string } | null;
+    if (payload?.error) {
+      throw new Error(payload.error);
+    }
     throw new Error(`NOVA API ${path} failed with HTTP ${res.status}`);
   }
   return (await res.json()) as T;
@@ -336,6 +341,7 @@ export const novaApi = {
     orchestratorExecutor?: string | null;
     imageDataUrl?: string | null;
     images?: Array<{ dataUrl: string; name?: string }>;
+    files?: FileAttachmentPayload[];
   }) =>
     postJson<{ ok: boolean; delivery?: string; error?: string }>("/api/session/send", payload),
 
@@ -358,10 +364,10 @@ export const novaApi = {
   deleteRule: (id: string) => postJson("/api/rules/delete", { id }),
   saveSettings: (settings: NovaSettings) => postJson("/api/settings", settings),
 
-  refreshAgentUsage: (provider: AgentProvider, force = false) =>
+  refreshAgentUsage: (provider: AgentProvider, force = false, background = false) =>
     postJson<{ ok: boolean; usage?: AgentUsageSnapshot; updatedAt?: string; error?: string }>(
       "/api/agent-usage/refresh",
-      { provider, force }
+      { provider, force, background }
     ),
   fetchAgentAccountsUsage: (provider: AgentProvider, force = false) =>
     postJson<{

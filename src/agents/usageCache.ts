@@ -62,9 +62,10 @@ export function invalidateAndRefreshAgentUsage(provider: AgentProvider): void {
 
 export async function fetchAgentUsage(
   provider: AgentProvider,
-  options?: { force?: boolean }
+  options?: { force?: boolean; background?: boolean }
 ): Promise<UsageCacheEntry> {
   const force = Boolean(options?.force);
+  const background = Boolean(options?.background);
   const existing = usageCache[provider];
   if (!force && existing && Date.now() - existing.fetchedAt < CLIENT_USAGE_TTL_MS) {
     return existing;
@@ -74,7 +75,7 @@ export async function fetchAgentUsage(
   }
 
   const req = novaApi
-    .refreshAgentUsage(provider, force)
+    .refreshAgentUsage(provider, force, background)
     .then((result) => {
       if (!result.ok || !result.usage) {
         throw new Error(result.error || `Could not read ${provider} usage.`);

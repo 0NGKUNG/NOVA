@@ -9,10 +9,13 @@ import {
   ChevronRight,
   Copy,
   Cpu,
+  File as FileIcon,
+  FileCode2,
+  FileText,
   Ghost,
   History,
-  ImagePlus,
   MessageSquare,
+  Paperclip,
   Pin,
   Plus,
   RefreshCw,
@@ -33,6 +36,7 @@ import {
 } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { notifyIslandPopoverSelect } from "../lib/islandHover";
+import { openNativeFilePicker, withNativeDialog } from "../lib/nativeDialog";
 import {
   buildAgentHandoffPrompt,
   CHAT_PROVIDER_CATALOG,
@@ -45,12 +49,15 @@ import { useIslandPopover } from "./IslandPopover";
 import { IdeMarkdown } from "./IdeMarkdown";
 import { ModelEffortPicker } from "./ModelEffortPicker";
 import { getAgentDescriptor } from "../agents/registry";
+import { AttachedImageItem, AttachmentStrip } from "./AgentComposer";
 import {
-  AttachedImageItem,
-  AttachmentStrip,
-  fileToDataUrl,
-  isSupportedImageFile,
-} from "./AgentComposer";
+  AttachedFileItem,
+  CHAT_DROP_FILES_EVENT,
+  consumePendingDroppedFiles,
+  extractFilesFromDataTransfer,
+  formatFileSize,
+  readFilesToAttachments,
+} from "../lib/fileAttachments";
 
 export interface ChatPanelProps {
   snapshot: NovaSnapshot;
@@ -69,34 +76,13 @@ export interface ChatPanelProps {
   onHandoffToAgent: (payload: { prompt: string; images: AttachedImageItem[] }) => void;
 }
 
-const MAX_CHAT_IMAGES = 6;
+const MAX_CHAT_ATTACHMENTS = 6;
 
 function autoResizeTextarea(el: HTMLTextAreaElement | null) {
   if (!el) return;
   el.style.height = "auto";
   const next = Math.max(48, Math.min(el.scrollHeight, 112));
   el.style.height = `${next}px`;
-}
-
-function extractImageFiles(dt: DataTransfer | null): File[] {
-  if (!dt) return [];
-  const out: File[] = [];
-  if (dt.items && dt.items.length > 0) {
-    for (let i = 0; i < dt.items.length; i += 1) {
-      const item = dt.items[i];
-      if (item.kind === "file") {
-        const f = item.getAsFile();
-        if (f && isSupportedImageFile(f)) out.push(f);
-      }
-    }
-  }
-  if (out.length === 0 && dt.files && dt.files.length > 0) {
-    for (let i = 0; i < dt.files.length; i += 1) {
-      const f = dt.files[i];
-      if (isSupportedImageFile(f)) out.push(f);
-    }
-  }
-  return out;
 }
 
 function formatRelativeIso(iso: string): string {
@@ -156,8 +142,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   );
 
   const [draft, setDraft] = useState("");
-  const [attachments, setAttachments] = useState<AttachedImageItem[]>([]);
-  const [dragOver, setDragOver] = useState(false);
+  const [attachments, setAttachments] = useState<AttachedFileItem[]>([]);
   const [sendError, setSendError] = useState<string | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
@@ -365,30 +350,56 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     );
   }, [threads, historySearch]);
 
-  const appendImageFiles = useCallback(async (files: File[]) => {
-    if (files.length === 0) return;
-    const added: AttachedImageItem[] = [];
-    for (const file of files) {
-      if (added.length >= MAX_CHAT_IMAGES) break;
-      const dataUrl = await fileToDataUrl(file);
-      if (dataUrl) {
-        added.push({
-          id: `cimg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          dataUrl,
-          name: file.name?.trim() || "image.png",
-        });
+  const appendDroppedFiles = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
+      const isCliProvider =
+        activeThread.provider === "cli_agy" || activeThread.provider === "cli_codex";
+      const remaining = Math.max(0, MAX_CHAT_ATTACHMENTS - attachments.length);
+      if (remaining <= 0) {
+        setSendError(`Up to ${MAX_CHAT_ATTACHMENTS} attachments can be added per message.`);
+        return;
       }
+      const { items, warnings } = await readFilesToAttachments(files, {
+        maxCount: remaining,
+        allowPdf: true,
+        allowBinary: isCliProvider,
+      });
+      if (items.length > 0) {
+        setAttachments((prev) => [...prev, ...items].slice(0, MAX_CHAT_ATTACHMENTS));
+      }
+      if (warnings.length > 0) {
+        setSendError(warnings[0]);
+      } else if (items.length > 0) {
+        setSendError(null);
+      }
+    },
+    [activeThread.provider, attachments.length]
+  );
+
+  const appendDroppedFilesRef = useRef(appendDroppedFiles);
+  appendDroppedFilesRef.current = appendDroppedFiles;
+
+  useEffect(() => {
+    const pending = consumePendingDroppedFiles("chat");
+    if (pending.length > 0) {
+      void appendDroppedFilesRef.current(pending);
     }
-    if (added.length > 0) {
-      setAttachments((prev) => [...prev, ...added].slice(0, MAX_CHAT_IMAGES));
-    }
+    const onExternalDrop = (event: Event) => {
+      const detail = (event as CustomEvent<File[]>).detail;
+      if (Array.isArray(detail) && detail.length > 0) {
+        void appendDroppedFilesRef.current(detail);
+      }
+    };
+    window.addEventListener(CHAT_DROP_FILES_EVENT, onExternalDrop);
+    return () => window.removeEventListener(CHAT_DROP_FILES_EVENT, onExternalDrop);
   }, []);
 
   const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const dtFiles = extractImageFiles(e.clipboardData);
+    const dtFiles = extractFilesFromDataTransfer(e.clipboardData);
     if (dtFiles.length > 0) {
       e.preventDefault();
-      await appendImageFiles(dtFiles);
+      await appendDroppedFiles(dtFiles);
       return;
     }
     const plain = e.clipboardData?.getData("text/plain") ?? "";
@@ -403,8 +414,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               id: `cb-${Date.now()}`,
               dataUrl: cb.dataUrl!,
               name: cb.name || "clipboard.png",
+              kind: "image" as const,
+              mimeType: "image/png",
+              size: Math.round((cb.dataUrl!.length * 3) / 4),
             },
-          ].slice(0, MAX_CHAT_IMAGES)
+          ].slice(0, MAX_CHAT_ATTACHMENTS)
         );
       }
     }
@@ -412,7 +426,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
   const handleSnip = async () => {
     onKeepOpen();
-    const res = await novaApi.captureScreenSnip().catch(() => null);
+    const res = await withNativeDialog(() => novaApi.captureScreenSnip()).catch(() => null);
     if (res?.ok && res.dataUrl) {
       setAttachments((prev) =>
         [
@@ -421,8 +435,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             id: `snip-${Date.now()}`,
             dataUrl: res.dataUrl!,
             name: `snip-${new Date().toTimeString().slice(0, 8).replace(/:/g, "")}.png`,
+            kind: "image" as const,
+            mimeType: "image/png",
+            size: Math.round((res.dataUrl!.length * 3) / 4),
           },
-        ].slice(0, MAX_CHAT_IMAGES)
+        ].slice(0, MAX_CHAT_ATTACHMENTS)
       );
       inputRef.current?.focus();
     }
@@ -430,20 +447,24 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
   const dispatchPrompt = async (
     promptText: string,
-    imgList: AttachedImageItem[],
+    attList: AttachedFileItem[],
     baseHistory?: ChatMessage[]
   ) => {
     const trimmed = promptText.trim();
-    if ((!trimmed && imgList.length === 0) || isAnyStreaming) return;
+    if ((!trimmed && attList.length === 0) || isAnyStreaming) return;
 
     setSendError(null);
     onKeepOpen();
 
     const nowIso = new Date().toISOString();
-    const msgAttachments: ChatAttachment[] = imgList.map((a) => ({
+    const msgAttachments: ChatAttachment[] = attList.map((a) => ({
       id: a.id,
       name: a.name,
       dataUrl: a.dataUrl,
+      kind: a.kind,
+      mimeType: a.mimeType,
+      size: a.size,
+      textContent: a.textContent,
     }));
 
     const priorMessages = baseHistory ?? activeThread.messages;
@@ -490,10 +511,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       createdAt: new Date().toISOString(),
     };
 
+    const fallbackTitle = attList.some((a) => a.kind !== "image")
+      ? attList[0]?.name || "File attachment"
+      : "Image question";
     const nextTitle =
       priorMessages.length === 0
         ? deriveThreadTitle(
-            trimmed || "Image question",
+            trimmed || fallbackTitle,
             activeThread.ephemeral ? "Temporary chat" : "New chat"
           )
         : activeThread.title;
@@ -535,7 +559,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     const prior = activeThread.messages.slice(0, userIdx);
     await dispatchPrompt(
       targetUser.content,
-      targetUser.attachments.map((a) => ({ id: a.id, name: a.name, dataUrl: a.dataUrl })),
+      targetUser.attachments.map((a) => ({
+        id: a.id,
+        name: a.name,
+        kind: a.kind ?? "image",
+        mimeType: a.mimeType ?? "",
+        size: a.size ?? 0,
+        dataUrl: a.dataUrl,
+        textContent: a.textContent,
+      })),
       prior
     );
   };
@@ -569,23 +601,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
   return (
     <div
-      className={`nova-mission-layout ${dragOver ? "is-drag-over" : ""}`}
+      className="nova-mission-layout"
       role="tabpanel"
       id="island-module-panel-chat"
       aria-labelledby="island-module-tab-chat"
-      onDragOver={(e) => {
-        if (e.dataTransfer?.types?.includes("Files")) {
-          e.preventDefault();
-          setDragOver(true);
-        }
-      }}
-      onDragLeave={() => setDragOver(false)}
-      onDrop={async (e) => {
-        e.preventDefault();
-        setDragOver(false);
-        const files = extractImageFiles(e.dataTransfer);
-        if (files.length > 0) await appendImageFiles(files);
-      }}
     >
       <div className="nova-mission-full">
         {/* FLUSH CONTEXT BAR (Matches Agents tab 1:1) */}
@@ -965,20 +984,37 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                     <div className="ide-prompt-wrap">
                       {msg.attachments.length > 0 && (
                         <div className="nova-chat-msg-thumbs">
-                          {msg.attachments.map((att) =>
-                            att.dataUrl ? (
-                              <img
-                                key={att.id}
-                                src={att.dataUrl}
-                                alt={att.name}
-                                className="nova-chat-msg-thumb"
-                              />
-                            ) : (
-                              <span key={att.id} className="ide-turn-tag">
-                                {att.name}
+                          {msg.attachments.map((att) => {
+                            const isImg =
+                              (!att.kind || att.kind === "image") &&
+                              Boolean(att.dataUrl) &&
+                              att.dataUrl.startsWith("data:image/");
+                            if (isImg) {
+                              return (
+                                <img
+                                  key={att.id}
+                                  src={att.dataUrl}
+                                  alt={att.name}
+                                  className="nova-chat-msg-thumb"
+                                />
+                              );
+                            }
+                            return (
+                              <span key={att.id} className="nova-chat-file-chip" title={att.name}>
+                                {att.kind === "text" ? (
+                                  <FileCode2 size={11} />
+                                ) : (
+                                  <FileText size={11} />
+                                )}
+                                <span className="nova-chat-file-chip-name">{att.name}</span>
+                                {typeof att.size === "number" && att.size > 0 && (
+                                  <span className="nova-chat-file-chip-size">
+                                    {formatFileSize(att.size)}
+                                  </span>
+                                )}
                               </span>
-                            )
-                          )}
+                            );
+                          })}
                         </div>
                       )}
                       {msg.content && <div className="ide-prompt-body">{msg.content}</div>}
@@ -1082,20 +1118,25 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         >
           <div className="cockpit newrun">
             <AttachmentStrip
-              images={attachments}
+              images={attachments
+                .filter((a) => a.kind === "image")
+                .map((a) => ({ id: a.id, name: a.name, dataUrl: a.dataUrl }))}
+              files={attachments.filter((a) => a.kind !== "image")}
               onRemove={(id) => setAttachments((prev) => prev.filter((item) => item.id !== id))}
+              onRemoveFile={(id) =>
+                setAttachments((prev) => prev.filter((item) => item.id !== id))
+              }
             />
 
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/*"
               multiple
               hidden
               onChange={async (e) => {
                 const picked = e.target.files ? Array.from(e.target.files) : [];
                 e.target.value = "";
-                if (picked.length > 0) await appendImageFiles(picked);
+                if (picked.length > 0) await appendDroppedFiles(picked);
               }}
             />
 
@@ -1170,11 +1211,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                             onClick={(e) => {
                               notifyIslandPopoverSelect(e);
                               setAttachMenuOpen(false);
-                              fileInputRef.current?.click();
+                              openNativeFilePicker(fileInputRef.current);
                             }}
                           >
-                            <ImagePlus size={15} />
-                            <span>Attach image</span>
+                            <Paperclip size={15} />
+                            <span>Attach files</span>
                             <kbd>Ctrl V</kbd>
                           </button>
                           <button

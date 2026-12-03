@@ -375,14 +375,29 @@ export function buildAgentHandoffPrompt(thread: ChatThread): {
   const recent = usable.slice(-8);
   const lines = recent.map((m) => {
     const roleLabel = m.role === "assistant" ? "Assistant" : "User";
-    const text = m.content.trim() || "(attached image)";
-    return `${roleLabel}: ${text}`;
+    const fileNames = (m.attachments ?? [])
+      .filter((att) => att.kind && att.kind !== "image")
+      .map((att) => att.name)
+      .filter(Boolean);
+    const hasImages = (m.attachments ?? []).some(
+      (att) => (!att.kind || att.kind === "image") && Boolean(att.dataUrl)
+    );
+    const baseText = m.content.trim();
+    const parts: string[] = [];
+    if (baseText) parts.push(baseText);
+    if (fileNames.length > 0) parts.push(`[Attached files: ${fileNames.join(", ")}]`);
+    if (!baseText && hasImages) parts.push("(attached image)");
+    return `${roleLabel}: ${parts.join("\n") || "(empty message)"}`;
   });
 
   const collectedImages: ChatAttachment[] = [];
   for (let i = usable.length - 1; i >= 0 && collectedImages.length < 4; i -= 1) {
     for (const att of usable[i].attachments) {
-      if (collectedImages.length < 4 && att.dataUrl) {
+      const isImage =
+        (!att.kind || att.kind === "image") &&
+        Boolean(att.dataUrl) &&
+        att.dataUrl.startsWith("data:image/");
+      if (collectedImages.length < 4 && isImage) {
         collectedImages.unshift(att);
       }
     }
@@ -407,11 +422,20 @@ export function prepareThreadsForLocalCache(threads: ChatThread[]): ChatThread[]
       ...t,
       messages: t.messages.map((m) => ({
         ...m,
-        attachments: (m.attachments ?? []).map((att) =>
-          att.dataUrl && att.dataUrl.length <= 64_000
-            ? att
-            : { id: att.id, name: att.name, dataUrl: "" }
-        ),
+        attachments: (m.attachments ?? []).map((att) => {
+          const keepDataUrl = att.dataUrl && att.dataUrl.length <= 64_000 ? att.dataUrl : "";
+          const keepText =
+            att.textContent && att.textContent.length <= 8_000 ? att.textContent : undefined;
+          return {
+            id: att.id,
+            name: att.name,
+            dataUrl: keepDataUrl,
+            ...(att.kind ? { kind: att.kind } : {}),
+            ...(att.mimeType ? { mimeType: att.mimeType } : {}),
+            ...(att.size !== undefined ? { size: att.size } : {}),
+            ...(keepText ? { textContent: keepText } : {}),
+          };
+        }),
       })),
     }));
 }

@@ -12,6 +12,7 @@ import {
   MessageSquare,
   Plus,
   Settings,
+  Upload,
   X,
 } from "lucide-react";
 import {
@@ -96,6 +97,12 @@ import { SupernovaIntroOverlay } from "../components/SupernovaIntroOverlay";
 import { AlertNotificationSurface } from "../components/AlertNotificationSurface";
 import { SessionTelemetryView } from "../components/SessionTelemetryView";
 import { AgentBrandIcon } from "../components/AgentComposer";
+import {
+  AGENT_DROP_FILES_EVENT,
+  CHAT_DROP_FILES_EVENT,
+  enqueuePendingDroppedFiles,
+  extractFilesFromDataTransfer,
+} from "../lib/fileAttachments";
 import { NewRunBar, SessionCockpit } from "../components/SessionCockpit";
 import { PastCliHistoryPopover } from "../components/PastCliHistoryPopover";
 import { getAgentDescriptor, isNovaCliSession } from "../agents/registry";
@@ -340,9 +347,38 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const suppressFullscreenSettingRef = useRef<boolean>(Boolean(settings.suppressFullscreen));
   const liveFullscreenRef = useRef<boolean>(false);
   const suppressFullscreenRef = useRef<boolean>(false);
+  const [islandDragOver, setIslandDragOver] = useState(false);
+  const islandDragDepthRef = useRef(0);
 
   soundEnabledRef.current = settings.soundEnabled;
   pendingCountRef.current = totalUrgentCount;
+
+  // Prevent WebView2 from accidentally navigating to a dropped file:// URL anywhere on the window
+  useEffect(() => {
+    const onWinDragOver = (e: DragEvent) => {
+      if (e.dataTransfer?.types?.includes("Files")) {
+        e.preventDefault();
+      }
+    };
+    const clearDrag = () => {
+      islandDragDepthRef.current = 0;
+      setIslandDragOver(false);
+    };
+    const onWinDrop = (e: DragEvent) => {
+      if (e.dataTransfer?.types?.includes("Files")) {
+        e.preventDefault();
+      }
+      clearDrag();
+    };
+    window.addEventListener("dragover", onWinDragOver);
+    window.addEventListener("drop", onWinDrop);
+    window.addEventListener("dragend", clearDrag);
+    return () => {
+      window.removeEventListener("dragover", onWinDragOver);
+      window.removeEventListener("drop", onWinDrop);
+      window.removeEventListener("dragend", clearDrag);
+    };
+  }, []);
   collapseDelayMsRef.current = Math.max(0, Math.min(60_000, settings.islandCollapseDelayMs ?? 0));
   suppressFullscreenSettingRef.current = Boolean(settings.suppressFullscreen);
   suppressFullscreenRef.current = Boolean(settings.suppressFullscreen && liveFullscreenRef.current);
@@ -430,7 +466,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       const now = Date.now();
       if (now - lastBgAgyUsageSyncRef.current < 45_000) return;
       lastBgAgyUsageSyncRef.current = now;
-      void fetchAgentUsage("agy", { force: true })
+      void fetchAgentUsage("agy", { force: true, background: true })
         .then((entry) => {
           const syncRes = syncActiveAgyAccountUsage(
             entry.data,
@@ -454,7 +490,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       const now = Date.now();
       if (now - lastBgAgyUsageSyncRef.current < 45_000) return;
       lastBgAgyUsageSyncRef.current = now;
-      void fetchAgentUsage("agy", { force: true })
+      void fetchAgentUsage("agy", { force: true, background: true })
         .then((entry) => {
           const syncRes = syncActiveAgyAccountUsage(
             entry.data,
@@ -1882,13 +1918,15 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
           foldTimerRef.current = null;
           return;
         }
-        keepOpenAfterSendUntilRef.current = Math.max(
-          keepOpenAfterSendUntilRef.current,
-          Date.now() + 900
-        );
-        if (!pointerInsideRef.current) leaveHover();
+        if (foldTimerRef.current) {
+          window.clearTimeout(foldTimerRef.current);
+          foldTimerRef.current = null;
+        }
+        if (expandedRef.current && !pointerInsideRef.current) {
+          suppressCollapseUntilMainReturnRef.current = true;
+        }
       }),
-    [leaveHover]
+    []
   );
 
   useEffect(() => {
@@ -2552,6 +2590,14 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     projectPaths.some((path) => path.toLowerCase() === selectedWorkspacePath.toLowerCase())
       ? selectedWorkspacePath
       : projectPaths[0]) ?? "";
+  const activeWorkspaceName =
+    snapshot.recentWorkspaces?.find(
+      (workspace) => workspace.path.toLowerCase() === activeWorkspacePath.toLowerCase()
+    )?.name ||
+    activeWorkspacePath.split(/[\\/]/).filter(Boolean).pop() ||
+    "Agent";
+  const resolvedDropTarget: "agents" | "chat" =
+    activeModuleTab === "agents" && Boolean(activeWorkspacePath) ? "agents" : "chat";
   const workspaceSessions = visibleCliSessions.filter(
     (session) =>
       session.workspacePath.toLowerCase() === activeWorkspacePath.toLowerCase()
@@ -3065,6 +3111,56 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         }`}
         onMouseEnter={handleShellPointerEnter}
         onMouseLeave={handleShellPointerLeave}
+        onDragEnter={(e) => {
+          if (!e.dataTransfer?.types?.includes("Files")) return;
+          e.preventDefault();
+          islandDragDepthRef.current += 1;
+          setIslandDragOver(true);
+          if (islandModeRef.current !== "workspace") {
+            islandModeRef.current = "workspace";
+            setIslandMode("workspace");
+          }
+          if (!expandedRef.current) {
+            openIsland();
+          }
+        }}
+        onDragOver={(e) => {
+          if (!e.dataTransfer?.types?.includes("Files")) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+          setIslandDragOver(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.dataTransfer?.types?.includes("Files")) return;
+          islandDragDepthRef.current = Math.max(0, islandDragDepthRef.current - 1);
+          if (islandDragDepthRef.current === 0) {
+            setIslandDragOver(false);
+          }
+        }}
+        onDrop={(e) => {
+          if (!e.dataTransfer?.types?.includes("Files")) return;
+          e.preventDefault();
+          islandDragDepthRef.current = 0;
+          setIslandDragOver(false);
+          const dropped = extractFilesFromDataTransfer(e.dataTransfer);
+          if (dropped.length === 0) return;
+          keepOpenAfterSendUntilRef.current = Math.max(
+            keepOpenAfterSendUntilRef.current,
+            Date.now() + 1200
+          );
+          if (resolvedDropTarget === "agents") {
+            window.dispatchEvent(
+              new CustomEvent<File[]>(AGENT_DROP_FILES_EVENT, { detail: dropped })
+            );
+          } else if (activeModuleTab !== "chat") {
+            enqueuePendingDroppedFiles("chat", dropped);
+            switchModuleTab("chat");
+          } else {
+            window.dispatchEvent(
+              new CustomEvent<File[]>(CHAT_DROP_FILES_EVENT, { detail: dropped })
+            );
+          }
+        }}
         onMouseDownCapture={(e) => {
           const el = e.target as HTMLElement | null;
           if (el?.closest("input, textarea, select, [contenteditable='true']")) {
@@ -3230,6 +3326,12 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                         aria-controls={`island-module-panel-${tab.id}`}
                         className={`nova-island-module-tab ${isActive ? "is-active" : ""}`}
                         onClick={() => switchModuleTab(tab.id)}
+                        onDragEnter={(e) => {
+                          if (!e.dataTransfer?.types?.includes("Files")) return;
+                          if (tab.id === "chat" || (tab.id === "agents" && activeWorkspacePath)) {
+                            switchModuleTab(tab.id);
+                          }
+                        }}
                       >
                         {tab.id === "calendar" ? (
                           <CalendarDays size={13} />
@@ -3688,7 +3790,11 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                   onHandoffToAgent={(handoff) => {
                     setAgentHandoffDraft({
                       prompt: handoff.prompt,
-                      images: handoff.images,
+                      images: handoff.images.map((att) => ({
+                        id: att.id,
+                        name: att.name,
+                        dataUrl: att.dataUrl,
+                      })),
                       seq: Date.now(),
                     });
                     setSelectedSessionId(null);
@@ -3715,6 +3821,19 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
             )}
           </div>
         </div>
+        {islandDragOver && (
+          <div className="nova-island-drop-stage" aria-hidden="true">
+            <div className="nova-island-drop-icon">
+              <Upload size={17} />
+            </div>
+            <div className="nova-island-drop-title">
+              {resolvedDropTarget === "agents"
+                ? `Drop to attach to Agent · ${activeWorkspaceName}`
+                : "Drop to attach to Chat"}
+            </div>
+            <div className="nova-island-drop-hint">Images · Code · Text · PDF</div>
+          </div>
+        )}
       </div>
     </div>
   );
