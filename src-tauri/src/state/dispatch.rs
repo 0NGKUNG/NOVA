@@ -42,6 +42,9 @@ pub struct DispatchPromptParams<'a> {
     pub sandbox_enabled: Option<bool>,
     pub extra_dirs: Option<&'a [String]>,
     pub custom_agent: Option<&'a str>,
+    pub service_tier: Option<&'a str>,
+    pub orchestrator_planner: Option<&'a str>,
+    pub orchestrator_executor: Option<&'a str>,
     pub image_data_url: Option<&'a str>,
     pub images: Option<&'a [(String, Option<String>)]>,
 }
@@ -359,6 +362,9 @@ impl AppCore {
             saved_preset,
             saved_model,
             saved_effort,
+            saved_service_tier,
+            saved_orch_planner,
+            saved_orch_executor,
         ) = {
             let g = self.inner.lock().unwrap();
             let existing = params.conversation_id.and_then(|cid| {
@@ -377,6 +383,9 @@ impl AppCore {
                 existing.and_then(|s| s.runtime_permission_preset.clone()),
                 existing.and_then(|s| s.runtime_model.clone()),
                 existing.and_then(|s| s.runtime_effort.clone()),
+                existing.and_then(|s| s.runtime_service_tier.clone()),
+                existing.and_then(|s| s.runtime_orchestrator_planner.clone()),
+                existing.and_then(|s| s.runtime_orchestrator_executor.clone()),
             )
         };
 
@@ -584,12 +593,37 @@ impl AppCore {
             .map(str::to_string)
             .or_else(|| (!caps.persistent_stream).then_some(saved_effort).flatten());
 
+        let req_service_tier: Option<String> = if runtime_provider == AgentProvider::CodexCli {
+            match params.service_tier {
+                Some(raw) => codex_cli::resolve_codex_service_tier(Some(raw)).map(str::to_string),
+                None => codex_cli::resolve_codex_service_tier(saved_service_tier.as_deref())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        let g = self.inner.lock().unwrap();
+                        g.settings
+                            .agent_configs
+                            .get(adapter.id())
+                            .and_then(|c| c.default_service_tier.as_deref())
+                            .and_then(|s| codex_cli::resolve_codex_service_tier(Some(s)))
+                            .map(str::to_string)
+                    }),
+            }
+        } else {
+            None
+        };
+
         // 2.5 Native ACP transport for Antigravity CLI (`agy.exe acp --stdio`):
         //     Runs the real `agy.exe` permission engine, live modes (`auto`, `accept-edits`,
         //     `default`, `plan`, `--dangerously-skip-permissions`), `--sandbox`, `--add-dir`,
         //     `--agent`, dynamic models, and native `session/request_permission`.
         if runtime_provider == AgentProvider::Agy {
-            let (resolved_sandbox_enabled, resolved_extra_dirs, resolved_custom_agent) = {
+            let (
+                resolved_sandbox_enabled,
+                resolved_extra_dirs,
+                resolved_custom_agent,
+                resolved_orch_planner,
+                resolved_orch_executor,
+            ) = {
                 let g = self.inner.lock().unwrap();
                 let existing = params.conversation_id.and_then(|cid| {
                     g.sessions.iter().find(|s| {
@@ -623,7 +657,29 @@ impl AppCore {
                         .and_then(|s| s.runtime_custom_agent.clone())
                         .or_else(|| agy_cfg.and_then(|c| c.custom_agent.clone())),
                 };
-                (sb, dirs, custom_ag)
+                let orch_p = params
+                    .orchestrator_planner
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .or(saved_orch_planner)
+                    .or_else(|| {
+                        agy_cfg
+                            .and_then(|c| c.orchestrator_planner.clone())
+                            .filter(|s| !s.trim().is_empty())
+                    });
+                let orch_e = params
+                    .orchestrator_executor
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .or(saved_orch_executor)
+                    .or_else(|| {
+                        agy_cfg
+                            .and_then(|c| c.orchestrator_executor.clone())
+                            .filter(|s| !s.trim().is_empty())
+                    });
+                (sb, dirs, custom_ag, orch_p, orch_e)
             };
 
             let summary_prompt = clean_user_prompt(&final_prompt)
@@ -647,6 +703,8 @@ impl AppCore {
                 sandbox_enabled: resolved_sandbox_enabled,
                 extra_dirs: resolved_extra_dirs,
                 custom_agent: resolved_custom_agent,
+                orchestrator_planner: resolved_orch_planner,
+                orchestrator_executor: resolved_orch_executor,
             });
         }
 
@@ -665,6 +723,7 @@ impl AppCore {
             cfg.last_used_model = Some(req_model.clone().unwrap_or_default());
             cfg.last_used_effort = Some(req_effort.clone().unwrap_or_default());
             cfg.last_used_permission = Some(effective_preset.clone());
+            cfg.last_used_service_tier = Some(req_service_tier.clone().unwrap_or_default());
         }
 
         let prompt_for_cli = match ide_handoff_context.as_deref().filter(|s| !s.is_empty()) {
@@ -907,6 +966,9 @@ impl AppCore {
             images: &saved_paths,
             persistent_stream: caps.persistent_stream,
             account_home: active_account_home.as_deref(),
+            service_tier: req_service_tier.as_deref(),
+            orchestrator_planner: None,
+            orchestrator_executor: None,
         };
         let mut child = adapter.spawn_turn(&agent_cli, &turn_req)?;
         let pid = child.id();
@@ -966,6 +1028,7 @@ impl AppCore {
                     sess.runtime_permission_preset = Some(effective_preset.clone());
                     sess.runtime_model = req_model.clone();
                     sess.runtime_effort = req_effort.clone();
+                    sess.runtime_service_tier = req_service_tier.clone();
                     sess.stop_requested = false;
                     sess.last_user_input = Some(summary_prompt.clone());
                     if let Some(m) = requested_display_model.clone() {
@@ -1071,6 +1134,9 @@ impl AppCore {
                         runtime_sandbox_enabled: false,
                         runtime_extra_dirs: Vec::new(),
                         runtime_custom_agent: None,
+                        runtime_service_tier: req_service_tier.clone(),
+                        runtime_orchestrator_planner: None,
+                        runtime_orchestrator_executor: None,
                     },
                 );
                 pending_id

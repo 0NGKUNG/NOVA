@@ -12,7 +12,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { CalendarWeekStart, NovaSnapshot, TimeFormat } from "../types";
+import { AgyDesktopAppPolicies, CalendarWeekStart, NovaSnapshot, TimeFormat } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { normalizeCalendarDotTags, normalizeCalendarTags } from "../lib/calendarStore";
 import { Nova } from "../components/Nova";
@@ -25,6 +25,8 @@ interface HubSurfaceProps {
 }
 
 type SettingsSection = "general" | "agents" | "chat" | "calendar" | "focus";
+
+const HUB_SECTION_ORDER: SettingsSection[] = ["general", "agents", "chat", "calendar", "focus"];
 
 function formatAppPresetLabel(preset?: string): string {
   switch (preset) {
@@ -43,8 +45,22 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
   const { settings, agyHooks } = snapshot;
 
   const [section, setSection] = useState<SettingsSection>("general");
+  const [sectionSwitchSeq, setSectionSwitchSeq] = useState(0);
+  const [sectionDir, setSectionDir] = useState<"down" | "up">("down");
   const [focusAgent, setFocusAgent] = useState<AgentsFocusTarget | null>(null);
   const [sidebarSearch, setSidebarSearch] = useState("");
+  const switchSection = useCallback(
+    (next: SettingsSection) => {
+      if (next !== section) {
+        setSectionDir(
+          HUB_SECTION_ORDER.indexOf(next) >= HUB_SECTION_ORDER.indexOf(section) ? "down" : "up"
+        );
+        setSectionSwitchSeq((n) => n + 1);
+        setSection(next);
+      }
+    },
+    [section]
+  );
   const [hookBanner, setHookBanner] = useState<{
     tone: "info" | "success" | "error";
     text: string;
@@ -165,8 +181,8 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
     {
       id: "agents",
       label: "Agents",
-      keywords:
-        "agents cli agy codex antigravity app desktop hooks.json backup rules auto-approve risk turbo preset activity pill chime coucou default model effort permission usage sandbox accounts plugins skills mcp servers settings.json tier version update switch account login custom agents",
+        keywords:
+        "agents cli agy codex antigravity app desktop hooks.json backup rules auto-approve risk turbo preset activity pill chime coucou default model effort permission usage sandbox accounts plugins skills mcp servers settings.json tier version update switch account login custom agents trusted workspaces conversations compact clean remote control rules AGENTS.md GEMINI.md",
       icon: <Cpu size={15} />,
     },
     {
@@ -226,7 +242,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
     );
   };
 
-  const renderAppHooksPanel = () => (
+  const renderAppHooksPanel = (desktopPolicies?: AgyDesktopAppPolicies) => (
     <section className="agent-rail-panel agent-panel-enter" role="tabpanel">
       <div className="agent-rail-panel-head">
         <div>
@@ -388,6 +404,113 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
           )}
         </div>
       </div>
+
+      {desktopPolicies && (
+        <div className="agy-app-policies-card">
+          <div className="agy-app-policies-head">
+            <div>
+              <h4>Desktop App Policies</h4>
+              <p className="agent-rail-panel-desc">
+                Read live from Antigravity Desktop App (<code>config.json</code>) so NOVA never
+                conflicts with the running app.
+              </p>
+            </div>
+            {desktopPolicies.configPath && (
+              <button
+                type="button"
+                className="nova-btn nova-btn-ghost nova-btn-xs"
+                title={desktopPolicies.configPath}
+                onClick={() => {
+                  const dir = desktopPolicies.configPath.replace(/[\\/][^\\/]+$/, "");
+                  void novaApi.openExternalUrl(dir || desktopPolicies.configPath);
+                }}
+              >
+                Open config folder
+              </button>
+            )}
+          </div>
+
+          <div className="agy-policy-grid">
+            <div className="agy-policy-cell">
+              <span className="agy-policy-key">Permission Preset</span>
+              <span className="agy-policy-val">
+                {formatAppPresetLabel(desktopPolicies.permissionPreset).replace("Preset: ", "")}
+              </span>
+            </div>
+            <div className="agy-policy-cell">
+              <span className="agy-policy-key">Terminal Sandbox</span>
+              <span className="agy-policy-val">
+                {desktopPolicies.enableTerminalSandbox == null
+                  ? "Default"
+                  : desktopPolicies.enableTerminalSandbox
+                    ? "Enabled"
+                    : "Off"}
+              </span>
+            </div>
+            <div className="agy-policy-cell">
+              <span className="agy-policy-key">Non-Workspace Files</span>
+              <span className="agy-policy-val">
+                {(desktopPolicies.nonWorkspaceFileAccessPolicy || "Default")
+                  .replace("AGENT_SETTING_POLICY_", "")
+                  .toLowerCase()}
+              </span>
+            </div>
+            <div className="agy-policy-cell">
+              <span className="agy-policy-key">Browser JS</span>
+              <span className="agy-policy-val">
+                {(desktopPolicies.browserJsExecutionPolicy || "Default")
+                  .replace("BROWSER_JS_EXECUTION_POLICY_", "")
+                  .toLowerCase()}
+              </span>
+            </div>
+            <div className="agy-policy-cell">
+              <span className="agy-policy-key">Global Grants</span>
+              <span className="agy-policy-val">
+                {desktopPolicies.globalAllowGrants.length} allow ·{" "}
+                {desktopPolicies.globalDenyGrants.length} deny
+              </span>
+            </div>
+          </div>
+
+          {desktopPolicies.projects.length > 0 && (
+            <div className="agy-policy-projects">
+              <div className="agy-policy-projects-title">
+                Registered Projects ({desktopPolicies.projects.length})
+              </div>
+              <div className="agy-policy-project-list">
+                {desktopPolicies.projects.slice(0, 8).map((proj) => (
+                  <div
+                    key={proj.id || proj.name}
+                    className="agy-policy-project-row"
+                    title={proj.folderPath || proj.name}
+                  >
+                    <div className="agy-policy-project-main">
+                      <strong>{proj.name || "Project"}</strong>
+                      {proj.folderPath && <code>{proj.folderPath}</code>}
+                    </div>
+                    <div className="agy-policy-project-badges">
+                      {proj.permissionPreset ? (
+                        <span className="workspace-chip">
+                          {formatAppPresetLabel(proj.permissionPreset).replace("Preset: ", "")}
+                        </span>
+                      ) : (
+                        <span className="muted-note" style={{ fontSize: 11.5 }}>
+                          Inherits global
+                        </span>
+                      )}
+                      {proj.sandboxEnabled !== null && proj.sandboxEnabled !== undefined && (
+                        <span className="workspace-chip">
+                          {proj.sandboxEnabled ? "Sandbox On" : "Sandbox Off"}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 
@@ -534,7 +657,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
                 key={item.id}
                 type="button"
                 className={`hub-nav-btn ${section === item.id ? "active" : ""}`}
-                onClick={() => setSection(item.id)}
+                onClick={() => switchSection(item.id)}
               >
                 {item.icon}
                 <span>{item.label}</span>
@@ -553,6 +676,12 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
 
         {/* MAIN SETTINGS CONTENT */}
         <main className={`nova-hub-main ${section === "agents" ? "is-agents-view" : ""}`}>
+          <div
+            key={section}
+            className={`hub-section-stage ${
+              sectionSwitchSeq > 0 ? (sectionDir === "down" ? "is-down" : "is-up") : ""
+            }`}
+          >
           {/* 1. GENERAL */}
           {section === "general" && (
             <div className="hub-section">
@@ -911,6 +1040,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
               }}
             />
           )}
+          </div>
         </main>
       </div>
     </div>

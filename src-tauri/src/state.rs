@@ -344,9 +344,9 @@ fn humanize_model_name(raw: &str) -> Option<String> {
         "gemini-4-hydrogen" => "Gemini 4 Hydrogen".to_string(),
         "gemini-4-neon" => "Gemini 4 Neon".to_string(),
         "gemini-4-argon" => "Gemini 4 Argon".to_string(),
-        "gemini-pro-orchestrator" => "Gemini Pro Orchestrator".to_string(),
-        "gemini-pro-orchestrator-neon" => "Gemini Pro Orchestrator (Neon)".to_string(),
-        "gemini-pro-orchestrator-argon" => "Gemini Pro Orchestrator (Argon)".to_string(),
+        "gemini-pro-orchestrator"
+        | "gemini-pro-orchestrator-neon"
+        | "gemini-pro-orchestrator-argon" => "Orchestrator".to_string(),
         "claude-sonnet-5-5" => "Claude Sonnet 5.5".to_string(),
         "claude-opus-5-5" => "Claude Opus 5.5".to_string(),
         "gpt-oss-120b" => "GPT-OSS 120B".to_string(),
@@ -2659,6 +2659,9 @@ impl AppCore {
                         runtime_sandbox_enabled: false,
                         runtime_extra_dirs: Vec::new(),
                         runtime_custom_agent: None,
+                        runtime_service_tier: None,
+                        runtime_orchestrator_planner: None,
+                        runtime_orchestrator_executor: None,
                     },
                 );
                 (0, true)
@@ -4643,6 +4646,9 @@ mod tests {
             runtime_sandbox_enabled: false,
             runtime_extra_dirs: Vec::new(),
             runtime_custom_agent: None,
+            runtime_service_tier: None,
+            runtime_orchestrator_planner: None,
+            runtime_orchestrator_executor: None,
         };
 
         let stale_ins = TranscriptInsights {
@@ -4874,8 +4880,15 @@ gemini-4-carbon-low\tGemini 4 Carbon (Low)\n\
 gemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n\
 gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n\
 gemini-4-neon-medium\tGemini 4 Neon (Medium)\n\
+gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n\
+gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n\
 gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n\
 gemini-pro-orchestrator\tOrchestrator (Carbon)\n\
+gemini-pro-orchestrator-argon\tOrchestrator (Argon)\n\
+claude-opus-5-5-low\tClaude Opus 5.5 (Low)\n\
+claude-opus-5-5-high\tClaude Opus 5.5 (High)\n\
+claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)\n\
+claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n\
 gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
 
         let models = agy::parse_agy_models_output(sample);
@@ -4887,7 +4900,26 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
         let neon = models.iter().find(|m| m.id == "gemini-4-neon").unwrap();
         assert_eq!(neon.supported_efforts, vec!["medium", "xhigh"]);
 
-        assert!(models.iter().any(|m| m.id == "gemini-pro-orchestrator-neon"));
+        // All `gemini-pro-orchestrator*` variants collapse into one unified `Orchestrator` row
+        assert_eq!(
+            models
+                .iter()
+                .filter(|m| agy::is_orchestrator_model_id(&m.id))
+                .count(),
+            1
+        );
+        let orch = models.iter().find(|m| m.id == "gemini-pro-orchestrator").unwrap();
+        assert_eq!(orch.name, "Orchestrator");
+        let orch_cfg = orch.orchestrator.as_ref().expect("Orchestrator must expose role config");
+        let planner_ids: Vec<&str> = orch_cfg.planners.iter().map(|p| p.id.as_str()).collect();
+        let executor_ids: Vec<&str> = orch_cfg.executors.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(planner_ids, vec!["gemini-4-neon", "gemini-4-carbon", "claude-opus-5-5"]);
+        assert_eq!(executor_ids, vec!["gemini-4-hydrogen", "gemini-4-neon", "claude-sonnet-5-5"]);
+        assert_eq!(
+            orch_cfg.planners[0].supported_efforts,
+            vec!["medium", "xhigh"]
+        );
+
         let gpt_oss = models.iter().find(|m| m.id == "gpt-oss-120b-medium").unwrap();
         assert!(gpt_oss.supported_efforts.is_empty(), "single-variant slug stays 1-click");
 
@@ -4904,11 +4936,31 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
         assert_eq!(agy::resolve_cli_flags_for_preset("plan"), (Some("plan"), false));
         assert_eq!(agy::resolve_cli_flags_for_preset("full_access"), (None, true));
 
+        let allowed_orch = vec![
+            "gemini-pro-orchestrator-neon".to_string(),
+            "gemini-pro-orchestrator".to_string(),
+            "gemini-pro-orchestrator-argon".to_string(),
+        ];
+        assert_eq!(
+            agy::resolve_orchestrator_wire_model(Some("gemini-4-neon-high"), &allowed_orch),
+            "gemini-pro-orchestrator-neon"
+        );
+        assert_eq!(
+            agy::resolve_orchestrator_wire_model(Some("gemini-4-carbon-high"), &allowed_orch),
+            "gemini-pro-orchestrator"
+        );
+        assert_eq!(
+            agy::resolve_orchestrator_wire_model(Some("claude-opus-5-5-high"), &allowed_orch),
+            "gemini-pro-orchestrator-neon"
+        );
+
         let sample_cfg = serde_json::json!([
             {
                 "id": "model",
                 "options": [
                     { "value": "gemini-4-neon" },
+                    { "value": "gemini-pro-orchestrator" },
+                    { "value": "gemini-pro-orchestrator-neon" },
                     { "value": "gpt-oss-120b-medium" }
                 ]
             }
@@ -4916,6 +4968,15 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
         assert_eq!(
             agy::resolve_acp_model_and_effort(Some("gemini-4-neon-high"), None, &sample_cfg),
             (Some("gemini-4-neon".to_string()), Some("high".to_string()))
+        );
+        assert_eq!(
+            agy::resolve_acp_model_and_effort_with_orchestrator(
+                Some("gemini-pro-orchestrator"),
+                Some("high"),
+                Some("gemini-4-carbon-high"),
+                &sample_cfg
+            ),
+            (Some("gemini-pro-orchestrator".to_string()), None)
         );
         assert_eq!(
             agy::resolve_acp_model_and_effort(Some("gpt-oss-120b-medium"), None, &sample_cfg),
@@ -4932,6 +4993,60 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
             err_ev,
             AgentStreamEvent::ErrorMessage { ref message } if message == "Rate limit hit"
         ));
+    }
+
+    #[test]
+    fn codex_service_tiers_parse_and_resolve_accurately() {
+        use crate::agents::codex_cli;
+
+        let bundled = br#"{
+            "models": [
+                {
+                    "slug": "gpt-6.2-sol",
+                    "display_name": "GPT-6.2-Sol",
+                    "description": "Fast, go-to model",
+                    "visibility": "list",
+                    "default_reasoning_level": "medium",
+                    "supported_reasoning_levels": [
+                        { "effort": "low" },
+                        { "effort": "medium" },
+                        { "effort": "high" },
+                        { "effort": "xhigh" },
+                        { "effort": "max" },
+                        { "effort": "ultra" }
+                    ],
+                    "default_service_tier": null,
+                    "service_tiers": [
+                        {
+                            "id": "priority",
+                            "name": "Fast",
+                            "description": "2x speed, increased usage"
+                        }
+                    ]
+                }
+            ]
+        }"#;
+
+        let models = codex_cli::parse_codex_bundled_models(bundled);
+        assert_eq!(models.len(), 1);
+        assert_eq!(
+            models[0].supported_efforts,
+            vec!["low", "medium", "high", "xhigh", "max", "ultra"]
+        );
+        assert_eq!(models[0].service_tiers.len(), 1);
+        assert_eq!(models[0].service_tiers[0].id, "priority");
+        assert_eq!(models[0].service_tiers[0].name, "Fast");
+        assert_eq!(
+            models[0].service_tiers[0].description.as_deref(),
+            Some("2x speed, increased usage")
+        );
+
+        assert_eq!(codex_cli::resolve_codex_service_tier(Some("priority")), Some("priority"));
+        assert_eq!(codex_cli::resolve_codex_service_tier(Some("fast")), Some("priority"));
+        assert_eq!(codex_cli::resolve_codex_service_tier(Some("flex")), Some("flex"));
+        assert_eq!(codex_cli::resolve_codex_service_tier(Some("standard")), None);
+        assert_eq!(codex_cli::resolve_codex_service_tier(Some("")), None);
+        assert_eq!(codex_cli::resolve_codex_service_tier(None), None);
     }
 
     #[test]

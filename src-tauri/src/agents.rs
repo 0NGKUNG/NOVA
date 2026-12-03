@@ -112,6 +112,9 @@ pub struct AgentTurnRequest<'a> {
     pub images: &'a [PathBuf],
     pub persistent_stream: bool,
     pub account_home: Option<&'a Path>,
+    pub service_tier: Option<&'a str>,
+    pub orchestrator_planner: Option<&'a str>,
+    pub orchestrator_executor: Option<&'a str>,
 }
 
 /// Typed, provider-neutral stream event emitted by every `AgentAdapter::parse_stream_line`.

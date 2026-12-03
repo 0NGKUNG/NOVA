@@ -4,6 +4,7 @@ import {
   ArrowUpCircle,
   Check,
   ChevronDown,
+  Compass,
   Copy,
   ExternalLink,
   Gauge,
@@ -17,6 +18,7 @@ import {
   Star,
   Terminal,
   Trash2,
+  Zap,
 } from "lucide-react";
 import {
   AgentAccountUsageEntry,
@@ -33,11 +35,14 @@ import {
   decodeModelSelection,
   encodeModelSelection,
   formatEffortLong,
+  formatEffortShort,
   formatModelTriggerLabel,
   getAgentConfig,
   getAgentDescriptors,
+  joinRoleSlug,
   normalizeAgentPermissionPreset,
   resolveDefaultAgentProvider,
+  splitRoleSlug,
 } from "../agents/registry";
 import { invalidateAndRefreshAgentUsage, useAgentUsage } from "../agents/usageCache";
 import {
@@ -649,9 +654,57 @@ const AgentDefaultsPanel: React.FC<{
         agent,
         rememberedPair.modelId,
         rememberedPair.effort,
-        "CLI Default"
+        "CLI Default",
+        {
+          serviceTier: config.lastUsedServiceTier,
+          orchestratorPlanner: config.lastUsedOrchestratorPlanner,
+          orchestratorExecutor: config.lastUsedOrchestratorExecutor,
+        }
       )
     : "Not used yet";
+
+  const orchOpt = useMemo(
+    () => agent.models.find((m) => Boolean(m.orchestrator)) ?? null,
+    [agent.models]
+  );
+  const orchMeta = orchOpt?.orchestrator ?? null;
+  const activePlannerPair = orchMeta
+    ? splitRoleSlug(
+        config.orchestratorPlanner || orchMeta.cliPlanner || orchMeta.defaultPlanner,
+        orchMeta.planners
+      )
+    : null;
+  const activeExecutorPair = orchMeta
+    ? splitRoleSlug(
+        config.orchestratorExecutor || orchMeta.cliExecutor || orchMeta.defaultExecutor,
+        orchMeta.executors
+      )
+    : null;
+  const activePlannerRole =
+    orchMeta && activePlannerPair
+      ? orchMeta.planners.find((p) => p.id === activePlannerPair.baseId) ?? orchMeta.planners[0]
+      : undefined;
+  const activeExecutorRole =
+    orchMeta && activeExecutorPair
+      ? orchMeta.executors.find((ex) => ex.id === activeExecutorPair.baseId) ?? orchMeta.executors[0]
+      : undefined;
+
+  const updateOrchestratorRoles = (nextPlanner?: string, nextExecutor?: string) => {
+    const patch: Partial<AgentDefaultConfig> = {};
+    if (nextPlanner) patch.orchestratorPlanner = nextPlanner;
+    if (nextExecutor) patch.orchestratorExecutor = nextExecutor;
+    onUpdateConfig(patch);
+    void novaApi.updateAgyCliSettings({
+      action: "set_orchestrator",
+      orchestratorPlanner: nextPlanner,
+      orchestratorExecutor: nextExecutor,
+    });
+  };
+
+  const serviceTierOptions = useMemo(() => {
+    const firstWithTiers = agent.models.find((m) => (m.serviceTiers?.length ?? 0) > 0);
+    return firstWithTiers?.serviceTiers ?? [];
+  }, [agent.models]);
 
   const handlePinnedModelChange = (nextModelId: string) => {
     if (!nextModelId) {
@@ -855,6 +908,170 @@ const AgentDefaultsPanel: React.FC<{
                 />
               </div>
             )}
+          </div>
+        )}
+
+        {serviceTierOptions.length > 0 && (
+          <div className="agent-rail-field">
+            <div className="agent-rail-field-head">
+              <span className="agent-rail-field-label">Performance tier</span>
+              <span className="agent-rail-field-hint">
+                {config.defaultServiceTier
+                  ? serviceTierOptions.find((t) => t.id === config.defaultServiceTier)
+                      ?.description || config.defaultServiceTier
+                  : "Standard speed"}
+              </span>
+            </div>
+            <div
+              className="agent-seg-bar"
+              role="radiogroup"
+              aria-label={`${agent.displayName} performance tier`}
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!config.defaultServiceTier}
+                className={`agent-seg-btn ${!config.defaultServiceTier ? "is-active" : ""}`}
+                onClick={() => onUpdateConfig({ defaultServiceTier: null })}
+              >
+                Standard
+              </button>
+              {serviceTierOptions.map((tier) => {
+                const active = config.defaultServiceTier === tier.id;
+                return (
+                  <button
+                    key={tier.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={`agent-seg-btn ${active ? "is-active" : ""}`}
+                    title={tier.description ?? undefined}
+                    onClick={() => onUpdateConfig({ defaultServiceTier: tier.id })}
+                  >
+                    {tier.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {orchMeta && activePlannerPair && activeExecutorPair && activePlannerRole && activeExecutorRole && (
+          <div className="agy-section-card" style={{ marginTop: 4 }}>
+            <div className="agent-rail-field-head" style={{ marginBottom: 10 }}>
+              <span className="agent-rail-field-label">Orchestrator roles</span>
+              <span className="agent-rail-field-hint">
+                Synced with CLI <code>settings.json</code>
+              </span>
+            </div>
+
+            <div className="orch-settings-grid">
+              <div className="orch-settings-role">
+                <div className="orch-role-head">
+                  <span className="orch-role-tag">
+                    <Compass size={12} />
+                    <span>Planner</span>
+                  </span>
+                  <span className="orch-role-desc">Plans &amp; reviews</span>
+                </div>
+                <NovaSelect
+                  className="agent-rail-select"
+                  ariaLabel="Orchestrator planner model"
+                  value={activePlannerPair.baseId}
+                  options={orchMeta.planners.map((p) => ({
+                    value: p.id,
+                    label: p.name,
+                  }))}
+                  onChange={(nextId) => {
+                    const role = orchMeta.planners.find((p) => p.id === nextId);
+                    const nextEff =
+                      role?.supportedEfforts.includes(activePlannerPair.effort)
+                        ? activePlannerPair.effort
+                        : role?.defaultEffort || role?.supportedEfforts[0] || "";
+                    updateOrchestratorRoles(joinRoleSlug(nextId, nextEff), undefined);
+                  }}
+                />
+                <div
+                  className="orch-effort-track"
+                  role="radiogroup"
+                  aria-label="Orchestrator planner effort"
+                >
+                  {activePlannerRole.supportedEfforts.map((eff) => {
+                    const active = activePlannerPair.effort === eff;
+                    return (
+                      <button
+                        key={eff}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        className={`orch-effort-seg ${active ? "is-active" : ""}`}
+                        onClick={() =>
+                          updateOrchestratorRoles(
+                            joinRoleSlug(activePlannerRole.id, eff),
+                            undefined
+                          )
+                        }
+                      >
+                        {formatEffortShort(eff)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="orch-settings-role">
+                <div className="orch-role-head">
+                  <span className="orch-role-tag">
+                    <Zap size={12} />
+                    <span>Executor</span>
+                  </span>
+                  <span className="orch-role-desc">Writes &amp; runs</span>
+                </div>
+                <NovaSelect
+                  className="agent-rail-select"
+                  ariaLabel="Orchestrator executor model"
+                  value={activeExecutorPair.baseId}
+                  options={orchMeta.executors.map((ex) => ({
+                    value: ex.id,
+                    label: ex.name,
+                  }))}
+                  onChange={(nextId) => {
+                    const role = orchMeta.executors.find((ex) => ex.id === nextId);
+                    const nextEff =
+                      role?.supportedEfforts.includes(activeExecutorPair.effort)
+                        ? activeExecutorPair.effort
+                        : role?.defaultEffort || role?.supportedEfforts[0] || "";
+                    updateOrchestratorRoles(undefined, joinRoleSlug(nextId, nextEff));
+                  }}
+                />
+                <div
+                  className="orch-effort-track"
+                  role="radiogroup"
+                  aria-label="Orchestrator executor effort"
+                >
+                  {activeExecutorRole.supportedEfforts.map((eff) => {
+                    const active = activeExecutorPair.effort === eff;
+                    return (
+                      <button
+                        key={eff}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        className={`orch-effort-seg ${active ? "is-active" : ""}`}
+                        onClick={() =>
+                          updateOrchestratorRoles(
+                            undefined,
+                            joinRoleSlug(activeExecutorRole.id, eff)
+                          )
+                        }
+                      >
+                        {formatEffortShort(eff)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
           </div>
         )}
 
@@ -1403,6 +1620,8 @@ const StandardAgentRailView: React.FC<{
   onUpdateConfig: (patch: Partial<AgentDefaultConfig>) => void;
 }> = ({ agent, config, isDefault, onSetDefault, onUpdateConfig }) => {
   const [section, setSection] = useState<"defaults" | "quota">("defaults");
+  const [railSwitchSeq, setRailSwitchSeq] = useState(0);
+  const [railDir, setRailDir] = useState<"down" | "up">("down");
   const showQuotaTab = agent.capabilities.usageTracking && agent.available;
   const { usage, fetchedAt, loading, error, refresh } = useAgentUsage(agent.id, {
     autoFetch: showQuotaTab,
@@ -1410,6 +1629,14 @@ const StandardAgentRailView: React.FC<{
   const lowestRemaining = useMemo(() => computeLowestRemaining(usage), [usage]);
 
   const activeSection = !showQuotaTab && section === "quota" ? "defaults" : section;
+
+  const switchSection = (next: "defaults" | "quota") => {
+    if (next !== activeSection) {
+      setRailDir(next === "quota" ? "down" : "up");
+      setRailSwitchSeq((n) => n + 1);
+      setSection(next);
+    }
+  };
 
   return (
     <div
@@ -1436,7 +1663,7 @@ const StandardAgentRailView: React.FC<{
             role="tab"
             aria-selected={activeSection === "defaults"}
             className={`agent-rail-nav-btn ${activeSection === "defaults" ? "is-active" : ""}`}
-            onClick={() => setSection("defaults")}
+            onClick={() => switchSection("defaults")}
           >
             <span className="agent-rail-nav-label">
               <SlidersHorizontal size={14} />
@@ -1450,7 +1677,7 @@ const StandardAgentRailView: React.FC<{
               role="tab"
               aria-selected={activeSection === "quota"}
               className={`agent-rail-nav-btn ${activeSection === "quota" ? "is-active" : ""}`}
-              onClick={() => setSection("quota")}
+              onClick={() => switchSection("quota")}
             >
               <span className="agent-rail-nav-label">
                 <Gauge size={14} />
@@ -1470,22 +1697,29 @@ const StandardAgentRailView: React.FC<{
       </aside>
 
       <div className="agent-rail-content">
-        {activeSection === "defaults" ? (
-          <AgentDefaultsPanel agent={agent} config={config} onUpdateConfig={onUpdateConfig} />
-        ) : agent.id === "codex_cli" ? (
-          <section className="agent-rail-panel agent-panel-enter" role="tabpanel">
-            <CodexAccountsUsageSection config={config} />
-          </section>
-        ) : (
-          <AgentQuotaPanel
-            agent={agent}
-            usage={usage}
-            fetchedAt={fetchedAt}
-            loading={loading}
-            error={error}
-            onRefresh={() => void refresh(true)}
-          />
-        )}
+        <div
+          key={activeSection}
+          className={`agent-rail-stage ${
+            railSwitchSeq > 0 ? (railDir === "down" ? "is-down" : "is-up") : ""
+          }`}
+        >
+          {activeSection === "defaults" ? (
+            <AgentDefaultsPanel agent={agent} config={config} onUpdateConfig={onUpdateConfig} />
+          ) : agent.id === "codex_cli" ? (
+            <section className="agent-rail-panel agent-panel-enter" role="tabpanel">
+              <CodexAccountsUsageSection config={config} />
+            </section>
+          ) : (
+            <AgentQuotaPanel
+              agent={agent}
+              usage={usage}
+              fetchedAt={fetchedAt}
+              loading={loading}
+              error={error}
+              onRefresh={() => void refresh(true)}
+            />
+          )}
+        </div>
       </div>
     </div>
   );
@@ -1503,12 +1737,26 @@ export const AgentsSettingsSection: React.FC<AgentsSettingsSectionProps> = ({
   const [selectedAgentId, setSelectedAgentId] = useState<AgentProvider>(
     focusAgent?.id ?? effectiveDefaultId
   );
+  const [brandSwitchDir, setBrandSwitchDir] = useState<"forward" | "backward">("forward");
+  const [brandSwitchSeq, setBrandSwitchSeq] = useState(0);
+
+  const selectAgentTab = useCallback(
+    (nextId: AgentProvider) => {
+      if (nextId === selectedAgentId) return;
+      const curIdx = agents.findIndex((a) => a.id === selectedAgentId);
+      const nextIdx = agents.findIndex((a) => a.id === nextId);
+      setBrandSwitchDir(nextIdx >= curIdx ? "forward" : "backward");
+      setBrandSwitchSeq((n) => n + 1);
+      setSelectedAgentId(nextId);
+    },
+    [agents, selectedAgentId]
+  );
 
   useEffect(() => {
     if (focusAgent?.id) {
-      setSelectedAgentId(focusAgent.id);
+      selectAgentTab(focusAgent.id);
     }
-  }, [focusAgent?.id, focusAgent?.token]);
+  }, [focusAgent?.id, focusAgent?.token, selectAgentTab]);
 
   const activeAgent = agents.find((a) => a.id === selectedAgentId) ?? agents[0];
 
@@ -1608,7 +1856,7 @@ export const AgentsSettingsSection: React.FC<AgentsSettingsSectionProps> = ({
     if (nextIndex === null) return;
     event.preventDefault();
     const target = agents[nextIndex];
-    setSelectedAgentId(target.id);
+    selectAgentTab(target.id);
     tabButtonRefs.current[target.id]?.focus();
   };
 
@@ -1658,7 +1906,7 @@ export const AgentsSettingsSection: React.FC<AgentsSettingsSectionProps> = ({
                 aria-controls={`agent-panel-${agent.id}`}
                 tabIndex={isActive ? 0 : -1}
                 className={`agent-tab-btn ${isActive ? "is-active" : ""} ${isMuted ? "is-muted" : ""}`}
-                onClick={() => setSelectedAgentId(agent.id)}
+                onClick={() => selectAgentTab(agent.id)}
                 onKeyDown={(e) => handleTabKeyDown(e, index)}
               >
                 <AgentBrandIcon descriptor={agent} />
@@ -1686,32 +1934,35 @@ export const AgentsSettingsSection: React.FC<AgentsSettingsSectionProps> = ({
         </div>
       </div>
 
-      {activeAgent.id === "agy" ? (
-        <AgyAgentRailView
-          key={activeAgent.id}
-          snapshot={snapshot}
-          agent={activeAgent}
-          config={getAgentConfig(snapshot, activeAgent.id)}
-          isDefault={activeAgent.id === effectiveDefaultId}
-          onSetDefault={() => setDefaultAgent(activeAgent.id)}
-          onUpdateConfig={(patch) => updateAgentConfig(activeAgent.id, patch)}
-          desktopApp={antigravityDesktopApp}
-          focusRequest={
-            focusAgent?.id === "agy" && focusAgent.subTab
-              ? { tab: focusAgent.subTab, token: focusAgent.token }
-              : null
-          }
-        />
-      ) : (
-        <StandardAgentRailView
-          key={activeAgent.id}
-          agent={activeAgent}
-          config={getAgentConfig(snapshot, activeAgent.id)}
-          isDefault={activeAgent.id === effectiveDefaultId}
-          onSetDefault={() => setDefaultAgent(activeAgent.id)}
-          onUpdateConfig={(patch) => updateAgentConfig(activeAgent.id, patch)}
-        />
-      )}
+      <div
+        key={activeAgent.id}
+        className={`agent-brand-stage ${brandSwitchSeq > 0 ? `is-${brandSwitchDir}` : ""}`}
+      >
+        {activeAgent.id === "agy" ? (
+          <AgyAgentRailView
+            snapshot={snapshot}
+            agent={activeAgent}
+            config={getAgentConfig(snapshot, activeAgent.id)}
+            isDefault={activeAgent.id === effectiveDefaultId}
+            onSetDefault={() => setDefaultAgent(activeAgent.id)}
+            onUpdateConfig={(patch) => updateAgentConfig(activeAgent.id, patch)}
+            desktopApp={antigravityDesktopApp}
+            focusRequest={
+              focusAgent?.id === "agy" && focusAgent.subTab
+                ? { tab: focusAgent.subTab, token: focusAgent.token }
+                : null
+            }
+          />
+        ) : (
+          <StandardAgentRailView
+            agent={activeAgent}
+            config={getAgentConfig(snapshot, activeAgent.id)}
+            isDefault={activeAgent.id === effectiveDefaultId}
+            onSetDefault={() => setDefaultAgent(activeAgent.id)}
+            onUpdateConfig={(patch) => updateAgentConfig(activeAgent.id, patch)}
+          />
+        )}
+      </div>
     </div>
   );
 };

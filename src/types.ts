@@ -22,9 +22,15 @@ export interface AgentDefaultConfig {
   defaultModel?: string | null;
   defaultEffort?: string | null;
   defaultPermission?: string | null;
+  defaultServiceTier?: string | null;
+  orchestratorPlanner?: string | null;
+  orchestratorExecutor?: string | null;
   lastUsedModel?: string | null;
   lastUsedEffort?: string | null;
   lastUsedPermission?: string | null;
+  lastUsedServiceTier?: string | null;
+  lastUsedOrchestratorPlanner?: string | null;
+  lastUsedOrchestratorExecutor?: string | null;
   sandboxEnabled?: boolean;
   customAgent?: string | null;
   activeAccountId?: string | null;
@@ -41,6 +47,28 @@ export interface AgentCapabilities {
   usageTracking: boolean;
 }
 
+export interface AgentServiceTierOption {
+  id: string;
+  name: string;
+  description?: string | null;
+}
+
+export interface AgentOrchestratorRoleOption {
+  id: string;
+  name: string;
+  supportedEfforts: string[];
+  defaultEffort?: string | null;
+}
+
+export interface AgentOrchestratorConfig {
+  planners: AgentOrchestratorRoleOption[];
+  executors: AgentOrchestratorRoleOption[];
+  defaultPlanner?: string | null;
+  defaultExecutor?: string | null;
+  cliPlanner?: string | null;
+  cliExecutor?: string | null;
+}
+
 export interface AgentModelOption {
   id: string;
   name: string;
@@ -48,6 +76,9 @@ export interface AgentModelOption {
   supportedEfforts: string[];
   defaultEffort?: string | null;
   effortInSlug?: boolean;
+  serviceTiers?: AgentServiceTierOption[];
+  defaultServiceTier?: string | null;
+  orchestrator?: AgentOrchestratorConfig | null;
 }
 
 export interface AgentPermissionOption {
@@ -110,9 +141,12 @@ export interface AgyPluginEntry {
   enabled: boolean;
   version: string;
   source: string;
+  path?: string;
+  isBuiltin?: boolean;
   skills: string[];
   mcpServers: string[];
   agents: string[];
+  rules?: string[];
 }
 
 export interface AgyMcpServerEntry {
@@ -121,6 +155,9 @@ export interface AgyMcpServerEntry {
   enabled: boolean;
   command?: string | null;
   url?: string | null;
+  args?: string[];
+  envKeys?: string[];
+  headerKeys?: string[];
   managedByPlugin: boolean;
 }
 
@@ -129,16 +166,99 @@ export interface AgyCliPermissionsConfig {
   allow: string[];
   ask: string[];
   deny: string[];
+  trustedWorkspaces?: string[];
+  cliModel?: string | null;
+  enableTelemetry?: boolean | null;
+  orchestratorPlanner?: string | null;
+  orchestratorExecutor?: string | null;
+}
+
+export interface AgySkillEntry {
+  name: string;
+  description: string;
+  scope: "global" | "workspace" | "plugin" | "builtin" | string;
+  sourceLabel: string;
+  filePath: string;
+  editable: boolean;
+}
+
+export interface AgyCustomAgentEntry {
+  name: string;
+  description: string;
+  scope: "global" | "workspace" | "plugin" | string;
+  filePath: string;
+  editable: boolean;
+}
+
+export interface AgyRuleFileEntry {
+  id: string;
+  label: string;
+  scope: "global" | "workspace" | string;
+  filePath: string;
+  exists: boolean;
+  lineCount: number;
+  preview: string;
+}
+
+export interface AgyConversationStorageItem {
+  id: string;
+  size: string;
+  modified: string;
+  status: string;
+  title: string;
+}
+
+export interface AgyConversationStorageOverview {
+  count: number;
+  totalSize: string;
+  items: AgyConversationStorageItem[];
+}
+
+export interface AgyRemoteControlStatus {
+  registered: boolean;
+  running: boolean;
+  statusText: string;
+  instanceName?: string | null;
+}
+
+export interface AgyDesktopProjectPolicy {
+  id: string;
+  name: string;
+  folderPath?: string | null;
+  permissionPreset?: string | null;
+  sandboxEnabled?: boolean | null;
+  fileAccessPolicy?: string | null;
+  internetAccessPolicy?: string | null;
+}
+
+export interface AgyDesktopAppPolicies {
+  configPath: string;
+  permissionPreset: string;
+  autoExecutionPolicy?: string | null;
+  enableTerminalSandbox?: boolean | null;
+  nonWorkspaceFileAccessPolicy?: string | null;
+  browserJsExecutionPolicy?: string | null;
+  remoteControlEnabled?: boolean | null;
+  globalAllowGrants: string[];
+  globalDenyGrants: string[];
+  projects: AgyDesktopProjectPolicy[];
 }
 
 export interface AgyAdminOverview {
   cliAvailable: boolean;
   cliVersion?: string | null;
   accountTier?: string | null;
+  workspacePath?: string | null;
   customAgents: string[];
+  customAgentEntries?: AgyCustomAgentEntry[];
   plugins: AgyPluginEntry[];
+  skills?: AgySkillEntry[];
+  rules?: AgyRuleFileEntry[];
   mcpServers: AgyMcpServerEntry[];
   permissions: AgyCliPermissionsConfig;
+  conversations?: AgyConversationStorageOverview;
+  remoteControl?: AgyRemoteControlStatus;
+  desktopPolicies?: AgyDesktopAppPolicies;
 }
 
 export type CalendarWeekStart = "monday" | "sunday";
@@ -439,6 +559,9 @@ export interface AgentSession {
   runtimeSandboxEnabled?: boolean;
   runtimeExtraDirs?: string[];
   runtimeCustomAgent?: string | null;
+  runtimeServiceTier?: string | null;
+  runtimeOrchestratorPlanner?: string | null;
+  runtimeOrchestratorExecutor?: string | null;
 }
 
 export interface PendingApproval {

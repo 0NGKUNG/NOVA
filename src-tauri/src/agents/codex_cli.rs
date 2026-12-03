@@ -10,7 +10,8 @@ use super::{
 };
 use crate::models::{
     AgentAccountProfile, AgentAccountUsageEntry, AgentCapabilities, AgentModelOption,
-    AgentPermissionOption, AgentUsageSnapshot, AgentUsageWindow, CodexModelOption, NovaSettings,
+    AgentPermissionOption, AgentServiceTierOption, AgentUsageSnapshot, AgentUsageWindow,
+    CodexModelOption, NovaSettings,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -44,6 +45,102 @@ pub fn resolve_cli_path() -> Option<PathBuf> {
         .clone()
 }
 
+/// Normalizes a requested Codex service/speed tier into a valid `service_tier` config value.
+pub fn resolve_codex_service_tier(raw: Option<&str>) -> Option<&'static str> {
+    match raw
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "priority" | "fast" => Some("priority"),
+        "flex" => Some("flex"),
+        _ => None,
+    }
+}
+
+/// Parses `codex debug models --bundled` JSON stdout into `AgentModelOption` entries
+/// including `supported_efforts`, `service_tiers` (e.g. Fast / `priority`), and `default_service_tier`.
+pub fn parse_codex_bundled_models(raw: &[u8]) -> Vec<AgentModelOption> {
+    let Ok(catalog) = serde_json::from_slice::<Value>(raw) else {
+        return Vec::new();
+    };
+    let Some(models) = catalog.get("models").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    models
+        .iter()
+        .filter(|model| model.get("visibility").and_then(Value::as_str) == Some("list"))
+        .filter_map(|model| {
+            let id = model.get("slug")?.as_str()?.to_string();
+            let name = model.get("display_name")?.as_str()?.to_string();
+            let supported_efforts = model
+                .get("supported_reasoning_levels")?
+                .as_array()?
+                .iter()
+                .filter_map(|level| level.get("effort")?.as_str().map(str::to_string))
+                .collect::<Vec<_>>();
+            if supported_efforts.is_empty() {
+                return None;
+            }
+            let default_effort = model
+                .get("default_reasoning_level")
+                .and_then(Value::as_str)
+                .unwrap_or("medium")
+                .to_string();
+            let hint = model
+                .get("description")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let service_tiers = model
+                .get("service_tiers")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|tier| {
+                            let tid = tier.get("id")?.as_str()?.trim();
+                            let tname = tier.get("name")?.as_str()?.trim();
+                            if tid.is_empty() || tname.is_empty() {
+                                return None;
+                            }
+                            let tdesc = tier
+                                .get("description")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string);
+                            Some(AgentServiceTierOption {
+                                id: tid.to_string(),
+                                name: tname.to_string(),
+                                description: tdesc,
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let default_service_tier = model
+                .get("default_service_tier")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            Some(AgentModelOption {
+                id,
+                name,
+                hint,
+                supported_efforts,
+                default_effort: Some(default_effort),
+                effort_in_slug: false,
+                service_tiers,
+                default_service_tier,
+                orchestrator: None,
+            })
+        })
+        .collect()
+}
+
 pub fn model_catalog(cli_path: &Path) -> Vec<AgentModelOption> {
     static CODEX_MODELS: OnceLock<Vec<AgentModelOption>> = OnceLock::new();
     CODEX_MODELS
@@ -57,48 +154,7 @@ pub fn model_catalog(cli_path: &Path) -> Vec<AgentModelOption> {
             if !output.status.success() {
                 return Vec::new();
             }
-            let Ok(catalog) = serde_json::from_slice::<Value>(&output.stdout) else {
-                return Vec::new();
-            };
-            let Some(models) = catalog.get("models").and_then(Value::as_array) else {
-                return Vec::new();
-            };
-            models
-                .iter()
-                .filter(|model| model.get("visibility").and_then(Value::as_str) == Some("list"))
-                .filter_map(|model| {
-                    let id = model.get("slug")?.as_str()?.to_string();
-                    let name = model.get("display_name")?.as_str()?.to_string();
-                    let supported_efforts = model
-                        .get("supported_reasoning_levels")?
-                        .as_array()?
-                        .iter()
-                        .filter_map(|level| level.get("effort")?.as_str().map(str::to_string))
-                        .collect::<Vec<_>>();
-                    if supported_efforts.is_empty() {
-                        return None;
-                    }
-                    let default_effort = model
-                        .get("default_reasoning_level")
-                        .and_then(Value::as_str)
-                        .unwrap_or("medium")
-                        .to_string();
-                    let hint = model
-                        .get("description")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string);
-                    Some(AgentModelOption {
-                        id,
-                        name,
-                        hint,
-                        supported_efforts,
-                        default_effort: Some(default_effort),
-                        effort_in_slug: false,
-                    })
-                })
-                .collect()
+            parse_codex_bundled_models(&output.stdout)
         })
         .clone()
 }
@@ -345,6 +401,9 @@ impl AgentAdapter for CodexAdapter {
             .filter(|v| matches!(*v, "low" | "medium" | "high" | "xhigh" | "max" | "ultra"))
         {
             cmd.args(["--config", &format!("model_reasoning_effort=\"{effort}\"")]);
+        }
+        if let Some(tier) = resolve_codex_service_tier(req.service_tier) {
+            cmd.args(["--config", &format!("service_tier=\"{tier}\"")]);
         }
         for image in req.images {
             cmd.arg("--image").arg(image);

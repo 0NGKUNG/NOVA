@@ -6,6 +6,8 @@ import {
   AgentUsageSnapshot,
   AgyAdminOverview,
   AgyCliPermissionsConfig,
+  AgyConversationStorageOverview,
+  AgyRemoteControlStatus,
   ApprovalRule,
   CalendarItem,
   ChatAttachment,
@@ -19,6 +21,7 @@ import {
   NovaSettings,
   NovaSnapshot,
   PastCliSession,
+  SlashCommandItem,
 } from "../types";
 import { playNovaCue, SoundCue } from "./soundEngine";
 
@@ -328,6 +331,9 @@ export const novaApi = {
     sandboxEnabled?: boolean;
     extraDirs?: string[];
     customAgent?: string | null;
+    serviceTier?: string | null;
+    orchestratorPlanner?: string | null;
+    orchestratorExecutor?: string | null;
     imageDataUrl?: string | null;
     images?: Array<{ dataUrl: string; name?: string }>;
   }) =>
@@ -426,8 +432,18 @@ export const novaApi = {
       workspacePath,
       command,
     }),
-  getAgyAdminOverview: () =>
-    getJson<{ ok: boolean; overview?: AgyAdminOverview; error?: string }>("/api/agy/admin"),
+  getAgyAdminOverview: (workspacePath?: string) => {
+    const qs = workspacePath ? `?workspacePath=${encodeURIComponent(workspacePath)}` : "";
+    return getJson<{ ok: boolean; overview?: AgyAdminOverview; error?: string }>(
+      `/api/agy/admin${qs}`
+    );
+  },
+  getAgyWorkspaceSkills: (workspacePath?: string) => {
+    const qs = workspacePath ? `?workspacePath=${encodeURIComponent(workspacePath)}` : "";
+    return getJson<{ ok: boolean; skills?: SlashCommandItem[]; error?: string }>(
+      `/api/agy/workspace-skills${qs}`
+    );
+  },
   mutateAgyPermissionRule: (
     action: "add" | "remove",
     list: "allow" | "ask" | "deny",
@@ -437,21 +453,105 @@ export const novaApi = {
       "/api/agy/permissions",
       { action, list, rule }
     ),
-  toggleAgyPlugin: (name: string, enable: boolean) =>
+  updateAgyCliSettings: (payload: {
+    action: "add_trusted" | "remove_trusted" | "set_telemetry" | "set_orchestrator";
+    path?: string;
+    enabled?: boolean;
+    orchestratorPlanner?: string | null;
+    orchestratorExecutor?: string | null;
+  }) =>
+    postJson<{ ok: boolean; permissions?: AgyCliPermissionsConfig; error?: string }>(
+      "/api/agy/cli-settings",
+      payload
+    ),
+  toggleAgyPlugin: (name: string, enable: boolean, workspacePath?: string) =>
     postJson<{ ok: boolean; overview?: AgyAdminOverview; error?: string }>(
       "/api/agy/plugin/toggle",
-      { name, enable }
+      { name, enable, workspacePath }
+    ),
+  manageAgyPlugin: (payload: {
+    action: "install" | "uninstall" | "import" | "validate";
+    target: string;
+    workspacePath?: string;
+  }) =>
+    postJson<{ ok: boolean; output?: string; overview?: AgyAdminOverview; error?: string }>(
+      "/api/agy/plugin/manage",
+      payload
     ),
   manageAgyMcp: (payload: {
     action: "add" | "remove" | "enable" | "disable";
     name: string;
     commandOrUrl?: string;
     args?: string[];
+    env?: string[];
+    headers?: string[];
+    workspacePath?: string;
   }) =>
     postJson<{ ok: boolean; overview?: AgyAdminOverview; error?: string }>(
       "/api/agy/mcp/manage",
       payload
     ),
+  readAgyCustomizationFile: (filePath: string, workspacePath?: string) =>
+    postJson<{ ok: boolean; content?: string; error?: string }>(
+      "/api/agy/customization/read",
+      { filePath, workspacePath }
+    ),
+  writeAgyCustomizationFile: (filePath: string, content: string, workspacePath?: string) =>
+    postJson<{ ok: boolean; overview?: AgyAdminOverview; error?: string }>(
+      "/api/agy/customization/write",
+      { filePath, content, workspacePath }
+    ),
+  deleteAgyCustomizationFile: (filePath: string, workspacePath?: string) =>
+    postJson<{ ok: boolean; overview?: AgyAdminOverview; error?: string }>(
+      "/api/agy/customization/delete",
+      { filePath, workspacePath }
+    ),
+  createAgySkill: (payload: {
+    scope: "global" | "workspace";
+    workspacePath?: string;
+    name: string;
+    description: string;
+    body: string;
+  }) =>
+    postJson<{ ok: boolean; filePath?: string; overview?: AgyAdminOverview; error?: string }>(
+      "/api/agy/skill/create",
+      payload
+    ),
+  createAgyCustomAgent: (payload: {
+    scope: "global" | "workspace";
+    workspacePath?: string;
+    name: string;
+    description: string;
+    body: string;
+  }) =>
+    postJson<{ ok: boolean; filePath?: string; overview?: AgyAdminOverview; error?: string }>(
+      "/api/agy/agent/create",
+      payload
+    ),
+  manageAgyConversations: (payload: {
+    action: "compact" | "delete_backups" | "undo_compact" | "clean";
+    olderThan?: string;
+    keepRecent?: number;
+    dryRun?: boolean;
+    ids?: string[];
+  }) =>
+    postJson<{
+      ok: boolean;
+      output?: string;
+      conversations?: AgyConversationStorageOverview;
+      error?: string;
+    }>("/api/agy/conversations/manage", payload),
+  manageAgyRemoteControl: (payload: {
+    action: "start" | "stop";
+    name?: string;
+    sessionScoped?: boolean;
+  }) =>
+    postJson<{
+      ok: boolean;
+      output?: string;
+      remoteControl?: AgyRemoteControlStatus;
+      error?: string;
+    }>("/api/agy/remote-control", payload),
   runAgyUpdate: () =>
     postJson<{ ok: boolean; output?: string; version?: string | null; error?: string }>(
       "/api/agy/update",

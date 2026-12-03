@@ -9,10 +9,10 @@ use super::{
     AgentTurnRequest, BoxFuture,
 };
 use crate::models::{
-    AgentCapabilities, AgentModelOption, AgentPermissionOption, AgentUsageSnapshot,
-    AgentUsageWindow, SlashCommandItem,
+    AgentCapabilities, AgentModelOption, AgentOrchestratorConfig, AgentOrchestratorRoleOption,
+    AgentPermissionOption, AgentUsageSnapshot, AgentUsageWindow, SlashCommandItem,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -23,6 +23,118 @@ pub struct AgyAdapter;
 pub static AGY_ADAPTER: AgyAdapter = AgyAdapter;
 
 const EFFORT_ORDER: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+pub const ORCHESTRATOR_MODEL_ID: &str = "gemini-pro-orchestrator";
+const ORCHESTRATOR_PLANNER_ORDER: [&str; 4] = [
+    "gemini-4-neon",
+    "gemini-4-carbon",
+    "gemini-4-argon",
+    "claude-opus-5-5",
+];
+const ORCHESTRATOR_EXECUTOR_ORDER: [&str; 3] =
+    ["gemini-4-hydrogen", "gemini-4-neon", "claude-sonnet-5-5"];
+
+pub fn is_orchestrator_model_id(id: &str) -> bool {
+    matches!(
+        id.trim().to_ascii_lowercase().as_str(),
+        "gemini-pro-orchestrator"
+            | "gemini-pro-orchestrator-neon"
+            | "gemini-pro-orchestrator-argon"
+            | "orchestrator"
+    )
+}
+
+fn build_orchestrator_roles(
+    order: &[&str],
+    base_models: &[AgentModelOption],
+) -> Vec<AgentOrchestratorRoleOption> {
+    let mut roles = Vec::new();
+    for base_id in order {
+        if let Some(m) = base_models.iter().find(|m| m.id == *base_id) {
+            let preferred_default = if m.supported_efforts.iter().any(|e| e == "high") {
+                Some("high".to_string())
+            } else {
+                m.default_effort
+                    .clone()
+                    .or_else(|| m.supported_efforts.first().cloned())
+            };
+            roles.push(AgentOrchestratorRoleOption {
+                id: m.id.clone(),
+                name: m.name.clone(),
+                supported_efforts: m.supported_efforts.clone(),
+                default_effort: preferred_default,
+            });
+        }
+    }
+    roles
+}
+
+pub fn build_orchestrator_config(
+    base_models: &[AgentModelOption],
+    cli_planner: Option<String>,
+    cli_executor: Option<String>,
+) -> AgentOrchestratorConfig {
+    let planners = build_orchestrator_roles(&ORCHESTRATOR_PLANNER_ORDER, base_models);
+    let executors = build_orchestrator_roles(&ORCHESTRATOR_EXECUTOR_ORDER, base_models);
+    let default_planner = planners.first().map(|r| {
+        if let Some(ref eff) = r.default_effort {
+            format!("{}-{eff}", r.id)
+        } else {
+            r.id.clone()
+        }
+    });
+    let default_executor = executors.first().map(|r| {
+        if let Some(ref eff) = r.default_effort {
+            format!("{}-{eff}", r.id)
+        } else {
+            r.id.clone()
+        }
+    });
+    AgentOrchestratorConfig {
+        planners,
+        executors,
+        default_planner,
+        default_executor,
+        cli_planner,
+        cli_executor,
+    }
+}
+
+/// Maps a selected Orchestrator Planner slug onto the corresponding concrete `agy` ACP/CLI wire model ID.
+pub fn resolve_orchestrator_wire_model(
+    planner_slug: Option<&str>,
+    allowed_models: &[String],
+) -> String {
+    let has_allowed = |candidate: &str| -> bool {
+        allowed_models.is_empty()
+            || allowed_models
+                .iter()
+                .any(|m| m.eq_ignore_ascii_case(candidate))
+    };
+
+    if let Some(raw) = planner_slug.map(str::trim).filter(|s| !s.is_empty()) {
+        let lower = raw.to_ascii_lowercase();
+        if lower.starts_with("gemini-4-neon") && has_allowed("gemini-pro-orchestrator-neon") {
+            return "gemini-pro-orchestrator-neon".to_string();
+        }
+        if lower.starts_with("gemini-4-carbon") && has_allowed("gemini-pro-orchestrator") {
+            return "gemini-pro-orchestrator".to_string();
+        }
+        if lower.starts_with("gemini-4-argon") && has_allowed("gemini-pro-orchestrator-argon") {
+            return "gemini-pro-orchestrator-argon".to_string();
+        }
+    }
+
+    for fallback in [
+        "gemini-pro-orchestrator-neon",
+        "gemini-pro-orchestrator",
+        "gemini-pro-orchestrator-argon",
+    ] {
+        if has_allowed(fallback) {
+            return fallback.to_string();
+        }
+    }
+    "gemini-pro-orchestrator-neon".to_string()
+}
 
 /// Returns true if an `agy` model slug already carries an explicit reasoning-effort suffix.
 pub fn model_slug_has_effort_suffix(model: &str) -> bool {
@@ -68,6 +180,17 @@ pub fn resolve_acp_model_and_effort(
     raw_effort: Option<&str>,
     config_options: &Value,
 ) -> (Option<String>, Option<String>) {
+    resolve_acp_model_and_effort_with_orchestrator(raw_model, raw_effort, None, config_options)
+}
+
+/// Resolves a NOVA `(model, effort, orchestrator_planner)` into `(model_id, thought_level)`
+/// validated against `agy.exe acp`'s live `configOptions`.
+pub fn resolve_acp_model_and_effort_with_orchestrator(
+    raw_model: Option<&str>,
+    raw_effort: Option<&str>,
+    planner_slug: Option<&str>,
+    config_options: &Value,
+) -> (Option<String>, Option<String>) {
     let clean_model = raw_model
         .map(str::trim)
         .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("auto"));
@@ -81,6 +204,13 @@ pub fn resolve_acp_model_and_effort(
     };
 
     let allowed_models = super::acp::extract_config_allowed_values(config_options, "model");
+    if is_orchestrator_model_id(model_str) {
+        return (
+            Some(resolve_orchestrator_wire_model(planner_slug, &allowed_models)),
+            None,
+        );
+    }
+
     if allowed_models
         .iter()
         .any(|m| m.eq_ignore_ascii_case(model_str))
@@ -269,8 +399,18 @@ pub fn parse_agy_models_output(raw: &str) -> Vec<AgentModelOption> {
 
     let mut order: Vec<String> = Vec::new();
     let mut grouped: HashMap<String, AgentModelOption> = HashMap::new();
+    let mut saw_orchestrator = false;
+    let mut orchestrator_insert_idx: Option<usize> = None;
 
     for row in rows {
+        if is_orchestrator_model_id(&row.slug) {
+            if !saw_orchestrator {
+                saw_orchestrator = true;
+                orchestrator_insert_idx = Some(order.len());
+            }
+            continue;
+        }
+
         if let Some((base, eff)) = split_slug_effort(&row.slug) {
             if base_counts.get(base).copied().unwrap_or(0) > 1 {
                 let entry = grouped.entry(base.to_string()).or_insert_with(|| {
@@ -282,6 +422,9 @@ pub fn parse_agy_models_output(raw: &str) -> Vec<AgentModelOption> {
                         supported_efforts: Vec::new(),
                         default_effort: None,
                         effort_in_slug: true,
+                        service_tiers: Vec::new(),
+                        default_service_tier: None,
+                        orchestrator: None,
                     }
                 });
                 if !entry.supported_efforts.iter().any(|e| e == eff) {
@@ -302,12 +445,15 @@ pub fn parse_agy_models_output(raw: &str) -> Vec<AgentModelOption> {
                     supported_efforts: Vec::new(),
                     default_effort: None,
                     effort_in_slug: false,
+                    service_tiers: Vec::new(),
+                    default_service_tier: None,
+                    orchestrator: None,
                 },
             );
         }
     }
 
-    let mut out = Vec::with_capacity(order.len());
+    let mut out = Vec::with_capacity(order.len() + usize::from(saw_orchestrator));
     for key in order {
         if let Some(mut opt) = grouped.remove(&key) {
             if !opt.supported_efforts.is_empty() {
@@ -329,6 +475,24 @@ pub fn parse_agy_models_output(raw: &str) -> Vec<AgentModelOption> {
             out.push(opt);
         }
     }
+
+    if saw_orchestrator {
+        let orch_cfg = build_orchestrator_config(&out, None, None);
+        let orch_opt = AgentModelOption {
+            id: ORCHESTRATOR_MODEL_ID.to_string(),
+            name: "Orchestrator".to_string(),
+            hint: Some("Plan with one model, execute with another".to_string()),
+            supported_efforts: Vec::new(),
+            default_effort: None,
+            effort_in_slug: false,
+            service_tiers: Vec::new(),
+            default_service_tier: None,
+            orchestrator: Some(orch_cfg),
+        };
+        let insert_at = orchestrator_insert_idx.unwrap_or(out.len()).min(out.len());
+        out.insert(insert_at, orch_opt);
+    }
+
     out
 }
 
@@ -367,8 +531,12 @@ pub async fn refresh_live_models_async() -> bool {
     false
 }
 
-/// Updates the cached AGY model catalog directly from `agy.exe acp`'s `models.availableModels`.
-pub fn update_live_models_from_acp(available_models: &Value) -> bool {
+/// Updates the given model slot directly from `agy.exe acp`'s `models.availableModels`.
+/// Avoids downgrading an existing effort-rich catalog (from `agy models`) with effort-less ACP base slugs.
+pub fn update_live_models_in_slot(
+    slot: &RwLock<Option<Vec<AgentModelOption>>>,
+    available_models: &Value,
+) -> bool {
     let Some(arr) = available_models.as_array() else {
         return false;
     };
@@ -384,7 +552,7 @@ pub fn update_live_models_from_acp(available_models: &Value) -> bool {
             .filter(|s| !s.is_empty())
             .unwrap_or(slug);
         if !slug.is_empty() {
-            lines.push(format!("{slug}  {name}"));
+            lines.push(format!("{slug}\t{name}"));
         }
     }
     if lines.is_empty() {
@@ -394,11 +562,23 @@ pub fn update_live_models_from_acp(available_models: &Value) -> bool {
     if parsed.is_empty() {
         return false;
     }
-    if let Ok(mut guard) = live_models_store().write() {
+    let incoming_has_efforts = parsed.iter().any(|m| !m.supported_efforts.is_empty());
+    if let Ok(mut guard) = slot.write() {
+        if let Some(ref existing) = *guard {
+            let existing_has_efforts = existing.iter().any(|m| !m.supported_efforts.is_empty());
+            if existing_has_efforts && !incoming_has_efforts {
+                return false;
+            }
+        }
         *guard = Some(parsed);
         return true;
     }
     false
+}
+
+/// Updates the cached AGY model catalog directly from `agy.exe acp`'s `models.availableModels`.
+pub fn update_live_models_from_acp(available_models: &Value) -> bool {
+    update_live_models_in_slot(live_models_store(), available_models)
 }
 
 fn live_commands_store() -> &'static RwLock<Option<Vec<SlashCommandItem>>> {
@@ -424,18 +604,25 @@ pub fn default_agy_slash_commands() -> Vec<SlashCommandItem> {
     ]
 }
 
-/// Seeds the slash command & skill cache on boot if live ACP commands haven't arrived yet.
-pub fn seed_preloaded_commands_if_empty(items: Vec<SlashCommandItem>) -> bool {
+pub fn seed_commands_in_slot(
+    slot: &RwLock<Option<Vec<SlashCommandItem>>>,
+    items: Vec<SlashCommandItem>,
+) -> bool {
     if items.is_empty() {
         return false;
     }
-    if let Ok(mut guard) = live_commands_store().write() {
+    if let Ok(mut guard) = slot.write() {
         if guard.is_none() {
             *guard = Some(items);
             return true;
         }
     }
     false
+}
+
+/// Seeds the slash command & skill cache on boot if live ACP commands haven't arrived yet.
+pub fn seed_preloaded_commands_if_empty(items: Vec<SlashCommandItem>) -> bool {
+    seed_commands_in_slot(live_commands_store(), items)
 }
 
 /// Replaces the slash command & skill cache (e.g. after enabling/disabling a plugin).
@@ -447,8 +634,10 @@ pub fn replace_live_commands(items: Vec<SlashCommandItem>) {
     }
 }
 
-/// Updates the cached live slash command & skill catalog received from `agy.exe acp`.
-pub fn update_live_commands_from_acp(raw: &[(String, String)]) -> bool {
+pub fn update_live_commands_in_slot(
+    slot: &RwLock<Option<Vec<SlashCommandItem>>>,
+    raw: &[(String, String)],
+) -> bool {
     if raw.is_empty() {
         return false;
     }
@@ -468,11 +657,16 @@ pub fn update_live_commands_from_acp(raw: &[(String, String)]) -> bool {
     if items.is_empty() {
         return false;
     }
-    if let Ok(mut guard) = live_commands_store().write() {
+    if let Ok(mut guard) = slot.write() {
         *guard = Some(items);
         return true;
     }
     false
+}
+
+/// Updates the cached live slash command & skill catalog received from `agy.exe acp`.
+pub fn update_live_commands_from_acp(raw: &[(String, String)]) -> bool {
+    update_live_commands_in_slot(live_commands_store(), raw)
 }
 
 pub fn agy_slash_commands() -> Vec<SlashCommandItem> {
@@ -495,10 +689,13 @@ fn fallback_model_catalog() -> Vec<AgentModelOption> {
             supported_efforts: efforts.iter().map(|e| (*e).to_string()).collect(),
             default_effort: def_eff.map(str::to_string),
             effort_in_slug: !efforts.is_empty(),
+            service_tiers: Vec::new(),
+            default_service_tier: None,
+            orchestrator: None,
         }
     };
 
-    vec![
+    let base = vec![
         mk(
             "gemini-4-neon",
             "Gemini 4 Neon",
@@ -528,27 +725,6 @@ fn fallback_model_catalog() -> Vec<AgentModelOption> {
             Some("medium"),
         ),
         mk(
-            "gemini-pro-orchestrator-neon",
-            "Orchestrator (Neon)",
-            "Plan and route work",
-            &[],
-            None,
-        ),
-        mk(
-            "gemini-pro-orchestrator",
-            "Orchestrator (Carbon)",
-            "Plan and route work",
-            &[],
-            None,
-        ),
-        mk(
-            "gemini-pro-orchestrator-argon",
-            "Orchestrator (Argon)",
-            "Plan and route work",
-            &[],
-            None,
-        ),
-        mk(
             "gemini-3.8-flash",
             "Gemini 3.8 Flash",
             "Lowest latency",
@@ -576,18 +752,52 @@ fn fallback_model_catalog() -> Vec<AgentModelOption> {
             &[],
             None,
         ),
-    ]
+    ];
+
+    let orch_cfg = build_orchestrator_config(&base, None, None);
+    let mut out = Vec::with_capacity(base.len() + 1);
+    for (idx, item) in base.into_iter().enumerate() {
+        out.push(item);
+        if idx == 3 {
+            out.push(AgentModelOption {
+                id: ORCHESTRATOR_MODEL_ID.to_string(),
+                name: "Orchestrator".to_string(),
+                hint: Some("Plan with one model, execute with another".to_string()),
+                supported_efforts: Vec::new(),
+                default_effort: None,
+                effort_in_slug: false,
+                service_tiers: Vec::new(),
+                default_service_tier: None,
+                orchestrator: Some(orch_cfg.clone()),
+            });
+        }
+    }
+    out
 }
 
 fn agy_model_catalog() -> Vec<AgentModelOption> {
-    if let Ok(guard) = live_models_store().read() {
+    let mut catalog = if let Ok(guard) = live_models_store().read() {
         if let Some(ref live) = *guard {
             if !live.is_empty() {
-                return live.clone();
+                live.clone()
+            } else {
+                fallback_model_catalog()
             }
+        } else {
+            fallback_model_catalog()
+        }
+    } else {
+        fallback_model_catalog()
+    };
+
+    let (cli_planner, cli_executor) = crate::agy_admin::read_agy_cli_orchestrator();
+    for opt in &mut catalog {
+        if let Some(ref mut orch) = opt.orchestrator {
+            orch.cli_planner = cli_planner.clone();
+            orch.cli_executor = cli_executor.clone();
         }
     }
-    fallback_model_catalog()
+    catalog
 }
 
 fn agy_permission_presets() -> Vec<AgentPermissionOption> {
@@ -618,6 +828,162 @@ fn agy_permission_presets() -> Vec<AgentPermissionOption> {
             hint: "Bypass all CLI permission prompts (--dangerously-skip-permissions).".into(),
         },
     ]
+}
+
+/// Builds exact `agy.exe` CLI arguments for a single-shot or persistent stream turn.
+pub fn build_agy_spawn_args(req: &AgentTurnRequest<'_>) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(cid) = req.resume_conversation_id.map(str::trim).filter(|s| {
+        !s.is_empty()
+            && !s.starts_with("pending-")
+            && !s.starts_with("session-")
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    }) {
+        args.push("--conversation".to_string());
+        args.push(cid.to_string());
+    }
+
+    let preset = normalize_permission_preset(req.permission_preset);
+    let (mode_flag, skip_permissions) = resolve_cli_flags_for_preset(preset);
+    if let Some(mode) = mode_flag {
+        args.push("--mode".to_string());
+        args.push(mode.to_string());
+    }
+
+    let clean_model = req
+        .model
+        .map(str::trim)
+        .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("auto"));
+    let is_orch = clean_model.map(is_orchestrator_model_id).unwrap_or(false);
+    if let Some(m) = clean_model {
+        args.push("--model".to_string());
+        if is_orch {
+            args.push(resolve_orchestrator_wire_model(req.orchestrator_planner, &[]));
+        } else {
+            args.push(m.to_string());
+        }
+    }
+
+    if is_orch {
+        let mut orch_settings = serde_json::Map::new();
+        if let Some(p) = req
+            .orchestrator_planner
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            orch_settings.insert("planner".to_string(), Value::String(p.to_string()));
+        }
+        if let Some(e) = req
+            .orchestrator_executor
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            orch_settings.insert("executor".to_string(), Value::String(e.to_string()));
+        }
+        if !orch_settings.is_empty() {
+            let settings_payload = json!({ "orchestrator": Value::Object(orch_settings) });
+            args.push("--settings".to_string());
+            args.push(settings_payload.to_string());
+        }
+    } else {
+        // Suffixed `agy` slugs (e.g. `gemini-3.8-flash-medium`) fail if paired with `--effort`.
+        let model_has_suffix = clean_model
+            .map(model_slug_has_effort_suffix)
+            .unwrap_or(false);
+        if !model_has_suffix {
+            if let Some(eff) = req
+                .effort
+                .map(str::trim)
+                .filter(|e| matches!(*e, "low" | "medium" | "high" | "xhigh" | "max"))
+            {
+                args.push("--effort".to_string());
+                args.push(eff.to_string());
+            }
+        }
+    }
+
+    if skip_permissions {
+        args.push("--dangerously-skip-permissions".to_string());
+    }
+
+    if req.persistent_stream {
+        args.extend([
+            "--input-format".to_string(),
+            "stream-json".to_string(),
+            "--output-format".to_string(),
+            "stream-json".to_string(),
+        ]);
+    } else {
+        args.extend([
+            "--output-format".to_string(),
+            "stream-json".to_string(),
+            "-p".to_string(),
+            req.prompt.to_string(),
+        ]);
+    }
+    args
+}
+
+/// Parses `agy --print /usage --output-format json` stdout into normalized quota windows.
+pub fn parse_agy_usage_json(raw: &[u8]) -> Result<AgentUsageSnapshot, String> {
+    let response: Value = serde_json::from_slice(raw)
+        .map_err(|error| format!("AGY returned unreadable usage data: {error}"))?;
+    let data = response.pointer("/command/data").ok_or_else(|| {
+        response
+            .get("response")
+            .and_then(Value::as_str)
+            .unwrap_or("AGY did not return usage data.")
+            .to_string()
+    })?;
+    let groups = data
+        .get("groups")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "AGY usage response did not include groups.".to_string())?;
+
+    let mut windows = Vec::new();
+    for group in groups {
+        let group_name = group.get("name").and_then(Value::as_str).map(str::to_string);
+        for bucket in group
+            .get("buckets")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(remaining) = bucket.get("remaining_fraction").and_then(Value::as_f64) else {
+                continue;
+            };
+            let id = bucket
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("agy-usage")
+                .to_string();
+            let name = bucket
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("Usage")
+                .to_string();
+            windows.push(AgentUsageWindow {
+                id,
+                name,
+                group: group_name.clone(),
+                window: bucket
+                    .get("window")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                remaining_percent: (remaining.clamp(0.0, 1.0) * 100.0).round() as u8,
+                resets_at: bucket
+                    .get("reset_time")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            });
+        }
+    }
+
+    Ok(AgentUsageSnapshot {
+        provider: AgentProvider::Agy,
+        windows,
+        updated_at: chrono::Utc::now().to_rfc3339(),
+    })
 }
 
 impl AgentAdapter for AgyAdapter {
@@ -733,59 +1099,7 @@ impl AgentAdapter for AgyAdapter {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-
-        if let Some(cid) = req.resume_conversation_id.map(str::trim).filter(|s| {
-            !s.is_empty()
-                && !s.starts_with("pending-")
-                && !s.starts_with("session-")
-                && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-        }) {
-            cmd.args(["--conversation", cid]);
-        }
-
-        let preset = normalize_permission_preset(req.permission_preset);
-        let (mode_flag, skip_permissions) = resolve_cli_flags_for_preset(preset);
-        if let Some(mode) = mode_flag {
-            cmd.args(["--mode", mode]);
-        }
-
-        let clean_model = req
-            .model
-            .map(str::trim)
-            .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("auto"));
-        if let Some(m) = clean_model {
-            cmd.args(["--model", m]);
-        }
-
-        // Suffixed `agy` slugs (e.g. `gemini-3.8-flash-medium`) fail if paired with `--effort`.
-        let model_has_suffix = clean_model
-            .map(model_slug_has_effort_suffix)
-            .unwrap_or(false);
-        if !model_has_suffix {
-            if let Some(eff) = req
-                .effort
-                .map(str::trim)
-                .filter(|e| matches!(*e, "low" | "medium" | "high" | "xhigh" | "max"))
-            {
-                cmd.args(["--effort", eff]);
-            }
-        }
-
-        if skip_permissions {
-            cmd.arg("--dangerously-skip-permissions");
-        }
-
-        if req.persistent_stream {
-            cmd.args([
-                "--input-format",
-                "stream-json",
-                "--output-format",
-                "stream-json",
-            ]);
-        } else {
-            cmd.args(["--output-format", "stream-json", "-p", req.prompt]);
-        }
-
+        cmd.args(build_agy_spawn_args(req));
         cmd.spawn()
             .map_err(|e| format!("Failed to start headless agy.exe: {e}"))
     }
@@ -931,71 +1245,13 @@ impl AgentAdapter for AgyAdapter {
                     .await
                     .map_err(|_| "AGY usage refresh timed out.".to_string())?
                     .map_err(|error| format!("Could not query AGY usage: {error}"))?;
-            let response: Value = serde_json::from_slice(&output.stdout).map_err(|error| {
+            parse_agy_usage_json(&output.stdout).map_err(|err| {
                 let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-                if stderr.is_empty() {
-                    format!("AGY returned unreadable usage data: {error}")
+                if stderr.is_empty() || !err.starts_with("AGY returned unreadable usage data:") {
+                    err
                 } else {
                     format!("AGY returned unreadable usage data: {stderr}")
                 }
-            })?;
-            let data = response.pointer("/command/data").ok_or_else(|| {
-                response
-                    .get("response")
-                    .and_then(Value::as_str)
-                    .unwrap_or("AGY did not return usage data.")
-                    .to_string()
-            })?;
-            let groups = data
-                .get("groups")
-                .and_then(Value::as_array)
-                .ok_or_else(|| "AGY usage response did not include groups.".to_string())?;
-
-            let mut windows = Vec::new();
-            for group in groups {
-                let group_name = group.get("name").and_then(Value::as_str).map(str::to_string);
-                for bucket in group
-                    .get("buckets")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                {
-                    let Some(remaining) =
-                        bucket.get("remaining_fraction").and_then(Value::as_f64)
-                    else {
-                        continue;
-                    };
-                    let id = bucket
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("agy-usage")
-                        .to_string();
-                    let name = bucket
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Usage")
-                        .to_string();
-                    windows.push(AgentUsageWindow {
-                        id,
-                        name,
-                        group: group_name.clone(),
-                        window: bucket
-                            .get("window")
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        remaining_percent: (remaining.clamp(0.0, 1.0) * 100.0).round() as u8,
-                        resets_at: bucket
-                            .get("reset_time")
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                    });
-                }
-            }
-
-            Ok(AgentUsageSnapshot {
-                provider: AgentProvider::Agy,
-                windows,
-                updated_at: chrono::Utc::now().to_rfc3339(),
             })
         })
     }
@@ -1005,8 +1261,221 @@ impl AgentAdapter for AgyAdapter {
 mod tests {
     use super::*;
 
+    fn empty_req<'a>(ws: &'a Path, prompt: &'a str) -> AgentTurnRequest<'a> {
+        AgentTurnRequest {
+            workspace_dir: ws,
+            resume_conversation_id: None,
+            prompt,
+            model: None,
+            effort: None,
+            permission_preset: None,
+            sandbox_mode: None,
+            approval_policy: None,
+            images: &[],
+            persistent_stream: false,
+            account_home: None,
+            service_tier: None,
+            orchestrator_planner: None,
+            orchestrator_executor: None,
+        }
+    }
+
     #[test]
     fn nonexistent_credential_target_returns_false_safely() {
         assert!(!has_generic_credential_target("__nova_nonexistent_test_target__"));
+    }
+
+    #[test]
+    fn build_agy_spawn_args_covers_all_modes_models_and_orchestrator() {
+        let ws = Path::new("c:\\repo");
+
+        // 1. Normal base model + effort + single-shot prompt
+        let mut req = empty_req(ws, "Fix bug");
+        req.model = Some("gemini-4-neon");
+        req.effort = Some("xhigh");
+        req.permission_preset = Some("accept_edits");
+        req.resume_conversation_id = Some("7a40568a-9360-471a-9c15-1592b917046e");
+        let args = build_agy_spawn_args(&req);
+        assert_eq!(
+            args,
+            vec![
+                "--conversation",
+                "7a40568a-9360-471a-9c15-1592b917046e",
+                "--mode",
+                "accept-edits",
+                "--model",
+                "gemini-4-neon",
+                "--effort",
+                "xhigh",
+                "--output-format",
+                "stream-json",
+                "-p",
+                "Fix bug",
+            ]
+        );
+
+        // 2. Suffixed model suppresses `--effort`, full_access emits `--dangerously-skip-permissions`, pending-* resume ID skipped
+        let mut req_suf = empty_req(ws, "Hello");
+        req_suf.model = Some("gemini-3.8-flash-medium");
+        req_suf.effort = Some("high");
+        req_suf.permission_preset = Some("turbo");
+        req_suf.resume_conversation_id = Some("pending-12345");
+        req_suf.persistent_stream = true;
+        let args_suf = build_agy_spawn_args(&req_suf);
+        assert!(!args_suf.contains(&"--conversation".to_string()));
+        assert!(!args_suf.contains(&"--mode".to_string()));
+        assert!(!args_suf.contains(&"--effort".to_string()));
+        assert!(args_suf.contains(&"--dangerously-skip-permissions".to_string()));
+        assert!(args_suf.contains(&"--input-format".to_string()));
+
+        // 3. Orchestrator resolves wire model from planner and emits `--settings` instead of `--effort`
+        let mut req_orch = empty_req(ws, "Plan & execute");
+        req_orch.model = Some("gemini-pro-orchestrator");
+        req_orch.effort = Some("high");
+        req_orch.orchestrator_planner = Some("gemini-4-carbon-high");
+        req_orch.orchestrator_executor = Some("claude-sonnet-5-5-medium");
+        let args_orch = build_agy_spawn_args(&req_orch);
+        assert!(!args_orch.contains(&"--effort".to_string()));
+        let model_idx = args_orch.iter().position(|a| a == "--model").unwrap();
+        assert_eq!(args_orch[model_idx + 1], "gemini-pro-orchestrator");
+        let settings_idx = args_orch.iter().position(|a| a == "--settings").unwrap();
+        let parsed: Value = serde_json::from_str(&args_orch[settings_idx + 1]).unwrap();
+        assert_eq!(parsed["orchestrator"]["planner"], "gemini-4-carbon-high");
+        assert_eq!(parsed["orchestrator"]["executor"], "claude-sonnet-5-5-medium");
+    }
+
+    #[test]
+    fn parse_agy_usage_json_parses_groups_clamps_fractions_and_handles_errors() {
+        let valid = br#"{
+            "command": {
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini",
+                            "buckets": [
+                                { "id": "pro", "name": "Gemini 4 Pro", "window": "5h", "remaining_fraction": 0.544, "reset_time": "2026-12-03T20:00:00Z" },
+                                { "id": "over", "name": "Over", "remaining_fraction": 1.25 },
+                                { "id": "under", "name": "Under", "remaining_fraction": -0.1 },
+                                { "id": "skip", "name": "MissingFraction" }
+                            ]
+                        }
+                    ]
+                }
+            }
+        }"#;
+        let snap = parse_agy_usage_json(valid).unwrap();
+        assert_eq!(snap.windows.len(), 3);
+        assert_eq!(snap.windows[0].group.as_deref(), Some("Gemini"));
+        assert_eq!(snap.windows[0].remaining_percent, 54);
+        assert_eq!(snap.windows[1].remaining_percent, 100);
+        assert_eq!(snap.windows[2].remaining_percent, 0);
+
+        assert!(parse_agy_usage_json(br#"{"response":"Not signed in"}"#).is_err());
+        assert!(parse_agy_usage_json(br#"not json"#).is_err());
+    }
+
+    #[test]
+    fn stream_parser_non_json_errors_and_image_prompt_formatting() {
+        let init = AGY_ADAPTER
+            .parse_stream_line(r#"{"event":"init","conversation_id":"abc-123","init":{"model":"gemini-4-neon"}}"#)
+            .unwrap();
+        assert!(matches!(init, AgentStreamEvent::Init { conversation_id: Some(c), model: Some(m) } if c == "abc-123" && m == "gemini-4-neon"));
+
+        let delta = AGY_ADAPTER
+            .parse_stream_line(r#"{"event":"step_update","step_update":{"text_delta":"Hi "}}"#)
+            .unwrap();
+        assert!(matches!(delta, AgentStreamEvent::TextDelta { delta: d } if d == "Hi "));
+
+        let ui = AGY_ADAPTER
+            .parse_stream_line(r#"{"event":"step_update","step_update":{"step_type":"user_input"}}"#)
+            .unwrap();
+        assert!(matches!(ui, AgentStreamEvent::UserInputAccepted));
+
+        let tool = AGY_ADAPTER
+            .parse_stream_line(r#"{"event":"step_update","step_update":{"step_type":"tool","tool_name":"read_file"}}"#)
+            .unwrap();
+        assert!(matches!(tool, AgentStreamEvent::ToolStarted { tool_name, .. } if tool_name == "read_file"));
+
+        let resp = AGY_ADAPTER
+            .parse_stream_line(r#"{"event":"step_update","step_update":{"step_type":"agent_response"}}"#)
+            .unwrap();
+        assert!(matches!(resp, AgentStreamEvent::ResponseStarted));
+
+        let res_ok = AGY_ADAPTER
+            .parse_stream_line(r#"{"event":"result","result":{"status":"SUCCESS","response":"Done"}}"#)
+            .unwrap();
+        assert!(matches!(res_ok, AgentStreamEvent::TurnResult { ok: true, response: Some(r), .. } if r == "Done"));
+
+        let res_err = AGY_ADAPTER
+            .parse_stream_line(r#"{"event":"result","result":{"status":"ERROR","error":"Boom"}}"#)
+            .unwrap();
+        assert!(matches!(res_err, AgentStreamEvent::TurnResult { ok: false, error: Some(e), .. } if e == "Boom"));
+
+        assert_eq!(
+            AGY_ADAPTER.parse_non_json_error(r#"AGY_ERROR:{"short_error":"Quota exhausted"}"#).as_deref(),
+            Some("Quota exhausted")
+        );
+        assert_eq!(
+            AGY_ADAPTER.parse_non_json_error("error: something broke").as_deref(),
+            Some("something broke")
+        );
+
+        assert_eq!(AGY_ADAPTER.format_prompt_with_images(" hi ", &[]), "hi");
+        let p1 = PathBuf::from("c:\\tmp\\shot.png");
+        let single = AGY_ADAPTER.format_prompt_with_images("", std::slice::from_ref(&p1));
+        assert!(single.contains("shot.png") && single.contains("read_file"));
+        let p2 = PathBuf::from("c:\\tmp\\two.png");
+        let multi = AGY_ADAPTER.format_prompt_with_images("Check both", &[p1, p2]);
+        assert!(multi.contains("shot.png") && multi.contains("two.png") && multi.contains("Check both"));
+    }
+
+    #[test]
+    fn acp_model_and_command_cache_helpers_work_safely() {
+        let model_slot: RwLock<Option<Vec<AgentModelOption>>> = RwLock::new(None);
+        let acp_models = json!([
+            { "modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)" },
+            { "modelId": "gemini-4-neon-xhigh", "name": "Gemini 4 Neon (XHigh)" },
+            { "modelId": "gemini-pro-orchestrator-neon", "name": "Orchestrator (Neon)" }
+        ]);
+        assert!(update_live_models_in_slot(&model_slot, &acp_models));
+        {
+            let g = model_slot.read().unwrap();
+            let list = g.as_ref().unwrap();
+            let neon = list.iter().find(|m| m.id == "gemini-4-neon").unwrap();
+            assert_eq!(neon.supported_efforts, vec!["high", "xhigh"]);
+            assert!(list.iter().any(|m| m.id == "gemini-pro-orchestrator"));
+        }
+
+        // Guard must refuse effort-less downgrade once effort-rich catalog exists
+        let effort_less = json!([
+            { "modelId": "gemini-4-neon", "name": "Gemini 4 Neon" },
+            { "modelId": "gemini-4-carbon", "name": "Gemini 4 Carbon" }
+        ]);
+        assert!(!update_live_models_in_slot(&model_slot, &effort_less));
+        {
+            let g = model_slot.read().unwrap();
+            let neon = g.as_ref().unwrap().iter().find(|m| m.id == "gemini-4-neon").unwrap();
+            assert_eq!(neon.supported_efforts, vec!["high", "xhigh"]);
+        }
+
+        let cmd_slot: RwLock<Option<Vec<SlashCommandItem>>> = RwLock::new(None);
+        assert!(seed_commands_in_slot(
+            &cmd_slot,
+            vec![SlashCommandItem { name: "skill-a".into(), description: "First".into() }]
+        ));
+        assert!(!seed_commands_in_slot(
+            &cmd_slot,
+            vec![SlashCommandItem { name: "skill-b".into(), description: "Second".into() }]
+        ));
+        assert!(update_live_commands_in_slot(
+            &cmd_slot,
+            &[("/compact".to_string(), "Compact".to_string())]
+        ));
+        assert_eq!(cmd_slot.read().unwrap().as_ref().unwrap()[0].name, "compact");
+
+        let fb = fallback_model_catalog();
+        let orch = fb.iter().find(|m| m.id == ORCHESTRATOR_MODEL_ID).unwrap();
+        assert!(orch.orchestrator.as_ref().unwrap().planners.len() >= 3);
+        assert!(orch.orchestrator.as_ref().unwrap().executors.len() >= 2);
     }
 }
