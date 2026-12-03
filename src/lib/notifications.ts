@@ -14,7 +14,21 @@ import {
   stepDateKey,
 } from "./calendarStore";
 
-export type NovaNotificationKind = "approval" | "question" | "calendar" | "agent_done";
+export type NovaNotificationKind =
+  | "approval"
+  | "question"
+  | "calendar"
+  | "focus_done"
+  | "agent_done";
+
+export interface FocusCompletionNotification {
+  id: string;
+  kind: "focus_done";
+  phase: "focus" | "short_break" | "long_break";
+  title: string;
+  summary: string;
+  timestampMs: number;
+}
 
 export interface CalendarNotificationItem {
   id: string;
@@ -61,6 +75,7 @@ export type NovaNotificationEntry =
       approval: PendingApproval;
     }
   | CalendarNotificationItem
+  | FocusCompletionNotification
   | AgentCompletionNotification;
 
 export interface NotificationFeed {
@@ -191,14 +206,17 @@ export function buildNotificationFeed(params: {
   pendingApprovals: readonly PendingApproval[];
   calendarNotifications: readonly CalendarNotificationItem[];
   agentCompletions: readonly AgentCompletionNotification[];
+  focusCompletions?: readonly FocusCompletionNotification[];
 }): NotificationFeed {
   const {
     pendingQuestions,
     pendingApprovals,
     calendarNotifications,
     agentCompletions,
+    focusCompletions = [],
   } = params;
 
+  const sortedFocus = [...focusCompletions].sort((a, b) => b.timestampMs - a.timestampMs);
   const sortedCompletions = [...agentCompletions]
     .sort((a, b) => b.timestampMs - a.timestampMs)
     .slice(0, MAX_AGENT_COMPLETION_NOTIFICATIONS);
@@ -215,11 +233,13 @@ export function buildNotificationFeed(params: {
       approval,
     })),
     ...calendarNotifications,
+    ...sortedFocus,
     ...sortedCompletions,
   ];
 
   const urgentCount = pendingQuestions.length + pendingApprovals.length;
-  const dismissibleCount = calendarNotifications.length + sortedCompletions.length;
+  const dismissibleCount =
+    calendarNotifications.length + sortedFocus.length + sortedCompletions.length;
 
   return {
     items,

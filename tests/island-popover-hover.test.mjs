@@ -753,10 +753,15 @@ test("Right-docked Notifications and Chat History share the right space exclusiv
     path.resolve("src/components/PastCliHistoryPopover.tsx"),
     "utf8"
   );
+  const focusPopoverSrc = fs.readFileSync(
+    path.resolve("src/components/FocusPopover.tsx"),
+    "utf8"
+  );
 
-  // Both right-docked popovers anchor to the right side of .nova-island-shell
+  // Right-docked popovers anchor to the right side of .nova-island-shell
   assert.match(notiPopoverSrc, /dockRightOfSelector:\s*"\.nova-island-shell"/);
   assert.match(historyPopoverSrc, /dockRightOfSelector:\s*"\.nova-island-shell"/);
+  assert.match(focusPopoverSrc, /dockRightOfSelector:\s*"\.nova-island-shell"/);
 
   // IslandPopover coordinates mutual exclusion via ISLAND_RIGHT_DOCK_OPEN_EVENT
   assert.match(islandPopoverSrc, /export const ISLAND_RIGHT_DOCK_OPEN_EVENT/);
