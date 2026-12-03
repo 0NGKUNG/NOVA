@@ -13,6 +13,22 @@ export async function withNativeDialog<T>(showDialog: () => Promise<T>): Promise
   }
 }
 
+export async function pickDirectoryDialog(title = "Select folder"): Promise<string | null> {
+  try {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const selected = await withNativeDialog(() =>
+      open({
+        directory: true,
+        multiple: false,
+        title,
+      })
+    );
+    return typeof selected === "string" && selected.trim() ? selected : null;
+  } catch {
+    return null;
+  }
+}
+
 export function listenForNativeDialogState(onChange: (open: boolean) => void): () => void {
   const handleState = (event: Event) => {
     onChange(Boolean((event as CustomEvent<{ open?: boolean }>).detail?.open));

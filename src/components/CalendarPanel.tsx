@@ -143,6 +143,8 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
   );
   const items = isControlled ? controlledItems : internalItems;
   const [calView, setCalView] = useState<CalendarView>("month");
+  const [calViewDir, setCalViewDir] = useState<"forward" | "backward">("forward");
+  const [calViewSeq, setCalViewSeq] = useState(0);
   const [focusedDateKey, setFocusedDateKey] = useState<string>(() => formatLocalDateKey(new Date()));
   const [viewYear, setViewYear] = useState<number>(() => new Date().getFullYear());
   const [viewMonth, setViewMonth] = useState<number>(() => new Date().getMonth());
@@ -249,11 +251,21 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
     setViewMonth(dt.getMonth());
   }, []);
 
+  const switchCalView = useCallback(
+    (nextView: CalendarView) => {
+      if (nextView === calView) return;
+      setCalViewDir(nextView === "repeat" ? "forward" : "backward");
+      setCalViewSeq((n) => n + 1);
+      setCalView(nextView);
+    },
+    [calView]
+  );
+
   useEffect(() => {
     if (!focusDateSeq || !externalFocusDateKey) return;
     focusDate(externalFocusDateKey);
-    setCalView("month");
-  }, [externalFocusDateKey, focusDate, focusDateSeq]);
+    switchCalView("month");
+  }, [externalFocusDateKey, focusDate, focusDateSeq, switchCalView]);
 
   const stepDay = useCallback(
     (delta: number) => {
@@ -1262,7 +1274,7 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
             className={`nova-cal-repeat-toggle ${calView === "repeat" ? "is-active" : ""}`}
             title={calView === "repeat" ? "Back to calendar" : "Manage repeating schedules"}
             aria-label={calView === "repeat" ? "Back to calendar" : "Manage repeating schedules"}
-            onClick={() => setCalView((prev) => (prev === "repeat" ? "month" : "repeat"))}
+            onClick={() => switchCalView(calView === "repeat" ? "month" : "repeat")}
           >
             <Repeat size={13} />
           </button>
@@ -1280,8 +1292,12 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
         </div>
       </div>
 
-      {/* 1. MONTH GRID + WIDE LIVE DAY AGENDA */}
-      {calView === "month" && (
+      <div
+        key={calView}
+        className={`nova-cal-view-stage ${calViewSeq > 0 ? `is-${calViewDir}` : ""}`}
+      >
+        {/* 1. MONTH GRID + WIDE LIVE DAY AGENDA */}
+        {calView === "month" && (
         <div className={`nova-cal-month-wrap ${monthCells.length > 35 ? "is-six-weeks" : ""}`}>
           <div className="nova-cal-month-grid-pane">
             <div className="nova-cal-month-head">
@@ -1569,6 +1585,7 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
           </div>
         </div>
       )}
+      </div>
 
       {renderPortaledModal()}
     </div>

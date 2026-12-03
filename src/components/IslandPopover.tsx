@@ -321,6 +321,7 @@ export function useIslandPopover(params: {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         if (event.defaultPrevented) return;
+        if (document.querySelector('[data-nova-select-menu="true"]')) return;
         if (captureEscape) {
           event.preventDefault();
           event.stopImmediatePropagation();
