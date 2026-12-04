@@ -99,24 +99,32 @@ test("AGY Settings & HubSurface cover Customizations, Trusted Workspaces, Storag
 
 test("AGY Orchestrator Planner/Executor and Codex Performance tiers are wired front-to-back", () => {
   const pickerTsx = fs.readFileSync(path.resolve("src/components/ModelEffortPicker.tsx"), "utf8");
+  const orchSelectTsx = fs.readFileSync(path.resolve("src/components/OrchestratorRoleSelect.tsx"), "utf8");
   const composerTsx = fs.readFileSync(path.resolve("src/components/AgentComposer.tsx"), "utf8");
   const settingsTsx = fs.readFileSync(path.resolve("src/components/AgentsSettingsSection.tsx"), "utf8");
   const registryTs = fs.readFileSync(path.resolve("src/agents/registry.ts"), "utf8");
   const css = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
 
   assert.equal(pickerTsx.includes("orch-config-panel"), true);
-  assert.equal(pickerTsx.includes("orch-model-select"), true);
-  assert.equal(pickerTsx.includes("orch-effort-track"), true);
-  assert.equal(pickerTsx.includes('ariaLabel="Planner model"'), true);
+  assert.equal(pickerTsx.includes("OrchestratorRoleSelect"), true);
+  assert.equal(pickerTsx.includes('ariaLabel="Orchestrator model"'), true);
   assert.equal(pickerTsx.includes('ariaLabel="Executor model"'), true);
   assert.equal(pickerTsx.includes("model-tier-section"), true);
+  assert.equal(orchSelectTsx.includes("orch-role-pill"), true);
+  assert.equal(orchSelectTsx.includes("orch-cascade-menu"), true);
+  assert.equal(orchSelectTsx.includes("orch-cascade-submenu"), true);
   assert.equal(composerTsx.includes("orchestratorPlanner"), true);
   assert.equal(composerTsx.includes("orchestratorExecutor"), true);
   assert.equal(composerTsx.includes("serviceTier"), true);
-  assert.equal(settingsTsx.includes("Orchestrator roles"), true);
+  assert.equal(settingsTsx.includes("Orchestrator Settings"), true);
+  assert.equal(settingsTsx.includes("Orchestrator Model"), true);
+  assert.equal(settingsTsx.includes("Executor Model"), true);
   assert.equal(settingsTsx.includes("Performance tier"), true);
   assert.equal(registryTs.includes("isOrchestratorModelId"), true);
   assert.equal(registryTs.includes("splitRoleSlug"), true);
   assert.equal(css.includes(".orch-config-panel"), true);
+  assert.equal(css.includes(".orch-settings-card"), true);
+  assert.equal(css.includes(".orch-cascade-menu"), true);
+  assert.equal(css.includes(".orch-cascade-submenu"), true);
   assert.equal(css.includes(".model-tier-section"), true);
 });

@@ -4,14 +4,12 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Compass,
   Cpu,
   Zap,
 } from "lucide-react";
 import { AgentDescriptor } from "../types";
 import {
   formatEffortLong,
-  formatEffortShort,
   formatModelTriggerLabel,
   isOrchestratorModelId,
   joinRoleSlug,
@@ -19,11 +17,11 @@ import {
 } from "../agents/registry";
 import { notifyIslandPopoverSelect } from "../lib/islandHover";
 import { useIslandPopover } from "./IslandPopover";
-import { NovaSelect } from "./NovaSelect";
+import { OrchestratorRoleSelect } from "./OrchestratorRoleSelect";
 
 const MODEL_MENU_WIDTH = 236;
 const EFFORT_MENU_WIDTH = 168;
-const ORCH_MENU_WIDTH = 248;
+const ORCH_MENU_WIDTH = 268;
 const MODEL_EFFORT_GAP = 3;
 
 export interface ModelPickerChangeExtras {
@@ -105,7 +103,7 @@ export const ModelEffortPicker: React.FC<ModelEffortPickerProps> = ({
   const focusedHasTiers = (focusedModel?.serviceTiers?.length ?? 0) > 0;
   const subPanelWidth = focusedIsOrch ? ORCH_MENU_WIDTH : EFFORT_MENU_WIDTH;
   const baseDesiredHeight = Math.min(340, 42 + (models.length + 1) * 26);
-  const orchPanelDesiredHeight = 212;
+  const orchPanelDesiredHeight = 168;
   const tierBlockExtra = focusedHasTiers ? 68 : 0;
   const effortPanelDesiredHeight = focusedModel
     ? 36 + focusedModel.supportedEfforts.length * 28 + tierBlockExtra
@@ -384,7 +382,7 @@ export const ModelEffortPicker: React.FC<ModelEffortPickerProps> = ({
                   aria-label="Orchestrator roles"
                 >
                   <div className="orch-panel-header">
-                    <span className="orch-panel-title">Orchestrator</span>
+                    <span className="orch-panel-title">Orchestrator Settings</span>
                     <button
                       type="button"
                       className="orch-done-btn"
@@ -400,119 +398,39 @@ export const ModelEffortPicker: React.FC<ModelEffortPickerProps> = ({
                     </button>
                   </div>
 
-                  <div className="orch-role-section" role="group" aria-label="Planner role">
-                    <div className="orch-role-head">
-                      <span className="orch-role-tag">
-                        <Compass size={11} />
-                        <span>Planner</span>
-                      </span>
-                      <span className="orch-role-desc">Plans &amp; reviews</span>
+                  <div className="orch-popover-card">
+                    <div className="orch-popover-row" role="group" aria-label="Orchestrator model">
+                      <div className="orch-popover-row-head">
+                        <span className="orch-popover-row-title">Orchestrator Model</span>
+                      </div>
+                      <OrchestratorRoleSelect
+                        compact
+                        insideIslandPopover
+                        roles={focusedModel.orchestrator.planners}
+                        selectedRoleId={currentPlannerRole.id}
+                        selectedEffort={plannerPair.effort}
+                        ariaLabel="Orchestrator model"
+                        onChange={(roleId, eff) =>
+                          commitOrchestrator(joinRoleSlug(roleId, eff), resolvedExecutor)
+                        }
+                      />
                     </div>
-                    <NovaSelect
-                      compact
-                      insideIslandPopover
-                      className="orch-model-select"
-                      menuClassName="orch-select-menu"
-                      ariaLabel="Planner model"
-                      value={currentPlannerRole.id}
-                      options={focusedModel.orchestrator.planners.map((role) => ({
-                        value: role.id,
-                        label: role.name,
-                      }))}
-                      onChange={(nextId) => {
-                        const role = focusedModel.orchestrator?.planners.find(
-                          (p) => p.id === nextId
-                        );
-                        if (!role) return;
-                        const nextEffort = role.supportedEfforts.includes(plannerPair.effort)
-                          ? plannerPair.effort
-                          : role.defaultEffort || role.supportedEfforts[0] || "";
-                        commitOrchestrator(
-                          joinRoleSlug(role.id, nextEffort),
-                          resolvedExecutor
-                        );
-                      }}
-                    />
-                    <div className="orch-effort-track" role="radiogroup" aria-label="Planner effort">
-                      {currentPlannerRole.supportedEfforts.map((lvl) => {
-                        const active = plannerPair.effort === lvl;
-                        return (
-                          <button
-                            key={lvl}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            className={`orch-effort-seg ${active ? "is-active" : ""}`}
-                            onClick={() =>
-                              commitOrchestrator(
-                                joinRoleSlug(currentPlannerRole.id, lvl),
-                                resolvedExecutor
-                              )
-                            }
-                          >
-                            {formatEffortShort(lvl)}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
 
-                  <div className="orch-divider" aria-hidden="true" />
-
-                  <div className="orch-role-section" role="group" aria-label="Executor role">
-                    <div className="orch-role-head">
-                      <span className="orch-role-tag">
-                        <Zap size={11} />
-                        <span>Executor</span>
-                      </span>
-                      <span className="orch-role-desc">Writes &amp; runs</span>
-                    </div>
-                    <NovaSelect
-                      compact
-                      insideIslandPopover
-                      className="orch-model-select"
-                      menuClassName="orch-select-menu"
-                      ariaLabel="Executor model"
-                      value={currentExecutorRole.id}
-                      options={focusedModel.orchestrator.executors.map((role) => ({
-                        value: role.id,
-                        label: role.name,
-                      }))}
-                      onChange={(nextId) => {
-                        const role = focusedModel.orchestrator?.executors.find(
-                          (ex) => ex.id === nextId
-                        );
-                        if (!role) return;
-                        const nextEffort = role.supportedEfforts.includes(executorPair.effort)
-                          ? executorPair.effort
-                          : role.defaultEffort || role.supportedEfforts[0] || "";
-                        commitOrchestrator(
-                          resolvedPlanner,
-                          joinRoleSlug(role.id, nextEffort)
-                        );
-                      }}
-                    />
-                    <div className="orch-effort-track" role="radiogroup" aria-label="Executor effort">
-                      {currentExecutorRole.supportedEfforts.map((lvl) => {
-                        const active = executorPair.effort === lvl;
-                        return (
-                          <button
-                            key={lvl}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            className={`orch-effort-seg ${active ? "is-active" : ""}`}
-                            onClick={() =>
-                              commitOrchestrator(
-                                resolvedPlanner,
-                                joinRoleSlug(currentExecutorRole.id, lvl)
-                              )
-                            }
-                          >
-                            {formatEffortShort(lvl)}
-                          </button>
-                        );
-                      })}
+                    <div className="orch-popover-row" role="group" aria-label="Executor model">
+                      <div className="orch-popover-row-head">
+                        <span className="orch-popover-row-title">Executor Model</span>
+                      </div>
+                      <OrchestratorRoleSelect
+                        compact
+                        insideIslandPopover
+                        roles={focusedModel.orchestrator.executors}
+                        selectedRoleId={currentExecutorRole.id}
+                        selectedEffort={executorPair.effort}
+                        ariaLabel="Executor model"
+                        onChange={(roleId, eff) =>
+                          commitOrchestrator(resolvedPlanner, joinRoleSlug(roleId, eff))
+                        }
+                      />
                     </div>
                   </div>
                 </div>

@@ -311,7 +311,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
       <div className="settings-rows agent-rail-settings-rows">
         <SettingRow
           title="Show activity in Island"
-          description="Mirror live Antigravity Desktop App progress in the folded Island pill."
+          description="Mirror live Antigravity App progress in the pill."
         >
           <NovaSwitch
             ariaLabel="Show Desktop App activity in folded pill"
@@ -330,7 +330,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
           description={
             !settings.soundEnabled
               ? "Enable NOVA sounds in General first."
-              : "Play a subtle chime when Antigravity App finishes a turn."
+              : "Play a chime when Antigravity App finishes a turn."
           }
           disabled={!settings.soundEnabled}
         >
@@ -349,7 +349,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
 
         <SettingRow
           title="Show approvals in NOVA"
-          description="Route Antigravity App command and edit prompts into the NOVA Alert UI."
+          description="Show App command and edit approvals in NOVA."
         >
           <NovaSwitch
             ariaLabel="Approve Desktop App actions in NOVA Alert UI"
@@ -365,7 +365,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
 
         <SettingRow
           title="Auto-approve safe read-only commands"
-          description="Automatically allow verified read-only inspection commands without prompting."
+          description="Allow verified read-only commands without prompting."
         >
           <NovaSwitch
             ariaLabel="Auto-approve verified read-only commands"
@@ -411,8 +411,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
             <div>
               <h4>Desktop App Policies</h4>
               <p className="agent-rail-panel-desc">
-                Read live from Antigravity Desktop App (<code>config.json</code>) so NOVA never
-                conflicts with the running app.
+                Live read-only view from Antigravity App <code>config.json</code>.
               </p>
             </div>
             {desktopPolicies.configPath && (
@@ -520,8 +519,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
         <div>
           <h3>Approval Rules</h3>
           <p className="agent-rail-panel-desc">
-            Allow or block specific Antigravity Desktop App tool patterns. Deny rules always take
-            priority, including in Turbo mode.
+            Allow or block Desktop App tools. Deny always wins.
           </p>
         </div>
       </div>
@@ -692,14 +690,11 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
               <section className="hub-card settings-group-card general-v5-card">
                 <div className="general-v5-card-head">
                   <h3>Dynamic Island</h3>
-                  <p className="agent-rail-panel-desc">
-                    Control hover timing and fullscreen visibility for the floating notch.
-                  </p>
                 </div>
                 <div className="settings-rows agent-rail-settings-rows">
                   <SettingRow
                     title="Collapse delay"
-                    description="How long NOVA waits after your pointer leaves before folding back into the pill."
+                    description="Delay before folding after pointer leaves."
                   >
                     <NovaSelect
                       className="settings-compact-select"
@@ -725,7 +720,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
 
                   <SettingRow
                     title="Time format"
-                    description="Display times in 24-hour or 12-hour format across the folded pill and Calendar."
+                    description="Clock format for the pill and Calendar."
                   >
                     <NovaSelect
                       className="settings-compact-select"
@@ -746,7 +741,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
 
                   <SettingRow
                     title="Pause on fullscreen"
-                    description="Keep NOVA tucked away automatically while watching videos or gaming in fullscreen."
+                    description="Hide NOVA during fullscreen video or games."
                   >
                     <NovaSwitch
                       ariaLabel="Suppress during fullscreen"
@@ -765,14 +760,11 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
               <section className="hub-card settings-group-card general-v5-card">
                 <div className="general-v5-card-head">
                   <h3>Audio &amp; Chimes</h3>
-                  <p className="agent-rail-panel-desc">
-                    Subtle acoustic feedback for Island transitions and agent notifications.
-                  </p>
                 </div>
                 <div className="settings-rows agent-rail-settings-rows">
                   <SettingRow
                     title="NOVA sounds"
-                    description="Enable soft sound cues when hovering, receiving alerts, or finishing turns."
+                    description="Subtle chimes for hovers, alerts, and completions."
                   >
                     <NovaSwitch
                       ariaLabel="NOVA audio feedback"
@@ -800,14 +792,11 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
               <section className="hub-card settings-group-card general-v5-card">
                 <div className="general-v5-card-head">
                   <h3>Schedule &amp; Reminders</h3>
-                  <p className="agent-rail-panel-desc">
-                    Configure week layout and upcoming event notifications for the Calendar tab.
-                  </p>
                 </div>
                 <div className="settings-rows agent-rail-settings-rows">
                   <SettingRow
                     title="Week starts on"
-                    description="Choose the first day shown in the Calendar grid and repeat schedule."
+                    description="First day of the week in the Calendar grid."
                   >
                     <NovaSelect
                       className="settings-compact-select"
@@ -828,7 +817,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
 
                   <SettingRow
                     title="Event reminders"
-                    description="Show upcoming scheduled events in the idle pill badge and notification inbox."
+                    description="Show upcoming events in the pill and inbox."
                   >
                     <NovaSelect
                       className="settings-compact-select"
@@ -853,90 +842,81 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
               </section>
 
               <section className="hub-card settings-group-card general-v5-card">
-                <div className="general-v5-card-head">
-                  <h3>Repeat Tags</h3>
-                  <p className="agent-rail-panel-desc">
-                    Organize repeating schedules and choose which tags show indicator dots on Month view.
-                  </p>
+                <div className="general-v5-card-head general-v5-card-head-row">
+                  <div>
+                    <h3>Repeat Tags</h3>
+                    <p className="agent-rail-panel-desc">
+                      Click a tag to show or hide its dots on Month view.
+                    </p>
+                  </div>
+                  <div className="nova-cal-settings-tag-add">
+                    <input
+                      type="text"
+                      className="nova-input"
+                      placeholder="Tag name"
+                      value={newCalendarTag}
+                      maxLength={28}
+                      onChange={(e) => setNewCalendarTag(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") handleAddCalendarTag();
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="nova-btn nova-btn-primary nova-btn-xs"
+                      disabled={!newCalendarTag.trim()}
+                      onClick={handleAddCalendarTag}
+                    >
+                      <Plus size={12} /> Add
+                    </button>
+                  </div>
                 </div>
-                <div className="settings-rows agent-rail-settings-rows">
-                  <div className="setting-row nova-cal-settings-tags-row">
-                    <div className="nova-cal-settings-tags-head">
-                      <div className="setting-copy">
-                        <div className="setting-title">Repeat tags</div>
-                        <div className="setting-desc">
-                          Click a tag to toggle whether its tasks count as dots on the Calendar month view.
-                        </div>
-                      </div>
-                      <div className="nova-cal-settings-tag-add">
-                        <input
-                          type="text"
-                          className="nova-input"
-                          placeholder="Tag name"
-                          value={newCalendarTag}
-                          maxLength={28}
-                          onChange={(e) => setNewCalendarTag(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") handleAddCalendarTag();
-                          }}
-                        />
-                        <button
-                          type="button"
-                          className="nova-btn nova-btn-primary nova-btn-xs"
-                          disabled={!newCalendarTag.trim()}
-                          onClick={handleAddCalendarTag}
+                <div className="nova-cal-settings-tags-body">
+                  <div className="nova-cal-settings-tag-chips">
+                    {calendarTags.map((tg) => {
+                      const isCounted = calendarDotTags.some(
+                        (t) => t.toLowerCase() === tg.toLowerCase()
+                      );
+                      return (
+                        <span
+                          key={tg}
+                          className={`nova-cal-settings-tag-chip ${
+                            isCounted ? "is-counted" : ""
+                          }`}
                         >
-                          <Plus size={12} /> Add
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="nova-cal-settings-tag-chips">
-                      {calendarTags.map((tg) => {
-                        const isCounted = calendarDotTags.some(
-                          (t) => t.toLowerCase() === tg.toLowerCase()
-                        );
-                        return (
-                          <span
-                            key={tg}
-                            className={`nova-cal-settings-tag-chip ${
-                              isCounted ? "is-counted" : ""
-                            }`}
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={isCounted}
+                            className="nova-cal-settings-tag-toggle"
+                            title={
+                              isCounted
+                                ? `${tg}: counted on Calendar view (click to hide dots)`
+                                : `${tg}: hidden on Calendar view (click to count dots)`
+                            }
+                            onClick={() => handleToggleCalendarDotTag(tg)}
                           >
+                            <span
+                              className={`nova-cal-settings-tag-dot ${
+                                isCounted ? "is-on" : ""
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span>{tg}</span>
+                          </button>
+                          {calendarTags.length > 1 && (
                             <button
                               type="button"
-                              role="switch"
-                              aria-checked={isCounted}
-                              className="nova-cal-settings-tag-toggle"
-                              title={
-                                isCounted
-                                  ? `${tg}: counted on Calendar view (click to hide dots)`
-                                  : `${tg}: hidden on Calendar view (click to count dots)`
-                              }
-                              onClick={() => handleToggleCalendarDotTag(tg)}
+                              className="nova-cal-settings-tag-remove"
+                              aria-label={`Remove tag ${tg}`}
+                              onClick={() => handleRemoveCalendarTag(tg)}
                             >
-                              <span
-                                className={`nova-cal-settings-tag-dot ${
-                                  isCounted ? "is-on" : ""
-                                }`}
-                                aria-hidden="true"
-                              />
-                              <span>{tg}</span>
+                              <X size={11} />
                             </button>
-                            {calendarTags.length > 1 && (
-                              <button
-                                type="button"
-                                className="nova-cal-settings-tag-remove"
-                                aria-label={`Remove tag ${tg}`}
-                                onClick={() => handleRemoveCalendarTag(tg)}
-                              >
-                                <X size={11} />
-                              </button>
-                            )}
-                          </span>
-                        );
-                      })}
-                    </div>
+                          )}
+                        </span>
+                      );
+                    })}
                   </div>
                 </div>
               </section>
@@ -953,16 +933,14 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
               <section className="hub-card settings-group-card general-v5-card">
                 <div className="general-v5-card-head">
                   <h3>Novadoro Timer</h3>
-                  <p className="agent-rail-panel-desc">
-                    Configure default session durations for the compact Focus popover and live pill dial.
-                  </p>
                 </div>
                 <div className="settings-rows agent-rail-settings-rows">
                   <SettingRow
                     title="Focus block"
-                    description="Length of a single deep work session."
+                    description="Duration of each deep work block."
                   >
                     <NovaSelect
+                      className="settings-compact-select"
                       ariaLabel="Focus block duration"
                       value={String(settings.focusMinutes ?? 25)}
                       options={[15, 20, 25, 30, 45, 50, 60].map((m) => ({
@@ -980,9 +958,10 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
 
                   <SettingRow
                     title="Short break"
-                    description="Rest interval between standard focus blocks."
+                    description="Rest interval between focus blocks."
                   >
                     <NovaSelect
+                      className="settings-compact-select"
                       ariaLabel="Short break duration"
                       value={String(settings.focusShortBreakMinutes ?? 5)}
                       options={[3, 5, 10, 15].map((m) => ({
@@ -1000,9 +979,10 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
 
                   <SettingRow
                     title="Long break"
-                    description="Extended recharge interval after completing four focus blocks."
+                    description="Extended break after four focus blocks."
                   >
                     <NovaSelect
+                      className="settings-compact-select"
                       ariaLabel="Long break duration"
                       value={String(settings.focusLongBreakMinutes ?? 15)}
                       options={[10, 15, 20, 30].map((m) => ({
