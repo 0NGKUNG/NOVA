@@ -300,6 +300,7 @@ pub fn looks_like_agy_auth_prompt(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     lower.contains("accounts.google.com")
         || lower.contains("oauth2")
+        || lower.contains("authentication required")
         || lower.contains("authorization code")
         || lower.contains("manualauthurl")
         || lower.contains("invalid_grant")
@@ -313,20 +314,16 @@ pub fn looks_like_agy_auth_prompt(text: &str) -> bool {
 
 /// Prevents `agy.exe` from auto-launching Chrome (`rundll32 url.dll,FileProtocolHandler`)
 /// during non-interactive probes or headless turns when a stored token is expired/revoked.
+///
+/// NOTE: Never set `SSH_CONNECTION`, `SSH_TTY`, or `SSH_CLIENT` here — when those env vars
+/// are present, `agy.exe` assumes an SSH session and ignores Windows Credential Manager
+/// (`gemini:antigravity`), causing every CLI invocation to appear signed out.
 pub fn apply_no_browser_tokio_env(cmd: &mut tokio::process::Command) {
-    cmd.env("SSH_CONNECTION", "1")
-        .env("SSH_TTY", "1")
-        .env("SSH_CLIENT", "1")
-        .env("NO_BROWSER", "1")
-        .env("BROWSER", "none");
+    cmd.env("NO_BROWSER", "1").env("BROWSER", "none");
 }
 
 pub fn apply_no_browser_std_env(cmd: &mut std::process::Command) {
-    cmd.env("SSH_CONNECTION", "1")
-        .env("SSH_TTY", "1")
-        .env("SSH_CLIENT", "1")
-        .env("NO_BROWSER", "1")
-        .env("BROWSER", "none");
+    cmd.env("NO_BROWSER", "1").env("BROWSER", "none");
 }
 
 /// Resolves and caches the installed headless Antigravity CLI (`agy.exe`) path on Windows.
@@ -980,7 +977,7 @@ pub fn build_agy_spawn_args(req: &AgentTurnRequest<'_>) -> Vec<String> {
     args
 }
 
-/// Parses `agy --print /usage --output-format json` stdout into normalized quota windows.
+/// Parses `agy usage --json` stdout into normalized quota windows.
 pub fn parse_agy_usage_json(raw: &[u8]) -> Result<AgentUsageSnapshot, String> {
     let response: Value = serde_json::from_slice(raw)
         .map_err(|error| format!("AGY returned unreadable usage data: {error}"))?;
@@ -1298,7 +1295,7 @@ impl AgentAdapter for AgyAdapter {
             let mut command = silent_tokio_command(cli);
             apply_no_browser_tokio_env(&mut command);
             command
-                .args(["--print", "/usage", "--output-format", "json"])
+                .args(["usage", "--json"])
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -1375,6 +1372,12 @@ mod tests {
         ));
         assert!(looks_like_agy_auth_prompt("oauth error: invalid_grant"));
         assert!(looks_like_agy_auth_prompt("Please enter the authorization code."));
+        assert!(looks_like_agy_auth_prompt(
+            "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in."
+        ));
+        assert!(looks_like_agy_auth_prompt(
+            "Authentication required. Please visit the URL to log in:"
+        ));
         assert!(!looks_like_agy_auth_prompt(r#"{"models":[]}"#));
         assert!(!looks_like_agy_auth_prompt("request timed out connecting to endpoint"));
 
@@ -1384,6 +1387,73 @@ mod tests {
         assert!(is_agy_auth_paused());
         clear_agy_auth_required();
         assert!(!is_agy_auth_paused());
+    }
+
+    #[test]
+    fn parses_live_agy_usage_json_snapshot() {
+        let sample = serde_json::json!({
+            "conversation_id": "",
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "buckets": [
+                                {
+                                    "id": "gemini-weekly",
+                                    "name": "Weekly Limit Remaining",
+                                    "window": "weekly",
+                                    "remaining_fraction": 0.27129,
+                                    "reset_time": "2026-12-09T08:29:03Z"
+                                },
+                                {
+                                    "id": "gemini-5h",
+                                    "name": "Five Hour Limit Remaining",
+                                    "window": "5h",
+                                    "remaining_fraction": 0.58078,
+                                    "reset_time": "2026-12-03T21:05:23Z"
+                                }
+                            ]
+                        },
+                        {
+                            "name": "Claude and GPT models",
+                            "buckets": [
+                                {
+                                    "id": "3p-weekly",
+                                    "name": "Weekly Limit Remaining",
+                                    "window": "weekly",
+                                    "remaining_fraction": 1.0,
+                                    "reset_time": "1970-01-01T00:00:00Z"
+                                },
+                                {
+                                    "id": "3p-5h",
+                                    "name": "Five Hour Limit Remaining",
+                                    "window": "5h",
+                                    "remaining_fraction": 1.0,
+                                    "reset_time": "1970-01-01T00:00:00Z"
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        });
+        let raw = serde_json::to_vec(&sample).unwrap();
+        let snap = parse_agy_usage_json(&raw).unwrap();
+        assert_eq!(snap.provider, AgentProvider::Agy);
+        assert_eq!(snap.windows.len(), 4);
+        assert_eq!(snap.windows[0].id, "gemini-weekly");
+        assert_eq!(snap.windows[0].group.as_deref(), Some("Gemini Models"));
+        assert_eq!(snap.windows[0].remaining_percent, 27);
+        assert_eq!(snap.windows[1].id, "gemini-5h");
+        assert_eq!(snap.windows[1].remaining_percent, 58);
+        assert_eq!(snap.windows[2].id, "3p-weekly");
+        assert_eq!(snap.windows[2].group.as_deref(), Some("Claude and GPT models"));
+        assert_eq!(snap.windows[2].remaining_percent, 100);
+        assert_eq!(snap.windows[3].id, "3p-5h");
+        assert_eq!(snap.windows[3].remaining_percent, 100);
     }
 
     #[test]

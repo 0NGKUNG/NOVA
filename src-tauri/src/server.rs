@@ -1913,6 +1913,7 @@ async fn api_agy_login_start(State(core): State<AppCore>) -> impl IntoResponse {
             message,
             detected_email,
         }) => {
+            crate::agents::agy::clear_agy_auth_required();
             let (recycled, active_skipped) = core.reset_agy_workers().await;
             crate::agents::clear_usage_cache(AgentProvider::Agy);
             let _ = warm_agy_cli_metadata_async().await;
