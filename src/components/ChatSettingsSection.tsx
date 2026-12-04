@@ -56,6 +56,8 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
   );
   const [localModels, setLocalModels] = useState<string[]>([]);
   const [detectingLocal, setDetectingLocal] = useState(false);
+  const [customModelOpen, setCustomModelOpen] = useState(false);
+  const [customLocalModelOpen, setCustomLocalModelOpen] = useState(false);
 
   // Persona editing / creation state
   const [editingPersonaId, setEditingPersonaId] = useState<string | null>(null);
@@ -343,14 +345,11 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
       <section className="hub-card settings-group-card general-v5-card">
         <div className="general-v5-card-head">
           <h3>Default Behavior</h3>
-          <p className="agent-rail-panel-desc">
-            Configure the default backend, temperature, and quick-chat behavior for the Island Chat tab.
-          </p>
         </div>
         <div className="settings-rows agent-rail-settings-rows">
           <SettingRow
             title="Default provider"
-            description="Backend selected when opening a brand-new everyday chat thread."
+            description="Backend used for new chat threads."
           >
             <NovaSelect
               className="settings-compact-select"
@@ -365,6 +364,7 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
                 const desc = getChatProviderDescriptor(pid);
                 const fallbackModel =
                   chat.providers?.[pid]?.model || desc.defaultModel || null;
+                setCustomModelOpen(false);
                 saveChatConfig((prev) => ({
                   ...prev,
                   defaultProvider: pid,
@@ -376,11 +376,7 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
 
           <SettingRow
             title="Default model"
-            description={
-              defaultModelOptions.length > 0
-                ? `Model ID used for ${defaultProviderDesc.label} (leave blank for provider default).`
-                : `Optional model override for ${defaultProviderDesc.label} (blank uses CLI default).`
-            }
+            description="Model selected for new threads."
           >
             <div className="chat-settings-inline-field">
               {defaultModelOptions.length > 0 && (
@@ -388,7 +384,7 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
                   className="settings-compact-select"
                   ariaLabel="Preset chat model"
                   value={
-                    defaultModelOptions.includes(defaultModelDraft)
+                    !customModelOpen && defaultModelOptions.includes(defaultModelDraft)
                       ? defaultModelDraft
                       : "__custom__"
                   }
@@ -397,32 +393,40 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
                     { value: "__custom__", label: "Custom…" },
                   ]}
                   onChange={(val) => {
-                    if (val !== "__custom__") {
+                    if (val === "__custom__") {
+                      setCustomModelOpen(true);
+                    } else {
+                      setCustomModelOpen(false);
                       setDefaultModelDraft(val);
                       saveChatConfig((prev) => ({ ...prev, defaultModel: val }));
                     }
                   }}
                 />
               )}
-              <input
-                type="text"
-                className="nova-input chat-settings-model-input"
-                placeholder={defaultProviderDesc.defaultModel || "CLI default"}
-                value={defaultModelDraft}
-                onChange={(e) => setDefaultModelDraft(e.target.value)}
-                onBlur={() => {
-                  const trimmed = defaultModelDraft.trim() || null;
-                  if (trimmed !== (chat.defaultModel ?? null)) {
-                    saveChatConfig((prev) => ({ ...prev, defaultModel: trimmed }));
-                  }
-                }}
-              />
+              {(defaultModelOptions.length === 0 ||
+                customModelOpen ||
+                (Boolean(defaultModelDraft) &&
+                  !defaultModelOptions.includes(defaultModelDraft))) && (
+                <input
+                  type="text"
+                  className="nova-input chat-settings-model-input"
+                  placeholder={defaultProviderDesc.defaultModel || "CLI default"}
+                  value={defaultModelDraft}
+                  onChange={(e) => setDefaultModelDraft(e.target.value)}
+                  onBlur={() => {
+                    const trimmed = defaultModelDraft.trim() || null;
+                    if (trimmed !== (chat.defaultModel ?? null)) {
+                      saveChatConfig((prev) => ({ ...prev, defaultModel: trimmed }));
+                    }
+                  }}
+                />
+              )}
             </div>
           </SettingRow>
 
           <SettingRow
             title="Temperature"
-            description="Controls sampling creativity for providers/models that support temperature (automatically omitted for Gemini 3.5+/4 and OpenAI GPT-6/reasoning models)."
+            description="Sampling creativity where supported by the model."
           >
             <NovaSelect
               className="settings-compact-select"
@@ -437,7 +441,7 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
 
           <SettingRow
             title="Start new chats in Temporary mode"
-            description="Keep quick questions ephemeral in memory without saving them to chat history."
+            description="Keep new chats in memory without saving history."
           >
             <NovaSwitch
               ariaLabel="Start new chats in Temporary mode"
@@ -450,7 +454,7 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
 
           <SettingRow
             title="Press Enter to send"
-            description="When off, press Ctrl+Enter to send and Enter for newlines."
+            description="Send on Enter; when off, use Ctrl+Enter."
           >
             <NovaSwitch
               ariaLabel="Press Enter to send"
@@ -466,19 +470,27 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
       {/* CARD 2: PROVIDERS & API KEYS */}
       <section className="hub-card settings-group-card general-v5-card">
         <div className="general-v5-card-head">
-          <h3>Providers, API Keys &amp; Local Endpoints</h3>
+          <h3>Providers &amp; API Keys</h3>
           <p className="agent-rail-panel-desc">
-            API keys are stored securely in NOVA&apos;s local secrets file and never included in UI snapshots.
+            Keys stay in NOVA&apos;s local secrets file and never enter UI snapshots.
           </p>
         </div>
 
         <div className="settings-rows agent-rail-settings-rows">
           <div className="chat-settings-cli-strip">
             <div className="chat-settings-cli-pill">
-              <span>Antigravity CLI: {agyReady ? "Ready (Zero-key)" : "Not found"}</span>
+              <span
+                className={`agent-tab-status-dot ${agyReady ? "is-ok" : "is-off"}`}
+                aria-hidden="true"
+              />
+              <span>Antigravity CLI · {agyReady ? "Ready" : "Not found"}</span>
             </div>
             <div className="chat-settings-cli-pill">
-              <span>Codex CLI: {codexReady ? "Ready (Zero-key)" : "Not found"}</span>
+              <span
+                className={`agent-tab-status-dot ${codexReady ? "is-ok" : "is-off"}`}
+                aria-hidden="true"
+              />
+              <span>Codex CLI · {codexReady ? "Ready" : "Not found"}</span>
             </div>
           </div>
 
@@ -557,7 +569,7 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
                 <span className="chat-settings-status-pill is-on">Local</span>
               </div>
               <div className="setting-row-desc">
-                Connects to any local OpenAI-compatible `/v1` server (Ollama default: `http://127.0.0.1:11434/v1`).
+                Local OpenAI-compatible <code>/v1</code> endpoint.
               </div>
             </div>
 
@@ -611,17 +623,24 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
 
               <div className="chat-settings-local-row">
                 <label className="chat-settings-mini-label">Model</label>
-                {localModels.length > 0 ? (
+                {localModels.length > 0 && (
                   <NovaSelect
                     className="settings-compact-select"
                     ariaLabel="Detected local model"
-                    value={localModels.includes(ollamaModelDraft) ? ollamaModelDraft : "__custom__"}
+                    value={
+                      !customLocalModelOpen && localModels.includes(ollamaModelDraft)
+                        ? ollamaModelDraft
+                        : "__custom__"
+                    }
                     options={[
                       ...localModels.map((m) => ({ value: m, label: m })),
                       { value: "__custom__", label: "Custom…" },
                     ]}
                     onChange={(val) => {
-                      if (val !== "__custom__") {
+                      if (val === "__custom__") {
+                        setCustomLocalModelOpen(true);
+                      } else {
+                        setCustomLocalModelOpen(false);
                         setOllamaModelDraft(val);
                         saveChatConfig((prev) => ({
                           ...prev,
@@ -636,26 +655,30 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
                       }
                     }}
                   />
-                ) : null}
-                <input
-                  type="text"
-                  className="nova-input"
-                  value={ollamaModelDraft}
-                  placeholder="gemma4:12b"
-                  onChange={(e) => setOllamaModelDraft(e.target.value)}
-                  onBlur={() =>
-                    saveChatConfig((prev) => ({
-                      ...prev,
-                      providers: {
-                        ...prev.providers,
-                        ollama: {
-                          baseUrl: ollamaUrlDraft.trim() || "http://127.0.0.1:11434/v1",
-                          model: ollamaModelDraft.trim() || "gemma4:12b",
+                )}
+                {(localModels.length === 0 ||
+                  customLocalModelOpen ||
+                  !localModels.includes(ollamaModelDraft)) && (
+                  <input
+                    type="text"
+                    className="nova-input"
+                    value={ollamaModelDraft}
+                    placeholder="gemma4:12b"
+                    onChange={(e) => setOllamaModelDraft(e.target.value)}
+                    onBlur={() =>
+                      saveChatConfig((prev) => ({
+                        ...prev,
+                        providers: {
+                          ...prev.providers,
+                          ollama: {
+                            baseUrl: ollamaUrlDraft.trim() || "http://127.0.0.1:11434/v1",
+                            model: ollamaModelDraft.trim() || "gemma4:12b",
+                          },
                         },
-                      },
-                    }))
-                  }
-                />
+                      }))
+                    }
+                  />
+                )}
               </div>
             </div>
           </div>
@@ -666,9 +689,6 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
       <section className="hub-card settings-group-card general-v5-card">
         <div className="general-v5-card-head">
           <h3>System Prompt &amp; Personas</h3>
-          <p className="agent-rail-panel-desc">
-            Add global custom instructions and manage quick persona presets available inside Chat.
-          </p>
         </div>
 
         <div className="settings-rows agent-rail-settings-rows">
@@ -677,7 +697,7 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
               <div>
                 <div className="setting-row-title">Global Custom Instructions</div>
                 <div className="setting-row-desc">
-                  Appended to every persona across all everyday chats (e.g. response style, preferred language).
+                  Appended to every persona across all chats.
                 </div>
               </div>
               <button
@@ -695,7 +715,7 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
             <textarea
               className="nova-input chat-settings-textarea"
               rows={3}
-              placeholder="e.g. Keep answers concise. I'm a Year 2 Software Engineering student using TypeScript, Rust, and Python. Respond in Thai or English matching my prompt."
+              placeholder="e.g. Keep answers concise, prefer TypeScript, and match my prompt language."
               value={systemPromptDraft}
               onChange={(e) => setSystemPromptDraft(e.target.value)}
             />
@@ -703,7 +723,7 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
 
           <SettingRow
             title="Default persona"
-            description="Persona selected automatically when starting a new chat."
+            description="Selected automatically for new chats."
           >
             <NovaSelect
               className="settings-compact-select"
@@ -867,15 +887,12 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
       <section className="hub-card settings-group-card general-v5-card">
         <div className="general-v5-card-head">
           <h3>Chat History</h3>
-          <p className="agent-rail-panel-desc">
-            Persistent threads are stored locally in <code>chat_threads.json</code>. Temporary chats are never written to disk.
-          </p>
         </div>
 
         <div className="settings-rows agent-rail-settings-rows">
           <SettingRow
             title="Saved chat threads"
-            description={`${savedCount} persistent thread${savedCount === 1 ? "" : "s"} currently stored locally.`}
+            description={`${savedCount} persistent thread${savedCount === 1 ? "" : "s"} stored locally.`}
           >
             <div className="nova-btn-group">
               <button
@@ -889,7 +906,7 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
                 <>
                   <button
                     type="button"
-                    className="nova-btn nova-btn-danger nova-btn-xs"
+                    className="nova-btn nova-btn-deny nova-btn-xs"
                     onClick={() => void handleClearHistory()}
                   >
                     Confirm Clear

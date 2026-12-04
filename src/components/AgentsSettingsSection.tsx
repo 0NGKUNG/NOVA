@@ -4,7 +4,6 @@ import {
   ArrowUpCircle,
   Check,
   ChevronDown,
-  Compass,
   Copy,
   ExternalLink,
   Gauge,
@@ -18,7 +17,6 @@ import {
   Star,
   Terminal,
   Trash2,
-  Zap,
 } from "lucide-react";
 import {
   AgentAccountUsageEntry,
@@ -35,7 +33,6 @@ import {
   decodeModelSelection,
   encodeModelSelection,
   formatEffortLong,
-  formatEffortShort,
   formatModelTriggerLabel,
   getAgentConfig,
   getAgentDescriptors,
@@ -44,6 +41,9 @@ import {
   resolveDefaultAgentProvider,
   splitRoleSlug,
 } from "../agents/registry";
+import {
+  OrchestratorRoleSelect,
+} from "./OrchestratorRoleSelect";
 import { invalidateAndRefreshAgentUsage, useAgentUsage } from "../agents/usageCache";
 import {
   computeSlotLowestRemaining,
@@ -60,6 +60,7 @@ import { AgentBrandIcon } from "./AgentComposer";
 import { AgentUsageWindowList, formatFetchedAge, getUsageTone } from "./AgentUsagePopover";
 import {
   AgyAdminHeaderActions,
+  AgyDefaultsCliExtras,
   AgyDesktopAppRailIntegration,
   AgyEmbeddedSubTab,
   AgyWorkspaceAdminSection,
@@ -640,7 +641,8 @@ const AgentDefaultsPanel: React.FC<{
   config: AgentDefaultConfig;
   onUpdateConfig: (patch: Partial<AgentDefaultConfig>) => void;
   includeShowInIsland?: boolean;
-}> = ({ agent, config, onUpdateConfig, includeShowInIsland = false }) => {
+  cliExtras?: AgyDefaultsCliExtras;
+}> = ({ agent, config, onUpdateConfig, includeShowInIsland = false, cliExtras }) => {
   const pinnedPair = decodeModelSelection(agent, config.defaultModel, config.defaultEffort);
   const pinnedModelOpt = agent.models.find((m) => m.id === pinnedPair.modelId) ?? null;
 
@@ -760,13 +762,8 @@ const AgentDefaultsPanel: React.FC<{
 
   return (
     <section className="agent-rail-panel agent-panel-enter" role="tabpanel">
-      <div className="agent-rail-panel-head">
-        <div>
-          <h3>{includeShowInIsland ? "CLI Chat Defaults" : "Chat Defaults"}</h3>
-          <p className="agent-rail-panel-desc">
-            Configure how new {agent.displayName} conversations start from NOVA Island.
-          </p>
-        </div>
+      <div className="agent-rail-panel-head is-compact-head">
+        <h3>{includeShowInIsland ? "CLI Chat Defaults" : "Chat Defaults"}</h3>
 
         <label className="agent-rail-header-toggle">
           <span>Show in Island</span>
@@ -779,74 +776,88 @@ const AgentDefaultsPanel: React.FC<{
       </div>
 
       <div className="agent-rail-form">
-        <div className="agent-rail-field">
-          <div className="agent-rail-field-head">
-            <span className="agent-rail-field-label">Model strategy</span>
-            {config.defaultModelMode === "last_used" && (
-              <span className="agent-rail-field-hint">
-                Last used: <strong>{rememberedLabel}</strong>
-              </span>
-            )}
-          </div>
-          <div
-            className="agent-seg-bar"
-            role="radiogroup"
-            aria-label={`${agent.displayName} model strategy`}
-          >
-            {(
-              [
-                { value: "last_used", label: "Remember last" },
-                { value: "cli_default", label: "CLI default" },
-                { value: "pinned", label: "Pinned model" },
-              ] as Array<{ value: AgentModelMode; label: string }>
-            ).map((opt) => {
-              const active = config.defaultModelMode === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  className={`agent-seg-btn ${active ? "is-active" : ""}`}
-                  onClick={() => handleModelModeChange(opt.value)}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {config.defaultModelMode === "pinned" && (
-          <div className={hasReasoningEffort ? "agent-rail-pair" : "agent-rail-single"}>
-            <div className="agent-rail-field">
-              <div className="agent-rail-field-head">
-                <span className="agent-rail-field-label">Pinned model</span>
+        <div className="defaults-list-card">
+          <div className="defaults-list-row">
+            <div className="defaults-row-copy">
+              <div className="defaults-row-title">Model strategy</div>
+              <div className="defaults-row-desc">
+                {config.defaultModelMode === "last_used" ? (
+                  <>
+                    Last used: <strong>{rememberedLabel}</strong>
+                  </>
+                ) : config.defaultModelMode === "cli_default" ? (
+                  `Use your ${agent.shortName} CLI default model.`
+                ) : (
+                  "Always start new chats with a pinned model."
+                )}
               </div>
-              <NovaSelect
-                className="agent-rail-select"
-                ariaLabel={`${agent.displayName} pinned model`}
-                value={pinnedPair.modelId}
-                disabled={agent.models.length === 0}
-                options={[
-                  { value: "", label: "CLI Default" },
-                  ...agent.models.map((m) => ({
-                    value: m.id,
-                    label: m.name,
-                    hint: m.hint ?? undefined,
-                  })),
-                ]}
-                onChange={handlePinnedModelChange}
-              />
             </div>
+            <div className="defaults-row-control">
+              <div
+                className="agent-seg-bar is-inline"
+                role="radiogroup"
+                aria-label={`${agent.displayName} model strategy`}
+              >
+                {(
+                  [
+                    { value: "last_used", label: "Remember last" },
+                    { value: "cli_default", label: "CLI default" },
+                    { value: "pinned", label: "Pinned model" },
+                  ] as Array<{ value: AgentModelMode; label: string }>
+                ).map((opt) => {
+                  const active = config.defaultModelMode === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      className={`agent-seg-btn ${active ? "is-active" : ""}`}
+                      onClick={() => handleModelModeChange(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
 
-            {hasReasoningEffort && pinnedModelOpt && (
-              <div className="agent-rail-field">
-                <div className="agent-rail-field-head">
-                  <span className="agent-rail-field-label">Reasoning effort</span>
-                </div>
+          {config.defaultModelMode === "pinned" && (
+            <div className="defaults-list-row">
+              <div className="defaults-row-copy">
+                <div className="defaults-row-title">Pinned model</div>
+                <div className="defaults-row-desc">Model selected for every new conversation.</div>
+              </div>
+              <div className="defaults-row-control">
                 <NovaSelect
-                  className="agent-rail-select"
+                  className="agent-rail-select defaults-row-select"
+                  ariaLabel={`${agent.displayName} pinned model`}
+                  value={pinnedPair.modelId}
+                  disabled={agent.models.length === 0}
+                  options={[
+                    { value: "", label: "CLI Default" },
+                    ...agent.models.map((m) => ({
+                      value: m.id,
+                      label: m.name,
+                      hint: m.hint ?? undefined,
+                    })),
+                  ]}
+                  onChange={handlePinnedModelChange}
+                />
+              </div>
+            </div>
+          )}
+
+          {hasReasoningEffort && pinnedModelOpt && (
+            <div className="defaults-list-row">
+              <div className="defaults-row-copy">
+                <div className="defaults-row-title">Reasoning effort</div>
+                <div className="defaults-row-desc">Thinking depth for the pinned model.</div>
+              </div>
+              <div className="defaults-row-control">
+                <NovaSelect
+                  className="agent-rail-select defaults-row-select"
                   ariaLabel={`${agent.displayName} reasoning effort`}
                   value={
                     pinnedPair.effort ||
@@ -860,23 +871,18 @@ const AgentDefaultsPanel: React.FC<{
                   onChange={handlePinnedEffortChange}
                 />
               </div>
-            )}
-          </div>
-        )}
+            </div>
+          )}
 
-        {(hasPermissionPresets || hasCustomAgents) && (
-          <div
-            className={
-              hasPermissionPresets && hasCustomAgents ? "agent-rail-pair" : "agent-rail-single"
-            }
-          >
-            {hasPermissionPresets && (
-              <div className="agent-rail-field">
-                <div className="agent-rail-field-head">
-                  <span className="agent-rail-field-label">Permission mode</span>
-                </div>
+          {hasPermissionPresets && (
+            <div className="defaults-list-row">
+              <div className="defaults-row-copy">
+                <div className="defaults-row-title">Permission mode</div>
+                <div className="defaults-row-desc">Tool approval level for new sessions.</div>
+              </div>
+              <div className="defaults-row-control">
                 <NovaSelect
-                  className="agent-rail-select"
+                  className="agent-rail-select defaults-row-select"
                   ariaLabel={`${agent.displayName} permission mode`}
                   value={effectiveDefaultPermission}
                   options={agent.permissionPresets.map((preset) => ({
@@ -886,15 +892,18 @@ const AgentDefaultsPanel: React.FC<{
                   onChange={(next) => onUpdateConfig({ defaultPermission: next })}
                 />
               </div>
-            )}
+            </div>
+          )}
 
-            {hasCustomAgents && (
-              <div className="agent-rail-field">
-                <div className="agent-rail-field-head">
-                  <span className="agent-rail-field-label">Custom agent</span>
-                </div>
+          {hasCustomAgents && (
+            <div className="defaults-list-row">
+              <div className="defaults-row-copy">
+                <div className="defaults-row-title">Custom agent</div>
+                <div className="defaults-row-desc">Default agent persona loaded at startup.</div>
+              </div>
+              <div className="defaults-row-control">
                 <NovaSelect
-                  className="agent-rail-select"
+                  className="agent-rail-select defaults-row-select"
                   ariaLabel={`${agent.displayName} custom agent`}
                   value={config.customAgent || ""}
                   options={[
@@ -907,168 +916,106 @@ const AgentDefaultsPanel: React.FC<{
                   onChange={(next) => onUpdateConfig({ customAgent: next || null })}
                 />
               </div>
-            )}
-          </div>
-        )}
-
-        {serviceTierOptions.length > 0 && (
-          <div className="agent-rail-field">
-            <div className="agent-rail-field-head">
-              <span className="agent-rail-field-label">Performance tier</span>
-              <span className="agent-rail-field-hint">
-                {config.defaultServiceTier
-                  ? serviceTierOptions.find((t) => t.id === config.defaultServiceTier)
-                      ?.description || config.defaultServiceTier
-                  : "Standard speed"}
-              </span>
             </div>
-            <div
-              className="agent-seg-bar"
-              role="radiogroup"
-              aria-label={`${agent.displayName} performance tier`}
-            >
-              <button
-                type="button"
-                role="radio"
-                aria-checked={!config.defaultServiceTier}
-                className={`agent-seg-btn ${!config.defaultServiceTier ? "is-active" : ""}`}
-                onClick={() => onUpdateConfig({ defaultServiceTier: null })}
-              >
-                Standard
-              </button>
-              {serviceTierOptions.map((tier) => {
-                const active = config.defaultServiceTier === tier.id;
-                return (
+          )}
+
+          {serviceTierOptions.length > 0 && (
+            <div className="defaults-list-row">
+              <div className="defaults-row-copy">
+                <div className="defaults-row-title">Performance tier</div>
+                <div className="defaults-row-desc">
+                  {config.defaultServiceTier
+                    ? serviceTierOptions.find((t) => t.id === config.defaultServiceTier)
+                        ?.description || config.defaultServiceTier
+                    : "Standard response speed."}
+                </div>
+              </div>
+              <div className="defaults-row-control">
+                <div
+                  className="agent-seg-bar is-inline"
+                  role="radiogroup"
+                  aria-label={`${agent.displayName} performance tier`}
+                >
                   <button
-                    key={tier.id}
                     type="button"
                     role="radio"
-                    aria-checked={active}
-                    className={`agent-seg-btn ${active ? "is-active" : ""}`}
-                    title={tier.description ?? undefined}
-                    onClick={() => onUpdateConfig({ defaultServiceTier: tier.id })}
+                    aria-checked={!config.defaultServiceTier}
+                    className={`agent-seg-btn ${!config.defaultServiceTier ? "is-active" : ""}`}
+                    onClick={() => onUpdateConfig({ defaultServiceTier: null })}
                   >
-                    {tier.name}
+                    Standard
                   </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {orchMeta && activePlannerPair && activeExecutorPair && activePlannerRole && activeExecutorRole && (
-          <div className="agy-section-card" style={{ marginTop: 4 }}>
-            <div className="agent-rail-field-head" style={{ marginBottom: 10 }}>
-              <span className="agent-rail-field-label">Orchestrator roles</span>
-              <span className="agent-rail-field-hint">
-                Synced with CLI <code>settings.json</code>
-              </span>
-            </div>
-
-            <div className="orch-settings-grid">
-              <div className="orch-settings-role">
-                <div className="orch-role-head">
-                  <span className="orch-role-tag">
-                    <Compass size={12} />
-                    <span>Planner</span>
-                  </span>
-                  <span className="orch-role-desc">Plans &amp; reviews</span>
-                </div>
-                <NovaSelect
-                  className="agent-rail-select"
-                  ariaLabel="Orchestrator planner model"
-                  value={activePlannerPair.baseId}
-                  options={orchMeta.planners.map((p) => ({
-                    value: p.id,
-                    label: p.name,
-                  }))}
-                  onChange={(nextId) => {
-                    const role = orchMeta.planners.find((p) => p.id === nextId);
-                    const nextEff =
-                      role?.supportedEfforts.includes(activePlannerPair.effort)
-                        ? activePlannerPair.effort
-                        : role?.defaultEffort || role?.supportedEfforts[0] || "";
-                    updateOrchestratorRoles(joinRoleSlug(nextId, nextEff), undefined);
-                  }}
-                />
-                <div
-                  className="orch-effort-track"
-                  role="radiogroup"
-                  aria-label="Orchestrator planner effort"
-                >
-                  {activePlannerRole.supportedEfforts.map((eff) => {
-                    const active = activePlannerPair.effort === eff;
+                  {serviceTierOptions.map((tier) => {
+                    const active = config.defaultServiceTier === tier.id;
                     return (
                       <button
-                        key={eff}
+                        key={tier.id}
                         type="button"
                         role="radio"
                         aria-checked={active}
-                        className={`orch-effort-seg ${active ? "is-active" : ""}`}
-                        onClick={() =>
-                          updateOrchestratorRoles(
-                            joinRoleSlug(activePlannerRole.id, eff),
-                            undefined
-                          )
-                        }
+                        className={`agent-seg-btn ${active ? "is-active" : ""}`}
+                        title={tier.description ?? undefined}
+                        onClick={() => onUpdateConfig({ defaultServiceTier: tier.id })}
                       >
-                        {formatEffortShort(eff)}
+                        {tier.name}
                       </button>
                     );
                   })}
                 </div>
               </div>
+            </div>
+          )}
+        </div>
 
-              <div className="orch-settings-role">
-                <div className="orch-role-head">
-                  <span className="orch-role-tag">
-                    <Zap size={12} />
-                    <span>Executor</span>
-                  </span>
-                  <span className="orch-role-desc">Writes &amp; runs</span>
+        {orchMeta && activePlannerPair && activeExecutorPair && activePlannerRole && activeExecutorRole && (
+          <div className="orch-settings-section">
+            <div className="orch-settings-header">
+              <div className="orch-settings-title-row">
+                <h4>Orchestrator Settings</h4>
+                <span className="agent-rail-field-hint">
+                  Synced with CLI <code>settings.json</code>
+                </span>
+              </div>
+            </div>
+
+            <div className="orch-settings-card">
+              <div className="orch-settings-row">
+                <div className="defaults-row-copy">
+                  <div className="defaults-row-title">Orchestrator Model</div>
+                  <div className="defaults-row-desc">
+                    Plans work, makes decisions, and reviews results.
+                  </div>
                 </div>
-                <NovaSelect
-                  className="agent-rail-select"
-                  ariaLabel="Orchestrator executor model"
-                  value={activeExecutorPair.baseId}
-                  options={orchMeta.executors.map((ex) => ({
-                    value: ex.id,
-                    label: ex.name,
-                  }))}
-                  onChange={(nextId) => {
-                    const role = orchMeta.executors.find((ex) => ex.id === nextId);
-                    const nextEff =
-                      role?.supportedEfforts.includes(activeExecutorPair.effort)
-                        ? activeExecutorPair.effort
-                        : role?.defaultEffort || role?.supportedEfforts[0] || "";
-                    updateOrchestratorRoles(undefined, joinRoleSlug(nextId, nextEff));
-                  }}
-                />
-                <div
-                  className="orch-effort-track"
-                  role="radiogroup"
-                  aria-label="Orchestrator executor effort"
-                >
-                  {activeExecutorRole.supportedEfforts.map((eff) => {
-                    const active = activeExecutorPair.effort === eff;
-                    return (
-                      <button
-                        key={eff}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        className={`orch-effort-seg ${active ? "is-active" : ""}`}
-                        onClick={() =>
-                          updateOrchestratorRoles(
-                            undefined,
-                            joinRoleSlug(activeExecutorRole.id, eff)
-                          )
-                        }
-                      >
-                        {formatEffortShort(eff)}
-                      </button>
-                    );
-                  })}
+                <div className="defaults-row-control">
+                  <OrchestratorRoleSelect
+                    roles={orchMeta.planners}
+                    selectedRoleId={activePlannerRole.id}
+                    selectedEffort={activePlannerPair.effort}
+                    ariaLabel="Orchestrator model"
+                    onChange={(roleId, eff) =>
+                      updateOrchestratorRoles(joinRoleSlug(roleId, eff), undefined)
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="orch-settings-row">
+                <div className="defaults-row-copy">
+                  <div className="defaults-row-title">Executor Model</div>
+                  <div className="defaults-row-desc">
+                    Searches, edits, builds, and runs tests.
+                  </div>
+                </div>
+                <div className="defaults-row-control">
+                  <OrchestratorRoleSelect
+                    roles={orchMeta.executors}
+                    selectedRoleId={activeExecutorRole.id}
+                    selectedEffort={activeExecutorPair.effort}
+                    ariaLabel="Executor model"
+                    onChange={(roleId, eff) =>
+                      updateOrchestratorRoles(undefined, joinRoleSlug(roleId, eff))
+                    }
+                  />
                 </div>
               </div>
             </div>
@@ -1076,18 +1023,39 @@ const AgentDefaultsPanel: React.FC<{
         )}
 
         {agent.id === "agy" && (
-          <div className="agent-rail-switch-row">
-            <div>
-              <div className="agent-rail-field-label">Sandbox new AGY chats</div>
-              <div className="agent-rail-switch-desc">
-                Isolate terminal commands and file edits inside the AGY sandbox.
+          <div className="defaults-toggle-section">
+            <div className="defaults-toggle-card">
+              <div className="defaults-toggle-row">
+                <div className="defaults-row-copy">
+                  <div className="defaults-row-title">Sandbox new chats</div>
+                  <div className="defaults-row-desc">
+                    Isolate terminal commands and file edits.
+                  </div>
+                </div>
+                <NovaSwitch
+                  ariaLabel="Enable terminal sandbox by default"
+                  checked={Boolean(config.sandboxEnabled)}
+                  onChange={(checked) => onUpdateConfig({ sandboxEnabled: checked })}
+                />
               </div>
+
+              {cliExtras && (
+                <div className="defaults-toggle-row">
+                  <div className="defaults-row-copy">
+                    <div className="defaults-row-title">CLI Telemetry</div>
+                    <div className="defaults-row-desc">
+                      Send anonymous Antigravity CLI diagnostics.
+                    </div>
+                  </div>
+                  <NovaSwitch
+                    ariaLabel="Enable Antigravity CLI telemetry"
+                    checked={cliExtras.telemetryEnabled}
+                    disabled={cliExtras.telemetryDisabled}
+                    onChange={cliExtras.onToggleTelemetry}
+                  />
+                </div>
+              )}
             </div>
-            <NovaSwitch
-              ariaLabel="Enable terminal sandbox by default"
-              checked={Boolean(config.sandboxEnabled)}
-              onChange={(checked) => onUpdateConfig({ sandboxEnabled: checked })}
-            />
           </div>
         )}
       </div>
@@ -1589,12 +1557,13 @@ const AgyAgentRailView: React.FC<{
           agyAdmin={agyAdmin}
         />
       )}
-      renderDefaultsTab={() => (
+      renderDefaultsTab={(cliExtras) => (
         <AgentDefaultsPanel
           agent={agent}
           config={config}
           onUpdateConfig={onUpdateConfig}
           includeShowInIsland={Boolean(desktopApp)}
+          cliExtras={cliExtras}
         />
       )}
       renderQuotaTab={(agyAdmin) => (
@@ -1737,6 +1706,11 @@ export const AgentsSettingsSection: React.FC<AgentsSettingsSectionProps> = ({
   const [selectedAgentId, setSelectedAgentId] = useState<AgentProvider>(
     focusAgent?.id ?? effectiveDefaultId
   );
+  const selectedAgentIdRef = useRef(selectedAgentId);
+  selectedAgentIdRef.current = selectedAgentId;
+  const agentsRef = useRef(agents);
+  agentsRef.current = agents;
+  const lastHandledFocusTokenRef = useRef<number | null>(focusAgent?.token ?? null);
   const [brandSwitchDir, setBrandSwitchDir] = useState<"forward" | "backward">("forward");
   const [brandSwitchSeq, setBrandSwitchSeq] = useState(0);
 
@@ -1753,10 +1727,17 @@ export const AgentsSettingsSection: React.FC<AgentsSettingsSectionProps> = ({
   );
 
   useEffect(() => {
-    if (focusAgent?.id) {
-      selectAgentTab(focusAgent.id);
-    }
-  }, [focusAgent?.id, focusAgent?.token, selectAgentTab]);
+    if (!focusAgent?.id || !focusAgent.token) return;
+    if (lastHandledFocusTokenRef.current === focusAgent.token) return;
+    lastHandledFocusTokenRef.current = focusAgent.token;
+    const prev = selectedAgentIdRef.current;
+    if (focusAgent.id === prev) return;
+    const curIdx = agentsRef.current.findIndex((a) => a.id === prev);
+    const nextIdx = agentsRef.current.findIndex((a) => a.id === focusAgent.id);
+    setBrandSwitchDir(nextIdx >= curIdx ? "forward" : "backward");
+    setBrandSwitchSeq((n) => n + 1);
+    setSelectedAgentId(focusAgent.id);
+  }, [focusAgent?.id, focusAgent?.token]);
 
   const activeAgent = agents.find((a) => a.id === selectedAgentId) ?? agents[0];
 

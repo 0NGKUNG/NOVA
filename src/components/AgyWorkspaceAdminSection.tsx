@@ -104,12 +104,18 @@ export type AgyEmbeddedSubTab =
   | "app_hooks"
   | "app_rules";
 
+export interface AgyDefaultsCliExtras {
+  telemetryEnabled: boolean;
+  telemetryDisabled: boolean;
+  onToggleTelemetry: (enabled: boolean) => void;
+}
+
 interface AgyWorkspaceAdminSectionProps {
   snapshot: NovaSnapshot;
   embedded?: boolean;
   renderRailHeader?: (admin: AgyAdminHeaderActions) => React.ReactNode;
   quotaBadge?: React.ReactNode;
-  renderDefaultsTab?: () => React.ReactNode;
+  renderDefaultsTab?: (cliExtras?: AgyDefaultsCliExtras) => React.ReactNode;
   renderQuotaTab?: (admin: AgyAdminHeaderActions) => React.ReactNode;
   desktopApp?: AgyDesktopAppRailIntegration;
   focusRequest?: { tab: AgyEmbeddedSubTab; token: number } | null;
@@ -175,6 +181,11 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
   const [activeSubTab, setActiveSubTab] = useState<AdminSubTab>(
     embedded ? (focusRequest?.tab ?? "defaults") : "plugins"
   );
+  const activeSubTabRef = useRef(activeSubTab);
+  activeSubTabRef.current = activeSubTab;
+  const lastHandledFocusTokenRef = useRef<number | null>(
+    embedded && focusRequest?.token ? focusRequest.token : null
+  );
   const [railSwitchSeq, setRailSwitchSeq] = useState(0);
   const [railDir, setRailDir] = useState<"down" | "up">("down");
 
@@ -199,10 +210,19 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
   const [customWorkspaces, setCustomWorkspaces] = useState<string[]>([]);
 
   useEffect(() => {
-    if (embedded && focusRequest?.token) {
-      switchSubTab(focusRequest.tab);
+    if (!embedded || !focusRequest?.token) return;
+    if (lastHandledFocusTokenRef.current === focusRequest.token) return;
+    lastHandledFocusTokenRef.current = focusRequest.token;
+    const prev = activeSubTabRef.current;
+    if (focusRequest.tab !== prev) {
+      setRailDir(
+        AGY_RAIL_ORDER.indexOf(focusRequest.tab) >= AGY_RAIL_ORDER.indexOf(prev) ? "down" : "up"
+      );
+      setRailSwitchSeq((n) => n + 1);
+      setActiveSubTab(focusRequest.tab);
+      setEditor(null);
     }
-  }, [embedded, focusRequest?.tab, focusRequest?.token, switchSubTab]);
+  }, [embedded, focusRequest?.tab, focusRequest?.token]);
 
   // Update CLI / Login / Workers state
   const [updatingCli, setUpdatingCli] = useState(false);
@@ -1758,10 +1778,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
         <div className="agent-rail-panel-head">
           <div>
             <h3>Rules</h3>
-            <p className="agent-rail-panel-desc">
-              Always-on and project instructions (<code>AGENTS.md</code>, <code>GEMINI.md</code>,{" "}
-              <code>.agents/rules/*.md</code>)
-            </p>
+            <p className="agent-rail-panel-desc">Global and workspace instruction files.</p>
           </div>
           <div className="agent-rail-panel-head-actions">
             <NovaSelect
@@ -2064,7 +2081,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
           <div>
             <h3>Permissions</h3>
             <p className="agent-rail-panel-desc">
-              Command allow/deny rules and trusted workspaces synced with <code>settings.json</code>
+              CLI rules and trusted workspaces synced with <code>settings.json</code>.
             </p>
           </div>
           <button
@@ -2259,9 +2276,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
           <div className="agent-rail-panel-head">
             <div>
               <h3>Storage &amp; Remote</h3>
-              <p className="agent-rail-panel-desc">
-                Conversation log disk cleanup and Remote Control background daemon
-              </p>
+              <p className="agent-rail-panel-desc">Conversation cleanup and Remote Control daemon.</p>
             </div>
             <button
               type="button"
@@ -2427,28 +2442,6 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
       </section>
     );
   };
-
-  const renderDefaultsCliCard = () => (
-    <div className="agy-section-card">
-      <div className="agent-rail-switch-row">
-        <div>
-          <div className="agent-rail-field-label">CLI Telemetry</div>
-          <div className="agent-rail-switch-desc">
-            Allow Antigravity CLI to send diagnostic telemetry (<code>enableTelemetry</code> in{" "}
-            <code>settings.json</code>).
-          </div>
-        </div>
-        <NovaSwitch
-          ariaLabel="Enable Antigravity CLI telemetry"
-          checked={Boolean(overview?.permissions.enableTelemetry)}
-          disabled={mutatingCliSettings}
-          onChange={(checked) =>
-            void handleCliSettingAction({ action: "set_telemetry", enabled: checked })
-          }
-        />
-      </div>
-    </div>
-  );
 
   // Embedded Option 09 + Grouped CLI / Desktop App Left Category Rail
   if (embedded) {
@@ -2650,12 +2643,14 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
               railSwitchSeq > 0 ? (railDir === "down" ? "is-down" : "is-up") : ""
             }`}
           >
-            {activeSubTab === "defaults" && renderDefaultsTab && (
-              <>
-                {renderDefaultsTab()}
-                {renderDefaultsCliCard()}
-              </>
-            )}
+            {activeSubTab === "defaults" &&
+              renderDefaultsTab &&
+              renderDefaultsTab({
+                telemetryEnabled: Boolean(overview?.permissions.enableTelemetry),
+                telemetryDisabled: mutatingCliSettings,
+                onToggleTelemetry: (checked) =>
+                  void handleCliSettingAction({ action: "set_telemetry", enabled: checked }),
+              })}
             {activeSubTab === "quota" && renderQuotaTab && renderQuotaTab(adminActions)}
             {activeSubTab === "plugins" && renderPluginsPanel(true)}
             {activeSubTab === "skills" && renderSkillsPanel(true)}
