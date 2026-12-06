@@ -9698,6 +9698,26 @@ select:focus-visible,
   border-top: 1px solid rgba(255, 255, 255, 0.075);
 }
 
+.agy-usage-constraint-note {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 9px;
+  background: #0e0e14;
+  color: #9a99a6;
+  font-size: 11px;
+  line-height: 1.48;
+}
+
+.agy-usage-constraint-note strong {
+  color: #dedde5;
+  font-size: 11.5px;
+  font-weight: 580;
+}
+
 .agent-rail-usage-root {
   padding-top: 0;
   border-top: 0;
