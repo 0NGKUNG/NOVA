@@ -58,9 +58,9 @@ test("Server routes and novaClient expose complete AGY admin & customization API
   }
 });
 
-test("AgentComposer loads workspace skills for AGY slash autocomplete", () => {
+test("AgentComposer loads workspace skills for AGY, Codex, and Claude slash autocomplete", () => {
   const composerTsx = fs.readFileSync(path.resolve("src/components/AgentComposer.tsx"), "utf8");
-  assert.equal(composerTsx.includes("getAgyWorkspaceSkills"), true);
+  assert.equal(composerTsx.includes("listAgentWorkspaceSkills"), true);
   assert.equal(composerTsx.includes("workspaceSkills"), true);
 });
 

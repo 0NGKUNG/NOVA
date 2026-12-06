@@ -53,6 +53,9 @@ import { ModelEffortPicker } from "./ModelEffortPicker";
 import { NovaSelect } from "./NovaSelect";
 import { AgentUsagePopover } from "./AgentUsagePopover";
 import { ContextMeterPopover } from "./ContextMeterPopover";
+import { AgentBrandIcon } from "./NovaIcons";
+
+export { AgentBrandIcon };
 import {
   AGENT_DROP_FILES_EVENT,
   AttachedFileItem,
@@ -129,17 +132,6 @@ function autoResizeComposerTextarea(el: HTMLTextAreaElement | null, minHeight: n
   el.style.height = `${Math.min(112, Math.max(minHeight, el.scrollHeight))}px`;
 }
 
-export const AgentBrandIcon: React.FC<{
-  descriptor: Pick<AgentDescriptor, "id" | "iconPath">;
-  className?: string;
-}> = ({ descriptor, className = "" }) => (
-  <img
-    src={descriptor.iconPath}
-    className={`agent-brand-icon is-${descriptor.id.replace(/_/g, "-")} ${className}`}
-    alt=""
-    aria-hidden="true"
-  />
-);
 
 const CODE_CHIP_EXT_RE =
   /\.(ts|tsx|js|jsx|mjs|cjs|mts|cts|rs|py|go|java|kt|c|h|cc|cpp|hpp|cs|swift|rb|php|html?|css|scss|json|ya?ml|toml|sql|sh|ps1|xml|svg)$/i;
@@ -680,23 +672,23 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
   const caps = descriptor.capabilities;
   const effectiveWs = isNewChat ? ws : session?.workspacePath ?? ws;
   const [workspaceSkills, setWorkspaceSkills] = useState<SlashCommandItem[]>([]);
+  const [workspaceAgents, setWorkspaceAgents] = useState<string[]>([]);
 
   useEffect(() => {
-    if (provider !== "agy" || !effectiveWs?.trim()) {
-      setWorkspaceSkills([]);
-      return;
-    }
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void novaApi
-        .getAgyWorkspaceSkills(effectiveWs)
+        .listAgentWorkspaceSkills(provider, effectiveWs?.trim() || undefined)
         .then((res) => {
-          if (!cancelled && res.ok && Array.isArray(res.skills)) {
-            setWorkspaceSkills(res.skills);
-          }
+          if (cancelled) return;
+          setWorkspaceSkills(res.ok && Array.isArray(res.skills) ? res.skills : []);
+          setWorkspaceAgents(res.ok && Array.isArray(res.customAgents) ? res.customAgents : []);
         })
         .catch(() => {
-          if (!cancelled) setWorkspaceSkills([]);
+          if (!cancelled) {
+            setWorkspaceSkills([]);
+            setWorkspaceAgents([]);
+          }
         });
     }, 150);
     return () => {
@@ -704,6 +696,14 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       window.clearTimeout(timer);
     };
   }, [provider, effectiveWs, descriptor.availableCommands?.length]);
+
+  const availableCustomAgents = useMemo(() => {
+    const merged = [...(descriptor.customAgents ?? [])];
+    for (const a of workspaceAgents) {
+      if (a && !merged.includes(a)) merged.push(a);
+    }
+    return merged;
+  }, [descriptor.customAgents, workspaceAgents]);
 
   const activeTrigger = useMemo(
     () => (autocompleteDismissed ? null : detectComposerTrigger(text, caretPos)),
@@ -1052,8 +1052,8 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       agentProvider: provider,
       permissionPreset,
       sandboxEnabled: provider === "agy" ? sandboxEnabled : undefined,
-      extraDirs: provider === "agy" && extraDirs.length > 0 ? extraDirs : undefined,
-      customAgent: provider === "agy" && customAgent.trim() ? customAgent.trim() : null,
+      extraDirs: (provider === "agy" || provider === "claude_cli") && extraDirs.length > 0 ? extraDirs : undefined,
+      customAgent: (provider === "agy" || provider === "claude_cli") && customAgent.trim() ? customAgent.trim() : null,
       remoteAgent: provider === "agy" && remoteAgent ? true : undefined,
       remoteProject:
         provider === "agy" && remoteAgent && remoteProject.trim()
@@ -1061,9 +1061,9 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
           : undefined,
       newProject: provider === "agy" && remoteAgent && newProject ? true : undefined,
       disableSlashCommands:
-        provider === "agy" && disableSlashCommands ? true : undefined,
+        (provider === "agy" || provider === "claude_cli") && disableSlashCommands ? true : undefined,
       jsonSchema:
-        provider === "agy" && jsonSchema.trim() ? jsonSchema.trim() : undefined,
+        (provider === "agy" || provider === "claude_cli") && jsonSchema.trim() ? jsonSchema.trim() : undefined,
       serviceTier: provider === "codex_cli" ? serviceTier : undefined,
       orchestratorPlanner:
         provider === "agy" && isOrchestratorModelId(modelId)
@@ -1103,13 +1103,13 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
   const send = () => sendRawPrompt(text, true);
   const isInlineShellDraft = text.trimStart().startsWith("!");
   const hasAgySessionOptions =
-    provider === "agy" &&
-    (sandboxEnabled ||
-      extraDirs.length > 0 ||
-      Boolean(customAgent.trim()) ||
-      remoteAgent ||
-      disableSlashCommands ||
-      Boolean(jsonSchema.trim()));
+    (provider === "agy" && sandboxEnabled) ||
+    ((provider === "agy" || provider === "claude_cli") &&
+      (extraDirs.length > 0 ||
+        Boolean(customAgent.trim()) ||
+        disableSlashCommands ||
+        Boolean(jsonSchema.trim()))) ||
+    (provider === "agy" && remoteAgent);
   const shellOutputText = shellRun?.result
     ? [shellRun.result.stdout.trimEnd(), shellRun.result.stderr.trimEnd()]
         .filter(Boolean)
@@ -1768,11 +1768,11 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                       <Camera size={15} />
                       <span>Capture screen</span>
                     </button>
-                    {provider === "agy" && (
+                    {(provider === "agy" || provider === "claude_cli") && (
                       <>
                         <div className="nova-composer-menu-sep" role="separator" />
                         <div className="nova-popover-heading" role="presentation">
-                          AGY CLI options
+                          {provider === "claude_cli" ? "Claude CLI options" : "AGY CLI options"}
                         </div>
                         <button
                           type="button"
@@ -1811,30 +1811,32 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                           <FolderPlus size={15} />
                           <span>Add extra folder</span>
                         </button>
-                        <button
-                          type="button"
-                          role="menuitemcheckbox"
-                          aria-checked={sandboxEnabled}
-                          className={`nova-composer-menu-toggle ${sandboxEnabled ? "is-checked" : ""}`}
-                          onClick={() => {
-                            setSandboxEnabled((v) => !v);
-                          }}
-                        >
-                          <ShieldCheck size={15} />
-                          <span>Terminal sandbox</span>
-                          {sandboxEnabled && <Check size={13} className="nova-composer-menu-check" />}
-                        </button>
-                        {(descriptor.customAgents?.length ?? 0) > 0 && (
+                        {provider === "agy" && (
+                          <button
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={sandboxEnabled}
+                            className={`nova-composer-menu-toggle ${sandboxEnabled ? "is-checked" : ""}`}
+                            onClick={() => {
+                              setSandboxEnabled((v) => !v);
+                            }}
+                          >
+                            <ShieldCheck size={15} />
+                            <span>Terminal sandbox</span>
+                            {sandboxEnabled && <Check size={13} className="nova-composer-menu-check" />}
+                          </button>
+                        )}
+                        {availableCustomAgents.length > 0 && (
                           <NovaSelect
                             compact
                             insideIslandPopover
                             className="nova-composer-menu-select"
-                            ariaLabel="Custom AGY agent"
+                            ariaLabel="Custom agent"
                             leadingIcon={<Bot size={13} />}
                             value={customAgent}
                             options={[
                               { value: "", label: "Default agent" },
-                              ...descriptor.customAgents!.map((ag) => ({
+                              ...availableCustomAgents.map((ag) => ({
                                 value: ag,
                                 label: ag,
                               })),
@@ -1843,20 +1845,22 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                           />
                         )}
                         <div className="nova-composer-menu-sep" />
-                        <button
-                          type="button"
-                          role="menuitemcheckbox"
-                          aria-checked={remoteAgent}
-                          className={`nova-composer-menu-toggle ${remoteAgent ? "is-checked" : ""}`}
-                          onClick={() => {
-                            setRemoteAgent((v) => !v);
-                          }}
-                        >
-                          <Cloud size={15} />
-                          <span>Cloud remote agent</span>
-                          {remoteAgent && <Check size={13} className="nova-composer-menu-check" />}
-                        </button>
-                        {remoteAgent && (
+                        {provider === "agy" && (
+                          <button
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={remoteAgent}
+                            className={`nova-composer-menu-toggle ${remoteAgent ? "is-checked" : ""}`}
+                            onClick={() => {
+                              setRemoteAgent((v) => !v);
+                            }}
+                          >
+                            <Cloud size={15} />
+                            <span>Cloud remote agent</span>
+                            {remoteAgent && <Check size={13} className="nova-composer-menu-check" />}
+                          </button>
+                        )}
+                        {provider === "agy" && remoteAgent && (
                           <>
                             <input
                               type="text"
@@ -1951,9 +1955,10 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
               />
             )}
 
-            {showControls && caps.usageTracking && (
+            {showControls && (caps.usageTracking || provider === "claude_cli") && (
               <AgentUsagePopover
                 descriptor={descriptor}
+                agentConfig={cfgForProvider}
                 onOpen={() => setAttachmentMenuOpen(false)}
               />
             )}

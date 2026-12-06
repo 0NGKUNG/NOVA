@@ -5,7 +5,6 @@ import {
   Check,
   ChevronDown,
   Folder,
-  History,
   MessageSquare,
   Pencil,
   Pin,
@@ -14,6 +13,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { HistorySubtabIcon } from "./NovaIcons";
 import { AgentProvider, AgentSession, PastCliSession } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { notifyIslandPopoverSelect } from "../lib/islandHover";
@@ -26,7 +26,6 @@ import {
   normalizeHistoryProjectKey,
 } from "../lib/historyFilter";
 import {
-  hideHistorySessionIds,
   isSessionHiddenByDeletedProject,
   normalizeProjectPathKey,
   readDeletedProjectCutoffs,
@@ -55,6 +54,7 @@ export interface PastCliHistoryPanelProps {
 }
 
 function getProviderHistoryLabel(provider: AgentProvider): string {
+  if (provider === "claude_cli") return "Claude CLI";
   if (provider === "codex_cli") return "Codex CLI";
   return "AGY CLI";
 }
@@ -106,7 +106,11 @@ export const PastCliHistoryPanel: React.FC<PastCliHistoryPanelProps> = ({
   onSelectSession,
   onClose,
 }) => {
-  const providerLabel = getProviderHistoryLabel(provider);
+  const [activeProvider, setActiveProvider] = useState<AgentProvider>(provider);
+  useEffect(() => {
+    setActiveProvider(provider);
+  }, [provider]);
+  const providerLabel = getProviderHistoryLabel(activeProvider);
   const [loading, setLoading] = useState(true);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [busyMetaId, setBusyMetaId] = useState<string | null>(null);
@@ -116,6 +120,7 @@ export const PastCliHistoryPanel: React.FC<PastCliHistoryPanelProps> = ({
     readStoredProjectFilter(workspacePath)
   );
   const [cleanConfirmOpen, setCleanConfirmOpen] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
   const [recentLimit, setRecentLimit] = useState<number>(HISTORY_CHATS_PAGE_SIZE);
   const [error, setError] = useState<string | null>(null);
   const [items, setItems] = useState<PastCliSession[]>([]);
@@ -128,7 +133,7 @@ export const PastCliHistoryPanel: React.FC<PastCliHistoryPanelProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const res = await novaApi.listPastCliSessions(provider, undefined);
+      const res = await novaApi.listPastCliSessions(activeProvider, undefined);
       if (res.ok) {
         const cutoffs = readDeletedProjectCutoffs();
         const hiddenIds = readHiddenHistorySessionIds();
@@ -146,7 +151,7 @@ export const PastCliHistoryPanel: React.FC<PastCliHistoryPanelProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [provider, providerLabel]);
+  }, [activeProvider, providerLabel]);
 
   useEffect(() => {
     setQuery("");
@@ -309,17 +314,32 @@ export const PastCliHistoryPanel: React.FC<PastCliHistoryPanelProps> = ({
     [scopedItemsForChip]
   );
 
-  const handleRemoveSingleHistory = (
+  const handleRemoveSingleHistory = async (
     event: React.MouseEvent<HTMLButtonElement>,
     item: PastCliSession
   ) => {
     event.stopPropagation();
     event.preventDefault();
-    hideHistorySessionIds([item.sessionId]);
-    setItems((current) => current.filter((s) => s.sessionId !== item.sessionId));
+    if (busyMetaId || cleaning) return;
+    setBusyMetaId(item.sessionId);
+    setError(null);
+    try {
+      const res = await novaApi.deletePastCliSessions(activeProvider, [item.sessionId]);
+      const deletedSet = new Set(res.deletedIds ?? (res.ok ? [item.sessionId] : []));
+      if (deletedSet.has(item.sessionId)) {
+        setItems((current) => current.filter((s) => s.sessionId !== item.sessionId));
+      } else {
+        setError(res.failed?.[0]?.error || res.error || "Failed to delete chat.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete chat.");
+    } finally {
+      setBusyMetaId(null);
+    }
   };
 
-  const handleCleanScopedHistory = (includePinned: boolean) => {
+  const handleCleanScopedHistory = async (includePinned: boolean) => {
+    if (cleaning) return;
     const targets = includePinned
       ? scopedItemsForChip
       : scopedItemsForChip.filter((s) => !s.pinned);
@@ -328,10 +348,30 @@ export const PastCliHistoryPanel: React.FC<PastCliHistoryPanelProps> = ({
       return;
     }
     const ids = targets.map((s) => s.sessionId);
-    const idSet = new Set(ids);
-    hideHistorySessionIds(ids);
-    setItems((current) => current.filter((s) => !idSet.has(s.sessionId)));
-    setCleanConfirmOpen(false);
+    setCleaning(true);
+    setError(null);
+    try {
+      const res = await novaApi.deletePastCliSessions(activeProvider, ids);
+      const deletedSet = new Set(res.deletedIds ?? (res.ok ? ids : []));
+      if (deletedSet.size > 0) {
+        setItems((current) => current.filter((s) => !deletedSet.has(s.sessionId)));
+      }
+      if (res.failed && res.failed.length > 0) {
+        const firstErr = res.failed[0]?.error || "Could not delete all chats.";
+        setError(
+          res.failed.length === 1
+            ? firstErr
+            : `Failed to delete ${res.failed.length} chats: ${firstErr}`
+        );
+      } else if (!res.ok) {
+        setError(res.error || "Failed to delete chats.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete chats.");
+    } finally {
+      setCleaning(false);
+      setCleanConfirmOpen(false);
+    }
   };
 
   const handleOpenItem = async (item: PastCliSession) => {
@@ -343,7 +383,7 @@ export const PastCliHistoryPanel: React.FC<PastCliHistoryPanelProps> = ({
         item.sessionId,
         item.cwd || workspacePath,
         item.title,
-        provider
+        activeProvider
       );
       if (res.ok && res.session) {
         onSelectSession(res.session);
@@ -621,10 +661,10 @@ export const PastCliHistoryPanel: React.FC<PastCliHistoryPanelProps> = ({
             <button
               type="button"
               className="history-row-action-btn is-danger"
-              title="Remove from NOVA history"
-              aria-label="Remove from NOVA history"
-              disabled={busyMetaId === item.sessionId}
-              onClick={(e) => handleRemoveSingleHistory(e, item)}
+              title="Delete chat permanently"
+              aria-label="Delete chat permanently"
+              disabled={busyMetaId === item.sessionId || cleaning}
+              onClick={(e) => void handleRemoveSingleHistory(e, item)}
             >
               <Trash2 size={11} />
             </button>
@@ -638,8 +678,8 @@ export const PastCliHistoryPanel: React.FC<PastCliHistoryPanelProps> = ({
     <div className="nova-inline-history-wrap" role="region" aria-label={`Past ${providerLabel} chats`}>
       <div className="nova-inline-history-bar">
         <div className="nova-inline-history-bar-left">
-          <History size={13} />
-          <span>Past {providerLabel} chats</span>
+          <HistorySubtabIcon active={false} size={13} />
+          <span>History</span>
           {scopedItemsForChip.length > 0 && (
             <span className="history-popover-count">
               {isSearching
@@ -647,6 +687,22 @@ export const PastCliHistoryPanel: React.FC<PastCliHistoryPanelProps> = ({
                 : scopedItemsForChip.length}
             </span>
           )}
+          <div className="history-provider-pills" role="group" aria-label="History agent">
+            {([
+              ["agy", "AGY"],
+              ["codex_cli", "Codex"],
+              ["claude_cli", "Claude"],
+            ] as const).map(([id, lbl]) => (
+              <button
+                key={id}
+                type="button"
+                className={`history-provider-pill ${activeProvider === id ? "is-active" : ""}`}
+                onClick={() => setActiveProvider(id)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="nova-inline-history-bar-right">
           <div className="history-search-box nova-inline-history-search">
@@ -703,9 +759,9 @@ export const PastCliHistoryPanel: React.FC<PastCliHistoryPanelProps> = ({
       </div>
 
       {cleanConfirmOpen && scopedItemsForChip.length > 0 && (
-        <div className="nova-inline-history-clean-bar" role="region" aria-label="Clean history">
+        <div className="nova-inline-history-clean-bar" role="region" aria-label="Delete history">
           <span className="nova-inline-history-clean-copy">
-            Clean <strong>{activeScopeLabel}</strong> history from NOVA?
+            Delete <strong>{activeScopeLabel}</strong> chats permanently from disk?
           </span>
           <div className="nova-inline-history-clean-actions">
             {cleanUnpinnedCount > 0 && cleanUnpinnedCount < scopedItemsForChip.length ? (
@@ -713,31 +769,38 @@ export const PastCliHistoryPanel: React.FC<PastCliHistoryPanelProps> = ({
                 <button
                   type="button"
                   className="nova-inline-history-clean-btn is-danger"
-                  onClick={() => handleCleanScopedHistory(false)}
+                  disabled={cleaning}
+                  onClick={() => void handleCleanScopedHistory(false)}
                 >
-                  Clear {cleanUnpinnedCount} unpinned
+                  {cleaning ? "Deleting…" : `Delete ${cleanUnpinnedCount} unpinned`}
                 </button>
                 <button
                   type="button"
                   className="nova-inline-history-clean-btn is-danger"
-                  onClick={() => handleCleanScopedHistory(true)}
+                  disabled={cleaning}
+                  onClick={() => void handleCleanScopedHistory(true)}
                 >
-                  Clear all ({scopedItemsForChip.length})
+                  {cleaning ? "Deleting…" : `Delete all (${scopedItemsForChip.length})`}
                 </button>
               </>
             ) : (
               <button
                 type="button"
                 className="nova-inline-history-clean-btn is-danger"
-                onClick={() => handleCleanScopedHistory(true)}
+                disabled={cleaning}
+                onClick={() => void handleCleanScopedHistory(true)}
               >
-                Clear {scopedItemsForChip.length}{" "}
-                {scopedItemsForChip.length === 1 ? "chat" : "chats"}
+                {cleaning
+                  ? "Deleting…"
+                  : `Delete ${scopedItemsForChip.length} ${
+                      scopedItemsForChip.length === 1 ? "chat" : "chats"
+                    }`}
               </button>
             )}
             <button
               type="button"
               className="nova-inline-history-clean-btn"
+              disabled={cleaning}
               onClick={() => setCleanConfirmOpen(false)}
             >
               Cancel
@@ -1351,7 +1414,7 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
         title={`Past ${providerLabel} chats`}
         onClick={handleToggle}
       >
-        <History size={label ? 12 : 13} />
+        <HistorySubtabIcon active={open} size={label ? 12 : 13} />
         {label && <span>{label}</span>}
       </button>
 
@@ -1375,7 +1438,7 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
           >
             <div className="history-popover-head">
               <div className="history-popover-title">
-                <History size={13} />
+                <HistorySubtabIcon active={false} size={13} />
                 <span>Past {providerLabel} chats</span>
                 {items.length > 0 && (
                   <span className="history-popover-count">

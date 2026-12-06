@@ -413,6 +413,7 @@ export const novaApi = {
     postJson<{
       ok: boolean;
       supportsMultiAccount?: boolean;
+      usageAvailable?: boolean;
       accounts?: AgentAccountUsageEntry[];
       error?: string;
     }>("/api/agent/accounts/usage", { provider, force }),
@@ -426,22 +427,51 @@ export const novaApi = {
       provider,
       accountId,
     }),
+  renameAgentAccount: (provider: AgentProvider, accountId: string, label: string) =>
+    postJson<{ ok: boolean; accountId?: string; label?: string; error?: string }>(
+      "/api/agent/accounts/rename",
+      { provider, accountId, label }
+    ),
   removeAgentAccount: (provider: AgentProvider, accountId: string) =>
     postJson<{ ok: boolean; error?: string }>("/api/agent/accounts/remove", {
       provider,
       accountId,
     }),
-  startAgentAccountLogin: (provider: AgentProvider, accountId: string) =>
+  fetchAgentAccountStatus: (provider: AgentProvider, force = false) =>
+    postJson<{
+      ok: boolean;
+      usageAvailable?: boolean;
+      account?: AgentAccountUsageEntry;
+      error?: string;
+    }>("/api/agent/account/status", { provider, force }),
+  logoutAgentAccount: (provider: AgentProvider, accountId?: string) =>
+    postJson<{ ok: boolean; error?: string }>("/api/agent/accounts/logout", {
+      provider,
+      accountId,
+    }),
+  startAgentAccountLogin: (provider: AgentProvider, accountId?: string) =>
     postJson<{ ok: boolean; status?: CodexLoginStatus; error?: string }>(
       "/api/agent/accounts/login/start",
       { provider, accountId }
     ),
-  getAgentAccountLoginStatus: () =>
+  getAgentAccountLoginStatus: (provider: AgentProvider) =>
     getJson<{ ok: boolean; status?: CodexLoginStatus; error?: string }>(
-      "/api/agent/accounts/login/status"
+      `/api/agent/accounts/login/status?provider=${encodeURIComponent(provider)}`
     ),
-  cancelAgentAccountLogin: () =>
-    postJson<{ ok: boolean; cancelled?: boolean }>("/api/agent/accounts/login/cancel", {}),
+  cancelAgentAccountLogin: (provider: AgentProvider) =>
+    postJson<{ ok: boolean; cancelled?: boolean }>("/api/agent/accounts/login/cancel", {
+      provider,
+    }),
+  listAgentWorkspaceSkills: (provider: AgentProvider, workspacePath?: string) => {
+    const qs = new URLSearchParams({ provider });
+    if (workspacePath) qs.set("workspacePath", workspacePath);
+    return getJson<{
+      ok: boolean;
+      skills?: SlashCommandItem[];
+      customAgents?: string[];
+      error?: string;
+    }>(`/api/agent/workspace-skills?${qs.toString()}`);
+  },
   listPastCliSessions: (provider: AgentProvider, workspacePath?: string) => {
     const qs = new URLSearchParams({ provider });
     if (workspacePath) qs.set("workspacePath", workspacePath);
@@ -473,6 +503,16 @@ export const novaApi = {
       sessionId,
       ...patch,
     }),
+  deletePastCliSessions: (
+    provider: AgentProvider,
+    sessionIds: string[]
+  ) =>
+    postJson<{
+      ok: boolean;
+      deletedIds?: string[];
+      failed?: { sessionId: string; error: string }[];
+      error?: string;
+    }>("/api/agent/sessions/delete", { provider, sessionIds }),
   searchWorkspaceFiles: (workspacePath: string, q: string, limit = 20) => {
     const qs = new URLSearchParams({
       workspacePath,
@@ -694,6 +734,76 @@ export const novaApi = {
     postJson<{ ok: boolean; backupPath?: string; error?: string }>("/api/hooks/antigravity", {
       action,
     }),
+  getCodexHooks: () => getJson<{ ok: boolean; status?: import("../types").CodexHookStatus; error?: string }>("/api/codex/hooks"),
+  setCodexHooks: (enabled: boolean) => postJson<{ ok: boolean; status?: import("../types").CodexHookStatus; error?: string }>("/api/codex/hooks", { enabled }),
+  getClaudeAdmin: (workspacePath?: string) => {
+    const qs = workspacePath ? `?workspacePath=${encodeURIComponent(workspacePath)}` : "";
+    return getJson<{ ok: boolean; overview?: import("../types").ClaudeAdminOverview; error?: string }>(
+      `/api/claude/admin${qs}`
+    );
+  },
+  setClaudeHooks: (install: boolean) => postJson<{ ok: boolean; installed?: boolean; error?: string }>("/api/claude/admin", { install }),
+  previewClaudeHooks: (install: boolean) => postJson<{ ok: boolean; diff?: string; error?: string }>("/api/claude/admin/hooks/preview", { install }),
+  readClaudeCustomization: (payload: {
+    kind: "skill" | "agent" | "rules";
+    scope: "global" | "workspace";
+    name?: string;
+    workspacePath?: string;
+  }) => postJson<{ ok: boolean; content?: string; error?: string }>("/api/claude/admin/customization/read", payload),
+  writeClaudeCustomization: (payload: {
+    kind: "skill" | "agent" | "rules";
+    scope: "global" | "workspace";
+    name?: string;
+    content: string;
+    workspacePath?: string;
+  }) => postJson<{ ok: boolean; error?: string }>("/api/claude/admin/customization/write", payload),
+  deleteClaudeCustomization: (payload: {
+    kind: "skill" | "agent" | "rules";
+    scope: "global" | "workspace";
+    name?: string;
+    workspacePath?: string;
+  }) => postJson<{ ok: boolean; error?: string }>("/api/claude/admin/customization/delete", payload),
+  saveClaudePermissions: (permissions: import("../types").ClaudePermissions) =>
+    postJson<{ ok: boolean; error?: string }>("/api/claude/admin/permissions", permissions),
+  manageClaudeMcp: (action: "add" | "remove", server?: import("../types").ClaudeMcpServer) =>
+    postJson<{ ok: boolean; error?: string }>("/api/claude/admin/mcp", { action, server }),
+  toggleClaudePlugin: (name: string, enabled: boolean) =>
+    postJson<{ ok: boolean; error?: string }>("/api/claude/admin/plugin", { name, enabled }),
+  deleteClaudeStorageSession: (sessionId: string) =>
+    postJson<{ ok: boolean; error?: string }>("/api/claude/admin/storage/delete", { sessionId }),
+  getCodexAdminOverview: (workspacePath?: string) => {
+    const qs = workspacePath ? `?workspacePath=${encodeURIComponent(workspacePath)}` : "";
+    return getJson<{ ok: boolean; overview?: import("../types").CodexAdminOverview; error?: string }>(
+      `/api/codex/admin${qs}`
+    );
+  },
+  readCodexCustomization: (payload: {
+    kind: "skill" | "agent" | "rules";
+    scope: "global" | "workspace";
+    name?: string;
+    workspacePath?: string;
+  }) => postJson<{ ok: boolean; content?: string; error?: string }>("/api/codex/admin/customization/read", payload),
+  writeCodexCustomization: (payload: {
+    kind: "skill" | "agent" | "rules";
+    scope: "global" | "workspace";
+    name?: string;
+    content: string;
+    workspacePath?: string;
+  }) => postJson<{ ok: boolean; error?: string }>("/api/codex/admin/customization/write", payload),
+  deleteCodexCustomization: (payload: {
+    kind: "skill" | "agent" | "rules";
+    scope: "global" | "workspace";
+    name?: string;
+    workspacePath?: string;
+  }) => postJson<{ ok: boolean; error?: string }>("/api/codex/admin/customization/delete", payload),
+  saveCodexPermissions: (permissions: import("../types").CodexPermissions) =>
+    postJson<{ ok: boolean; error?: string }>("/api/codex/admin/permissions", permissions),
+  manageCodexMcp: (action: "add" | "remove", server?: import("../types").CodexMcpServer) =>
+    postJson<{ ok: boolean; error?: string }>("/api/codex/admin/mcp", { action, server }),
+  toggleCodexPlugin: (name: string, enabled: boolean) =>
+    postJson<{ ok: boolean; error?: string }>("/api/codex/admin/plugin", { name, enabled }),
+  deleteCodexStorageSession: (sessionId: string) =>
+    postJson<{ ok: boolean; error?: string }>("/api/codex/admin/storage/delete", { sessionId }),
 
   captureScreenSnip: () =>
     postJson<{ ok: boolean; dataUrl?: string; error?: string }>("/api/context/snip", {}),

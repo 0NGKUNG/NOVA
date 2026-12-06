@@ -1341,8 +1341,15 @@ export const SessionTelemetryView: React.FC<SessionTelemetryViewProps> = ({
 
   const isAgySession =
     session.runtimeProvider === "agy" ||
+    session.runtimeProvider === "codex_cli" ||
+    session.runtimeProvider === "claude_cli" ||
     session.agent === "agy" ||
-    session.agent === "antigravity";
+    session.agent === "antigravity" ||
+    session.agent === "codex" ||
+    session.agent === "codex_cli" ||
+    session.agent === "claude" ||
+    session.agent === "claude_code" ||
+    session.agent === "claude_cli";
 
   useEffect(() => {
     setRewindTargetIdx(null);

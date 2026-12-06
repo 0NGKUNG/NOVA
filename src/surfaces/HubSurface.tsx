@@ -1,10 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  CalendarDays,
   Check,
   ChevronRight,
-  Cpu,
-  MessageSquare,
   Plus,
   Search,
   SlidersHorizontal,
@@ -20,19 +17,25 @@ import {
 } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { normalizeCalendarDotTags, normalizeCalendarTags } from "../lib/calendarStore";
+import { useRailIndicator } from "../lib/useRailIndicator";
 import { Nova } from "../components/Nova";
 import { NovaSelect, NovaSwitch, SettingRow, StatusBanner } from "../components/NovaSwitch";
+import { SlidingRailPill } from "../components/SlidingRailPill";
+import { TabStage } from "../components/TabStage";
 import { AgentsFocusTarget, AgentsSettingsSection } from "../components/AgentsSettingsSection";
 import type { AgyDesktopAppHooksExtras } from "../components/AgyWorkspaceAdminSection";
 import { ChatSettingsSection } from "../components/ChatSettingsSection";
+import {
+  AgentModuleIcon,
+  CalendarModuleIcon,
+  ChatModuleIcon,
+} from "../components/NovaIcons";
 
 interface HubSurfaceProps {
   snapshot: NovaSnapshot;
 }
 
 type SettingsSection = "general" | "agents" | "chat" | "calendar" | "focus";
-
-const HUB_SECTION_ORDER: SettingsSection[] = ["general", "agents", "chat", "calendar", "focus"];
 
 function formatAppPresetLabel(preset?: string): string {
   switch (preset) {
@@ -51,17 +54,12 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
   const { settings, agyHooks } = snapshot;
 
   const [section, setSection] = useState<SettingsSection>("general");
-  const [sectionSwitchSeq, setSectionSwitchSeq] = useState(0);
-  const [sectionDir, setSectionDir] = useState<"down" | "up">("down");
   const [focusAgent, setFocusAgent] = useState<AgentsFocusTarget | null>(null);
   const [sidebarSearch, setSidebarSearch] = useState("");
+  const hubNavRef = useRef<HTMLElement | null>(null);
   const switchSection = useCallback(
     (next: SettingsSection) => {
       if (next !== section) {
-        setSectionDir(
-          HUB_SECTION_ORDER.indexOf(next) >= HUB_SECTION_ORDER.indexOf(section) ? "down" : "up"
-        );
-        setSectionSwitchSeq((n) => n + 1);
         setSection(next);
       }
     },
@@ -189,21 +187,21 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
       label: "Agents",
         keywords:
         "agents cli agy codex antigravity app desktop hooks.json backup rules auto-approve risk turbo preset activity pill chime default model effort permission usage sandbox account plugins skills mcp servers settings.json tier version update login custom agents trusted workspaces conversations compact clean remote control rules AGENTS.md GEMINI.md",
-      icon: <Cpu size={15} />,
+      icon: <AgentModuleIcon active={section === "agents"} size={15} />,
     },
     {
       id: "chat",
       label: "Chat",
       keywords:
         "chat ai everyday gemini openai claude anthropic groq openrouter ollama lm studio local api key persona system prompt temporary ephemeral model temperature history",
-      icon: <MessageSquare size={15} />,
+      icon: <ChatModuleIcon active={section === "chat"} size={15} />,
     },
     {
       id: "calendar",
       label: "Calendar",
       keywords:
         "calendar week start monday sunday tags repeat dots reminders notifications upcoming events",
-      icon: <CalendarDays size={15} />,
+      icon: <CalendarModuleIcon active={section === "calendar"} size={15} />,
     },
     {
       id: "focus",
@@ -220,7 +218,12 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
     return navItems.filter(
       (n) => n.label.toLowerCase().includes(q) || n.keywords.includes(q)
     );
-  }, [sidebarSearch]);
+  }, [sidebarSearch, section]);
+  const hubNavIndicator = useRailIndicator(
+    hubNavRef,
+    section,
+    `${filteredNav.length}:${sidebarSearch}`
+  );
 
   const presetLabel = agyHooks.detectedAppPreset
     ? formatAppPresetLabel(agyHooks.detectedAppPreset)
@@ -843,11 +846,20 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
             />
           </div>
 
-          <nav className="hub-nav-list" aria-label="Settings sections">
+          <nav
+            ref={hubNavRef}
+            className="hub-nav-list has-sliding-pill"
+            role="tablist"
+            aria-orientation="vertical"
+            aria-label="Settings sections"
+          >
+            <SlidingRailPill indicator={hubNavIndicator} />
             {filteredNav.map((item) => (
               <button
                 key={item.id}
                 type="button"
+                role="tab"
+                aria-selected={section === item.id}
                 className={`hub-nav-btn ${section === item.id ? "active" : ""}`}
                 onClick={() => switchSection(item.id)}
               >
@@ -868,12 +880,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
 
         {/* MAIN SETTINGS CONTENT */}
         <main className={`nova-hub-main ${section === "agents" ? "is-agents-view" : ""}`}>
-          <div
-            key={section}
-            className={`hub-section-stage ${
-              sectionSwitchSeq > 0 ? (sectionDir === "down" ? "is-down" : "is-up") : ""
-            }`}
-          >
+          <TabStage stageKey={section} className="hub-section-stage">
           {/* 1. GENERAL */}
           {section === "general" && (
             <div className="hub-section">
@@ -1214,7 +1221,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
               }}
             />
           )}
-          </div>
+          </TabStage>
         </main>
       </div>
     </div>

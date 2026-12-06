@@ -42,6 +42,9 @@ import {
 } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { pickDirectoryDialog } from "../lib/nativeDialog";
+import { useRailIndicator } from "../lib/useRailIndicator";
+import { SlidingRailPill } from "./SlidingRailPill";
+import { TabStage } from "./TabStage";
 import {
   fetchAgentUsage,
   invalidateAndRefreshAgentUsage,
@@ -132,19 +135,6 @@ interface AgyWorkspaceAdminSectionProps {
 type AdminSubTab = AgyEmbeddedSubTab;
 type SkillScopeFilter = "all" | "workspace" | "global" | "plugin";
 
-const AGY_RAIL_ORDER: AdminSubTab[] = [
-  "quota",
-  "plugins",
-  "skills",
-  "rules",
-  "mcp",
-  "defaults",
-  "permissions",
-  "storage",
-  "app_hooks",
-  "app_rules",
-];
-
 interface InlineEditorState {
   title: string;
   subtitle: string;
@@ -194,16 +184,12 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
   const lastHandledFocusTokenRef = useRef<number | null>(
     embedded && focusRequest?.token ? focusRequest.token : null
   );
-  const [railSwitchSeq, setRailSwitchSeq] = useState(0);
-  const [railDir, setRailDir] = useState<"down" | "up">("down");
+  const railNavRef = useRef<HTMLElement | null>(null);
+  const railIndicator = useRailIndicator(railNavRef, activeSubTab);
 
   const switchSubTab = useCallback(
     (next: AdminSubTab) => {
       if (next !== activeSubTab) {
-        setRailDir(
-          AGY_RAIL_ORDER.indexOf(next) >= AGY_RAIL_ORDER.indexOf(activeSubTab) ? "down" : "up"
-        );
-        setRailSwitchSeq((n) => n + 1);
         setActiveSubTab(next);
         setEditor(null);
       }
@@ -223,10 +209,6 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
     lastHandledFocusTokenRef.current = focusRequest.token;
     const prev = activeSubTabRef.current;
     if (focusRequest.tab !== prev) {
-      setRailDir(
-        AGY_RAIL_ORDER.indexOf(focusRequest.tab) >= AGY_RAIL_ORDER.indexOf(prev) ? "down" : "up"
-      );
-      setRailSwitchSeq((n) => n + 1);
       setActiveSubTab(focusRequest.tab);
       setEditor(null);
     }
@@ -2227,12 +2209,18 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
                 : overview?.permissions?.[bucket] ?? [];
             return (
               <div key={bucket} className="agy-rule-bucket">
-                <div className={`agy-rule-bucket-title is-${bucket}`}>
-                  {bucket.toUpperCase()} ({entries.length})
+                <div className="agy-rule-bucket-head">
+                  <div className={`agy-rule-bucket-title is-${bucket}`}>
+                    <span className={`agy-rule-bucket-dot is-${bucket}`} aria-hidden="true" />
+                    <span>{bucket.toUpperCase()}</span>
+                  </div>
+                  <span className={`agent-rail-count ${entries.length === 0 ? "is-zero" : ""}`}>
+                    {entries.length}
+                  </span>
                 </div>
                 {entries.length === 0 ? (
-                  <div className="muted-note" style={{ fontSize: 12 }}>
-                    None
+                  <div className="muted-note" style={{ fontSize: 11.5 }}>
+                    No rules configured
                   </div>
                 ) : (
                   <div className="agy-rule-chips">
@@ -2896,11 +2884,13 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
           {renderRailHeader?.(adminActions)}
 
           <nav
-            className="agent-rail-nav"
+            ref={railNavRef}
+            className="agent-rail-nav has-sliding-pill"
             role="tablist"
             aria-orientation="vertical"
             aria-label="Antigravity sections"
           >
+            <SlidingRailPill indicator={railIndicator} />
             <div className="agent-rail-group-label">Global</div>
 
             {renderQuotaTab && (
@@ -3077,12 +3067,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
             />
           )}
 
-          <div
-            key={activeSubTab}
-            className={`agent-rail-stage ${
-              railSwitchSeq > 0 ? (railDir === "down" ? "is-down" : "is-up") : ""
-            }`}
-          >
+          <TabStage stageKey={activeSubTab} className="agent-rail-stage">
             {activeSubTab === "defaults" &&
               renderDefaultsTab &&
               renderDefaultsTab({
@@ -3118,7 +3103,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
               </>
             )}
             {activeSubTab === "app_rules" && desktopApp?.renderAppRulesPanel()}
-          </div>
+          </TabStage>
         </div>
         {switchModal}
       </div>

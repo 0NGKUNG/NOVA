@@ -45,6 +45,11 @@ export const CHAT_PROVIDER_CATALOG: readonly ChatProviderDescriptor[] = [
     hint: "Zero-key subscription relay via codex.exe (read-only)",
   },
   {
+    id: "cli_claude", label: "Claude Code", shortLabel: "Claude", group: "cli",
+    requiresKey: false, defaultModel: "", models: [],
+    hint: "Zero-key subscription relay via claude.exe",
+  },
+  {
     id: "gemini",
     label: "Google Gemini",
     shortLabel: "Gemini",

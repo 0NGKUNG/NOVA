@@ -6,14 +6,18 @@ import {
   ExternalLink,
   Gauge,
   LogIn,
+  LogOut,
   Monitor,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
+  Shield,
   Star,
   Terminal,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   AgentAccountUsageEntry,
@@ -42,7 +46,13 @@ import {
   OrchestratorRoleSelect,
 } from "./OrchestratorRoleSelect";
 import { invalidateAndRefreshAgentUsage, useAgentUsage } from "../agents/usageCache";
-import { AgentBrandIcon } from "./AgentComposer";
+import { useRailIndicator } from "../lib/useRailIndicator";
+import { AgentBrandIcon } from "./NovaIcons";
+import { SlidingRailPill } from "./SlidingRailPill";
+import { TabStage } from "./TabStage";
+import { CodexHooksSection } from "./CodexHooksSection";
+import { CodexWorkspaceAdminSection } from "./CodexWorkspaceAdminSection";
+import { ClaudeWorkspaceAdminSection } from "./ClaudeWorkspaceAdminSection";
 import { AgentUsageWindowList, formatFetchedAge, getUsageTone } from "./AgentUsagePopover";
 import {
   AgyAdminHeaderActions,
@@ -68,268 +78,326 @@ interface AgentsSettingsSectionProps {
 function formatBrandTabLabel(agent: AgentDescriptor): string {
   if (agent.id === "agy") return "Antigravity";
   if (agent.id === "codex_cli") return "Codex";
+  if (agent.id === "claude_cli") return "Claude";
   return agent.displayName;
 }
 
-const CodexAccountsUsageSection: React.FC<{
+const AgentAccountSection: React.FC<{
+  provider: "codex_cli" | "claude_cli";
   config: AgentDefaultConfig;
-}> = ({ config }) => {
+  onAccountChanged?: () => void;
+}> = ({ provider, config, onAccountChanged }) => {
+  const providerName = provider === "claude_cli" ? "Claude Code" : "Codex";
+  const envName = provider === "claude_cli" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
+  const supportsUsage = provider === "codex_cli";
   const [accounts, setAccounts] = useState<AgentAccountUsageEntry[]>([]);
   const [loading, setLoading] = useState(true);
-  const [fetchedAt, setFetchedAt] = useState(0);
-  const [banner, setBanner] = useState<{
-    tone: "info" | "success" | "error";
-    text: string;
-  } | null>(null);
-
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [newLabel, setNewLabel] = useState("");
   const [adding, setAdding] = useState(false);
-  const [switchingId, setSwitchingId] = useState<string | null>(null);
-  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [banner, setBanner] = useState<{ tone: "info" | "success" | "error"; text: string } | null>(null);
   const [loginStatus, setLoginStatus] = useState<CodexLoginStatus | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
-  const profileSignature = `${config.activeAccountId ?? "default"}|${(config.accounts ?? [])
+  const profileSignature = `${config.activeAccountId ?? "default"}|${config.defaultAccountLabel ?? ""}|${(
+    config.accounts ?? []
+  )
     .map((a) => `${a.id}:${a.label}`)
     .join(",")}`;
 
   const loadAccounts = useCallback(async (force: boolean) => {
     setLoading(true);
     try {
-      const res = await novaApi.fetchAgentAccountsUsage("codex_cli", force);
+      const res = await novaApi.fetchAgentAccountsUsage(provider, force);
       if (res.ok && res.accounts) {
         setAccounts(res.accounts);
-        setFetchedAt(Date.now());
-      } else if (res.error) {
-        setBanner({ tone: "error", text: res.error });
+      } else {
+        setBanner({ tone: "error", text: res.error || `Could not load ${providerName} accounts.` });
       }
-    } catch (err) {
+    } catch (error) {
       setBanner({
         tone: "error",
-        text: err instanceof Error ? err.message : "Could not load Codex accounts.",
+        text: error instanceof Error ? error.message : `Could not load ${providerName} accounts.`,
       });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [provider, providerName, profileSignature]);
 
   useEffect(() => {
     void loadAccounts(false);
-  }, [loadAccounts, profileSignature]);
+  }, [loadAccounts]);
 
-  // Poll Codex guided login while awaiting browser completion
+  useEffect(() => {
+    let cancelled = false;
+    void novaApi.getAgentAccountLoginStatus(provider).then((res) => {
+      if (!cancelled && res.ok && res.status?.active) setLoginStatus(res.status);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [provider]);
+
   useEffect(() => {
     if (!loginStatus?.active) return;
     let cancelled = false;
     const id = window.setInterval(async () => {
       try {
-        const res = await novaApi.getAgentAccountLoginStatus();
+        const res = await novaApi.getAgentAccountLoginStatus(provider);
         if (cancelled || !res.ok || !res.status) return;
         setLoginStatus(res.status);
         if (!res.status.active) {
           if (res.status.phase === "completed") {
-            setBanner({
-              tone: "success",
-              text: "Signed in to Codex account. Refreshing usage…",
-            });
-            invalidateAndRefreshAgentUsage("codex_cli");
-            void loadAccounts(true);
+            setBanner({ tone: "success", text: `Signed in to ${providerName}. Refreshing profiles…` });
+            if (supportsUsage) invalidateAndRefreshAgentUsage(provider);
+            await loadAccounts(true);
+            onAccountChanged?.();
           } else if (res.status.phase === "failed") {
-            setBanner({
-              tone: "error",
-              text: res.status.message || "Codex sign-in did not complete.",
-            });
+            setBanner({ tone: "error", text: res.status.message || `${providerName} sign-in did not complete.` });
           }
         }
-      } catch {
-        // transient poll hiccup
-      }
+      } catch { /* transient poll hiccup */ }
     }, 1200);
-    return () => {
-      cancelled = true;
-      window.clearInterval(id);
-    };
-  }, [loginStatus?.active, loadAccounts]);
+    return () => { cancelled = true; window.clearInterval(id); };
+  }, [loginStatus?.active, loadAccounts, onAccountChanged, provider, providerName, supportsUsage]);
 
-  const startLoginFor = async (accountId: string) => {
-    setBanner(null);
-    setCopiedUrl(false);
-    try {
-      const res = await novaApi.startAgentAccountLogin("codex_cli", accountId);
-      if (res.ok && res.status) {
-        setLoginStatus(res.status);
-        if (!res.status.active && res.status.phase === "completed") {
-          invalidateAndRefreshAgentUsage("codex_cli");
-          void loadAccounts(true);
-        }
-      } else {
-        setBanner({ tone: "error", text: res.error || "Could not start Codex sign-in." });
-      }
-    } catch (err) {
-      setBanner({
-        tone: "error",
-        text: err instanceof Error ? err.message : "Could not start Codex sign-in.",
-      });
-    }
-  };
-
-  const handleCreateAccount = async () => {
-    const trimmed = newLabel.trim();
-    if (!trimmed || adding) return;
+  const handleAddAccount = async () => {
+    const label = newLabel.trim();
+    if (!label || adding) return;
     setAdding(true);
     setBanner(null);
     try {
-      const res = await novaApi.addAgentAccount("codex_cli", trimmed);
-      if (res.ok && res.profile) {
-        setNewLabel("");
-        setAddOpen(false);
-        await startLoginFor(res.profile.id);
-        void loadAccounts(true);
-      } else {
-        setBanner({ tone: "error", text: res.error || "Could not create account profile." });
+      const res = await novaApi.addAgentAccount(provider, label);
+      if (!res.ok || !res.profile) {
+        throw new Error(res.error || `Could not create ${providerName} profile.`);
       }
-    } catch (err) {
+      setNewLabel("");
+      setAddOpen(false);
+      await loadAccounts(true);
+      onAccountChanged?.();
+      setBanner({
+        tone: "info",
+        text: `Created isolated profile "${res.profile.label}". Click Sign in next to it to authenticate.`,
+      });
+    } catch (error) {
       setBanner({
         tone: "error",
-        text: err instanceof Error ? err.message : "Could not create account profile.",
+        text: error instanceof Error ? error.message : `Could not create ${providerName} profile.`,
       });
     } finally {
       setAdding(false);
     }
   };
 
-  const handleSelectAccount = async (accountId: string) => {
-    setSwitchingId(accountId);
+  const handleSelectAccount = async (accountId: string, label: string) => {
+    setBusyId(accountId);
     setBanner(null);
     try {
-      const res = await novaApi.selectAgentAccount("codex_cli", accountId);
-      if (res.ok) {
-        invalidateAndRefreshAgentUsage("codex_cli");
-        await loadAccounts(false);
-      } else {
-        setBanner({ tone: "error", text: res.error || "Could not switch Codex account." });
-      }
-    } catch (err) {
+      const res = await novaApi.selectAgentAccount(provider, accountId);
+      if (!res.ok) throw new Error(res.error || `Could not switch ${providerName} account.`);
+      if (supportsUsage) invalidateAndRefreshAgentUsage(provider);
+      await loadAccounts(false);
+      onAccountChanged?.();
+      setBanner({ tone: "success", text: `Switched active ${providerName} profile to "${label}".` });
+    } catch (error) {
       setBanner({
         tone: "error",
-        text: err instanceof Error ? err.message : "Could not switch Codex account.",
+        text: error instanceof Error ? error.message : `Could not switch ${providerName} account.`,
       });
     } finally {
-      setSwitchingId(null);
+      setBusyId(null);
     }
   };
 
-  const handleRemoveAccount = async (entry: AgentAccountUsageEntry) => {
-    if (entry.isDefault) return;
-    setRemovingId(entry.id);
+  const startRenameAccount = (acc: AgentAccountUsageEntry) => {
+    setBanner(null);
+    setRenamingId(acc.id);
+    setRenameValue(acc.label);
+  };
+
+  const handleRenameAccount = async (acc: AgentAccountUsageEntry) => {
+    const label = renameValue.replace(/\s+/g, " ").trim();
+    if (!label) {
+      setBanner({ tone: "error", text: "Profile name cannot be empty." });
+      return;
+    }
+    if (label === acc.label) {
+      setRenamingId(null);
+      return;
+    }
+    setBusyId(acc.id);
     setBanner(null);
     try {
-      const res = await novaApi.removeAgentAccount("codex_cli", entry.id);
-      if (res.ok) {
-        invalidateAndRefreshAgentUsage("codex_cli");
-        await loadAccounts(true);
-      } else {
-        setBanner({ tone: "error", text: res.error || "Could not remove Codex account." });
-      }
-    } catch (err) {
+      const res = await novaApi.renameAgentAccount(provider, acc.id, label);
+      if (!res.ok) throw new Error(res.error || `Could not rename ${providerName} profile.`);
+      const savedLabel = res.label || label;
+      setAccounts((current) =>
+        current.map((entry) => (entry.id === acc.id ? { ...entry, label: savedLabel } : entry))
+      );
+      setRenamingId(null);
+      await loadAccounts(false);
+      onAccountChanged?.();
+    } catch (error) {
       setBanner({
         tone: "error",
-        text: err instanceof Error ? err.message : "Could not remove Codex account.",
+        text: error instanceof Error ? error.message : `Could not rename ${providerName} profile.`,
       });
     } finally {
-      setRemovingId(null);
+      setBusyId(null);
     }
   };
 
-  const activeLoginLabel =
-    accounts.find((a) => a.id === loginStatus?.accountId)?.label ??
-    config.accounts?.find((a) => a.id === loginStatus?.accountId)?.label ??
-    "Codex";
+  const handleRemoveAccount = async (acc: AgentAccountUsageEntry) => {
+    if (acc.isDefault) return;
+    if (!window.confirm(`Remove isolated NOVA profile "${acc.label}"? Its local credentials in ${envName} will be deleted.`)) {
+      return;
+    }
+    setBusyId(acc.id);
+    setBanner(null);
+    try {
+      const res = await novaApi.removeAgentAccount(provider, acc.id);
+      if (!res.ok) throw new Error(res.error || `Could not remove ${providerName} profile.`);
+      if (supportsUsage) invalidateAndRefreshAgentUsage(provider);
+      await loadAccounts(false);
+      onAccountChanged?.();
+    } catch (error) {
+      setBanner({
+        tone: "error",
+        text: error instanceof Error ? error.message : `Could not remove ${providerName} profile.`,
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const startLogin = async (accountId?: string) => {
+    setBanner(null);
+    setCopiedUrl(false);
+    try {
+      const res = await novaApi.startAgentAccountLogin(provider, accountId);
+      if (res.ok && res.status) {
+        setLoginStatus(res.status);
+        if (!res.status.active && res.status.phase === "completed") {
+          if (supportsUsage) invalidateAndRefreshAgentUsage(provider);
+          await loadAccounts(true);
+          onAccountChanged?.();
+        }
+      } else {
+        setBanner({ tone: "error", text: res.error || `Could not start ${providerName} sign-in.` });
+      }
+    } catch (error) {
+      setBanner({
+        tone: "error",
+        text: error instanceof Error ? error.message : `Could not start ${providerName} sign-in.`,
+      });
+    }
+  };
+
+  const handleLogout = async (acc: AgentAccountUsageEntry) => {
+    setBusyId(acc.id);
+    setBanner(null);
+    try {
+      const res = await novaApi.logoutAgentAccount(provider, acc.id);
+      if (!res.ok) throw new Error(res.error || `Could not sign out of ${providerName}.`);
+      if (supportsUsage) invalidateAndRefreshAgentUsage(provider);
+      await loadAccounts(true);
+      onAccountChanged?.();
+      setBanner({ tone: "success", text: `Signed out "${acc.label}".` });
+    } catch (error) {
+      setBanner({
+        tone: "error",
+        text: error instanceof Error ? error.message : `Could not sign out of ${providerName}.`,
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   return (
     <div className="agent-settings-usage agent-rail-usage-root">
       <div className="agent-rail-panel-head">
         <div>
-          <h3>Accounts &amp; Quota</h3>
+          <h3>{supportsUsage ? "Accounts & Quota" : "Accounts & Sign-in"}</h3>
           <p className="agent-rail-panel-desc">
-            {accounts.length > 0
-              ? `${accounts.length} account${accounts.length === 1 ? "" : "s"}`
-              : "Codex CLI profiles"}
-            {fetchedAt > 0 && !loading ? ` · Updated ${formatFetchedAge(fetchedAt)}` : ""}
+            Switch between isolated {providerName} profiles ({envName})
           </p>
         </div>
         <div className="agent-usage-head-actions">
           <button
             type="button"
             className="nova-btn nova-btn-ghost nova-btn-xs agent-account-action-btn"
-            title="Add an isolated Codex CLI account profile"
-            onClick={() => setAddOpen((v) => !v)}
+            disabled={adding}
+            title={`Create another isolated ${providerName} profile`}
+            onClick={() => setAddOpen((prev) => !prev)}
           >
             <Plus size={12} />
             <span>Add account</span>
           </button>
-          <div className="agent-action-group" role="group" aria-label="Codex usage actions">
-            <button
-              type="button"
-              className="agent-action-group-btn"
-              disabled={loading}
-              title="Refresh usage quota across all Codex accounts"
-              aria-label="Refresh Codex usage"
-              onClick={() => void loadAccounts(true)}
-            >
-              <RefreshCw size={12} className={loading ? "spinning" : undefined} />
-              <span>Refresh</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            className="agent-action-group-btn"
+            disabled={loading}
+            title={`Refresh all ${providerName} profiles`}
+            onClick={() => void loadAccounts(true)}
+          >
+            <RefreshCw size={12} className={loading ? "spinning" : undefined} />
+            <span>Refresh</span>
+          </button>
         </div>
       </div>
 
-      {banner && (
-        <div style={{ marginBottom: 10 }}>
-          <StatusBanner
-            tone={banner.tone}
-            message={banner.text}
-            onDismiss={() => setBanner(null)}
-          />
+      <div className="codex-account-isolated-note" role="note">
+        <div className="codex-account-isolated-copy">
+          <strong>Isolated NOVA {providerName} profiles</strong>
+          <span>
+            Each profile keeps its own credentials, sessions, and settings under{" "}
+            <code>{envName}</code> without overwriting Desktop App credentials.
+          </span>
         </div>
-      )}
+        <span className="codex-account-isolated-pill">
+          {accounts.length || 1} profile{(accounts.length || 1) === 1 ? "" : "s"}
+        </span>
+      </div>
 
       {addOpen && (
-        <div className="codex-add-account-form">
+        <div className="agy-account-login-inline" style={{ marginBottom: 10 }}>
           <input
+            type="text"
             className="nova-input"
-            placeholder="Account label"
+            placeholder="Profile label (e.g. Work, Personal, Client)"
+            aria-label="New profile label"
+            maxLength={60}
             value={newLabel}
-            maxLength={32}
             onChange={(e) => setNewLabel(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && newLabel.trim()) {
-                void handleCreateAccount();
-              } else if (e.key === "Escape") {
-                setAddOpen(false);
-              }
+              if (e.key === "Enter") void handleAddAccount();
+              else if (e.key === "Escape") setAddOpen(false);
             }}
           />
           <button
             type="button"
             className="nova-btn nova-btn-primary nova-btn-xs"
-            disabled={!newLabel.trim() || adding}
-            onClick={() => void handleCreateAccount()}
+            disabled={adding || !newLabel.trim()}
+            onClick={() => void handleAddAccount()}
           >
-            <LogIn size={12} />
-            <span>{adding ? "Creating…" : "Create & Sign in"}</span>
+            <Plus size={12} />
+            <span>{adding ? "Creating…" : "Create profile"}</span>
           </button>
           <button
             type="button"
             className="nova-btn nova-btn-ghost nova-btn-xs"
-            onClick={() => {
-              setAddOpen(false);
-              setNewLabel("");
-            }}
+            disabled={adding}
+            onClick={() => setAddOpen(false)}
           >
             Cancel
           </button>
+        </div>
+      )}
+
+      {banner && (
+        <div style={{ marginBottom: 10 }}>
+          <StatusBanner tone={banner.tone} message={banner.text} onDismiss={() => setBanner(null)} />
         </div>
       )}
 
@@ -338,7 +406,10 @@ const CodexAccountsUsageSection: React.FC<{
           <div className="agy-login-drawer-head">
             <span className="agy-login-drawer-title">
               <RefreshCw size={12} className="spinning" />
-              <strong>Waiting for ChatGPT sign-in ({activeLoginLabel})…</strong>
+              <strong>
+                Waiting for {providerName} sign-in
+                {loginStatus.accountId ? ` (${loginStatus.accountId})` : ""}…
+              </strong>
             </span>
             <div className="nova-btn-group">
               {loginStatus.authUrl && (
@@ -346,12 +417,10 @@ const CodexAccountsUsageSection: React.FC<{
                   <button
                     type="button"
                     className="nova-btn nova-btn-ghost nova-btn-xs"
-                    title="Copy URL to sign into a 2nd account in an Incognito or Work browser profile"
                     onClick={async () => {
-                      if (!loginStatus.authUrl) return;
-                      await novaApi.copyToClipboard(loginStatus.authUrl);
+                      await novaApi.copyToClipboard(loginStatus.authUrl!);
                       setCopiedUrl(true);
-                      window.setTimeout(() => setCopiedUrl(false), 2000);
+                      window.setTimeout(() => setCopiedUrl(false), 1800);
                     }}
                   >
                     {copiedUrl ? <Check size={11} /> : <Copy size={11} />}
@@ -360,9 +429,7 @@ const CodexAccountsUsageSection: React.FC<{
                   <button
                     type="button"
                     className="nova-btn nova-btn-ghost nova-btn-xs"
-                    onClick={() => {
-                      if (loginStatus.authUrl) void novaApi.openExternalUrl(loginStatus.authUrl);
-                    }}
+                    onClick={() => void novaApi.openExternalUrl(loginStatus.authUrl!)}
                   >
                     <ExternalLink size={11} />
                     <span>Open browser</span>
@@ -373,7 +440,7 @@ const CodexAccountsUsageSection: React.FC<{
                 type="button"
                 className="nova-btn nova-btn-deny nova-btn-xs"
                 onClick={async () => {
-                  await novaApi.cancelAgentAccountLogin();
+                  await novaApi.cancelAgentAccountLogin(provider);
                   setLoginStatus(null);
                 }}
               >
@@ -382,8 +449,8 @@ const CodexAccountsUsageSection: React.FC<{
             </div>
           </div>
           <span className="muted-note" style={{ fontSize: 11.5 }}>
-            Complete sign-in in your browser. Tip: use <strong>Copy link</strong> in an Incognito or
-            Work browser profile to sign into a different ChatGPT account.
+            Complete sign-in in your browser. Credentials are saved only in that profile&apos;s{" "}
+            <code>{envName}</code> folder.
           </span>
         </div>
       )}
@@ -391,99 +458,155 @@ const CodexAccountsUsageSection: React.FC<{
       {loading && accounts.length === 0 ? (
         <div className="agent-usage-state">
           <RefreshCw size={12} className="spinning" />
-          <span>Checking Codex accounts &amp; usage…</span>
+          <span>Checking {providerName} profiles…</span>
         </div>
       ) : (
         <div className="codex-accounts-list">
-          {accounts.map((entry) => (
-            <div
-              key={entry.id}
-              className={`codex-account-card ${entry.isActive ? "is-active" : ""}`}
-            >
-              <div className="codex-account-head">
-                <div className="codex-account-identity">
-                  <strong>{entry.label}</strong>
-                  {entry.isActive && <span className="agent-tab-default-pill">Active</span>}
-                  {entry.planType && <span className="workspace-chip">{entry.planType}</span>}
-                  {entry.email ? (
-                    <span className="muted-note codex-account-email">{entry.email}</span>
-                  ) : !entry.signedIn ? (
-                    <span className="badge-warn">Not signed in</span>
-                  ) : null}
-                </div>
-
-                <div className="nova-btn-group">
-                  {!entry.signedIn ? (
-                    <button
-                      type="button"
-                      className="nova-btn nova-btn-primary nova-btn-xs"
-                      disabled={Boolean(loginStatus?.active)}
-                      onClick={() => void startLoginFor(entry.id)}
-                    >
-                      <LogIn size={11} />
-                      <span>Sign in</span>
-                    </button>
-                  ) : (
-                    <>
-                      {!entry.isActive && (
+          {accounts.map((acc) => {
+            const busy = busyId === acc.id;
+            return (
+              <div
+                key={acc.id}
+                className={`codex-account-card ${acc.isActive ? "is-active" : ""}`}
+              >
+                <div className="codex-account-head">
+                  <div className="codex-account-identity">
+                    {renamingId === acc.id ? (
+                      <div className="codex-account-rename-inline">
+                        <input
+                          type="text"
+                          className="nova-input codex-account-rename-input"
+                          aria-label={`Rename ${acc.label}`}
+                          maxLength={60}
+                          autoFocus
+                          disabled={busy}
+                          value={renameValue}
+                          onChange={(e) => setRenameValue(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") void handleRenameAccount(acc);
+                            else if (e.key === "Escape") setRenamingId(null);
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="nova-btn nova-btn-primary nova-btn-xs"
+                          disabled={busy || !renameValue.trim()}
+                          title="Save profile name"
+                          onClick={() => void handleRenameAccount(acc)}
+                        >
+                          <Check size={11} />
+                        </button>
                         <button
                           type="button"
                           className="nova-btn nova-btn-ghost nova-btn-xs"
-                          disabled={switchingId === entry.id}
-                          onClick={() => void handleSelectAccount(entry.id)}
+                          disabled={busy}
+                          title="Cancel rename"
+                          onClick={() => setRenamingId(null)}
                         >
-                          <span>{switchingId === entry.id ? "Switching…" : "Use account"}</span>
+                          <X size={11} />
                         </button>
+                      </div>
+                    ) : (
+                      <strong
+                        onDoubleClick={() => startRenameAccount(acc)}
+                        title="Double-click to rename profile"
+                      >
+                        {acc.label}
+                      </strong>
+                    )}
+                    {acc.isActive && <span className="agent-tab-default-pill">Active</span>}
+                    {acc.planType && <span className="workspace-chip">{acc.planType}</span>}
+                    {acc.workspaceName && (
+                      <span className="workspace-chip">{acc.workspaceName}</span>
+                    )}
+                    {acc.email &&
+                      acc.email.trim().toLowerCase() !== acc.label.trim().toLowerCase() && (
+                        <span className="muted-note codex-account-email">{acc.email}</span>
                       )}
+                    {!acc.signedIn && <span className="badge-warn">Signed out</span>}
+                  </div>
+                  <div className="agy-account-action-buttons">
+                    {!acc.isActive && (
                       <button
                         type="button"
                         className="nova-btn nova-btn-ghost nova-btn-xs"
-                        title={`Re-authenticate ${entry.label} via codex login`}
-                        aria-label={`Re-authenticate ${entry.label}`}
-                        disabled={Boolean(loginStatus?.active)}
-                        onClick={() => void startLoginFor(entry.id)}
+                        disabled={busy || loading}
+                        onClick={() => void handleSelectAccount(acc.id, acc.label)}
+                      >
+                        <Check size={11} />
+                        <span>{busy ? "Switching…" : "Switch"}</span>
+                      </button>
+                    )}
+                    {renamingId !== acc.id && (
+                      <button
+                        type="button"
+                        className="nova-btn nova-btn-ghost nova-btn-xs"
+                        disabled={busy || loading}
+                        title={`Rename profile ${acc.label}`}
+                        aria-label={`Rename profile ${acc.label}`}
+                        onClick={() => startRenameAccount(acc)}
+                      >
+                        <Pencil size={11} />
+                      </button>
+                    )}
+                    {acc.signedIn ? (
+                      <button
+                        type="button"
+                        className="nova-btn nova-btn-ghost nova-btn-xs"
+                        disabled={busy || loading}
+                        onClick={() => void handleLogout(acc)}
+                      >
+                        <LogOut size={11} />
+                        <span>Sign out</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="nova-btn nova-btn-primary nova-btn-xs"
+                        disabled={busy || Boolean(loginStatus?.active)}
+                        onClick={() => void startLogin(acc.id)}
                       >
                         <LogIn size={11} />
-                        <span>Re-auth</span>
+                        <span>Sign in</span>
                       </button>
-                    </>
-                  )}
-                  {!entry.isDefault && (
-                    <button
-                      type="button"
-                      className="nova-btn nova-btn-ghost nova-btn-xs"
-                      title={`Remove ${entry.label} profile`}
-                      aria-label={`Remove ${entry.label}`}
-                      disabled={removingId === entry.id}
-                      onClick={() => void handleRemoveAccount(entry)}
-                    >
-                      <Trash2 size={11} />
-                    </button>
-                  )}
+                    )}
+                    {!acc.isDefault && (
+                      <button
+                        type="button"
+                        className="nova-btn nova-btn-deny nova-btn-xs"
+                        disabled={busy || loading}
+                        title={`Remove profile ${acc.label}`}
+                        onClick={() => void handleRemoveAccount(acc)}
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    )}
+                  </div>
                 </div>
+                {acc.signedIn && supportsUsage ? (
+                  <AgentUsageWindowList
+                    usage={acc.usage ?? null}
+                    loading={false}
+                    error={acc.error ?? null}
+                    onRetry={() => void loadAccounts(true)}
+                  />
+                ) : acc.signedIn ? (
+                  <div className="codex-account-empty">
+                    Signed in. Claude Code CLI does not expose usage windows non-interactively.
+                  </div>
+                ) : (
+                  <div className="codex-account-empty">
+                    Sign in to authenticate this {providerName} profile.
+                  </div>
+                )}
               </div>
-
-              {entry.signedIn ? (
-                <AgentUsageWindowList
-                  usage={entry.usage ?? null}
-                  loading={false}
-                  error={entry.error ?? null}
-                  onRetry={() => void loadAccounts(true)}
-                />
-              ) : (
-                <div className="codex-account-empty">
-                  Not signed in yet — click <strong>Sign in</strong> to monitor quota and switch to
-                  this account.
-                </div>
-              )}
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
   );
 };
-
 function computeLowestRemaining(usage: AgentUsageSnapshot | null): number | null {
   if (!usage?.windows?.length) return null;
   let lowest: number | null = null;
@@ -499,9 +622,30 @@ const AgentRailSummaryBox: React.FC<{
   isDefault: boolean;
   onSetDefault: () => void;
   desktopApp?: AgyDesktopAppRailIntegration;
+  hooksStatus?: { installed: boolean; path?: string };
   agyAdmin?: AgyAdminHeaderActions;
-}> = ({ agent, isDefault, onSetDefault, desktopApp, agyAdmin }) => {
+  refreshAction?: { refreshing: boolean; onRefresh: () => void };
+}> = ({
+  agent,
+  isDefault,
+  onSetDefault,
+  desktopApp,
+  hooksStatus,
+  agyAdmin,
+  refreshAction,
+}) => {
   const cliFileName = agent.cliPath?.split(/[\\/]/).filter(Boolean).pop();
+  const effectiveHooks = desktopApp
+    ? { installed: desktopApp.hooksInstalled, path: desktopApp.hooksJsonPath }
+    : hooksStatus;
+  const summaryTitle = !agent.available
+    ? "Not Found"
+    : agent.accountTier ||
+      (agent.id === "codex_cli"
+        ? "Codex"
+        : agent.id === "claude_cli"
+          ? "Claude Code"
+          : "Detected");
   const capabilityPills: string[] = [];
   if (agent.capabilities.persistentStream) capabilityPills.push("Warm ACP");
   if (agent.capabilities.resume) capabilityPills.push("Resume");
@@ -515,11 +659,11 @@ const AgentRailSummaryBox: React.FC<{
           aria-hidden="true"
         />
         <span className={`agent-rail-summary-title ${!agent.available ? "is-warn" : "is-ok"}`}>
-          {!agent.available ? "Not Found" : agent.accountTier || "Detected"}
+          {summaryTitle}
         </span>
       </div>
 
-      {desktopApp ? (
+      {effectiveHooks ? (
         <div className="agent-rail-surface-rows">
           <div className="agent-rail-surface-row" title={agent.cliPath || undefined}>
             <span className="agent-rail-surface-name is-mono">
@@ -530,18 +674,21 @@ const AgentRailSummaryBox: React.FC<{
               {agent.cliVersion ? `v${agent.cliVersion}` : agent.available ? "Ready" : "Missing"}
             </span>
           </div>
-          <div className="agent-rail-surface-row" title={`Hooks file: ${desktopApp.hooksJsonPath}`}>
+          <div
+            className="agent-rail-surface-row"
+            title={effectiveHooks.path ? `Hooks file: ${effectiveHooks.path}` : undefined}
+          >
             <span className="agent-rail-surface-name">
               <Monitor size={12} />
               <span>App Hooks</span>
             </span>
             <span
-              className={`agent-rail-surface-val ${desktopApp.hooksInstalled ? "is-ok" : "is-warn"}`}
+              className={`agent-rail-surface-val ${effectiveHooks.installed ? "is-ok" : "is-warn"}`}
             >
-              {desktopApp.hooksInstalled && (
+              {effectiveHooks.installed && (
                 <span className="agent-rail-mini-dot is-ok" aria-hidden="true" />
               )}
-              <span>{desktopApp.hooksInstalled ? "Active" : "Off"}</span>
+              <span>{effectiveHooks.installed ? "Active" : "Off"}</span>
             </span>
           </div>
         </div>
@@ -586,7 +733,7 @@ const AgentRailSummaryBox: React.FC<{
           <span>{isDefault ? "Default agent" : "Set as default"}</span>
         </button>
 
-        {agyAdmin && (
+        {agyAdmin ? (
           <div
             className="agent-rail-cli-actions"
             role="group"
@@ -616,7 +763,27 @@ const AgentRailSummaryBox: React.FC<{
               <span>{agyAdmin.updatingCli ? "Checking…" : "Update"}</span>
             </button>
           </div>
-        )}
+        ) : refreshAction ? (
+          <div
+            className="agent-rail-cli-actions is-single"
+            role="group"
+            aria-label={`${agent.displayName} profile actions`}
+          >
+            <button
+              type="button"
+              className="agent-rail-cli-action-btn"
+              disabled={refreshAction.refreshing}
+              title={`Refresh ${agent.displayName} workspace and profile metadata`}
+              onClick={refreshAction.onRefresh}
+            >
+              <RotateCcw
+                size={11}
+                className={refreshAction.refreshing ? "spinning" : undefined}
+              />
+              <span>{refreshAction.refreshing ? "Refreshing…" : "Refresh"}</span>
+            </button>
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -1177,6 +1344,16 @@ const AgyAgentRailView: React.FC<{
   );
 };
 
+const ClaudeAppHooksSection: React.FC<{ profileKey?: string }> = ({ profileKey = "default" }) => {
+  const [data,setData]=useState<{overview?:{settingsPath:string;authenticated:boolean|null;desktopAppDetected:boolean;desktopConfigPaths:string[];hookBinaryExists:boolean;hooksInstalled:boolean}}|null>(null);
+  const [busy,setBusy]=useState(false); const [error,setError]=useState(""); const [preview,setPreview]=useState(""); const [pendingInstall,setPendingInstall]=useState<boolean|null>(null);
+  const refresh=useCallback(async()=>{const r=await novaApi.getClaudeAdmin();if(r.ok)setData(r);else setError(r.error||"Could not read Claude status.")},[profileKey]);
+  useEffect(()=>{void refresh()},[refresh]);
+  const overview=data?.overview;
+  const makePreview=async(install:boolean)=>{setBusy(true);setError("");const r=await novaApi.previewClaudeHooks(install);if(r.ok){setPreview(r.diff||"");setPendingInstall(install)}else setError(r.error||"Could not prepare hook changes.");setBusy(false)};
+  return <section className="agent-rail-panel agent-panel-enter" role="tabpanel"><div className="hub-card settings-group-card general-v5-card"><div className="general-v5-card-head"><div><h3>Claude Code &amp; Hooks</h3><p>Sign-in, settings, and hooks below follow the active NOVA Claude Code profile. Claude Desktop detection and its config are read-only.</p></div></div><div className="settings-list-row"><span>Claude Code sign-in</span><span>{overview?.authenticated===true?"Signed in":overview?.authenticated===false?"Signed out · run claude auth login":"Unavailable"}</span></div><div className="settings-list-row"><span>Active NOVA Claude settings</span><code>{overview?.settingsPath||"Loading…"}</code></div><div className="settings-list-row"><span>Claude Desktop App</span><span>{overview?.desktopAppDetected?"Detected":"Not detected"}</span></div><div className="settings-list-row"><span>NOVA hook binary</span><span>{overview?.hookBinaryExists?"Ready":"Missing"}</span></div><div className="settings-list-row"><span>Claude Code hooks</span><span>{overview?.hooksInstalled?"Installed":"Not installed"}</span></div>{overview?.desktopConfigPaths.map(p=><div className="settings-list-row" key={p}><span>Desktop config (read only)</span><code>{p}</code></div>)}{error&&<div className="nova-error-banner">{error}</div>}<div className="general-v5-card-head"><button className="nova-btn nova-btn-primary" disabled={busy||!overview?.hookBinaryExists} onClick={()=>void makePreview(!overview?.hooksInstalled)}>{busy?"Preparing…":overview?.hooksInstalled?"Preview uninstall":"Preview install"}</button></div>{preview&&<><pre className="nova-code-preview">{preview}</pre><div className="general-v5-card-head"><button className="nova-btn nova-btn-primary" disabled={busy} onClick={async()=>{setBusy(true);const r=await novaApi.setClaudeHooks(pendingInstall===true);if(!r.ok)setError(r.error||"Could not update hooks.");setPreview("");setPendingInstall(null);await refresh();setBusy(false)}}>Apply backed up change</button><button className="nova-btn nova-btn-ghost" onClick={()=>{setPreview("");setPendingInstall(null)}}>Cancel</button></div></>}</div></section>;
+};
+
 const StandardAgentRailView: React.FC<{
   agent: AgentDescriptor;
   config: AgentDefaultConfig;
@@ -1184,21 +1361,21 @@ const StandardAgentRailView: React.FC<{
   onSetDefault: () => void;
   onUpdateConfig: (patch: Partial<AgentDefaultConfig>) => void;
 }> = ({ agent, config, isDefault, onSetDefault, onUpdateConfig }) => {
-  const [section, setSection] = useState<"defaults" | "quota">("defaults");
-  const [railSwitchSeq, setRailSwitchSeq] = useState(0);
-  const [railDir, setRailDir] = useState<"down" | "up">("down");
-  const showQuotaTab = agent.capabilities.usageTracking && agent.available;
+  const [section, setSection] = useState<"defaults" | "quota" | "hooks">("quota");
+  const showUsageRefresh = agent.capabilities.usageTracking && agent.available;
+  const showQuotaTab = showUsageRefresh || (agent.available && agent.id === "claude_cli");
   const { usage, fetchedAt, loading, error, refresh } = useAgentUsage(agent.id, {
-    autoFetch: showQuotaTab,
+    autoFetch: showUsageRefresh && agent.id !== "codex_cli",
   });
   const lowestRemaining = useMemo(() => computeLowestRemaining(usage), [usage]);
 
-  const activeSection = !showQuotaTab && section === "quota" ? "defaults" : section;
+  const showHooksTab = ["codex_cli", "claude_cli"].includes(agent.id);
+  const activeSection = (!showQuotaTab && section === "quota") || (!showHooksTab && section === "hooks") ? "defaults" : section;
+  const railNavRef = useRef<HTMLElement | null>(null);
+  const railIndicator = useRailIndicator(railNavRef, activeSection, [showQuotaTab, showHooksTab]);
 
-  const switchSection = (next: "defaults" | "quota") => {
+  const switchSection = (next: "defaults" | "quota" | "hooks") => {
     if (next !== activeSection) {
-      setRailDir(next === "quota" ? "down" : "up");
-      setRailSwitchSeq((n) => n + 1);
       setSection(next);
     }
   };
@@ -1218,11 +1395,13 @@ const StandardAgentRailView: React.FC<{
         />
 
         <nav
-          className="agent-rail-nav"
+          ref={railNavRef}
+          className="agent-rail-nav has-sliding-pill"
           role="tablist"
           aria-orientation="vertical"
           aria-label={`${agent.displayName} sections`}
         >
+          <SlidingRailPill indicator={railIndicator} />
           <button
             type="button"
             role="tab"
@@ -1246,7 +1425,7 @@ const StandardAgentRailView: React.FC<{
             >
               <span className="agent-rail-nav-label">
                 <Gauge size={14} />
-                <span>{agent.id === "codex_cli" ? "Accounts & Quota" : "Quota"}</span>
+                <span>{agent.id === "codex_cli" ? "Account & Quota" : agent.id === "claude_cli" ? "Account & Sign-in" : "Quota"}</span>
               </span>
               {lowestRemaining !== null && (
                 <span
@@ -1258,21 +1437,29 @@ const StandardAgentRailView: React.FC<{
               )}
             </button>
           )}
+          {(["codex_cli","claude_cli"].includes(agent.id)) && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSection === "hooks"}
+              className={`agent-rail-nav-btn ${activeSection === "hooks" ? "is-active" : ""}`}
+              onClick={() => switchSection("hooks")}
+            >
+              <span className="agent-rail-nav-label"><Shield size={14} /><span>App &amp; Hooks</span></span>
+            </button>
+          )}
         </nav>
       </aside>
 
       <div className="agent-rail-content">
-        <div
-          key={activeSection}
-          className={`agent-rail-stage ${
-            railSwitchSeq > 0 ? (railDir === "down" ? "is-down" : "is-up") : ""
-          }`}
-        >
+        <TabStage stageKey={activeSection} className="agent-rail-stage">
           {activeSection === "defaults" ? (
             <AgentDefaultsPanel agent={agent} config={config} onUpdateConfig={onUpdateConfig} />
-          ) : agent.id === "codex_cli" ? (
+          ) : activeSection === "hooks" ? (
+            agent.id === "claude_cli" ? <ClaudeAppHooksSection /> : <CodexHooksSection />
+          ) : agent.id === "codex_cli" || agent.id === "claude_cli" ? (
             <section className="agent-rail-panel agent-panel-enter" role="tabpanel">
-              <CodexAccountsUsageSection config={config} />
+              <AgentAccountSection provider={agent.id} config={config} />
             </section>
           ) : (
             <AgentQuotaPanel
@@ -1284,9 +1471,55 @@ const StandardAgentRailView: React.FC<{
               onRefresh={() => void refresh(true)}
             />
           )}
-        </div>
+        </TabStage>
       </div>
     </div>
+  );
+};
+
+const CodexAgentRailView: React.FC<{
+  snapshot: NovaSnapshot;
+  agent: AgentDescriptor;
+  config: AgentDefaultConfig;
+  isDefault: boolean;
+  onSetDefault: () => void;
+  onUpdateConfig: (patch: Partial<AgentDefaultConfig>) => void;
+}> = ({ snapshot, agent, config, isDefault, onSetDefault, onUpdateConfig }) => {
+  const { usage } = useAgentUsage(agent.id, { autoFetch: agent.available });
+  const lowestRemaining = useMemo(() => computeLowestRemaining(usage), [usage]);
+  const quotaBadge =
+    lowestRemaining !== null ? (
+      <span
+        className={`agent-rail-quota-badge tone-${getUsageTone(lowestRemaining)}`}
+        title={`Lowest remaining quota: ${lowestRemaining}% left`}
+      >
+        {lowestRemaining}%
+      </span>
+    ) : null;
+
+  return (
+    <CodexWorkspaceAdminSection
+      snapshot={snapshot}
+      agent={agent}
+      isDefault={isDefault}
+      onSetDefault={onSetDefault}
+      profileKey={`${config.activeAccountId ?? "default"}`}
+      quotaBadge={quotaBadge}
+      renderRailHeader={({ hooksInstalled, hooksPath, refreshing, onRefresh }) => (
+        <AgentRailSummaryBox
+          agent={agent}
+          isDefault={isDefault}
+          onSetDefault={onSetDefault}
+          hooksStatus={{ installed: hooksInstalled, path: hooksPath }}
+          refreshAction={{ refreshing, onRefresh }}
+        />
+      )}
+      accountContent={<AgentAccountSection provider="codex_cli" config={config} />}
+      defaultsContent={
+        <AgentDefaultsPanel agent={agent} config={config} onUpdateConfig={onUpdateConfig} />
+      }
+      hooksContent={<CodexHooksSection />}
+    />
   );
 };
 
@@ -1304,22 +1537,14 @@ export const AgentsSettingsSection: React.FC<AgentsSettingsSectionProps> = ({
   );
   const selectedAgentIdRef = useRef(selectedAgentId);
   selectedAgentIdRef.current = selectedAgentId;
-  const agentsRef = useRef(agents);
-  agentsRef.current = agents;
   const lastHandledFocusTokenRef = useRef<number | null>(focusAgent?.token ?? null);
-  const [brandSwitchDir, setBrandSwitchDir] = useState<"forward" | "backward">("forward");
-  const [brandSwitchSeq, setBrandSwitchSeq] = useState(0);
 
   const selectAgentTab = useCallback(
     (nextId: AgentProvider) => {
       if (nextId === selectedAgentId) return;
-      const curIdx = agents.findIndex((a) => a.id === selectedAgentId);
-      const nextIdx = agents.findIndex((a) => a.id === nextId);
-      setBrandSwitchDir(nextIdx >= curIdx ? "forward" : "backward");
-      setBrandSwitchSeq((n) => n + 1);
       setSelectedAgentId(nextId);
     },
-    [agents, selectedAgentId]
+    [selectedAgentId]
   );
 
   useEffect(() => {
@@ -1328,10 +1553,6 @@ export const AgentsSettingsSection: React.FC<AgentsSettingsSectionProps> = ({
     lastHandledFocusTokenRef.current = focusAgent.token;
     const prev = selectedAgentIdRef.current;
     if (focusAgent.id === prev) return;
-    const curIdx = agentsRef.current.findIndex((a) => a.id === prev);
-    const nextIdx = agentsRef.current.findIndex((a) => a.id === focusAgent.id);
-    setBrandSwitchDir(nextIdx >= curIdx ? "forward" : "backward");
-    setBrandSwitchSeq((n) => n + 1);
     setSelectedAgentId(focusAgent.id);
   }, [focusAgent?.id, focusAgent?.token]);
 
@@ -1511,10 +1732,7 @@ export const AgentsSettingsSection: React.FC<AgentsSettingsSectionProps> = ({
         </div>
       </div>
 
-      <div
-        key={activeAgent.id}
-        className={`agent-brand-stage ${brandSwitchSeq > 0 ? `is-${brandSwitchDir}` : ""}`}
-      >
+      <TabStage stageKey={activeAgent.id} className="agent-brand-stage">
         {activeAgent.id === "agy" ? (
           <AgyAgentRailView
             snapshot={snapshot}
@@ -1530,6 +1748,50 @@ export const AgentsSettingsSection: React.FC<AgentsSettingsSectionProps> = ({
                 : null
             }
           />
+        ) : activeAgent.id === "codex_cli" ? (
+          <CodexAgentRailView
+            snapshot={snapshot}
+            agent={activeAgent}
+            config={getAgentConfig(snapshot, "codex_cli")}
+            isDefault={activeAgent.id === effectiveDefaultId}
+            onSetDefault={() => setDefaultAgent(activeAgent.id)}
+            onUpdateConfig={(patch) => updateAgentConfig(activeAgent.id, patch)}
+          />
+        ) : activeAgent.id === "claude_cli" ? (
+          <ClaudeWorkspaceAdminSection
+            snapshot={snapshot}
+            agent={activeAgent}
+            isDefault={activeAgent.id === effectiveDefaultId}
+            onSetDefault={() => setDefaultAgent(activeAgent.id)}
+            profileKey={`${getAgentConfig(snapshot, "claude_cli").activeAccountId ?? "default"}`}
+            renderRailHeader={({ hooksInstalled, hooksPath, refreshing, onRefresh }) => (
+              <AgentRailSummaryBox
+                agent={activeAgent}
+                isDefault={activeAgent.id === effectiveDefaultId}
+                onSetDefault={() => setDefaultAgent(activeAgent.id)}
+                hooksStatus={{ installed: hooksInstalled, path: hooksPath }}
+                refreshAction={{ refreshing, onRefresh }}
+              />
+            )}
+            accountContent={
+              <AgentAccountSection
+                provider="claude_cli"
+                config={getAgentConfig(snapshot, "claude_cli")}
+              />
+            }
+            defaultsContent={
+              <AgentDefaultsPanel
+                agent={activeAgent}
+                config={getAgentConfig(snapshot, activeAgent.id)}
+                onUpdateConfig={(patch) => updateAgentConfig(activeAgent.id, patch)}
+              />
+            }
+            hooksContent={
+              <ClaudeAppHooksSection
+                profileKey={`${getAgentConfig(snapshot, "claude_cli").activeAccountId ?? "default"}`}
+              />
+            }
+          />
         ) : (
           <StandardAgentRailView
             agent={activeAgent}
@@ -1539,7 +1801,7 @@ export const AgentsSettingsSection: React.FC<AgentsSettingsSectionProps> = ({
             onUpdateConfig={(patch) => updateAgentConfig(activeAgent.id, patch)}
           />
         )}
-      </div>
+      </TabStage>
     </div>
   );
 };
