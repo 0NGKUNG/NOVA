@@ -1,20 +1,25 @@
+use crate::agents::AgentProvider;
 use crate::agy_admin::{
-    cached_account_tier, cancel_agy_acp_login, collect_workspace_agy_skills,
+    ask_agy_btw, cached_account_tier, cancel_agy_acp_login, collect_workspace_agy_skills,
     complete_agy_acp_login, create_agy_custom_agent, create_agy_skill, delete_customization_file,
-    inspect_agy_admin_overview, manage_agy_mcp, manage_agy_plugin, manage_agy_remote_control,
-    mutate_agy_cli_permission_rule, mutate_agy_cli_trusted_workspace, probe_agy_account_tier,
-    read_customization_file, refresh_cached_custom_agents_from_cli, run_agy_cli_update,
-    run_agy_conversations_action, set_agy_cli_telemetry, start_agy_acp_login, toggle_agy_plugin,
-    warm_agy_cli_metadata_async, write_customization_file, AgyLoginStartOutcome,
+    get_agy_mic_serve_status, inspect_agy_admin_overview, manage_agy_mcp,
+    manage_agy_plugin_with_marketplace, manage_agy_remote_control,
+    mutate_agy_cli_trusted_workspace, mutate_agy_permission_rule, probe_agy_account_tier,
+    read_agy_changelog, read_customization_file, refresh_cached_custom_agents_from_cli,
+    remove_agy_custom_model, run_agy_cli_update, run_agy_conversations_action, run_agy_install,
+    set_agy_cli_default_model, set_agy_cli_telemetry, set_agy_cli_tui_prefs,
+    start_agy_acp_login, start_agy_mic_serve, stop_agy_mic_serve, toggle_agy_hook_group,
+    toggle_agy_plugin, update_agy_desktop_policies, upsert_agy_custom_model,
+    warm_agy_cli_metadata_async, write_customization_file, AgyDesktopPolicyPatch,
+    AgyLoginStartOutcome,
 };
 use crate::agy_hooks::apply_antigravity_hooks;
-use crate::agents::AgentProvider;
 use crate::chat::{
     get_chat_secrets_status, list_local_models, load_chat_threads, save_chat_threads,
     set_chat_secret, start_chat_turn, stop_chat_run, test_chat_provider, ChatSendRequest,
 };
 use crate::models::{
-    AgentAccountProfile, AgentAccountUsageEntry, ApprovalRule, CalendarItem, ChatThread,
+    AgentAccountProfile, AgentAccountUsageEntry, AgyCustomModelEntry, ApprovalRule, CalendarItem, ChatThread,
     NormalizedHookEnvelope, NovaSettings,
 };
 use crate::state::{AppCore, CORE_PORT};
@@ -150,7 +155,9 @@ async fn security_gate(State(core): State<AppCore>, mut req: Request, next: Next
         }
         return (
             StatusCode::UNAUTHORIZED,
-            Json(json!({ "ok": false, "error": "Unauthorized: valid NOVA security token required" })),
+            Json(
+                json!({ "ok": false, "error": "Unauthorized: valid NOVA security token required" }),
+            ),
         )
             .into_response();
     }
@@ -183,13 +190,20 @@ pub async fn start_core_http_server(
         .route("/questions/resolve", post(api_resolve_question))
         .route("/session/send", post(api_session_send))
         .route("/session/stop", post(api_session_stop))
+        .route("/session/queue", post(api_session_queue))
+        .route("/project/forget", post(api_project_forget))
         .route("/session/permission", post(api_session_permission))
         .route("/session/revert-diff", post(api_session_revert_diff))
+        .route("/session/rewind/preview", post(api_session_rewind_preview))
+        .route("/session/rewind", post(api_session_rewind))
         .route("/rules/add", post(api_add_rule))
         .route("/rules/delete", post(api_delete_rule))
         .route("/settings", post(api_save_settings))
         .route("/calendar", get(api_get_calendar).post(api_save_calendar))
-        .route("/chat/threads", get(api_get_chat_threads).post(api_save_chat_threads))
+        .route(
+            "/chat/threads",
+            get(api_get_chat_threads).post(api_save_chat_threads),
+        )
         .route("/chat/send", post(api_chat_send))
         .route("/chat/stop", post(api_chat_stop))
         .route("/chat/secrets/status", get(api_chat_secrets_status))
@@ -206,6 +220,7 @@ pub async fn start_core_http_server(
         .route("/agent/accounts/login/cancel", post(api_agent_account_login_cancel))
         .route("/agent/sessions", get(api_list_past_cli_sessions))
         .route("/agent/sessions/open", post(api_open_past_cli_session))
+        .route("/agent/sessions/fork", post(api_fork_cli_session))
         .route("/agent/sessions/meta", post(api_update_past_cli_session_meta))
         .route("/agy/admin", get(api_agy_admin_overview))
         .route("/agy/workspace-skills", get(api_agy_workspace_skills))
@@ -222,6 +237,10 @@ pub async fn start_core_http_server(
         .route("/agy/conversations/manage", post(api_agy_conversations_manage))
         .route("/agy/remote-control", post(api_agy_remote_control))
         .route("/agy/update", post(api_agy_update))
+        .route("/agy/desktop-policies", post(api_agy_desktop_policies_update))
+        .route("/agy/hooks/toggle", post(api_agy_hook_group_toggle))
+        .route("/agy/ops", post(api_agy_ops))
+        .route("/agy/btw", post(api_agy_btw))
         .route("/agy/login/start", post(api_agy_login_start))
         .route("/agy/login/complete", post(api_agy_login_complete))
         .route("/agy/login/cancel", post(api_agy_login_cancel))
@@ -268,12 +287,7 @@ async fn api_health() -> Json<Value> {
 }
 
 async fn api_window_wake(State(core): State<AppCore>) -> impl IntoResponse {
-    let ping_rx = core
-        .ui_liveness
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|ping| ping());
+    let ping_rx = core.ui_liveness.lock().unwrap().as_ref().map(|ping| ping());
     let _ = core.events_tx.send(json!({ "type": "window_wake" }));
     if let Some(rx) = ping_rx {
         if tokio::time::timeout(std::time::Duration::from_millis(900), rx)
@@ -499,6 +513,11 @@ struct SessionSendReq {
     sandbox_enabled: Option<bool>,
     extra_dirs: Option<Vec<String>>,
     custom_agent: Option<String>,
+    remote_agent: Option<bool>,
+    remote_project: Option<String>,
+    new_project: Option<bool>,
+    disable_slash_commands: Option<bool>,
+    json_schema: Option<String>,
     service_tier: Option<String>,
     orchestrator_planner: Option<String>,
     orchestrator_executor: Option<String>,
@@ -528,6 +547,11 @@ async fn api_session_send(
         sandbox_enabled: req.sandbox_enabled,
         extra_dirs: req.extra_dirs.as_deref(),
         custom_agent: req.custom_agent.as_deref(),
+        remote_agent: req.remote_agent,
+        remote_project: req.remote_project.as_deref(),
+        new_project: req.new_project,
+        disable_slash_commands: req.disable_slash_commands,
+        json_schema: req.json_schema.as_deref(),
         service_tier: req.service_tier.as_deref(),
         orchestrator_planner: req.orchestrator_planner.as_deref(),
         orchestrator_executor: req.orchestrator_executor.as_deref(),
@@ -555,6 +579,52 @@ async fn api_session_stop(
 ) -> impl IntoResponse {
     match core.stop_agent_session(&req.conversation_id) {
         Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionQueueReq {
+    conversation_id: String,
+    action: String,
+    index: usize,
+    prompt: Option<String>,
+}
+
+async fn api_session_queue(
+    State(core): State<AppCore>,
+    Json(req): Json<SessionQueueReq>,
+) -> impl IntoResponse {
+    match core.manage_session_queue(
+        &req.conversation_id,
+        &req.action,
+        req.index,
+        req.prompt.as_deref(),
+    ) {
+        Ok(val) => (StatusCode::OK, Json(val)),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectForgetReq {
+    workspace_path: String,
+}
+
+async fn api_project_forget(
+    State(core): State<AppCore>,
+    Json(req): Json<ProjectForgetReq>,
+) -> impl IntoResponse {
+    match core.forget_workspace_project(&req.workspace_path) {
+        Ok(val) => (StatusCode::OK, Json(val)),
         Err(e) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": e })),
@@ -598,6 +668,64 @@ async fn api_session_revert_diff(
         Err(e) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionRewindPreviewReq {
+    conversation_id: String,
+    turn_index: usize,
+}
+
+async fn api_session_rewind_preview(
+    State(core): State<AppCore>,
+    Json(req): Json<SessionRewindPreviewReq>,
+) -> impl IntoResponse {
+    let cid = req.conversation_id;
+    let idx = req.turn_index;
+    let res = tokio::task::spawn_blocking(move || core.preview_session_rewind(&cid, idx)).await;
+    match res {
+        Ok(Ok(preview)) => (StatusCode::OK, Json(json!({ "ok": true, "preview": preview }))),
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": format!("Rewind preview failed: {e}") })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionRewindReq {
+    conversation_id: String,
+    turn_index: usize,
+    #[serde(default)]
+    revert_code: bool,
+}
+
+async fn api_session_rewind(
+    State(core): State<AppCore>,
+    Json(req): Json<SessionRewindReq>,
+) -> impl IntoResponse {
+    let cid = req.conversation_id;
+    let idx = req.turn_index;
+    let revert = req.revert_code;
+    let res =
+        tokio::task::spawn_blocking(move || core.rewind_session_to_turn(&cid, idx, revert)).await;
+    match res {
+        Ok(Ok(result)) => (StatusCode::OK, Json(json!({ "ok": true, "result": result }))),
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": format!("Session rewind failed: {e}") })),
         ),
     }
 }
@@ -753,7 +881,10 @@ struct ChatSecretSetReq {
 
 async fn api_chat_set_secret(Json(req): Json<ChatSecretSetReq>) -> impl IntoResponse {
     match set_chat_secret(&req.provider, &req.api_key) {
-        Ok(status) => (StatusCode::OK, Json(json!({ "ok": true, "status": status }))),
+        Ok(status) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "status": status })),
+        ),
         Err(e) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": e })),
@@ -808,7 +939,10 @@ async fn api_chat_local_models(
 ) -> impl IntoResponse {
     let settings = core.inner.lock().unwrap().settings.clone();
     match list_local_models(req.base_url.as_deref(), &settings).await {
-        Ok(models) => (StatusCode::OK, Json(json!({ "ok": true, "models": models }))),
+        Ok(models) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "models": models })),
+        ),
         Err(e) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": e })),
@@ -1428,6 +1562,45 @@ async fn api_open_past_cli_session(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct ForkSessionReq {
+    provider: Option<String>,
+    session_id: String,
+    workspace_path: Option<String>,
+}
+
+async fn api_fork_cli_session(
+    State(core): State<AppCore>,
+    Json(req): Json<ForkSessionReq>,
+) -> impl IntoResponse {
+    if !matches!(
+        AgentProvider::parse(req.provider.as_deref()),
+        Ok(AgentProvider::Agy)
+    ) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "ok": false,
+                "error": "Forking conversations is currently supported for Antigravity CLI."
+            })),
+        );
+    }
+    match core
+        .fork_agy_session(&req.session_id, req.workspace_path.as_deref().unwrap_or(""))
+        .await
+    {
+        Ok(session) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "session": session })),
+        ),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct UpdatePastSessionMetaReq {
     session_id: String,
     custom_title: Option<String>,
@@ -1438,15 +1611,8 @@ async fn api_update_past_cli_session_meta(
     State(core): State<AppCore>,
     Json(req): Json<UpdatePastSessionMetaReq>,
 ) -> impl IntoResponse {
-    match core.update_chat_metadata(
-        &req.session_id,
-        req.custom_title.as_deref(),
-        req.pinned,
-    ) {
-        Ok(meta) => (
-            StatusCode::OK,
-            Json(json!({ "ok": true, "meta": meta })),
-        ),
+    match core.update_chat_metadata(&req.session_id, req.custom_title.as_deref(), req.pinned) {
+        Ok(meta) => (StatusCode::OK, Json(json!({ "ok": true, "meta": meta }))),
         Err(e) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": e })),
@@ -1467,10 +1633,7 @@ async fn api_workspace_files(Query(q): Query<WorkspaceFilesQuery>) -> impl IntoR
     let query = q.q.unwrap_or_default();
     let limit = q.limit.unwrap_or(24);
     match tokio::task::spawn_blocking(move || search_workspace_files(&ws, &query, limit)).await {
-        Ok(Ok(files)) => (
-            StatusCode::OK,
-            Json(json!({ "ok": true, "files": files })),
-        ),
+        Ok(Ok(files)) => (StatusCode::OK, Json(json!({ "ok": true, "files": files }))),
         Ok(Err(e)) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": e })),
@@ -1514,7 +1677,10 @@ async fn api_agy_admin_overview(
     if !had_tier && overview.account_tier.is_some() {
         core.broadcast_snapshot(None);
     }
-    (StatusCode::OK, Json(json!({ "ok": true, "overview": overview })))
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "overview": overview })),
+    )
 }
 
 async fn api_agy_workspace_skills(Query(q): Query<AgyAdminQuery>) -> impl IntoResponse {
@@ -1529,19 +1695,29 @@ async fn api_agy_workspace_skills(Query(q): Query<AgyAdminQuery>) -> impl IntoRe
     })
     .await
     .unwrap_or_default();
-    (StatusCode::OK, Json(json!({ "ok": true, "skills": skills })))
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "skills": skills })),
+    )
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AgyPermMutateReq {
+    #[serde(default)]
+    scope: Option<String>,
     action: String,
     list: String,
     rule: String,
 }
 
 async fn api_agy_permissions_mutate(Json(req): Json<AgyPermMutateReq>) -> impl IntoResponse {
-    match mutate_agy_cli_permission_rule(&req.action, &req.list, &req.rule) {
+    match mutate_agy_permission_rule(
+        req.scope.as_deref().unwrap_or("cli"),
+        &req.action,
+        &req.list,
+        &req.rule,
+    ) {
         Ok(permissions) => (
             StatusCode::OK,
             Json(json!({ "ok": true, "permissions": permissions })),
@@ -1561,6 +1737,11 @@ struct AgyCliSettingsReq {
     enabled: Option<bool>,
     orchestrator_planner: Option<String>,
     orchestrator_executor: Option<String>,
+    custom_model: Option<AgyCustomModelEntry>,
+    model_id: Option<String>,
+    cli_model: Option<String>,
+    color_scheme: Option<String>,
+    editor_mode: Option<String>,
 }
 
 async fn api_agy_cli_settings(
@@ -1568,9 +1749,7 @@ async fn api_agy_cli_settings(
     Json(req): Json<AgyCliSettingsReq>,
 ) -> impl IntoResponse {
     let result = match req.action.as_str() {
-        "add_trusted" => {
-            mutate_agy_cli_trusted_workspace("add", req.path.as_deref().unwrap_or(""))
-        }
+        "add_trusted" => mutate_agy_cli_trusted_workspace("add", req.path.as_deref().unwrap_or("")),
         "remove_trusted" => {
             mutate_agy_cli_trusted_workspace("remove", req.path.as_deref().unwrap_or(""))
         }
@@ -1589,6 +1768,15 @@ async fn api_agy_cli_settings(
                 }
                 Err(e) => Err(e),
             }
+        }
+        "upsert_custom_model" => match req.custom_model {
+            Some(entry) => upsert_agy_custom_model(entry),
+            None => Err("Custom model payload is required".to_string()),
+        },
+        "remove_custom_model" => remove_agy_custom_model(req.model_id.as_deref().unwrap_or("")),
+        "set_cli_model" => set_agy_cli_default_model(req.cli_model.as_deref()),
+        "set_tui_prefs" => {
+            set_agy_cli_tui_prefs(req.color_scheme.as_deref(), req.editor_mode.as_deref())
         }
         other => Err(format!("Unsupported CLI settings action: {other}")),
     };
@@ -1636,6 +1824,7 @@ async fn api_agy_plugin_toggle(
 struct AgyPluginManageReq {
     action: String,
     target: String,
+    marketplace: Option<String>,
     workspace_path: Option<String>,
 }
 
@@ -1643,7 +1832,14 @@ async fn api_agy_plugin_manage(
     State(core): State<AppCore>,
     Json(req): Json<AgyPluginManageReq>,
 ) -> impl IntoResponse {
-    match manage_agy_plugin(&req.action, &req.target, req.workspace_path.as_deref()).await {
+    match manage_agy_plugin_with_marketplace(
+        &req.action,
+        &req.target,
+        req.marketplace.as_deref(),
+        req.workspace_path.as_deref(),
+    )
+    .await
+    {
         Ok((output, overview)) => {
             core.broadcast_snapshot(None);
             (
@@ -1705,7 +1901,10 @@ struct AgyCustomizationReadReq {
 
 async fn api_agy_customization_read(Json(req): Json<AgyCustomizationReadReq>) -> impl IntoResponse {
     match read_customization_file(&req.file_path, req.workspace_path.as_deref()) {
-        Ok(content) => (StatusCode::OK, Json(json!({ "ok": true, "content": content }))),
+        Ok(content) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "content": content })),
+        ),
         Err(e) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": e })),
@@ -1899,6 +2098,120 @@ async fn api_agy_update(State(core): State<AppCore>) -> impl IntoResponse {
     }
 }
 
+async fn api_agy_desktop_policies_update(
+    State(core): State<AppCore>,
+    Json(patch): Json<AgyDesktopPolicyPatch>,
+) -> impl IntoResponse {
+    match update_agy_desktop_policies(&patch) {
+        Ok(desktop_policies) => {
+            core.broadcast_snapshot(None);
+            (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "desktopPolicies": desktop_policies })),
+            )
+        }
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AgyHookToggleReq {
+    name: String,
+    enabled: bool,
+}
+
+async fn api_agy_hook_group_toggle(
+    State(core): State<AppCore>,
+    Json(req): Json<AgyHookToggleReq>,
+) -> impl IntoResponse {
+    match toggle_agy_hook_group(&req.name, req.enabled) {
+        Ok(hook_groups) => {
+            core.broadcast_snapshot(None);
+            (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "hookGroups": hook_groups })),
+            )
+        }
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AgyOpsReq {
+    action: String,
+    addr: Option<String>,
+}
+
+async fn api_agy_ops(Json(req): Json<AgyOpsReq>) -> impl IntoResponse {
+    match req.action.as_str() {
+        "changelog" => match read_agy_changelog().await {
+            Ok(output) => (StatusCode::OK, Json(json!({ "ok": true, "output": output }))),
+            Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": e }))),
+        },
+        "install" => match run_agy_install().await {
+            Ok(output) => (StatusCode::OK, Json(json!({ "ok": true, "output": output }))),
+            Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": e }))),
+        },
+        "mic_serve_start" => match start_agy_mic_serve(req.addr.as_deref()) {
+            Ok(mic_serve) => (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "micServe": mic_serve })),
+            ),
+            Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": e }))),
+        },
+        "mic_serve_stop" => {
+            let mic_serve = stop_agy_mic_serve();
+            (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "micServe": mic_serve })),
+            )
+        }
+        "mic_serve_status" => {
+            let mic_serve = get_agy_mic_serve_status();
+            (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "micServe": mic_serve })),
+            )
+        }
+        other => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": format!("Unsupported AGY ops action: {other}") })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AgyBtwReq {
+    workspace_path: Option<String>,
+    conversation_id: Option<String>,
+    question: String,
+}
+
+async fn api_agy_btw(Json(req): Json<AgyBtwReq>) -> impl IntoResponse {
+    match ask_agy_btw(
+        req.workspace_path.as_deref(),
+        req.conversation_id.as_deref(),
+        &req.question,
+    )
+    .await
+    {
+        Ok(answer) => (StatusCode::OK, Json(json!({ "ok": true, "answer": answer }))),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
 async fn api_agy_login_start(State(core): State<AppCore>) -> impl IntoResponse {
     match start_agy_acp_login().await {
         Ok(AgyLoginStartOutcome::AwaitingCode { auth_url }) => (
@@ -1982,7 +2295,10 @@ async fn api_agy_login_complete(
 
 async fn api_agy_login_cancel() -> impl IntoResponse {
     let cancelled = cancel_agy_acp_login().await;
-    (StatusCode::OK, Json(json!({ "ok": true, "cancelled": cancelled })))
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "cancelled": cancelled })),
+    )
 }
 
 async fn api_agy_workers_reset(State(core): State<AppCore>) -> impl IntoResponse {

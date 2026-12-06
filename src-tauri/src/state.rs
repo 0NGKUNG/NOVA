@@ -1,15 +1,16 @@
 pub mod acp_dispatch;
 pub mod dispatch;
 pub mod embed;
+pub mod rewind;
 
 pub use acp_dispatch::{AcpSessionWorker, ApprovalWaiter};
 pub use dispatch::{DispatchPromptParams, WarmAgyWorker};
 pub use embed::{inject_nova_embed_runtime, normalize_embed_file_path, EmbedTicketEntry};
 
+use crate::agents::{build_agent_descriptors, AgentProvider};
 use crate::agy_hooks::{
     inspect_antigravity_hooks, nova_data_dir, read_antigravity_app_permission_preset,
 };
-use crate::agents::{build_agent_descriptors, AgentProvider};
 use crate::models::{
     AgentSession, AgyHookStatus, ApprovalRule, ChatHistoryMeta, FileDiffPreview, FocusGroup,
     HookRelayResponse, NormalizedHookEnvelope, NovaSettings, NovaSnapshot, PastCliSession,
@@ -60,10 +61,7 @@ pub struct InnerState {
 }
 
 pub fn sanitize_custom_chat_title(raw: &str) -> Option<String> {
-    let collapsed = raw
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let trimmed = collapsed.trim();
     if trimmed.is_empty() {
         return None;
@@ -195,7 +193,9 @@ fn strip_nova_prompt_wrappers(s: &str) -> String {
                 owned.push_str(&format!("\n\n📎 Attached screenshot: `{base}`"));
             }
         }
-    } else if let Some(multi_idx) = owned.rfind("\n\n[Attached Images — inspect each image file with read_file:\n") {
+    } else if let Some(multi_idx) =
+        owned.rfind("\n\n[Attached Images — inspect each image file with read_file:\n")
+    {
         let suffix = &owned[multi_idx..];
         if suffix.trim_end().ends_with(']') {
             let names: Vec<String> = suffix
@@ -228,7 +228,9 @@ fn strip_nova_prompt_wrappers(s: &str) -> String {
                 );
             }
         }
-    } else if owned.starts_with("Inspect the attached images using read_file and address what they show:\n") {
+    } else if owned
+        .starts_with("Inspect the attached images using read_file and address what they show:\n")
+    {
         let names: Vec<String> = owned
             .lines()
             .filter_map(|l| {
@@ -493,10 +495,7 @@ fn parse_question_result_answers(content: &str, question_count: usize) -> (Vec<S
 
     for raw_line in content.lines() {
         let line = raw_line.trim();
-        if line.is_empty()
-            || line.starts_with("Created At:")
-            || line.starts_with("Completed At:")
-        {
+        if line.is_empty() || line.starts_with("Created At:") || line.starts_with("Completed At:") {
             continue;
         }
         let lower = line.to_ascii_lowercase();
@@ -609,8 +608,10 @@ fn upsert_session_artifact(dst: &mut Vec<SessionArtifact>, incoming: SessionArti
 
 fn merge_question_exchange(dst: &mut Vec<QuestionExchange>, incoming: QuestionExchange) {
     if let Some(existing) = dst.iter_mut().find(|q| q.questions == incoming.questions) {
-        let existing_has_ans = existing.answers.iter().any(|a| !a.trim().is_empty()) || existing.skipped;
-        let incoming_has_ans = incoming.answers.iter().any(|a| !a.trim().is_empty()) || incoming.skipped;
+        let existing_has_ans =
+            existing.answers.iter().any(|a| !a.trim().is_empty()) || existing.skipped;
+        let incoming_has_ans =
+            incoming.answers.iter().any(|a| !a.trim().is_empty()) || incoming.skipped;
         if incoming_has_ans && !existing_has_ans {
             existing.answers = incoming.answers;
             existing.skipped = incoming.skipped;
@@ -724,7 +725,11 @@ fn format_tool_step(
                 start_line,
             })
         }
-        "edit_file" | "replace_file_content" | "multi_replace_file_content" | "Edit" | "MultiEdit" => {
+        "edit_file"
+        | "replace_file_content"
+        | "multi_replace_file_content"
+        | "Edit"
+        | "MultiEdit" => {
             let fp = target_file
                 .map(|s| s.to_string())
                 .or_else(|| arg_string(args, &["Path", "TargetFile", "file_path"]))
@@ -1070,7 +1075,10 @@ fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsights> {
                                   artifacts: &[SessionArtifact]| {
         let mut turn_groups = groups.to_vec();
         dedup_and_merge_focus_groups(&mut turn_groups);
-        let fallback_end = turn.completed_at.clone().or_else(|| turn.started_at.clone());
+        let fallback_end = turn
+            .completed_at
+            .clone()
+            .or_else(|| turn.started_at.clone());
         for g in &mut turn_groups {
             if g.ended_at.is_none() {
                 g.ended_at = fallback_end.clone();
@@ -1149,6 +1157,7 @@ fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsights> {
                             started_at: turn_ts,
                             completed_at: None,
                             is_active: false,
+                            checkpoint: None,
                         });
                     }
                     // Strictly scope steps, focus groups, diffs, notes & output to the CURRENT user turn only!
@@ -1286,7 +1295,11 @@ fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsights> {
                     cur.tool_calls_count += tcs.len();
                     for tc in tcs {
                         let name = tc.get("name").and_then(|v| v.as_str()).unwrap_or_default();
-                        if name == "edit_file" || name == "write_file" || name == "Edit" || name == "Write" {
+                        if name == "edit_file"
+                            || name == "write_file"
+                            || name == "Edit"
+                            || name == "Write"
+                        {
                             cur.files_touched_count += 1;
                         }
                     }
@@ -1359,7 +1372,8 @@ fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsights> {
                             out.plan_steps = Some(st);
                         }
                     } else if let Some(meta) = format_tool_step(name, args, None, None) {
-                        let tr_diff = build_file_diff_preview(name, meta.file_path.as_deref(), args);
+                        let tr_diff =
+                            build_file_diff_preview(name, meta.file_path.as_deref(), args);
                         let step_added = tr_diff.as_ref().map(|d| d.added_lines);
                         let step_removed = tr_diff.as_ref().map(|d| d.removed_lines);
                         let step_start_line = tr_diff
@@ -1382,10 +1396,7 @@ fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsights> {
                             }
                         }
 
-                        let need_new = out
-                            .focus_groups
-                            .last()
-                            .is_none_or(|g| g.ended_at.is_some());
+                        let need_new = out.focus_groups.last().is_none_or(|g| g.ended_at.is_some());
                         if need_new {
                             out.focus_groups.push(FocusGroup {
                                 id: format!("fg-{}", out.focus_groups.len() + 1),
@@ -1412,9 +1423,9 @@ fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsights> {
                         }
                         if let Some(grp) = out.focus_groups.last_mut() {
                             grp.steps.push(SessionStep {
-                                id: call_id
-                                    .clone()
-                                    .unwrap_or_else(|| format!("tr-{}-{}", grp.id, grp.steps.len())),
+                                id: call_id.clone().unwrap_or_else(|| {
+                                    format!("tr-{}-{}", grp.id, grp.steps.len())
+                                }),
                                 call_id,
                                 step_idx: None,
                                 event: "Transcript".to_string(),
@@ -1665,7 +1676,10 @@ fn dedup_session_diffs(diffs: &mut Vec<FileDiffPreview>) {
         if d.reverted {
             return true;
         }
-        let key = (normalize_path_key(&d.file_path), d.unified_diff.trim().to_string());
+        let key = (
+            normalize_path_key(&d.file_path),
+            d.unified_diff.trim().to_string(),
+        );
         seen.insert(key)
     });
 }
@@ -1783,7 +1797,8 @@ fn apply_insights_to_session(
             sess.current_focus = Some(f);
             changed = true;
         }
-    } else if ins.has_explicit_turn && sess.current_focus.is_some() && sess.focus_groups.is_empty() {
+    } else if ins.has_explicit_turn && sess.current_focus.is_some() && sess.focus_groups.is_empty()
+    {
         sess.current_focus = None;
         changed = true;
     }
@@ -1844,11 +1859,9 @@ fn apply_insights_to_session(
     } else if !ins.focus_groups.is_empty() {
         // Even while live hooks manage steps, hydrate mid-turn AI `pre_text` and step `unified_diff` from transcript!
         for ig in &ins.focus_groups {
-            if let Some(sg) = sess
-                .focus_groups
-                .iter_mut()
-                .find(|g| g.title.trim().eq_ignore_ascii_case(ig.title.trim()) && g.pre_text.is_none())
-            {
+            if let Some(sg) = sess.focus_groups.iter_mut().find(|g| {
+                g.title.trim().eq_ignore_ascii_case(ig.title.trim()) && g.pre_text.is_none()
+            }) {
                 if ig.pre_text.is_some() {
                     sg.pre_text = ig.pre_text.clone();
                     changed = true;
@@ -1857,11 +1870,9 @@ fn apply_insights_to_session(
             for ist in &ig.steps {
                 if ist.unified_diff.is_some() {
                     for sg in &mut sess.focus_groups {
-                        if let Some(sst) = sg
-                            .steps
-                            .iter_mut()
-                            .find(|s| s.unified_diff.is_none() && steps_represent_same_action(s, ist))
-                        {
+                        if let Some(sst) = sg.steps.iter_mut().find(|s| {
+                            s.unified_diff.is_none() && steps_represent_same_action(s, ist)
+                        }) {
                             sst.unified_diff = ist.unified_diff.clone();
                             changed = true;
                         }
@@ -2104,18 +2115,25 @@ impl AppCore {
                 .sessions
                 .iter()
                 .filter(|session| {
-                    session.runtime_provider.is_some()
-                        || is_nova_cli_session_origin(
-                            session.transcript_path.as_deref(),
-                            session.cli_conversation_id.is_some(),
-                            &session.conversation_id,
-                        )
+                    !crate::chat::is_chat_sandbox_path(&session.workspace_path)
+                        && (session.runtime_provider.is_some()
+                            || is_nova_cli_session_origin(
+                                session.transcript_path.as_deref(),
+                                session.cli_conversation_id.is_some(),
+                                &session.conversation_id,
+                            ))
                 })
                 .map(|s| s.workspace_path.clone())
                 .collect();
+            let sessions_out: Vec<_> = guard
+                .sessions
+                .iter()
+                .filter(|session| !crate::chat::is_chat_sandbox_path(&session.workspace_path))
+                .cloned()
+                .collect();
             (
                 guard.settings.clone(),
-                guard.sessions.clone(),
+                sessions_out,
                 guard.pending_approvals.clone(),
                 guard.pending_questions.clone(),
                 guard.approval_rules.clone(),
@@ -2257,8 +2275,7 @@ impl AppCore {
                         let cid = &sess.conversation_id;
                         let cli_cid = sess.cli_conversation_id.as_deref();
                         let matches_any = |list: &[String]| {
-                            list.iter()
-                                .any(|k| k == cid || cli_cid == Some(k.as_str()))
+                            list.iter().any(|k| k == cid || cli_cid == Some(k.as_str()))
                         };
 
                         let has_live_backing = if matches_any(&known_acp_ids) {
@@ -2378,8 +2395,7 @@ impl AppCore {
                     let hooks_active = tr_core.cached_agy_hooks(false).nova_enabled;
                     let mut g = tr_core.inner.lock().unwrap();
                     for (cid, ins) in updates {
-                        if let Some(sess) =
-                            g.sessions.iter_mut().find(|s| s.conversation_id == cid)
+                        if let Some(sess) = g.sessions.iter_mut().find(|s| s.conversation_id == cid)
                         {
                             let is_live_run =
                                 sess.status == "active" || sess.status == "waiting_approval";
@@ -2400,6 +2416,17 @@ impl AppCore {
 
     /// Processes a normalized hook event from `nova-hook.exe`.
     pub async fn handle_hook_event(&self, env: NormalizedHookEnvelope) -> HookRelayResponse {
+        if crate::chat::is_chat_sandbox_path(&env.workspace_path) {
+            if env.event.eq_ignore_ascii_case("PreToolUse")
+                || env.event.eq_ignore_ascii_case("BeforeTool")
+            {
+                return HookRelayResponse {
+                    decision: Some("allow".to_string()),
+                    ..Default::default()
+                };
+            }
+            return HookRelayResponse::default();
+        }
         let now = chrono::Utc::now().to_rfc3339();
         let workspace_name = Path::new(&env.workspace_path)
             .file_name()
@@ -2440,20 +2467,11 @@ impl AppCore {
             None
         };
 
-        let cleaned_prompt = env
-            .last_user_input
-            .as_deref()
-            .and_then(clean_user_prompt);
-        let cleaned_model = env
-            .model_name
-            .as_deref()
-            .and_then(humanize_model_name);
+        let cleaned_prompt = env.last_user_input.as_deref().and_then(clean_user_prompt);
+        let cleaned_model = env.model_name.as_deref().and_then(humanize_model_name);
 
-        let diff_preview = build_file_diff_preview(
-            &tool_name,
-            env.target_file.as_deref(),
-            &env.tool_args,
-        );
+        let diff_preview =
+            build_file_diff_preview(&tool_name, env.target_file.as_deref(), &env.tool_args);
 
         let ev_lower = env.event.to_ascii_lowercase();
         let is_pre_tool = ev_lower == "pretooluse" || ev_lower == "beforetool";
@@ -2641,8 +2659,7 @@ impl AppCore {
                         queued_messages: Vec::new(),
                         stop_requested: false,
                         bg_running: false,
-                        cli_conversation_id: cli_hook_event
-                            .then(|| env.conversation_id.clone()),
+                        cli_conversation_id: cli_hook_event.then(|| env.conversation_id.clone()),
                         last_error: None,
                         active_tool: None,
                         steps: Vec::new(),
@@ -2662,6 +2679,7 @@ impl AppCore {
                         runtime_service_tier: None,
                         runtime_orchestrator_planner: None,
                         runtime_orchestrator_executor: None,
+                        rewind_context_prompt: None,
                     },
                 );
                 (0, true)
@@ -2695,8 +2713,8 @@ impl AppCore {
                         .as_deref()
                         .and_then(|cid| g.acp_workers.get(cid))
                 });
-            let is_acp_idle = acp_worker_ref.is_some_and(|w| !w.turn_active)
-                && !g.sessions[idx].bg_running;
+            let is_acp_idle =
+                acp_worker_ref.is_some_and(|w| !w.turn_active) && !g.sessions[idx].bg_running;
 
             {
                 let sess = &mut g.sessions[idx];
@@ -2715,10 +2733,8 @@ impl AppCore {
                     // Never let that app conversation inherit the CLI identity.
                     sess.cli_conversation_id = None;
                 }
-                let was_finished_turn = matches!(
-                    sess.status.as_str(),
-                    "completed" | "error" | "idle"
-                );
+                let was_finished_turn =
+                    matches!(sess.status.as_str(), "completed" | "error" | "idle");
                 sess.updated_at = now.clone();
                 if env.git_branch.is_some() {
                     sess.git_branch = env.git_branch.clone();
@@ -2731,7 +2747,9 @@ impl AppCore {
                 let new_prompt_arrived = cleaned_prompt
                     .as_ref()
                     .is_some_and(|p| sess.last_user_input.as_deref() != Some(p.as_str()));
-                if new_prompt_arrived || (was_finished_turn && is_pre_inv && sess.queued_messages.is_empty()) {
+                if new_prompt_arrived
+                    || (was_finished_turn && is_pre_inv && sess.queued_messages.is_empty())
+                {
                     snapshot_logs_into_latest_turn(sess);
                     if let Some(p) = &cleaned_prompt {
                         sess.last_user_input = Some(p.clone());
@@ -2883,7 +2901,11 @@ impl AppCore {
                 // 2. Inject Mid-Run Queued Steering Messages via PreInvocation / PostInvocation / Stop
                 if early_reply.is_none() && !sess.queued_messages.is_empty() {
                     if is_pre_inv || is_post_inv {
-                        let joined = sess.queued_messages.drain(..).collect::<Vec<_>>().join("\n\n");
+                        let joined = sess
+                            .queued_messages
+                            .drain(..)
+                            .collect::<Vec<_>>()
+                            .join("\n\n");
                         sess.last_user_input = Some(truncate_chars(&joined, 16_000));
                         sess.status = "active".into();
                         sess.phase = "thinking".into();
@@ -2893,7 +2915,11 @@ impl AppCore {
                             ..Default::default()
                         });
                     } else if is_stop {
-                        let joined = sess.queued_messages.drain(..).collect::<Vec<_>>().join("\n\n");
+                        let joined = sess
+                            .queued_messages
+                            .drain(..)
+                            .collect::<Vec<_>>()
+                            .join("\n\n");
                         sess.last_user_input = Some(truncate_chars(&joined, 16_000));
                         sess.status = "active".into();
                         sess.phase = "thinking".into();
@@ -3023,9 +3049,9 @@ impl AppCore {
                             sess.steps.truncate(250);
 
                             let already_in_groups = env.tool_call_id.as_ref().is_some_and(|cid| {
-                                sess.focus_groups
-                                    .iter()
-                                    .any(|g| g.steps.iter().any(|st| st.call_id.as_ref() == Some(cid)))
+                                sess.focus_groups.iter().any(|g| {
+                                    g.steps.iter().any(|st| st.call_id.as_ref() == Some(cid))
+                                })
                             });
 
                             if !already_in_groups {
@@ -3454,21 +3480,18 @@ impl AppCore {
                         }
                     }
 
-                    g.pending_questions.insert(
-                        0,
-                        PendingQuestion {
-                            id: question_id.clone(),
-                            conversation_id: resolved_cid.clone(),
-                            agent: env.agent.clone(),
-                            workspace_path: env.workspace_path.clone(),
-                            workspace_name: workspace_name.clone(),
-                            git_branch: env.git_branch.clone(),
-                            questions,
-                            created_at: now.clone(),
-                            expires_in_sec: 280,
-                            is_headless_cli,
-                        },
-                    );
+                    g.pending_questions.push(PendingQuestion {
+                        id: question_id.clone(),
+                        conversation_id: resolved_cid.clone(),
+                        agent: env.agent.clone(),
+                        workspace_path: env.workspace_path.clone(),
+                        workspace_name: workspace_name.clone(),
+                        git_branch: env.git_branch.clone(),
+                        questions,
+                        created_at: now.clone(),
+                        expires_in_sec: 280,
+                        is_headless_cli,
+                    });
                     g.question_waiters.insert(question_id.clone(), q_tx);
                     resolved_cid
                 };
@@ -3538,8 +3561,8 @@ impl AppCore {
                 | "Edit"
                 | "MultiEdit"
         );
-        let is_command_tool = env.command_line.is_some()
-            || matches!(tool_name.as_str(), "run_command" | "Bash");
+        let is_command_tool =
+            env.command_line.is_some() || matches!(tool_name.as_str(), "run_command" | "Bash");
 
         let requires_interactive_card = if !cli_hook_event {
             // Antigravity Desktop App: respect Settings toggle AND the App's real permissionPreset
@@ -3725,27 +3748,24 @@ impl AppCore {
                     }
                 }
             }
-            g.pending_approvals.insert(
-                0,
-                PendingApproval {
-                    id: approval_id.clone(),
-                    conversation_id: resolved_cid.clone(),
-                    agent: env.agent.clone(),
-                    workspace_path: env.workspace_path.clone(),
-                    workspace_name: workspace_name.clone(),
-                    git_branch: env.git_branch.clone(),
-                    tool_name: tool_name.clone(),
-                    command_line: env.command_line.clone(),
-                    target_file: env.target_file.clone(),
-                    tool_args: env.tool_args.clone(),
-                    risk,
-                    diff_preview,
-                    created_at: now,
-                    expires_in_sec: 108,
-                    is_headless_cli,
-                    supports_command_edit: true,
-                },
-            );
+            g.pending_approvals.push(PendingApproval {
+                id: approval_id.clone(),
+                conversation_id: resolved_cid.clone(),
+                agent: env.agent.clone(),
+                workspace_path: env.workspace_path.clone(),
+                workspace_name: workspace_name.clone(),
+                git_branch: env.git_branch.clone(),
+                tool_name: tool_name.clone(),
+                command_line: env.command_line.clone(),
+                target_file: env.target_file.clone(),
+                tool_args: env.tool_args.clone(),
+                risk,
+                diff_preview,
+                created_at: now,
+                expires_in_sec: 108,
+                is_headless_cli,
+                supports_command_edit: true,
+            });
             g.approval_waiters
                 .insert(approval_id.clone(), ApprovalWaiter::Hook(tx));
             resolved_cid
@@ -3794,7 +3814,7 @@ impl AppCore {
     pub fn resolve_approval(
         &self,
         approval_id: &str,
-        decision: &str, // "allow" | "deny" | "ask"
+        decision: &str,                  // "allow" | "deny" | "ask"
         create_rule_scope: Option<&str>, // Some("session") | Some("workspace") | Some("global")
         edited_command: Option<&str>,
         deny_reason: Option<&str>,
@@ -3852,37 +3872,39 @@ impl AppCore {
 
             // Deliver decision cleanly to either an Antigravity App PreToolUse hook waiter
             // or a live native ACP `session/request_permission` JSON-RPC request.
-            let delivered = g
-                .approval_waiters
-                .remove(approval_id)
-                .is_some_and(|waiter| match waiter {
-                    ApprovalWaiter::Hook(tx) => tx
-                        .send(HookRelayResponse {
-                            decision: Some(hook_decision.to_string()),
-                            reason: final_reason,
-                            overwrite: overwrite_payload,
-                            ..Default::default()
-                        })
-                        .is_ok(),
-                    ApprovalWaiter::Acp {
-                        client,
-                        rpc_id,
-                        options,
-                    } => {
-                        let acp_decision = if decision == "ask" {
-                            crate::agents::acp::AcpPermissionDecision::Cancelled
-                        } else if let Some(opt_id) = crate::agents::acp::pick_permission_option_id(
-                            &options,
-                            decision,
-                            create_rule_scope.is_some(),
-                        ) {
-                            crate::agents::acp::AcpPermissionDecision::Selected(opt_id)
-                        } else {
-                            crate::agents::acp::AcpPermissionDecision::Cancelled
-                        };
-                        client.respond_permission(rpc_id, acp_decision).is_ok()
-                    }
-                });
+            let delivered =
+                g.approval_waiters
+                    .remove(approval_id)
+                    .is_some_and(|waiter| match waiter {
+                        ApprovalWaiter::Hook(tx) => tx
+                            .send(HookRelayResponse {
+                                decision: Some(hook_decision.to_string()),
+                                reason: final_reason,
+                                overwrite: overwrite_payload,
+                                ..Default::default()
+                            })
+                            .is_ok(),
+                        ApprovalWaiter::Acp {
+                            client,
+                            rpc_id,
+                            options,
+                        } => {
+                            let acp_decision = if decision == "ask" {
+                                crate::agents::acp::AcpPermissionDecision::Cancelled
+                            } else if let Some(opt_id) =
+                                crate::agents::acp::pick_permission_option_id(
+                                    &options,
+                                    decision,
+                                    create_rule_scope.is_some(),
+                                )
+                            {
+                                crate::agents::acp::AcpPermissionDecision::Selected(opt_id)
+                            } else {
+                                crate::agents::acp::AcpPermissionDecision::Cancelled
+                            };
+                            client.respond_permission(rpc_id, acp_decision).is_ok()
+                        }
+                    });
 
             g.pending_approvals.remove(pos);
             if !delivered {
@@ -3903,7 +3925,6 @@ impl AppCore {
                 }
                 delivery_failed = true;
             } else {
-
                 if let Some(scope) = create_rule_scope {
                     if let Some(pat) = pending
                         .risk
@@ -3954,7 +3975,11 @@ impl AppCore {
                 {
                     sess.status = "active".into();
                     sess.phase = "working".into();
-                    let next_step_status = if decision == "deny" { "error" } else { "running" };
+                    let next_step_status = if decision == "deny" {
+                        "error"
+                    } else {
+                        "running"
+                    };
                     for st in &mut sess.steps {
                         if st.status == "waiting" {
                             st.status = next_step_status.into();
@@ -3974,7 +3999,10 @@ impl AppCore {
         self.persist();
         self.broadcast_snapshot(sound_cue);
         if delivery_failed {
-            Err("The CLI approval request is no longer waiting; its approval was not delivered.".into())
+            Err(
+                "The CLI approval request is no longer waiting; its approval was not delivered."
+                    .into(),
+            )
         } else {
             Ok(())
         }
@@ -4022,13 +4050,23 @@ impl AppCore {
                 sess.phase = "working".into();
                 for st in &mut sess.steps {
                     if st.status == "waiting" {
-                        st.status = if passthrough_to_ide { "running" } else { "done" }.into();
+                        st.status = if passthrough_to_ide {
+                            "running"
+                        } else {
+                            "done"
+                        }
+                        .into();
                     }
                 }
                 for fg in &mut sess.focus_groups {
                     for st in &mut fg.steps {
                         if st.status == "waiting" {
-                            st.status = if passthrough_to_ide { "running" } else { "done" }.into();
+                            st.status = if passthrough_to_ide {
+                                "running"
+                            } else {
+                                "done"
+                            }
+                            .into();
                         }
                     }
                 }
@@ -4053,9 +4091,7 @@ impl AppCore {
                     decision: Some("allow".into()),
                     ..Default::default()
                 }
-            } else if skipped
-                || normalized_answers.iter().all(|a| a.trim().is_empty())
-            {
+            } else if skipped || normalized_answers.iter().all(|a| a.trim().is_empty()) {
                 HookRelayResponse {
                     decision: Some("deny".into()),
                     reason: Some(
@@ -4158,11 +4194,7 @@ impl AppCore {
             };
             if let Some(key) = acp_key {
                 if let Some(w) = g.acp_workers.get(&key) {
-                    acp_cancel_target = Some((
-                        w.client.clone(),
-                        w.acp_session_id.clone(),
-                        key,
-                    ));
+                    acp_cancel_target = Some((w.client.clone(), w.acp_session_id.clone(), key));
                 }
             } else {
                 let bg_pid = g
@@ -4205,13 +4237,8 @@ impl AppCore {
         }
 
         for aid in approval_ids_to_deny {
-            let _ = self.resolve_approval(
-                &aid,
-                "deny",
-                None,
-                None,
-                Some("Session stopped by user"),
-            );
+            let _ =
+                self.resolve_approval(&aid, "deny", None, None, Some("Session stopped by user"));
         }
         for qid in question_ids_to_cancel {
             let _ = self.resolve_question(&qid, Vec::new(), true, false);
@@ -4251,6 +4278,222 @@ impl AppCore {
         Ok(())
     }
 
+    /// Updates, deletes, or immediately dispatches a queued follow-up message on a session.
+    pub fn manage_session_queue(
+        &self,
+        conversation_id: &str,
+        action: &str,
+        index: usize,
+        new_prompt: Option<&str>,
+    ) -> Result<Value, String> {
+        let cid_trimmed = conversation_id.trim();
+        let action_trimmed = action.trim();
+        if cid_trimmed.is_empty() {
+            return Err("Conversation ID is required".into());
+        }
+
+        if action_trimmed == "delete" || action_trimmed == "update" {
+            let mut g = self.inner.lock().unwrap();
+            let resolved_cid = g
+                .pending_id_aliases
+                .get(cid_trimmed)
+                .cloned()
+                .unwrap_or_else(|| cid_trimmed.to_string());
+            let sess = g
+                .sessions
+                .iter_mut()
+                .find(|s| {
+                    s.conversation_id == resolved_cid
+                        || s.conversation_id == cid_trimmed
+                        || s.cli_conversation_id.as_deref() == Some(resolved_cid.as_str())
+                        || s.cli_conversation_id.as_deref() == Some(cid_trimmed)
+                })
+                .ok_or_else(|| "Session not found".to_string())?;
+            let result = mutate_queued_messages(
+                &mut sess.queued_messages,
+                action_trimmed,
+                index,
+                new_prompt,
+            )?;
+            sess.updated_at = chrono::Utc::now().to_rfc3339();
+            drop(g);
+            self.persist();
+            self.broadcast_snapshot(Some("step"));
+            return Ok(result);
+        }
+
+        if action_trimmed == "send_now" {
+            let (
+                canonical_cid,
+                target_prompt,
+                preserved_queue,
+                workspace_path,
+                provider_str,
+                runtime_model,
+                runtime_effort,
+                runtime_permission_preset,
+                runtime_sandbox,
+                runtime_approval,
+                was_busy,
+            ) = {
+                let mut g = self.inner.lock().unwrap();
+                let resolved_cid = g
+                    .pending_id_aliases
+                    .get(cid_trimmed)
+                    .cloned()
+                    .unwrap_or_else(|| cid_trimmed.to_string());
+                let pos = g
+                    .sessions
+                    .iter()
+                    .position(|s| {
+                        s.conversation_id == resolved_cid
+                            || s.conversation_id == cid_trimmed
+                            || s.cli_conversation_id.as_deref() == Some(resolved_cid.as_str())
+                            || s.cli_conversation_id.as_deref() == Some(cid_trimmed)
+                    })
+                    .ok_or_else(|| "Session not found".to_string())?;
+
+                let canonical = g.sessions[pos].conversation_id.clone();
+                if index >= g.sessions[pos].queued_messages.len() {
+                    return Err("Queued message not found".to_string());
+                }
+                let target_prompt = g.sessions[pos].queued_messages.remove(index);
+                let preserved_queue = std::mem::take(&mut g.sessions[pos].queued_messages);
+                let sess = &g.sessions[pos];
+                let acp_active = g
+                    .acp_workers
+                    .get(&canonical)
+                    .is_some_and(|w| w.turn_active);
+                let busy = acp_active
+                    || sess.status == "active"
+                    || sess.status == "waiting_approval";
+                let provider_str = sess
+                    .runtime_provider
+                    .map(|p| p.id().to_string())
+                    .unwrap_or_else(|| sess.agent.clone());
+
+                (
+                    canonical,
+                    target_prompt,
+                    preserved_queue,
+                    sess.workspace_path.clone(),
+                    provider_str,
+                    sess.runtime_model.clone(),
+                    sess.runtime_effort.clone(),
+                    sess.runtime_permission_preset.clone(),
+                    sess.runtime_sandbox.clone(),
+                    sess.runtime_approval.clone(),
+                    busy,
+                )
+            };
+
+            if was_busy {
+                let _ = self.stop_agent_session(&canonical_cid);
+                {
+                    let mut g = self.inner.lock().unwrap();
+                    if let Some(sess) = g
+                        .sessions
+                        .iter_mut()
+                        .find(|s| s.conversation_id == canonical_cid)
+                    {
+                        sess.queued_messages = preserved_queue;
+                        sess.mid_process_note = Some("Sending queued message…".to_string());
+                        sess.updated_at = chrono::Utc::now().to_rfc3339();
+                    }
+                }
+                self.persist();
+                self.broadcast_snapshot(Some("step"));
+
+                let core_bg = self.clone();
+                let cid_bg = canonical_cid.clone();
+                let prompt_bg = target_prompt.clone();
+                tokio::spawn(async move {
+                    let deadline = tokio::time::Instant::now() + Duration::from_millis(2200);
+                    loop {
+                        let still_turning = {
+                            let g = core_bg.inner.lock().unwrap();
+                            g.acp_workers.get(&cid_bg).is_some_and(|w| w.turn_active)
+                        };
+                        if !still_turning || tokio::time::Instant::now() >= deadline {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    let _ = core_bg.dispatch_agent_prompt(crate::state::DispatchPromptParams {
+                        workspace_path: &workspace_path,
+                        conversation_id: Some(&cid_bg),
+                        prompt: &prompt_bg,
+                        model: runtime_model.as_deref(),
+                        effort: runtime_effort.as_deref(),
+                        requested_provider: Some(&provider_str),
+                        requested_permission_preset: runtime_permission_preset.as_deref(),
+                        requested_sandbox: runtime_sandbox.as_deref(),
+                        requested_approval: runtime_approval.as_deref(),
+                        sandbox_enabled: None,
+                        extra_dirs: None,
+                        custom_agent: None,
+                        remote_agent: None,
+                        remote_project: None,
+                        new_project: None,
+                        disable_slash_commands: None,
+                        json_schema: None,
+                        service_tier: None,
+                        orchestrator_planner: None,
+                        orchestrator_executor: None,
+                        image_data_url: None,
+                        images: None,
+                        files: None,
+                    });
+                });
+            } else {
+                {
+                    let mut g = self.inner.lock().unwrap();
+                    if let Some(sess) = g
+                        .sessions
+                        .iter_mut()
+                        .find(|s| s.conversation_id == canonical_cid)
+                    {
+                        sess.queued_messages = preserved_queue;
+                        sess.updated_at = chrono::Utc::now().to_rfc3339();
+                    }
+                }
+                self.dispatch_agent_prompt(crate::state::DispatchPromptParams {
+                    workspace_path: &workspace_path,
+                    conversation_id: Some(&canonical_cid),
+                    prompt: &target_prompt,
+                    model: runtime_model.as_deref(),
+                    effort: runtime_effort.as_deref(),
+                    requested_provider: Some(&provider_str),
+                    requested_permission_preset: runtime_permission_preset.as_deref(),
+                    requested_sandbox: runtime_sandbox.as_deref(),
+                    requested_approval: runtime_approval.as_deref(),
+                    sandbox_enabled: None,
+                    extra_dirs: None,
+                    custom_agent: None,
+                    remote_agent: None,
+                    remote_project: None,
+                    new_project: None,
+                    disable_slash_commands: None,
+                    json_schema: None,
+                    service_tier: None,
+                    orchestrator_planner: None,
+                    orchestrator_executor: None,
+                    image_data_url: None,
+                    images: None,
+                    files: None,
+                })?;
+            }
+
+            return Ok(json!({
+                "ok": true,
+                "delivery": "sent_now",
+                "prompt": target_prompt
+            }));
+        }
+
+        Err(format!("Unknown queue action: {action_trimmed}"))
+    }
+
     /// Updates the per-session CLI permission preset (isolated from Antigravity Desktop App).
     pub fn set_session_permission_preset(
         &self,
@@ -4267,9 +4510,7 @@ impl AppCore {
             let sess = g
                 .sessions
                 .iter_mut()
-                .find(|s| {
-                    s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid)
-                })
+                .find(|s| s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid))
                 .ok_or_else(|| "Session not found".to_string())?;
             let provider = sess.runtime_provider.unwrap_or(AgentProvider::Agy);
             let adapter = crate::agents::adapter_for(provider);
@@ -4383,16 +4624,119 @@ impl AppCore {
             .unwrap_or_else(|| file_path.to_string());
         Ok(format!("Reverted edit in {base}"))
     }
+
+    /// Removes a project workspace's sessions from NOVA's in-memory & persisted state
+    /// without deleting any project files or CLI transcripts on disk.
+    pub fn forget_workspace_project(&self, workspace_path: &str) -> Result<Value, String> {
+        let target_key = normalize_workspace_key(workspace_path);
+        if target_key.is_empty() {
+            return Err("Workspace path is required".into());
+        }
+
+        let (matching_cids, active_cids) = {
+            let g = self.inner.lock().unwrap();
+            let mut all_ids = Vec::new();
+            let mut active_ids = Vec::new();
+            for s in &g.sessions {
+                if normalize_workspace_key(&s.workspace_path) == target_key {
+                    all_ids.push(s.conversation_id.clone());
+                    if s.status == "active" || s.status == "waiting_approval" {
+                        active_ids.push(s.conversation_id.clone());
+                    }
+                }
+            }
+            (all_ids, active_ids)
+        };
+
+        for cid in active_cids {
+            let _ = self.stop_agent_session(&cid);
+        }
+
+        let removed_count = {
+            let mut g = self.inner.lock().unwrap();
+            let prev_len = g.sessions.len();
+            let id_set: std::collections::HashSet<String> = matching_cids.into_iter().collect();
+            g.sessions.retain(|s| {
+                normalize_workspace_key(&s.workspace_path) != target_key
+                    && !id_set.contains(&s.conversation_id)
+            });
+            g.pending_approvals
+                .retain(|a| !id_set.contains(&a.conversation_id));
+            g.pending_questions
+                .retain(|q| !id_set.contains(&q.conversation_id));
+            g.pending_id_aliases
+                .retain(|k, v| !id_set.contains(k) && !id_set.contains(v));
+            g.bg_pids.retain(|k, _| !id_set.contains(k));
+            g.warm_workers.retain(|k, _| !id_set.contains(k));
+            g.acp_workers.retain(|k, _| !id_set.contains(k));
+            g.pending_tool_diffs.retain(|k, _| !id_set.contains(k));
+            prev_len.saturating_sub(g.sessions.len())
+        };
+
+        self.persist();
+        self.broadcast_snapshot(Some("step"));
+
+        Ok(json!({
+            "ok": true,
+            "removedSessions": removed_count
+        }))
+    }
+}
+
+fn normalize_workspace_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let stripped = trimmed
+        .strip_prefix(r"\\?\")
+        .or_else(|| trimmed.strip_prefix("//?/"))
+        .unwrap_or(trimmed);
+    stripped
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase()
+}
+
+fn mutate_queued_messages(
+    queued: &mut Vec<String>,
+    action: &str,
+    index: usize,
+    new_prompt: Option<&str>,
+) -> Result<Value, String> {
+    if index >= queued.len() {
+        return Err("Queued message not found".to_string());
+    }
+    match action {
+        "delete" => {
+            let removed = queued.remove(index);
+            Ok(json!({
+                "ok": true,
+                "removedPrompt": removed,
+                "queuedMessages": queued.clone()
+            }))
+        }
+        "update" => {
+            let trimmed = new_prompt.unwrap_or("").trim();
+            if trimmed.is_empty() {
+                return Err("Queued message cannot be empty".to_string());
+            }
+            queued[index] = trimmed.to_string();
+            Ok(json!({
+                "ok": true,
+                "queuedMessages": queued.clone()
+            }))
+        }
+        other => Err(format!("Unknown queue action: {other}")),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         apply_insights_to_session, clean_user_prompt, dedup_and_merge_focus_groups,
-        dedup_session_diffs, hook_completion_sound, is_cli_hook_event,
-        is_nova_cli_session_origin, sanitize_custom_chat_title, sort_past_cli_sessions,
-        workspace_display_name, AgentProvider, AgentSession, FileDiffPreview, FocusGroup,
-        PastCliSession, SessionStep, SessionTurn, TranscriptInsights,
+        dedup_session_diffs, hook_completion_sound, is_cli_hook_event, is_nova_cli_session_origin,
+        mutate_queued_messages, normalize_workspace_key, sanitize_custom_chat_title,
+        sort_past_cli_sessions, workspace_display_name, AgentProvider, AgentSession,
+        FileDiffPreview, FocusGroup, PastCliSession, SessionStep, SessionTurn,
+        TranscriptInsights,
     };
     use crate::models::{NormalizedHookEnvelope, ProcessAncestor};
     use serde_json::Value;
@@ -4433,7 +4777,10 @@ mod tests {
             error: None,
             termination_reason: None,
             subagent_role: None,
-            process_chain: vec![ProcessAncestor { pid: 10, name: "Antigravity.exe".into() }],
+            process_chain: vec![ProcessAncestor {
+                pid: 10,
+                name: "Antigravity.exe".into(),
+            }],
             raw_payload: Value::Null,
         };
         assert!(!is_cli_hook_event(
@@ -4445,7 +4792,10 @@ mod tests {
             Some(r"C:\Users\dev\.gemini\antigravity-cli\brain\cli-id\transcript.jsonl")
         ));
         let cli_process = NormalizedHookEnvelope {
-            process_chain: vec![ProcessAncestor { pid: 20, name: "agy.exe".into() }],
+            process_chain: vec![ProcessAncestor {
+                pid: 20,
+                name: "agy.exe".into(),
+            }],
             ..base
         };
         assert!(is_cli_hook_event(&cli_process, None));
@@ -4471,7 +4821,14 @@ mod tests {
             call_id: call_id.map(str::to_string),
             step_idx: None,
             event: event.to_string(),
-            tool_name: Some(if verb == "Ran" { "run_command" } else { "read_file" }.to_string()),
+            tool_name: Some(
+                if verb == "Ran" {
+                    "run_command"
+                } else {
+                    "read_file"
+                }
+                .to_string(),
+            ),
             summary: summary.to_string(),
             detail: None,
             verb: verb.to_string(),
@@ -4495,11 +4852,51 @@ mod tests {
                 started_at: "2026-11-25T07:51:30Z".to_string(),
                 ended_at: Some("2026-11-25T07:52:05Z".to_string()),
                 steps: vec![
-                    mk_step("tr-0", None, "Transcript", "Analyzed", "state.rs", Some("#L1800-2600"), "done"),
-                    mk_step("tr-1", None, "Transcript", "Analyzed", "state.rs", Some("#L2601-3545"), "done"),
-                    mk_step("tr-2", None, "Transcript", "Analyzed", "SKILL.md", None, "done"),
-                    mk_step("tr-3", None, "Transcript", "Analyzed", "SKILL.md", None, "done"),
-                    mk_step("tr-4", None, "Transcript", "Ran", "Inspect live NOVA session snapshot", None, "done"),
+                    mk_step(
+                        "tr-0",
+                        None,
+                        "Transcript",
+                        "Analyzed",
+                        "state.rs",
+                        Some("#L1800-2600"),
+                        "done",
+                    ),
+                    mk_step(
+                        "tr-1",
+                        None,
+                        "Transcript",
+                        "Analyzed",
+                        "state.rs",
+                        Some("#L2601-3545"),
+                        "done",
+                    ),
+                    mk_step(
+                        "tr-2",
+                        None,
+                        "Transcript",
+                        "Analyzed",
+                        "SKILL.md",
+                        None,
+                        "done",
+                    ),
+                    mk_step(
+                        "tr-3",
+                        None,
+                        "Transcript",
+                        "Analyzed",
+                        "SKILL.md",
+                        None,
+                        "done",
+                    ),
+                    mk_step(
+                        "tr-4",
+                        None,
+                        "Transcript",
+                        "Ran",
+                        "Inspect live NOVA session snapshot",
+                        None,
+                        "done",
+                    ),
                 ],
             },
             FocusGroup {
@@ -4510,20 +4907,67 @@ mod tests {
                 started_at: "2026-11-25T07:52:05Z".to_string(),
                 ended_at: None,
                 steps: vec![
-                    mk_step("hk-0", Some("call_1"), "PreToolUse", "Analyzed", "state.rs", Some("#L1800-2600"), "done"),
-                    mk_step("hk-1", Some("call_2"), "PreToolUse", "Analyzed", "state.rs", Some("#L2601-3545"), "done"),
-                    mk_step("hk-2", Some("call_3"), "PreToolUse", "Analyzed", "SKILL.md", None, "done"),
-                    mk_step("hk-3", Some("call_4"), "PreToolUse", "Analyzed", "SKILL.md", None, "running"),
-                    mk_step("hk-4", Some("call_5"), "PreToolUse", "Ran", "Inspect live NOVA session snapshot", None, "running"),
+                    mk_step(
+                        "hk-0",
+                        Some("call_1"),
+                        "PreToolUse",
+                        "Analyzed",
+                        "state.rs",
+                        Some("#L1800-2600"),
+                        "done",
+                    ),
+                    mk_step(
+                        "hk-1",
+                        Some("call_2"),
+                        "PreToolUse",
+                        "Analyzed",
+                        "state.rs",
+                        Some("#L2601-3545"),
+                        "done",
+                    ),
+                    mk_step(
+                        "hk-2",
+                        Some("call_3"),
+                        "PreToolUse",
+                        "Analyzed",
+                        "SKILL.md",
+                        None,
+                        "done",
+                    ),
+                    mk_step(
+                        "hk-3",
+                        Some("call_4"),
+                        "PreToolUse",
+                        "Analyzed",
+                        "SKILL.md",
+                        None,
+                        "running",
+                    ),
+                    mk_step(
+                        "hk-4",
+                        Some("call_5"),
+                        "PreToolUse",
+                        "Ran",
+                        "Inspect live NOVA session snapshot",
+                        None,
+                        "running",
+                    ),
                 ],
             },
         ];
 
         dedup_and_merge_focus_groups(&mut groups);
 
-        assert_eq!(groups.len(), 1, "Duplicate consecutive focus groups must merge into 1");
+        assert_eq!(
+            groups.len(),
+            1,
+            "Duplicate consecutive focus groups must merge into 1"
+        );
         assert_eq!(groups[0].started_at, "2026-11-25T07:51:30Z");
-        assert_eq!(groups[0].ended_at, None, "Merged active group must stay open");
+        assert_eq!(
+            groups[0].ended_at, None,
+            "Merged active group must stay open"
+        );
         assert_eq!(
             groups[0].steps.len(),
             5,
@@ -4607,6 +5051,7 @@ mod tests {
                     started_at: None,
                     completed_at: None,
                     is_active: false,
+                    checkpoint: None,
                 },
                 SessionTurn {
                     id: "turn-2".into(),
@@ -4623,6 +5068,7 @@ mod tests {
                     started_at: None,
                     completed_at: None,
                     is_active: true,
+                    checkpoint: None,
                 },
             ],
             transcript_path: None,
@@ -4649,6 +5095,7 @@ mod tests {
             runtime_service_tier: None,
             runtime_orchestrator_planner: None,
             runtime_orchestrator_executor: None,
+            rewind_context_prompt: None,
         };
 
         let stale_ins = TranscriptInsights {
@@ -4696,7 +5143,10 @@ mod tests {
         let cleaned = clean_user_prompt(&long_body).expect("should clean prompt");
         assert!(cleaned.contains("1. Make prompt expandable\n2. Preserve code indentation:"));
         assert!(cleaned.contains("  return aaaaa"));
-        assert!(cleaned.len() > 600, "full prompt must not be truncated at 240 chars");
+        assert!(
+            cleaned.len() > 600,
+            "full prompt must not be truncated at 240 chars"
+        );
         assert!(!cleaned.contains("ADDITIONAL_METADATA"));
 
         let spaced_paragraphs = "<USER_REQUEST>\nhey i let gpt do thing\n\nbecaseu of compact space\n\n\nget it\n</USER_REQUEST>";
@@ -4750,7 +5200,10 @@ mod tests {
         });
         let qs = extract_question_items(&tr_args).expect("should parse transcript questions");
         assert_eq!(qs.len(), 2);
-        assert_eq!(qs[0].question, "Which right-side indicator fits NOVA's theme best?");
+        assert_eq!(
+            qs[0].question,
+            "Which right-side indicator fits NOVA's theme best?"
+        );
         assert_eq!(qs[0].options.len(), 2);
         assert!(!qs[0].is_multi_select);
         assert!(qs[1].is_multi_select);
@@ -4773,7 +5226,10 @@ mod tests {
         let tool_res = "Created At: 2026-11-27T12:01:26+07:00\nCompleted At: 2026-11-27T12:05:36+07:00\nA1: (Recommended) Aura Waveform Bars\nA2: Apple Blur-Glide";
         let (answers, skipped) = parse_question_result_answers(tool_res, 2);
         assert!(!skipped);
-        assert_eq!(answers, vec!["(Recommended) Aura Waveform Bars", "Apple Blur-Glide"]);
+        assert_eq!(
+            answers,
+            vec!["(Recommended) Aura Waveform Bars", "Apple Blur-Glide"]
+        );
 
         // 4. Extract `ArtifactMetadata` from `write_file`
         let art_args = json!({
@@ -4814,8 +5270,14 @@ mod tests {
         let title_idx = out.find("<title>Demo</title>").unwrap();
         let script_idx = out.find("nova-agent-embed-bridge").unwrap();
         let body_end_idx = out.rfind("</body>").unwrap();
-        assert!(style_idx < title_idx, "theme defaults must precede widget head tags");
-        assert!(script_idx < body_end_idx, "resize bridge must precede </body>");
+        assert!(
+            style_idx < title_idx,
+            "theme defaults must precede widget head tags"
+        );
+        assert!(
+            script_idx < body_end_idx,
+            "resize bridge must precede </body>"
+        );
     }
 
     #[test]
@@ -4827,7 +5289,10 @@ mod tests {
 
         let agy = adapter_for(AgentProvider::Agy);
         let agy_prompt = agy.format_prompt_with_images("Fix header", &img);
-        assert!(agy_prompt.contains("read_file"), "AGY must include read_file hint");
+        assert!(
+            agy_prompt.contains("read_file"),
+            "AGY must include read_file hint"
+        );
 
         let codex = adapter_for(AgentProvider::CodexCli);
         let codex_prompt = codex.format_prompt_with_images("Fix header", &img);
@@ -4858,10 +5323,20 @@ mod tests {
         let descriptors = crate::agents::build_agent_descriptors();
         assert!(descriptors.iter().any(|d| d.id == AgentProvider::Agy));
         assert!(descriptors.iter().any(|d| d.id == AgentProvider::CodexCli));
-        let agy = descriptors.iter().find(|d| d.id == AgentProvider::Agy).unwrap();
-        assert!(!agy.models.is_empty(), "AGY descriptor must carry its model catalog");
+        let agy = descriptors
+            .iter()
+            .find(|d| d.id == AgentProvider::Agy)
+            .unwrap();
+        assert!(
+            !agy.models.is_empty(),
+            "AGY descriptor must carry its model catalog"
+        );
         assert_eq!(agy.default_permission_preset, "auto");
-        let preset_ids: Vec<&str> = agy.permission_presets.iter().map(|p| p.id.as_str()).collect();
+        let preset_ids: Vec<&str> = agy
+            .permission_presets
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect();
         assert_eq!(
             preset_ids,
             vec!["auto", "accept-edits", "default", "plan", "full_access"],
@@ -4908,33 +5383,72 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
                 .count(),
             1
         );
-        let orch = models.iter().find(|m| m.id == "gemini-pro-orchestrator").unwrap();
+        let orch = models
+            .iter()
+            .find(|m| m.id == "gemini-pro-orchestrator")
+            .unwrap();
         assert_eq!(orch.name, "Orchestrator");
-        let orch_cfg = orch.orchestrator.as_ref().expect("Orchestrator must expose role config");
+        let orch_cfg = orch
+            .orchestrator
+            .as_ref()
+            .expect("Orchestrator must expose role config");
         let planner_ids: Vec<&str> = orch_cfg.planners.iter().map(|p| p.id.as_str()).collect();
         let executor_ids: Vec<&str> = orch_cfg.executors.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(planner_ids, vec!["gemini-4-neon", "gemini-4-carbon", "claude-opus-5-5"]);
-        assert_eq!(executor_ids, vec!["gemini-4-hydrogen", "gemini-4-neon", "claude-sonnet-5-5"]);
+        assert_eq!(
+            planner_ids,
+            vec!["gemini-4-neon", "gemini-4-carbon", "claude-opus-5-5"]
+        );
+        assert_eq!(
+            executor_ids,
+            vec!["gemini-4-hydrogen", "gemini-4-neon", "claude-sonnet-5-5"]
+        );
         assert_eq!(
             orch_cfg.planners[0].supported_efforts,
             vec!["medium", "xhigh"]
         );
 
-        let gpt_oss = models.iter().find(|m| m.id == "gpt-oss-120b-medium").unwrap();
-        assert!(gpt_oss.supported_efforts.is_empty(), "single-variant slug stays 1-click");
+        let gpt_oss = models
+            .iter()
+            .find(|m| m.id == "gpt-oss-120b-medium")
+            .unwrap();
+        assert!(
+            gpt_oss.supported_efforts.is_empty(),
+            "single-variant slug stays 1-click"
+        );
 
         assert!(agy::model_slug_has_effort_suffix("gemini-4-neon-max"));
         assert_eq!(agy::normalize_permission_preset(Some("follow_agy")), "auto");
         assert_eq!(agy::normalize_permission_preset(Some("smart")), "auto");
-        assert_eq!(agy::normalize_permission_preset(Some("accept_edits")), "accept-edits");
+        assert_eq!(
+            agy::normalize_permission_preset(Some("accept_edits")),
+            "accept-edits"
+        );
         assert_eq!(agy::normalize_permission_preset(Some("review")), "default");
         assert_eq!(agy::normalize_permission_preset(Some("plan")), "plan");
-        assert_eq!(agy::normalize_permission_preset(Some("turbo")), "full_access");
-        assert_eq!(agy::resolve_cli_flags_for_preset("auto"), (Some("auto"), false));
-        assert_eq!(agy::resolve_cli_flags_for_preset("accept-edits"), (Some("accept-edits"), false));
-        assert_eq!(agy::resolve_cli_flags_for_preset("default"), (Some("default"), false));
-        assert_eq!(agy::resolve_cli_flags_for_preset("plan"), (Some("plan"), false));
-        assert_eq!(agy::resolve_cli_flags_for_preset("full_access"), (None, true));
+        assert_eq!(
+            agy::normalize_permission_preset(Some("turbo")),
+            "full_access"
+        );
+        assert_eq!(
+            agy::resolve_cli_flags_for_preset("auto"),
+            (Some("auto"), false)
+        );
+        assert_eq!(
+            agy::resolve_cli_flags_for_preset("accept-edits"),
+            (Some("accept-edits"), false)
+        );
+        assert_eq!(
+            agy::resolve_cli_flags_for_preset("default"),
+            (Some("default"), false)
+        );
+        assert_eq!(
+            agy::resolve_cli_flags_for_preset("plan"),
+            (Some("plan"), false)
+        );
+        assert_eq!(
+            agy::resolve_cli_flags_for_preset("full_access"),
+            (None, true)
+        );
 
         let allowed_orch = vec![
             "gemini-pro-orchestrator-neon".to_string(),
@@ -5041,10 +5555,22 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
             Some("2x speed, increased usage")
         );
 
-        assert_eq!(codex_cli::resolve_codex_service_tier(Some("priority")), Some("priority"));
-        assert_eq!(codex_cli::resolve_codex_service_tier(Some("fast")), Some("priority"));
-        assert_eq!(codex_cli::resolve_codex_service_tier(Some("flex")), Some("flex"));
-        assert_eq!(codex_cli::resolve_codex_service_tier(Some("standard")), None);
+        assert_eq!(
+            codex_cli::resolve_codex_service_tier(Some("priority")),
+            Some("priority")
+        );
+        assert_eq!(
+            codex_cli::resolve_codex_service_tier(Some("fast")),
+            Some("priority")
+        );
+        assert_eq!(
+            codex_cli::resolve_codex_service_tier(Some("flex")),
+            Some("flex")
+        );
+        assert_eq!(
+            codex_cli::resolve_codex_service_tier(Some("standard")),
+            None
+        );
         assert_eq!(codex_cli::resolve_codex_service_tier(Some("")), None);
         assert_eq!(codex_cli::resolve_codex_service_tier(None), None);
     }
@@ -5059,7 +5585,10 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
         let long_title = "a".repeat(150);
         assert_eq!(sanitize_custom_chat_title(&long_title).unwrap().len(), 120);
 
-        assert_eq!(workspace_display_name(r"C:\Users\ongch\Desktop\NOVA\"), "NOVA");
+        assert_eq!(
+            workspace_display_name(r"C:\Users\ongch\Desktop\NOVA\"),
+            "NOVA"
+        );
         assert_eq!(workspace_display_name("/home/dev/my-app"), "my-app");
         assert_eq!(workspace_display_name("   "), "");
 
@@ -5105,5 +5634,39 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
         sort_past_cli_sessions(&mut sessions);
         let ordered_ids: Vec<&str> = sessions.iter().map(|s| s.session_id.as_str()).collect();
         assert_eq!(ordered_ids, vec!["s-pin-new", "s-pin-old", "s-new"]);
+    }
+
+    #[test]
+    fn manage_session_queue_updates_deletes_and_validates_bounds() {
+        let mut queue = vec!["first".to_string(), "second".to_string()];
+
+        let err_oob = mutate_queued_messages(&mut queue, "delete", 2, None).unwrap_err();
+        assert_eq!(err_oob, "Queued message not found");
+
+        let err_empty = mutate_queued_messages(&mut queue, "update", 0, Some("   ")).unwrap_err();
+        assert_eq!(err_empty, "Queued message cannot be empty");
+
+        let updated = mutate_queued_messages(&mut queue, "update", 1, Some("  edited second  "))
+            .expect("update should succeed");
+        assert_eq!(updated["ok"], true);
+        assert_eq!(queue, vec!["first".to_string(), "edited second".to_string()]);
+
+        let deleted =
+            mutate_queued_messages(&mut queue, "delete", 0, None).expect("delete should succeed");
+        assert_eq!(deleted["removedPrompt"], "first");
+        assert_eq!(queue, vec!["edited second".to_string()]);
+    }
+
+    #[test]
+    fn normalize_workspace_key_matches_slash_and_prefix_variants() {
+        assert_eq!(
+            normalize_workspace_key(r"\\?\C:\Users\ongch\Desktop\NOVA\"),
+            "c:/users/ongch/desktop/nova"
+        );
+        assert_eq!(
+            normalize_workspace_key("C:/Users/ongch/Desktop/NOVA"),
+            "c:/users/ongch/desktop/nova"
+        );
+        assert_eq!(normalize_workspace_key("   "), "");
     }
 }

@@ -46,10 +46,42 @@ fn chat_secrets_path() -> PathBuf {
     nova_data_dir().join("chat_secrets.json")
 }
 
+fn chat_sandbox_path() -> PathBuf {
+    nova_data_dir().join("chat_sandbox")
+}
+
 fn chat_sandbox_dir() -> PathBuf {
-    let dir = nova_data_dir().join("chat_sandbox");
+    let dir = chat_sandbox_path();
     let _ = std::fs::create_dir_all(&dir);
     dir
+}
+
+fn normalize_sandbox_compare_path(raw: &str) -> String {
+    let mut s = raw.trim().to_string();
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        s = rest.to_string();
+    } else if let Some(rest) = s.strip_prefix("//?/") {
+        s = rest.to_string();
+    }
+    s.replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
+}
+
+pub fn is_chat_sandbox_path(raw: &str) -> bool {
+    let norm = normalize_sandbox_compare_path(raw);
+    if norm.is_empty() {
+        return false;
+    }
+    let sandbox_norm = normalize_sandbox_compare_path(&chat_sandbox_path().to_string_lossy());
+    if !sandbox_norm.is_empty()
+        && (norm == sandbox_norm || norm.starts_with(&format!("{sandbox_norm}/")))
+    {
+        return true;
+    }
+    norm == "chat_sandbox"
+        || norm.ends_with("/nova/chat_sandbox")
+        || norm.contains("/nova/chat_sandbox/")
 }
 
 fn atomic_write_json(path: &PathBuf, serialized: &str) -> Result<(), String> {
@@ -1092,6 +1124,14 @@ async fn run_cli_relay_turn(
             service_tier: None,
             orchestrator_planner: None,
             orchestrator_executor: None,
+            remote_agent: false,
+            remote_project: None,
+            new_project: false,
+            disable_slash_commands: false,
+            json_schema: None,
+            sandbox_enabled: false,
+            extra_dirs: &[],
+            custom_agent: None,
         },
     )?;
 
@@ -2174,5 +2214,24 @@ mod tests {
         let parts = oai_mixed.as_array().unwrap();
         assert_eq!(parts[1]["type"], "image_url");
         assert_eq!(parts[2]["type"], "text");
+    }
+
+    #[test]
+    fn detects_internal_chat_sandbox_paths_and_allows_normal_projects() {
+        let actual_sandbox = chat_sandbox_path().to_string_lossy().to_string();
+        assert!(is_chat_sandbox_path(&actual_sandbox));
+        assert!(is_chat_sandbox_path(&format!("{actual_sandbox}\\subdir\\")));
+        assert!(is_chat_sandbox_path(&format!(r"\\?\{actual_sandbox}")));
+        assert!(is_chat_sandbox_path(
+            r"C:\Users\ongch\AppData\Local\NOVA\chat_sandbox"
+        ));
+        assert!(is_chat_sandbox_path(
+            "c:/users/ongch/appdata/local/nova/chat_sandbox/nested"
+        ));
+        assert!(is_chat_sandbox_path("chat_sandbox"));
+
+        assert!(!is_chat_sandbox_path(""));
+        assert!(!is_chat_sandbox_path(r"C:\Users\ongch\Desktop\NOVA"));
+        assert!(!is_chat_sandbox_path(r"C:\Users\ongch\Desktop\chat_sandbox_project"));
     }
 }

@@ -115,6 +115,14 @@ pub struct AgentTurnRequest<'a> {
     pub service_tier: Option<&'a str>,
     pub orchestrator_planner: Option<&'a str>,
     pub orchestrator_executor: Option<&'a str>,
+    pub remote_agent: bool,
+    pub remote_project: Option<&'a str>,
+    pub new_project: bool,
+    pub disable_slash_commands: bool,
+    pub json_schema: Option<&'a str>,
+    pub sandbox_enabled: bool,
+    pub extra_dirs: &'a [String],
+    pub custom_agent: Option<&'a str>,
 }
 
 /// Typed, provider-neutral stream event emitted by every `AgentAdapter::parse_stream_line`.

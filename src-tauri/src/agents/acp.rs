@@ -119,6 +119,46 @@ pub struct AcpListedSession {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct AcpForkedSession {
+    pub session_id: String,
+    pub config_options: Value,
+    pub current_mode_id: Option<String>,
+    pub current_model_id: Option<String>,
+}
+
+/// Parses an ACP `session/fork` JSON-RPC response into `AcpForkedSession`.
+pub fn parse_fork_session_response(res: &Value) -> Result<AcpForkedSession, String> {
+    let session_id = res
+        .get("sessionId")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "ACP session/fork response did not include sessionId".to_string())?
+        .to_string();
+    let config_options = res.get("configOptions").cloned().unwrap_or(Value::Null);
+    let current_mode_id = res
+        .pointer("/modes/currentModeId")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| extract_config_current_value(&config_options, "mode"));
+    let current_model_id = res
+        .pointer("/models/currentModelId")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| extract_config_current_value(&config_options, "model"));
+    Ok(AcpForkedSession {
+        session_id,
+        config_options,
+        current_mode_id,
+        current_model_id,
+    })
+}
+
 /// Normalizes an ACP `cwd` string (e.g. `"/C:/Users/ongch/Desktop/NOVA"` -> `"C:\\Users\\ongch\\Desktop\\NOVA"`).
 pub fn normalize_acp_cwd(raw: &str) -> String {
     let trimmed = raw.trim();
@@ -503,6 +543,22 @@ impl AcpClient {
             });
         }
         Ok(out)
+    }
+
+    /// Branches an existing CLI conversation into a new independent ACP session via `session/fork`.
+    pub async fn fork_session(&self, session_id: &str, cwd: &str) -> Result<AcpForkedSession, String> {
+        let res = self
+            .call(
+                "session/fork",
+                json!({
+                    "sessionId": session_id,
+                    "cwd": cwd,
+                    "mcpServers": [],
+                }),
+                Duration::from_secs(20),
+            )
+            .await?;
+        parse_fork_session_response(&res)
     }
 
     /// Closes an ACP session cleanly (best-effort).
@@ -1285,5 +1341,34 @@ mod tests {
             extract_tool_target_file(&json!({ "filePath": "src/lib.rs" })).as_deref(),
             Some("src/lib.rs")
         );
+    }
+
+    #[test]
+    fn parses_fork_session_response_with_direct_and_config_option_fallbacks() {
+        let direct = parse_fork_session_response(&json!({
+            "sessionId": "fork-123",
+            "modes": { "currentModeId": "auto" },
+            "models": { "currentModelId": "gemini-4-neon" },
+            "configOptions": []
+        }))
+        .unwrap();
+        assert_eq!(direct.session_id, "fork-123");
+        assert_eq!(direct.current_mode_id.as_deref(), Some("auto"));
+        assert_eq!(direct.current_model_id.as_deref(), Some("gemini-4-neon"));
+
+        let fallback = parse_fork_session_response(&json!({
+            "sessionId": "fork-456",
+            "configOptions": [
+                { "id": "mode", "currentValue": "accept-edits" },
+                { "id": "model", "currentValue": "gemini-4-carbon" }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(fallback.session_id, "fork-456");
+        assert_eq!(fallback.current_mode_id.as_deref(), Some("accept-edits"));
+        assert_eq!(fallback.current_model_id.as_deref(), Some("gemini-4-carbon"));
+
+        assert!(parse_fork_session_response(&json!({ "sessionId": "  " })).is_err());
+        assert!(parse_fork_session_response(&json!({})).is_err());
     }
 }
