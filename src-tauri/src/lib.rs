@@ -728,13 +728,13 @@ impl Drop for FlagResetGuard<'_> {
 fn bring_window_to_front(win: &WebviewWindow) {
     let _ = win.show();
     let _ = win.unminimize();
+    // Settings is foregroundable but stays in the normal Z-order band, below the Island.
+    let _ = win.set_always_on_top(false);
     #[cfg(windows)]
     {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::WindowsAndMessaging::{
-            BringWindowToTop, IsIconic, SetForegroundWindow, SetWindowPos, ShowWindow,
-            HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE,
-            SW_SHOW,
+            BringWindowToTop, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
         };
         if let Ok(raw_hwnd) = win.hwnd() {
             let hwnd = HWND(raw_hwnd.0 as *mut core::ffi::c_void);
@@ -744,24 +744,6 @@ fn bring_window_to_front(win: &WebviewWindow) {
                 } else {
                     let _ = ShowWindow(hwnd, SW_SHOW);
                 }
-                let _ = SetWindowPos(
-                    hwnd,
-                    HWND_TOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-                );
-                let _ = SetWindowPos(
-                    hwnd,
-                    HWND_NOTOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-                );
                 let _ = BringWindowToTop(hwnd);
                 let _ = SetForegroundWindow(hwnd);
             }
@@ -861,14 +843,24 @@ async fn show_or_create_hub_window(app: AppHandle) -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())??;
 
-    let hub_for_close = hub.clone();
-    hub.on_window_event(move |event| {
-        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-            if !IS_QUITTING.load(Ordering::SeqCst) {
-                api.prevent_close();
-                let _ = hub_for_close.hide();
+    let hub_for_events = hub.clone();
+    let app_for_hub_events = app.clone();
+    hub.on_window_event(move |event| match event {
+        tauri::WindowEvent::Focused(focused) => {
+            let _ = hub_for_events.set_always_on_top(false);
+            if !*focused {
+                reassert_island_topmost(&app_for_hub_events);
             }
         }
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            if !IS_QUITTING.load(Ordering::SeqCst) {
+                api.prevent_close();
+                let _ = hub_for_events.hide();
+                let _ = hub_for_events.set_always_on_top(false);
+                reassert_island_topmost(&app_for_hub_events);
+            }
+        }
+        _ => {}
     });
 
     bring_window_to_front(&hub);

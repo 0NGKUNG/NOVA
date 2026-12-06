@@ -44,6 +44,11 @@ pub struct DispatchPromptParams<'a> {
     pub sandbox_enabled: Option<bool>,
     pub extra_dirs: Option<&'a [String]>,
     pub custom_agent: Option<&'a str>,
+    pub remote_agent: Option<bool>,
+    pub remote_project: Option<&'a str>,
+    pub new_project: Option<bool>,
+    pub disable_slash_commands: Option<bool>,
+    pub json_schema: Option<&'a str>,
     pub service_tier: Option<&'a str>,
     pub orchestrator_planner: Option<&'a str>,
     pub orchestrator_executor: Option<&'a str>,
@@ -115,7 +120,11 @@ fn apply_stream_tool_start(
 
     let fg = ensure_stream_focus_group(sess, now);
     if let Some(cid) = call_id.as_deref() {
-        if let Some(existing) = fg.steps.iter_mut().find(|s| s.call_id.as_deref() == Some(cid)) {
+        if let Some(existing) = fg
+            .steps
+            .iter_mut()
+            .find(|s| s.call_id.as_deref() == Some(cid))
+        {
             existing.summary = step.summary.clone();
             existing.status = "running".into();
             return;
@@ -154,7 +163,11 @@ fn apply_stream_tool_complete(
     let mut updated = false;
     if let Some(cid) = call_id.as_deref() {
         for fg in sess.focus_groups.iter_mut().rev() {
-            if let Some(st) = fg.steps.iter_mut().find(|s| s.call_id.as_deref() == Some(cid)) {
+            if let Some(st) = fg
+                .steps
+                .iter_mut()
+                .find(|s| s.call_id.as_deref() == Some(cid))
+            {
                 st.status = status.clone();
                 if detail.is_some() {
                     st.detail = detail.clone();
@@ -535,17 +548,14 @@ impl AppCore {
         // Resolve provider-scoped permission preset cleanly (per-request > per-session > Settings -> Agents > adapter default).
         let agent_cfg_default_preset = {
             let g = self.inner.lock().unwrap();
-            g.settings
-                .agent_configs
-                .get(adapter.id())
-                .and_then(|cfg| {
-                    cfg.default_permission
-                        .as_deref()
-                        .or(cfg.last_used_permission.as_deref())
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string)
-                })
+            g.settings.agent_configs.get(adapter.id()).and_then(|cfg| {
+                cfg.default_permission
+                    .as_deref()
+                    .or(cfg.last_used_permission.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })
         };
 
         let raw_preset = params
@@ -621,15 +631,19 @@ impl AppCore {
             .unwrap_or_else(|| clean_ws.clone());
 
         let (resume_cli_cid, ide_handoff_context) = {
-            let g = self.inner.lock().unwrap();
-            let target_sess = params.conversation_id.and_then(|cid| {
-                g.sessions.iter().find(|s| {
+            let mut g = self.inner.lock().unwrap();
+            let target_idx = params.conversation_id.and_then(|cid| {
+                g.sessions.iter().position(|s| {
                     s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid)
                 })
             });
-            let cli_cid = target_sess.and_then(|s| s.cli_conversation_id.clone());
-            let handoff_ctx = if target_sess.is_some() && cli_cid.is_none() {
-                target_sess.map(|s| {
+            let cli_cid = target_idx.and_then(|idx| g.sessions[idx].cli_conversation_id.clone());
+            let handoff_ctx = if let Some(idx) = target_idx {
+                let rewind_ctx = g.sessions[idx].rewind_context_prompt.take();
+                if let Some(rctx) = rewind_ctx {
+                    Some(rctx)
+                } else if cli_cid.is_none() {
+                    let s = &g.sessions[idx];
                     let prev_q = s.last_user_input.as_deref().unwrap_or("").trim();
                     let prev_a = s
                         .latest_output
@@ -637,16 +651,18 @@ impl AppCore {
                         .map(|o| truncate_chars(o.trim(), 700))
                         .unwrap_or_default();
                     if prev_q.is_empty() && prev_a.is_empty() {
-                        String::new()
+                        Some(String::new())
                     } else {
-                        format!(
+                        Some(format!(
                             "<NOVA_HANDOFF_CONTEXT>\nWorkspace: `{}`\nLast user request: {}\nLast assistant summary: {}\n</NOVA_HANDOFF_CONTEXT>\n\n",
                             s.workspace_name,
                             truncate_chars(prev_q, 400),
                             prev_a
-                        )
+                        ))
                     }
-                })
+                } else {
+                    None
+                }
             } else {
                 None
             };
@@ -689,76 +705,83 @@ impl AppCore {
             None
         };
 
+        let (
+            resolved_sandbox_enabled,
+            resolved_extra_dirs,
+            resolved_custom_agent,
+            resolved_orch_planner,
+            resolved_orch_executor,
+        ) = if runtime_provider == AgentProvider::Agy {
+            let g = self.inner.lock().unwrap();
+            let existing = params.conversation_id.and_then(|cid| {
+                g.sessions.iter().find(|s| {
+                    s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid)
+                })
+            });
+            let agy_cfg = g.settings.agent_configs.get("agy");
+            let sb = params
+                .sandbox_enabled
+                .or_else(|| existing.map(|s| s.runtime_sandbox_enabled))
+                .or_else(|| agy_cfg.map(|c| c.sandbox_enabled))
+                .unwrap_or(false);
+            let dirs: Vec<String> = params
+                .extra_dirs
+                .map(|slice| {
+                    slice
+                        .iter()
+                        .map(|d| d.trim().to_string())
+                        .filter(|d| !d.is_empty() && std::path::Path::new(d).is_dir())
+                        .collect()
+                })
+                .or_else(|| existing.map(|s| s.runtime_extra_dirs.clone()))
+                .unwrap_or_default();
+            let custom_ag = match params.custom_agent {
+                Some(raw) => {
+                    let t = raw.trim();
+                    (!t.is_empty() && !t.eq_ignore_ascii_case("default")).then(|| t.to_string())
+                }
+                None => existing
+                    .and_then(|s| s.runtime_custom_agent.clone())
+                    .or_else(|| agy_cfg.and_then(|c| c.custom_agent.clone())),
+            };
+            let orch_p = params
+                .orchestrator_planner
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| saved_orch_planner.clone())
+                .or_else(|| {
+                    agy_cfg
+                        .and_then(|c| c.orchestrator_planner.clone())
+                        .filter(|s| !s.trim().is_empty())
+                });
+            let orch_e = params
+                .orchestrator_executor
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| saved_orch_executor.clone())
+                .or_else(|| {
+                    agy_cfg
+                        .and_then(|c| c.orchestrator_executor.clone())
+                        .filter(|s| !s.trim().is_empty())
+                });
+            (sb, dirs, custom_ag, orch_p, orch_e)
+        } else {
+            (false, Vec::new(), None, None, None)
+        };
+
+        let wants_cli_stream_flags = params.remote_agent.unwrap_or(false)
+            || params.new_project.unwrap_or(false)
+            || params.remote_project.is_some_and(|s| !s.trim().is_empty())
+            || params.disable_slash_commands.unwrap_or(false)
+            || params.json_schema.is_some_and(|s| !s.trim().is_empty());
+
         // 2.5 Native ACP transport for Antigravity CLI (`agy.exe acp --stdio`):
         //     Runs the real `agy.exe` permission engine, live modes (`auto`, `accept-edits`,
         //     `default`, `plan`, `--dangerously-skip-permissions`), `--sandbox`, `--add-dir`,
         //     `--agent`, dynamic models, and native `session/request_permission`.
-        if runtime_provider == AgentProvider::Agy {
-            let (
-                resolved_sandbox_enabled,
-                resolved_extra_dirs,
-                resolved_custom_agent,
-                resolved_orch_planner,
-                resolved_orch_executor,
-            ) = {
-                let g = self.inner.lock().unwrap();
-                let existing = params.conversation_id.and_then(|cid| {
-                    g.sessions.iter().find(|s| {
-                        s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid)
-                    })
-                });
-                let agy_cfg = g.settings.agent_configs.get("agy");
-                let sb = params
-                    .sandbox_enabled
-                    .or_else(|| existing.map(|s| s.runtime_sandbox_enabled))
-                    .or_else(|| agy_cfg.map(|c| c.sandbox_enabled))
-                    .unwrap_or(false);
-                let dirs: Vec<String> = params
-                    .extra_dirs
-                    .map(|slice| {
-                        slice
-                            .iter()
-                            .map(|d| d.trim().to_string())
-                            .filter(|d| !d.is_empty() && std::path::Path::new(d).is_dir())
-                            .collect()
-                    })
-                    .or_else(|| existing.map(|s| s.runtime_extra_dirs.clone()))
-                    .unwrap_or_default();
-                let custom_ag = match params.custom_agent {
-                    Some(raw) => {
-                        let t = raw.trim();
-                        (!t.is_empty() && !t.eq_ignore_ascii_case("default"))
-                            .then(|| t.to_string())
-                    }
-                    None => existing
-                        .and_then(|s| s.runtime_custom_agent.clone())
-                        .or_else(|| agy_cfg.and_then(|c| c.custom_agent.clone())),
-                };
-                let orch_p = params
-                    .orchestrator_planner
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-                    .or(saved_orch_planner)
-                    .or_else(|| {
-                        agy_cfg
-                            .and_then(|c| c.orchestrator_planner.clone())
-                            .filter(|s| !s.trim().is_empty())
-                    });
-                let orch_e = params
-                    .orchestrator_executor
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-                    .or(saved_orch_executor)
-                    .or_else(|| {
-                        agy_cfg
-                            .and_then(|c| c.orchestrator_executor.clone())
-                            .filter(|s| !s.trim().is_empty())
-                    });
-                (sb, dirs, custom_ag, orch_p, orch_e)
-            };
-
+        if runtime_provider == AgentProvider::Agy && !wants_cli_stream_flags {
             let summary_prompt = clean_user_prompt(&display_prompt_raw)
                 .unwrap_or_else(|| truncate_chars(&display_prompt_raw, 16_000));
             return self.dispatch_acp_prompt(super::acp_dispatch::AcpTurnDispatch {
@@ -820,12 +843,13 @@ impl AppCore {
         let summary_prompt = clean_user_prompt(&display_prompt_raw)
             .unwrap_or_else(|| truncate_chars(&display_prompt_raw, 16_000));
 
+        let use_persistent_stream = caps.persistent_stream && !wants_cli_stream_flags;
+
         // 3. Reuse an idle compatible persistent stream worker when the adapter supports it (AGY Turn 2+ in ~3-6s)
         let mut stale_worker_pids: Vec<u32> = Vec::new();
         let warm_candidate: Option<(String, String, u32, Arc<Mutex<std::process::ChildStdin>>)> = {
             let mut g = self.inner.lock().unwrap();
-            let canonical = caps
-                .persistent_stream
+            let canonical = use_persistent_stream
                 .then_some(params.conversation_id)
                 .flatten()
                 .map(str::trim)
@@ -834,7 +858,8 @@ impl AppCore {
                     g.sessions
                         .iter()
                         .find(|s| {
-                            s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid)
+                            s.conversation_id == cid
+                                || s.cli_conversation_id.as_deref() == Some(cid)
                         })
                         .map(|s| s.conversation_id.clone())
                 });
@@ -921,6 +946,7 @@ impl AppCore {
                                     started_at: Some(now.clone()),
                                     completed_at: None,
                                     is_active: true,
+                                    checkpoint: None,
                                 });
                                 sess.latest_output = None;
                                 sess.last_error = None;
@@ -998,7 +1024,12 @@ impl AppCore {
         }
 
         // Cap warm workers to max 4 idle processes before spawning a new one
-        let evicted_pids: Vec<u32> = if caps.persistent_stream {
+        let pre_turn_checkpoint = if runtime_provider == AgentProvider::Agy {
+            super::rewind::capture_turn_checkpoint(&dir_buf)
+        } else {
+            None
+        };
+        let evicted_pids: Vec<u32> = if use_persistent_stream {
             let mut g = self.inner.lock().unwrap();
             let mut evicted = Vec::new();
             while g.warm_workers.len() >= 4 {
@@ -1041,16 +1072,24 @@ impl AppCore {
             sandbox_mode: runtime_sandbox.as_deref(),
             approval_policy: runtime_approval.as_deref(),
             images: &saved_paths,
-            persistent_stream: caps.persistent_stream,
+            persistent_stream: use_persistent_stream,
             account_home: active_account_home.as_deref(),
             service_tier: req_service_tier.as_deref(),
-            orchestrator_planner: None,
-            orchestrator_executor: None,
+            orchestrator_planner: resolved_orch_planner.as_deref(),
+            orchestrator_executor: resolved_orch_executor.as_deref().or(saved_orch_executor.as_deref()),
+            remote_agent: params.remote_agent.unwrap_or(false),
+            remote_project: params.remote_project,
+            new_project: params.new_project.unwrap_or(false),
+            disable_slash_commands: params.disable_slash_commands.unwrap_or(false),
+            json_schema: params.json_schema,
+            sandbox_enabled: resolved_sandbox_enabled,
+            extra_dirs: &resolved_extra_dirs,
+            custom_agent: resolved_custom_agent.as_deref(),
         };
         let mut child = adapter.spawn_turn(&agent_cli, &turn_req)?;
         let pid = child.id();
 
-        let worker_stdin = if caps.persistent_stream {
+        let worker_stdin = if use_persistent_stream {
             let Some(mut child_stdin) = child.stdin.take() else {
                 let _ = kill_owned_child_tree(pid);
                 return Err(format!(
@@ -1084,7 +1123,8 @@ impl AppCore {
                     g.sessions
                         .iter()
                         .find(|s| {
-                            s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid)
+                            s.conversation_id == cid
+                                || s.cli_conversation_id.as_deref() == Some(cid)
                         })
                         .map(|s| s.conversation_id.clone())
                 });
@@ -1131,6 +1171,7 @@ impl AppCore {
                         started_at: Some(now.clone()),
                         completed_at: None,
                         is_active: true,
+                        checkpoint: pre_turn_checkpoint.clone(),
                     });
                     sess.latest_output = None;
                     sess.last_error = None;
@@ -1189,6 +1230,7 @@ impl AppCore {
                             started_at: Some(now.clone()),
                             completed_at: None,
                             is_active: true,
+                            checkpoint: pre_turn_checkpoint,
                         }],
                         transcript_path: None,
                         queued_messages: Vec::new(),
@@ -1214,6 +1256,7 @@ impl AppCore {
                         runtime_service_tier: req_service_tier.clone(),
                         runtime_orchestrator_planner: None,
                         runtime_orchestrator_executor: None,
+                        rewind_context_prompt: None,
                     },
                 );
                 pending_id
@@ -1364,8 +1407,10 @@ impl AppCore {
                         }
                         AgentStreamEvent::UserInputAccepted => {
                             let mut g = reaper_core.inner.lock().unwrap();
-                            if let Some(sess) =
-                                g.sessions.iter_mut().find(|s| s.conversation_id == active_cid)
+                            if let Some(sess) = g
+                                .sessions
+                                .iter_mut()
+                                .find(|s| s.conversation_id == active_cid)
                             {
                                 sess.phase = "thinking".into();
                                 sess.mid_process_note = Some("Prompt accepted — reasoning…".into());
@@ -1439,8 +1484,10 @@ impl AppCore {
                             file_path,
                         } => {
                             let mut g = reaper_core.inner.lock().unwrap();
-                            if let Some(sess) =
-                                g.sessions.iter_mut().find(|s| s.conversation_id == active_cid)
+                            if let Some(sess) = g
+                                .sessions
+                                .iter_mut()
+                                .find(|s| s.conversation_id == active_cid)
                             {
                                 apply_stream_tool_start(
                                     sess,
@@ -1465,8 +1512,10 @@ impl AppCore {
                             file_path,
                         } => {
                             let mut g = reaper_core.inner.lock().unwrap();
-                            if let Some(sess) =
-                                g.sessions.iter_mut().find(|s| s.conversation_id == active_cid)
+                            if let Some(sess) = g
+                                .sessions
+                                .iter_mut()
+                                .find(|s| s.conversation_id == active_cid)
                             {
                                 apply_stream_tool_complete(
                                     sess,
@@ -1489,8 +1538,10 @@ impl AppCore {
                             unified_diff,
                         } => {
                             let mut g = reaper_core.inner.lock().unwrap();
-                            if let Some(sess) =
-                                g.sessions.iter_mut().find(|s| s.conversation_id == active_cid)
+                            if let Some(sess) = g
+                                .sessions
+                                .iter_mut()
+                                .find(|s| s.conversation_id == active_cid)
                             {
                                 apply_stream_file_edit(
                                     sess,
@@ -1505,8 +1556,10 @@ impl AppCore {
                         }
                         AgentStreamEvent::ErrorMessage { message } => {
                             let mut g = reaper_core.inner.lock().unwrap();
-                            if let Some(sess) =
-                                g.sessions.iter_mut().find(|s| s.conversation_id == active_cid)
+                            if let Some(sess) = g
+                                .sessions
+                                .iter_mut()
+                                .find(|s| s.conversation_id == active_cid)
                             {
                                 sess.phase = "error".into();
                                 sess.mid_process_note = Some("Finalizing error details…".into());
@@ -1521,7 +1574,9 @@ impl AppCore {
                             error: err_str,
                         } => {
                             let err_for_turn = err_str
-                                .or_else(|| (!turn_ok).then(|| captured_stdout_err.clone()).flatten())
+                                .or_else(|| {
+                                    (!turn_ok).then(|| captured_stdout_err.clone()).flatten()
+                                })
                                 .or_else(|| {
                                     (!turn_ok).then(|| {
                                         format!("{} returned an error.", adapter.display_name())
@@ -1592,10 +1647,11 @@ impl AppCore {
                                     tokio::spawn(async move {
                                         tokio::time::sleep(std::time::Duration::from_millis(180))
                                             .await;
-                                        if let Ok(Some(ins)) = tokio::task::spawn_blocking(move || {
-                                            read_transcript_insights(&tp)
-                                        })
-                                        .await
+                                        if let Ok(Some(ins)) =
+                                            tokio::task::spawn_blocking(move || {
+                                                read_transcript_insights(&tp)
+                                            })
+                                            .await
                                         {
                                             let mut changed = false;
                                             {
@@ -1679,17 +1735,14 @@ impl AppCore {
                         let effective_ok = exit_ok || was_stopped;
                         let fallback_out = (!streamed_text.trim().is_empty())
                             .then(|| streamed_text.trim().to_string());
-                        let err_msg = if effective_ok {
-                            None
-                        } else {
-                            Some(
-                                captured_stdout_err
-                                    .or(captured_stderr_err)
-                                    .unwrap_or_else(|| {
-                                        format!("{} exited with an error.", adapter.display_name())
-                                    }),
-                            )
-                        };
+                        let err_msg =
+                            if effective_ok {
+                                None
+                            } else {
+                                Some(captured_stdout_err.or(captured_stderr_err).unwrap_or_else(
+                                    || format!("{} exited with an error.", adapter.display_name()),
+                                ))
+                            };
                         Self::finalize_session_turn(
                             sess,
                             effective_ok,
@@ -1739,5 +1792,6 @@ impl AppCore {
         for pid in pids {
             let _ = kill_owned_child_tree(pid);
         }
+        let _ = crate::agy_admin::stop_agy_mic_serve();
     }
 }

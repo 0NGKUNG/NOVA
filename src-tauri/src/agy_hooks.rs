@@ -210,13 +210,6 @@ pub fn inspect_antigravity_hooks_at(
         .and_then(|b| b.as_bool())
         .unwrap_or(nova_installed);
 
-    let coucou_detected = root_map.contains_key("coucou");
-    let coucou_enabled = root_map
-        .get("coucou")
-        .and_then(|v| v.get("enabled"))
-        .and_then(|b| b.as_bool())
-        .unwrap_or(coucou_detected);
-
     root_map.insert(
         "nova".to_string(),
         build_nova_hook_group(&hook_bin_str, approve_in_island),
@@ -240,16 +233,14 @@ pub fn inspect_antigravity_hooks_at(
         hook_binary_exists: hook_bin.exists(),
         nova_installed,
         nova_enabled,
-        coucou_detected,
-        coucou_enabled,
         detected_app_preset: read_antigravity_app_permission_preset("").to_string(),
         diff_preview: diff.unified_diff,
         proposed_json,
     }
 }
 
-/// Applies a reviewed hook mutation (`install`, `uninstall`, or `toggle_coucou`)
-/// only after writing a timestamped backup alongside `hooks.json`.
+/// Applies a reviewed hook mutation (`install` or `uninstall`) after writing a
+/// timestamped backup alongside `hooks.json`.
 pub fn apply_antigravity_hooks(
     action: &str,
     approve_in_island: bool,
@@ -302,16 +293,6 @@ pub fn apply_antigravity_hooks_at(
         }
         "uninstall" => {
             root_map.remove("nova");
-        }
-        "disable_coucou" => {
-            if let Some(coucou_obj) = root_map.get_mut("coucou").and_then(|v| v.as_object_mut()) {
-                coucou_obj.insert("enabled".to_string(), Value::Bool(false));
-            }
-        }
-        "enable_coucou" => {
-            if let Some(coucou_obj) = root_map.get_mut("coucou").and_then(|v| v.as_object_mut()) {
-                coucou_obj.insert("enabled".to_string(), Value::Bool(true));
-            }
         }
         other => return Err(format!("Unsupported hook action: {other}")),
     }
@@ -574,7 +555,7 @@ mod tests {
     }
 
     #[test]
-    fn hook_group_builder_and_full_install_uninstall_coucou_lifecycle() {
+    fn hook_group_builder_and_install_preserves_other_hooks() {
         let tmp = env::temp_dir().join(format!("nova-hooks-life-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&tmp).unwrap();
         let hooks_path = tmp.join("hooks.json");
@@ -591,10 +572,12 @@ mod tests {
         let grp_no_island = build_nova_hook_group("nova-hook.exe", false);
         assert_eq!(grp_no_island["PreToolUse"][0]["hooks"][0]["timeout"], 180);
 
-        // Seed existing coucou hooks file
+        // Seed an unrelated hook and verify NOVA leaves it intact.
+        let mut existing = Map::new();
+        existing.insert("otherAgent".to_string(), json!({ "enabled": true }));
         fs::write(
             &hooks_path,
-            serde_json::to_string_pretty(&json!({ "coucou": { "enabled": true } })).unwrap(),
+            serde_json::to_string_pretty(&Value::Object(existing)).unwrap(),
         )
         .unwrap();
 
@@ -603,21 +586,24 @@ mod tests {
         assert!(bak1.is_some());
         assert!(st_installed.nova_installed);
         assert!(st_installed.nova_enabled);
-        assert!(st_installed.coucou_detected);
-        assert!(st_installed.coucou_enabled);
-
-        let (st_disabled, _) =
-            apply_antigravity_hooks_at(&hooks_path, &hook_bin, "disable_coucou", true).unwrap();
-        assert!(!st_disabled.coucou_enabled);
-
-        let (st_enabled, _) =
-            apply_antigravity_hooks_at(&hooks_path, &hook_bin, "enable_coucou", true).unwrap();
-        assert!(st_enabled.coucou_enabled);
+        let installed_config: Value =
+            serde_json::from_str(&fs::read_to_string(&hooks_path).unwrap()).unwrap();
+        let installed_map = installed_config.as_object().unwrap();
+        assert_eq!(
+            installed_map
+                .get("otherAgent")
+                .and_then(|v| v.get("enabled"))
+                .and_then(Value::as_bool),
+            Some(true)
+        );
 
         let (st_uninstalled, _) =
             apply_antigravity_hooks_at(&hooks_path, &hook_bin, "uninstall", true).unwrap();
         assert!(!st_uninstalled.nova_installed);
-        assert!(st_uninstalled.coucou_detected);
+        let uninstalled_config: Value =
+            serde_json::from_str(&fs::read_to_string(&hooks_path).unwrap()).unwrap();
+        let uninstalled_map = uninstalled_config.as_object().unwrap();
+        assert!(uninstalled_map.contains_key("otherAgent"));
 
         assert!(apply_antigravity_hooks_at(&hooks_path, &hook_bin, "invalid_op", true).is_err());
 

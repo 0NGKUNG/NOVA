@@ -958,6 +958,49 @@ pub fn build_agy_spawn_args(req: &AgentTurnRequest<'_>) -> Vec<String> {
     if skip_permissions {
         args.push("--dangerously-skip-permissions".to_string());
     }
+    if req.remote_agent {
+        args.push("--remote-agent".to_string());
+    }
+    if req.new_project {
+        args.push("--new-project".to_string());
+    }
+    if let Some(proj) = req
+        .remote_project
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.chars().any(|c| c.is_control()))
+    {
+        args.push("--project".to_string());
+        args.push(proj.to_string());
+    }
+    if req.disable_slash_commands {
+        args.push("--disable-slash-commands".to_string());
+    }
+    if let Some(schema) = req
+        .json_schema
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.chars().any(|c| c.is_control()))
+    {
+        args.push("--json-schema".to_string());
+        args.push(schema.to_string());
+    }
+    if req.sandbox_enabled {
+        args.push("--sandbox".to_string());
+    }
+    for dir in req.extra_dirs {
+        let clean_dir = dir.trim();
+        if !clean_dir.is_empty() && !clean_dir.chars().any(|c| c.is_control()) {
+            args.push("--add-dir".to_string());
+            args.push(clean_dir.to_string());
+        }
+    }
+    if let Some(agent_name) = req
+        .custom_agent
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default") && !s.chars().any(|c| c.is_control()))
+    {
+        args.push("--agent".to_string());
+        args.push(agent_name.to_string());
+    }
 
     if req.persistent_stream {
         args.extend([
@@ -1357,6 +1400,14 @@ mod tests {
             service_tier: None,
             orchestrator_planner: None,
             orchestrator_executor: None,
+            remote_agent: false,
+            remote_project: None,
+            new_project: false,
+            disable_slash_commands: false,
+            json_schema: None,
+            sandbox_enabled: false,
+            extra_dirs: &[],
+            custom_agent: None,
         }
     }
 
@@ -1648,5 +1699,32 @@ mod tests {
         let orch = fb.iter().find(|m| m.id == ORCHESTRATOR_MODEL_ID).unwrap();
         assert!(orch.orchestrator.as_ref().unwrap().planners.len() >= 3);
         assert!(orch.orchestrator.as_ref().unwrap().executors.len() >= 2);
+    }
+
+    #[test]
+    fn builds_remote_agent_and_advanced_cli_flags() {
+        let ws = Path::new("C:\\repo");
+        let extra = vec!["C:\\shared".to_string()];
+        let mut r = empty_req(ws, "Summarize architecture");
+        r.remote_agent = true;
+        r.new_project = true;
+        r.remote_project = Some("proj-123");
+        r.disable_slash_commands = true;
+        r.json_schema = Some("{\"type\":\"object\"}");
+        r.sandbox_enabled = true;
+        r.extra_dirs = &extra;
+        r.custom_agent = Some("reviewer");
+
+        let args = build_agy_spawn_args(&r);
+        assert!(args.contains(&"--remote-agent".to_string()));
+        assert!(args.contains(&"--new-project".to_string()));
+        assert!(args.windows(2).any(|w| w == ["--project", "proj-123"]));
+        assert!(args.contains(&"--disable-slash-commands".to_string()));
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--json-schema", "{\"type\":\"object\"}"]));
+        assert!(args.contains(&"--sandbox".to_string()));
+        assert!(args.windows(2).any(|w| w == ["--add-dir", "C:\\shared"]));
+        assert!(args.windows(2).any(|w| w == ["--agent", "reviewer"]));
     }
 }

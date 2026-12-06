@@ -347,7 +347,9 @@ impl AppCore {
             .unwrap_or_default()
             .to_ascii_lowercase();
         if ext != "html" && ext != "htm" {
-            return Err("Only .html / .htm artifacts can be rendered in an embed frame".to_string());
+            return Err(
+                "Only .html / .htm artifacts can be rendered in an embed frame".to_string(),
+            );
         }
 
         let _ = self.read_session_artifact(conversation_id, &clean_path)?;

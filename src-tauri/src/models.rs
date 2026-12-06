@@ -640,6 +640,48 @@ pub struct PendingQuestion {
     pub is_headless_cli: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnCheckpoint {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_tree: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pre_dirty_paths: Vec<String>,
+    pub captured_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionRewindPreview {
+    pub turn_index: usize,
+    pub turn_id: String,
+    pub user_prompt: String,
+    pub dropped_turns_count: usize,
+    pub can_revert_code: bool,
+    pub code_revert_method: String,
+    #[serde(default)]
+    pub files_to_revert: Vec<String>,
+    #[serde(default)]
+    pub files_to_delete: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionRewindResult {
+    pub conversation_id: String,
+    pub restored_prompt: String,
+    pub remaining_turns: usize,
+    #[serde(default)]
+    pub reverted_files: Vec<String>,
+    #[serde(default)]
+    pub deleted_files: Vec<String>,
+    #[serde(default)]
+    pub skipped_files: Vec<String>,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionTurn {
@@ -669,6 +711,8 @@ pub struct SessionTurn {
     pub completed_at: Option<String>,
     #[serde(default)]
     pub is_active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<TurnCheckpoint>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -803,6 +847,8 @@ pub struct AgentSession {
     pub runtime_orchestrator_planner: Option<String>,
     #[serde(default)]
     pub runtime_orchestrator_executor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rewind_context_prompt: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -849,8 +895,6 @@ pub struct AgyHookStatus {
     pub hook_binary_exists: bool,
     pub nova_installed: bool,
     pub nova_enabled: bool,
-    pub coucou_detected: bool,
-    pub coucou_enabled: bool,
     #[serde(default)]
     pub detected_app_preset: String,
     pub diff_preview: String,
@@ -973,6 +1017,17 @@ pub struct AgentDescriptor {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AgyPluginAuthProvider {
+    pub provider: String,
+    pub auth_type: String,
+    #[serde(default)]
+    pub clis: Vec<String>,
+    #[serde(default)]
+    pub domains: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AgyPluginEntry {
     pub name: String,
     pub enabled: bool,
@@ -992,6 +1047,22 @@ pub struct AgyPluginEntry {
     pub agents: Vec<String>,
     #[serde(default)]
     pub rules: Vec<String>,
+    #[serde(default)]
+    pub auth_providers: Vec<AgyPluginAuthProvider>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyCustomModelEntry {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+    #[serde(default)]
+    pub thinking_level: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1034,6 +1105,20 @@ pub struct AgyCliPermissionsConfig {
     pub orchestrator_planner: Option<String>,
     #[serde(default)]
     pub orchestrator_executor: Option<String>,
+    #[serde(default)]
+    pub shared_config_path: String,
+    #[serde(default)]
+    pub shared_allow: Vec<String>,
+    #[serde(default)]
+    pub shared_ask: Vec<String>,
+    #[serde(default)]
+    pub shared_deny: Vec<String>,
+    #[serde(default)]
+    pub custom_models: Vec<AgyCustomModelEntry>,
+    #[serde(default)]
+    pub color_scheme: Option<String>,
+    #[serde(default)]
+    pub editor_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1074,6 +1159,8 @@ pub struct AgyRuleFileEntry {
     pub line_count: usize,
     #[serde(default)]
     pub preview: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1150,6 +1237,38 @@ pub struct AgyDesktopAppPolicies {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AgySidecarEntry {
+    pub id: String,
+    pub plugin: String,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub schema_version: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyHookGroupEntry {
+    pub name: String,
+    pub enabled: bool,
+    #[serde(default)]
+    pub events: Vec<String>,
+    #[serde(default)]
+    pub is_nova: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyMicServeStatus {
+    pub running: bool,
+    #[serde(default)]
+    pub addr: String,
+    #[serde(default)]
+    pub pid: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AgyAdminOverview {
     pub cli_available: bool,
     #[serde(default)]
@@ -1177,6 +1296,16 @@ pub struct AgyAdminOverview {
     pub remote_control: AgyRemoteControlStatus,
     #[serde(default)]
     pub desktop_policies: AgyDesktopAppPolicies,
+    #[serde(default)]
+    pub sidecars: Vec<AgySidecarEntry>,
+    #[serde(default)]
+    pub hook_groups: Vec<AgyHookGroupEntry>,
+    #[serde(default)]
+    pub mic_serve: AgyMicServeStatus,
+    #[serde(default)]
+    pub mcp_config_path: String,
+    #[serde(default)]
+    pub hooks_json_path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

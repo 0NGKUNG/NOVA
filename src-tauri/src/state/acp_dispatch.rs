@@ -12,9 +12,9 @@ use super::{
     apply_insights_to_session, auto_summarize_group_steps, clean_user_prompt,
     dedup_and_merge_focus_groups, discover_transcript_path, extract_artifact_metadata,
     extract_focus_phrase, extract_plan_steps, format_tool_step, humanize_model_name,
-    normalize_path_key, read_transcript_insights, snapshot_logs_into_latest_turn,
-    sort_past_cli_sessions, truncate_chars, upsert_session_artifact, workspace_display_name,
-    AppCore,
+    normalize_path_key, read_transcript_insights, sanitize_custom_chat_title,
+    snapshot_logs_into_latest_turn, sort_past_cli_sessions, truncate_chars,
+    upsert_session_artifact, workspace_display_name, AppCore,
 };
 use crate::agents::acp::{
     extract_config_allowed_values, extract_config_current_value, pick_permission_option_id,
@@ -23,9 +23,9 @@ use crate::agents::acp::{
 };
 use crate::agents::{agy, AgentProvider};
 use crate::models::{
-    AgentDefaultConfig, AgentSession, FileDiffPreview, FocusGroup, HookRelayResponse,
-    PastCliSession, PendingApproval, PlanStepItem, SessionStep, SessionTurn, SlashCommandItem,
-    SubagentNode,
+    AgentDefaultConfig, AgentSession, ChatHistoryMeta, FileDiffPreview, FocusGroup,
+    HookRelayResponse, PastCliSession, PendingApproval, PlanStepItem, SessionStep, SessionTurn,
+    SlashCommandItem, SubagentNode,
 };
 use crate::risk::{assess_tool_risk, build_file_diff_preview, render_line_diff};
 use crate::system_tools::kill_owned_child_tree;
@@ -140,7 +140,9 @@ fn build_acp_prompt_blocks(prompt: &str, images: &[PathBuf], supports_images: bo
         if base.is_empty() {
             format!("Inspect the attached images using read_file and address what they show:\n{bullets}")
         } else {
-            format!("{base}\n\n[Attached Images — inspect each image file with read_file:\n{bullets}]")
+            format!(
+                "{base}\n\n[Attached Images — inspect each image file with read_file:\n{bullets}]"
+            )
         }
     };
 
@@ -159,7 +161,11 @@ fn normalize_acp_step_status(status: &str) -> &'static str {
     }
 }
 
-fn apply_acp_diffs(sess: &mut AgentSession, diffs: &[AcpDiffEntry], now: &str) -> Option<(usize, usize, String)> {
+fn apply_acp_diffs(
+    sess: &mut AgentSession,
+    diffs: &[AcpDiffEntry],
+    now: &str,
+) -> Option<(usize, usize, String)> {
     let mut primary: Option<(usize, usize, String)> = None;
     for d in diffs {
         let rendered = render_line_diff(&d.path, d.old_text.as_deref().unwrap_or(""), &d.new_text);
@@ -222,7 +228,9 @@ fn ensure_acp_focus_group<'a>(sess: &'a mut AgentSession, now: &str) -> &'a mut 
             steps: Vec::new(),
         });
     }
-    sess.focus_groups.last_mut().expect("focus group just ensured")
+    sess.focus_groups
+        .last_mut()
+        .expect("focus group just ensured")
 }
 
 impl AppCore {
@@ -304,6 +312,13 @@ impl AppCore {
             false
         };
 
+        // Capture pre-turn Git shadow checkpoint before dispatching turn (zero real-index mutations)
+        let pre_turn_checkpoint = if req.provider == AgentProvider::Agy {
+            super::rewind::capture_turn_checkpoint(&req.workspace_path)
+        } else {
+            None
+        };
+
         // Check if target session is already actively running a turn -> queue cleanly for automatic follow-up
         let mut stale_pids_to_kill: Vec<u32> = Vec::new();
         let (canonical_cid, resume_cli_cid, reusable_worker, ide_handoff_context) = {
@@ -341,7 +356,10 @@ impl AppCore {
 
             let resume_cid = existing_pos.and_then(|p| g.sessions[p].cli_conversation_id.clone());
             let handoff_ctx = if let Some(p) = existing_pos {
-                if resume_cid.is_none() {
+                let rewind_ctx = g.sessions[p].rewind_context_prompt.take();
+                if let Some(rctx) = rewind_ctx {
+                    Some(rctx)
+                } else if resume_cid.is_none() {
                     let s = &g.sessions[p];
                     let prev_q = s.last_user_input.as_deref().unwrap_or("").trim();
                     let prev_a = s
@@ -368,7 +386,8 @@ impl AppCore {
 
             // Check if an existing warm ACP worker can be reused immediately
             let reusable = if let Some(w) = g.acp_workers.get_mut(&canon_cid) {
-                let same_ws = normalize_path_key(&w.workspace_path) == normalize_path_key(&clean_ws);
+                let same_ws =
+                    normalize_path_key(&w.workspace_path) == normalize_path_key(&clean_ws);
                 if w.client.is_alive()
                     && !orchestrator_settings_changed
                     && !w.turn_active
@@ -465,6 +484,7 @@ impl AppCore {
                     started_at: Some(now.clone()),
                     completed_at: None,
                     is_active: true,
+                    checkpoint: pre_turn_checkpoint.clone(),
                 });
                 sess.latest_output = None;
                 sess.latest_thinking = None;
@@ -525,6 +545,7 @@ impl AppCore {
                             started_at: Some(now.clone()),
                             completed_at: None,
                             is_active: true,
+                            checkpoint: pre_turn_checkpoint.clone(),
                         }],
                         transcript_path: None,
                         queued_messages: Vec::new(),
@@ -550,6 +571,7 @@ impl AppCore {
                         runtime_service_tier: None,
                         runtime_orchestrator_planner: req.orchestrator_planner.clone(),
                         runtime_orchestrator_executor: req.orchestrator_executor.clone(),
+                        rewind_context_prompt: None,
                     },
                 );
             }
@@ -598,7 +620,8 @@ impl AppCore {
         reusable_worker: Option<AcpSessionWorker>,
         prompt_for_cli: String,
     ) {
-        let (mode_opt, bypass_permissions) = agy::resolve_cli_flags_for_preset(&req.permission_preset);
+        let (mode_opt, bypass_permissions) =
+            agy::resolve_cli_flags_for_preset(&req.permission_preset);
         let mut active_cid = initial_cid.clone();
 
         // 1. Obtain or bootstrap the live ACP worker
@@ -759,7 +782,8 @@ impl AppCore {
                         g.acp_workers.remove(&reconciled_cid);
                     } else {
                         g.bg_pids.insert(reconciled_cid.clone(), client.pid());
-                        g.acp_workers.insert(reconciled_cid.clone(), new_worker.clone());
+                        g.acp_workers
+                            .insert(reconciled_cid.clone(), new_worker.clone());
                     }
                 }
                 if cancelled_during_bootstrap {
@@ -802,7 +826,10 @@ impl AppCore {
                     w.current_model = Some(model_val.clone());
                     w.config_options = latest_config_options.clone();
                 }
-                if let Some(sess) = g.sessions.iter_mut().find(|s| s.conversation_id == active_cid)
+                if let Some(sess) = g
+                    .sessions
+                    .iter_mut()
+                    .find(|s| s.conversation_id == active_cid)
                 {
                     sess.runtime_model = Some(model_val.clone());
                     if let Some(pretty) = humanize_model_name(model_val) {
@@ -831,8 +858,10 @@ impl AppCore {
                         w.current_effort = Some(eff_val.clone());
                         w.config_options = latest_config_options.clone();
                     }
-                    if let Some(sess) =
-                        g.sessions.iter_mut().find(|s| s.conversation_id == active_cid)
+                    if let Some(sess) = g
+                        .sessions
+                        .iter_mut()
+                        .find(|s| s.conversation_id == active_cid)
                     {
                         sess.runtime_effort = Some(eff_val.clone());
                     }
@@ -874,7 +903,10 @@ impl AppCore {
                     w.turn_active = false;
                     w.last_used_at = Instant::now();
                 }
-                if let Some(sess) = g.sessions.iter_mut().find(|s| s.conversation_id == active_cid)
+                if let Some(sess) = g
+                    .sessions
+                    .iter_mut()
+                    .find(|s| s.conversation_id == active_cid)
                 {
                     sess.stop_requested = false;
                     Self::finalize_session_turn(sess, true, None, None, &now_chk);
@@ -1006,10 +1038,7 @@ impl AppCore {
         let mut last_chunk_broadcast = Instant::now() - Duration::from_secs(1);
 
         while let Some(notif) = rx.recv().await {
-            let cid = shared_cid
-                .lock()
-                .map(|g| g.clone())
-                .unwrap_or_default();
+            let cid = shared_cid.lock().map(|g| g.clone()).unwrap_or_default();
             let now = chrono::Utc::now().to_rfc3339();
 
             match notif {
@@ -1106,16 +1135,17 @@ impl AppCore {
                         command_line.as_deref(),
                         target_file.as_deref(),
                     );
-                    let meta_verb = meta_opt
-                        .as_ref()
-                        .map(|m| m.verb.clone())
-                        .unwrap_or_else(|| match kind.as_deref() {
-                            Some("execute") => "Ran".to_string(),
-                            Some("edit") => "Edited".to_string(),
-                            Some("read") => "Analyzed".to_string(),
-                            Some("search") => "Searched".to_string(),
-                            _ => "Ran".to_string(),
-                        });
+                    let meta_verb =
+                        meta_opt
+                            .as_ref()
+                            .map(|m| m.verb.clone())
+                            .unwrap_or_else(|| match kind.as_deref() {
+                                Some("execute") => "Ran".to_string(),
+                                Some("edit") => "Edited".to_string(),
+                                Some("read") => "Analyzed".to_string(),
+                                Some("search") => "Searched".to_string(),
+                                _ => "Ran".to_string(),
+                            });
                     let meta_detail = meta_opt.as_ref().and_then(|m| m.detail.clone());
                     let meta_file_path = meta_opt.as_ref().and_then(|m| m.file_path.clone());
                     let meta_line_range = meta_opt.as_ref().and_then(|m| m.line_range.clone());
@@ -1195,11 +1225,8 @@ impl AppCore {
                                 apply_acp_diffs(sess, &diffs, &now)
                             } else if norm_status == "done" {
                                 if let Some(dp) = fallback_diff {
-                                    let res = (
-                                        dp.added_lines,
-                                        dp.removed_lines,
-                                        dp.unified_diff.clone(),
-                                    );
+                                    let res =
+                                        (dp.added_lines, dp.removed_lines, dp.unified_diff.clone());
                                     let norm_p = normalize_path_key(&dp.file_path);
                                     let trimmed = dp.unified_diff.trim();
                                     let dup = sess.diffs.iter_mut().find(|existing| {
@@ -1498,7 +1525,9 @@ impl AppCore {
             g.sessions
                 .iter()
                 .find(|s| s.conversation_id == cid)
-                .map(|s| s.stop_requested || (s.status != "active" && s.status != "waiting_approval"))
+                .map(|s| {
+                    s.stop_requested || (s.status != "active" && s.status != "waiting_approval")
+                })
                 .unwrap_or(true)
         };
         if already_stopped {
@@ -1511,11 +1540,8 @@ impl AppCore {
             req.command_line.as_deref(),
             req.target_file.as_deref(),
         );
-        let diff_preview = build_file_diff_preview(
-            &req.tool_name,
-            req.target_file.as_deref(),
-            &req.args,
-        );
+        let diff_preview =
+            build_file_diff_preview(&req.tool_name, req.target_file.as_deref(), &req.args);
 
         let candidate_str = req
             .command_line
@@ -1545,7 +1571,8 @@ impl AppCore {
 
         if let Some(action) = matched_rule {
             if let Some(opt_id) = pick_permission_option_id(&req.options, &action, false) {
-                let _ = client.respond_permission(req.rpc_id, AcpPermissionDecision::Selected(opt_id));
+                let _ =
+                    client.respond_permission(req.rpc_id, AcpPermissionDecision::Selected(opt_id));
                 if action == "deny" {
                     self.broadcast_snapshot(Some("denied"));
                 }
@@ -1581,27 +1608,24 @@ impl AppCore {
                 }
             }
 
-            g.pending_approvals.insert(
-                0,
-                PendingApproval {
-                    id: approval_id.clone(),
-                    conversation_id: cid.to_string(),
-                    agent: agent.to_string(),
-                    workspace_path: workspace_path.to_string(),
-                    workspace_name: workspace_name.to_string(),
-                    git_branch,
-                    tool_name: req.tool_name,
-                    command_line: req.command_line,
-                    target_file: req.target_file,
-                    tool_args: req.args,
-                    risk,
-                    diff_preview,
-                    created_at: now,
-                    expires_in_sec: 3600,
-                    is_headless_cli: true,
-                    supports_command_edit: false,
-                },
-            );
+            g.pending_approvals.push(PendingApproval {
+                id: approval_id.clone(),
+                conversation_id: cid.to_string(),
+                agent: agent.to_string(),
+                workspace_path: workspace_path.to_string(),
+                workspace_name: workspace_name.to_string(),
+                git_branch,
+                tool_name: req.tool_name,
+                command_line: req.command_line,
+                target_file: req.target_file,
+                tool_args: req.args,
+                risk,
+                diff_preview,
+                created_at: now,
+                expires_in_sec: 3600,
+                is_headless_cli: true,
+                supports_command_edit: false,
+            });
             g.approval_waiters.insert(
                 approval_id,
                 ApprovalWaiter::Acp {
@@ -1757,6 +1781,7 @@ impl AppCore {
 
         let mut out: Vec<PastCliSession> = raw_sessions
             .into_iter()
+            .filter(|s| !crate::chat::is_chat_sandbox_path(&s.cwd))
             .filter(|s| match target_ws_key.as_deref() {
                 Some(want) => normalize_path_key(&s.cwd) == want,
                 None => true,
@@ -1823,9 +1848,11 @@ impl AppCore {
                 .chat_metadata
                 .get(sid)
                 .and_then(|m| m.custom_title.clone());
-            if let Some(existing) = g.sessions.iter_mut().find(|s| {
-                s.conversation_id == sid || s.cli_conversation_id.as_deref() == Some(sid)
-            }) {
+            if let Some(existing) = g
+                .sessions
+                .iter_mut()
+                .find(|s| s.conversation_id == sid || s.cli_conversation_id.as_deref() == Some(sid))
+            {
                 if saved_custom_title.is_some() {
                     existing.custom_title = saved_custom_title;
                 }
@@ -1845,7 +1872,11 @@ impl AppCore {
                 .settings
                 .agent_configs
                 .get("agy")
-                .and_then(|c| c.default_permission.as_deref().or(c.last_used_permission.as_deref()))
+                .and_then(|c| {
+                    c.default_permission
+                        .as_deref()
+                        .or(c.last_used_permission.as_deref())
+                })
                 .map(|p| agy::normalize_permission_preset(Some(p)).to_string())
                 .unwrap_or_else(|| "auto".to_string());
 
@@ -1908,6 +1939,7 @@ impl AppCore {
                 runtime_service_tier: None,
                 runtime_orchestrator_planner: None,
                 runtime_orchestrator_executor: None,
+                rewind_context_prompt: None,
             };
             if let Some(ins) = insights {
                 apply_insights_to_session(&mut sess, ins, true);
@@ -1917,6 +1949,328 @@ impl AppCore {
             cloned
         };
 
+        self.broadcast_snapshot(None);
+        Ok(session_out)
+    }
+
+    /// Branches an Antigravity CLI conversation into a new independent session via ACP `session/fork`.
+    pub async fn fork_agy_session(
+        &self,
+        session_id: &str,
+        workspace_path: &str,
+    ) -> Result<AgentSession, String> {
+        let sid = session_id.trim();
+        if sid.is_empty() || sid.starts_with("pending-") {
+            return Err("Finish the first turn before forking this conversation.".into());
+        }
+
+        let (
+            source_cli_id,
+            clean_ws,
+            existing_client,
+            source_snapshot,
+            default_preset,
+        ) = {
+            let g = self.inner.lock().unwrap();
+            let source = g
+                .sessions
+                .iter()
+                .find(|s| s.conversation_id == sid || s.cli_conversation_id.as_deref() == Some(sid))
+                .cloned();
+            let source_cli_id = source
+                .as_ref()
+                .and_then(|s| s.cli_conversation_id.clone())
+                .unwrap_or_else(|| sid.to_string());
+            let ws_candidate = workspace_path.trim();
+            let clean_ws = if !ws_candidate.is_empty() {
+                ws_candidate.to_string()
+            } else {
+                source
+                    .as_ref()
+                    .map(|s| s.workspace_path.clone())
+                    .unwrap_or_default()
+            };
+            let worker_client = g
+                .acp_workers
+                .get(&source_cli_id)
+                .or_else(|| g.acp_workers.get(sid))
+                .filter(|w| w.provider == AgentProvider::Agy && w.client.is_alive())
+                .map(|w| w.client.clone())
+                .or_else(|| {
+                    g.acp_workers
+                        .values()
+                        .find(|w| w.provider == AgentProvider::Agy && w.client.is_alive())
+                        .map(|w| w.client.clone())
+                });
+            let default_preset = g
+                .settings
+                .agent_configs
+                .get("agy")
+                .and_then(|c| {
+                    c.default_permission
+                        .as_deref()
+                        .or(c.last_used_permission.as_deref())
+                })
+                .map(|p| agy::normalize_permission_preset(Some(p)).to_string())
+                .unwrap_or_else(|| "auto".to_string());
+            (source_cli_id, clean_ws, worker_client, source, default_preset)
+        };
+
+        if clean_ws.is_empty() || crate::chat::is_chat_sandbox_path(&clean_ws) {
+            return Err("Choose a valid project workspace before forking this conversation.".into());
+        }
+
+        let mut ephemeral_pid: Option<u32> = None;
+        let client = if let Some(c) = existing_client {
+            c
+        } else {
+            if !agy::has_agy_auth_credential() {
+                return Err(
+                    "Antigravity is signed out — finish signing in to fork conversations."
+                        .to_string(),
+                );
+            }
+            if agy::is_agy_auth_paused() {
+                return Err(
+                    "Antigravity sign-in required — sign in under Settings → Agents → Antigravity."
+                        .to_string(),
+                );
+            }
+            let cli_path = agy::resolve_cli_path().ok_or_else(|| {
+                "Antigravity CLI (agy.exe) not found in %LOCALAPPDATA%\\agy\\bin".to_string()
+            })?;
+            let cwd_dir = PathBuf::from(&clean_ws);
+            let cwd_dir = if cwd_dir.is_dir() {
+                cwd_dir
+            } else {
+                std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+            };
+            let launch = AcpLaunchConfig {
+                program: cli_path,
+                args: vec!["acp".into(), "--stdio".into()],
+                workspace_dir: cwd_dir,
+                auth_method_id: Some("oauth-personal".into()),
+                resume_session_id: None,
+                bypass_permissions: false,
+            };
+            let (c, _rx) = AcpClient::spawn(&launch)?;
+            ephemeral_pid = Some(c.pid());
+            let init_res = match c
+                .call(
+                    "initialize",
+                    json!({
+                        "protocolVersion": 1,
+                        "clientCapabilities": {
+                            "fs": { "readTextFile": false, "writeTextFile": false },
+                            "terminal": false
+                        },
+                        "clientInfo": { "name": "NOVA", "version": env!("CARGO_PKG_VERSION") }
+                    }),
+                    Duration::from_secs(15),
+                )
+                .await
+            {
+                Ok(res) => res,
+                Err(err) => {
+                    if let Some(pid) = ephemeral_pid {
+                        let _ = kill_owned_child_tree(pid);
+                    }
+                    return Err(format!("Could not initialize Antigravity CLI: {err}"));
+                }
+            };
+            let supports_fork = init_res
+                .pointer("/agentCapabilities/sessionCapabilities/fork")
+                .is_some()
+                || init_res
+                    .pointer("/agentCapabilities/session_capabilities/fork")
+                    .is_some();
+            if !supports_fork {
+                if let Some(pid) = ephemeral_pid {
+                    let _ = kill_owned_child_tree(pid);
+                }
+                return Err(
+                    "Installed Antigravity CLI does not support session/fork — run Update to upgrade agy."
+                        .to_string(),
+                );
+            }
+            match c
+                .call(
+                    "authenticate",
+                    json!({ "methodId": "oauth-personal" }),
+                    Duration::from_secs(15),
+                )
+                .await
+            {
+                Ok(auth_res) => {
+                    agy::clear_agy_auth_required();
+                    let tier = auth_res
+                        .pointer("/_meta/antigravity/tier/name")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    crate::agy_admin::set_cached_account_tier(tier);
+                }
+                Err(err) => {
+                    if let Some(pid) = ephemeral_pid {
+                        let _ = kill_owned_child_tree(pid);
+                    }
+                    if agy::looks_like_agy_auth_prompt(&err)
+                        || err.to_ascii_lowercase().contains("timed out")
+                    {
+                        agy::mark_agy_auth_required();
+                        return Err(
+                            "Antigravity sign-in required — sign in under Settings → Agents → Antigravity."
+                                .to_string(),
+                        );
+                    }
+                    return Err(format!("Could not authenticate Antigravity CLI: {err}"));
+                }
+            }
+            c
+        };
+
+        let forked = match client.fork_session(&source_cli_id, &clean_ws).await {
+            Ok(f) => {
+                agy::clear_agy_auth_required();
+                f
+            }
+            Err(err) => {
+                if let Some(pid) = ephemeral_pid {
+                    let _ = kill_owned_child_tree(pid);
+                }
+                if agy::looks_like_agy_auth_prompt(&err) {
+                    agy::mark_agy_auth_required();
+                    return Err(
+                        "Antigravity sign-in required — sign in under Settings → Agents → Antigravity."
+                            .to_string(),
+                    );
+                }
+                return Err(err);
+            }
+        };
+
+        // Detach the newly forked session from the source/ephemeral worker so the next turn
+        // opens a dedicated warm worker via `session/resume` without disturbing the source worker.
+        client.close_session(&forked.session_id).await;
+        if let Some(pid) = ephemeral_pid {
+            let _ = kill_owned_child_tree(pid);
+        }
+
+        let transcript_path = discover_transcript_path(&forked.session_id, None, &Value::Null);
+        let insights = if source_snapshot
+            .as_ref()
+            .is_some_and(|s| !s.turns.is_empty())
+        {
+            None
+        } else {
+            transcript_path
+                .as_deref()
+                .and_then(read_transcript_insights)
+        };
+
+        let ws_name = workspace_display_name(&clean_ws);
+        let now = chrono::Utc::now().to_rfc3339();
+
+        let session_out = {
+            let mut g = self.inner.lock().unwrap();
+            let base_title = source_snapshot
+                .as_ref()
+                .and_then(|s| s.custom_title.as_deref().or(s.last_user_input.as_deref()))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let fork_title = match base_title {
+                Some(ref t) if t.ends_with(" (Fork)") => sanitize_custom_chat_title(t),
+                Some(ref t) => sanitize_custom_chat_title(&format!("{t} (Fork)")),
+                None => Some("Branch".to_string()),
+            };
+            if let Some(ref title) = fork_title {
+                g.chat_metadata.insert(
+                    forked.session_id.clone(),
+                    ChatHistoryMeta {
+                        custom_title: Some(title.clone()),
+                        pinned: false,
+                        pinned_at: None,
+                    },
+                );
+            }
+
+            let src = source_snapshot.as_ref();
+            let model_name = src
+                .and_then(|s| s.model_name.clone())
+                .or_else(|| forked.current_model_id.as_deref().and_then(humanize_model_name));
+
+            let mut sess = AgentSession {
+                conversation_id: forked.session_id.clone(),
+                agent: "agy".to_string(),
+                runtime_provider: Some(AgentProvider::Agy),
+                runtime_sandbox: None,
+                runtime_approval: None,
+                runtime_model: src
+                    .and_then(|s| s.runtime_model.clone())
+                    .or_else(|| forked.current_model_id.clone()),
+                runtime_effort: src.and_then(|s| s.runtime_effort.clone()),
+                runtime_permission_preset: src
+                    .and_then(|s| s.runtime_permission_preset.clone())
+                    .or_else(|| forked.current_mode_id.clone())
+                    .or(Some(default_preset)),
+                workspace_path: clean_ws.clone(),
+                workspace_name: ws_name,
+                git_branch: src.and_then(|s| s.git_branch.clone()),
+                model_name,
+                custom_title: fork_title,
+                last_user_input: src.and_then(|s| s.last_user_input.clone()),
+                status: "completed".into(),
+                phase: "done".into(),
+                current_focus: None,
+                mid_process_note: None,
+                latest_thinking: None,
+                latest_output: src.and_then(|s| s.latest_output.clone()),
+                plan_steps: Vec::new(),
+                focus_groups: src.map(|s| s.focus_groups.clone()).unwrap_or_default(),
+                question_exchanges: Vec::new(),
+                artifacts: Vec::new(),
+                turns: src.map(|s| s.turns.clone()).unwrap_or_default(),
+                transcript_path,
+                queued_messages: Vec::new(),
+                stop_requested: false,
+                bg_running: false,
+                cli_conversation_id: Some(forked.session_id.clone()),
+                last_error: None,
+                active_tool: None,
+                steps: Vec::new(),
+                diffs: Vec::new(),
+                subagents: Vec::new(),
+                process_chain: Vec::new(),
+                started_at: now.clone(),
+                updated_at: now,
+                commands_count: src.map(|s| s.commands_count).unwrap_or(0),
+                files_touched_count: src.map(|s| s.files_touched_count).unwrap_or(0),
+                context_used_tokens: src.and_then(|s| s.context_used_tokens),
+                context_window_tokens: src.and_then(|s| s.context_window_tokens),
+                available_commands: agy::agy_slash_commands(),
+                runtime_sandbox_enabled: src.map(|s| s.runtime_sandbox_enabled).unwrap_or(false),
+                runtime_extra_dirs: src
+                    .map(|s| s.runtime_extra_dirs.clone())
+                    .unwrap_or_default(),
+                runtime_custom_agent: src.and_then(|s| s.runtime_custom_agent.clone()),
+                runtime_service_tier: None,
+                runtime_orchestrator_planner: src
+                    .and_then(|s| s.runtime_orchestrator_planner.clone()),
+                runtime_orchestrator_executor: src
+                    .and_then(|s| s.runtime_orchestrator_executor.clone()),
+                rewind_context_prompt: None,
+            };
+            if let Some(ins) = insights {
+                apply_insights_to_session(&mut sess, ins, true);
+            }
+            let cloned = sess.clone();
+            g.sessions.insert(0, sess);
+            cloned
+        };
+
+        self.persist();
         self.broadcast_snapshot(None);
         Ok(session_out)
     }

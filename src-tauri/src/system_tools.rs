@@ -359,6 +359,9 @@ pub fn discover_recent_workspaces(active_paths: &[String]) -> Vec<WorkspaceEntry
     let mut out = Vec::new();
 
     for ap in active_paths {
+        if crate::chat::is_chat_sandbox_path(ap) {
+            continue;
+        }
         let p = Path::new(ap);
         let Ok(is_dir) = std::fs::metadata(p).map(|m| m.is_dir()) else {
             continue;

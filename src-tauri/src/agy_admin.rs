@@ -13,18 +13,20 @@ use crate::agents::{agy, silent_tokio_command};
 use crate::agy_hooks::{decode_file_uri_raw, extract_project_folder_uris, normalize_antigravity_app_preset};
 use crate::models::{
     AgyAdminOverview, AgyCliPermissionsConfig, AgyConversationStorageItem,
-    AgyConversationStorageOverview, AgyCustomAgentEntry, AgyDesktopAppPolicies,
-    AgyDesktopProjectPolicy, AgyMcpServerEntry, AgyPluginEntry, AgyRemoteControlStatus,
-    AgyRuleFileEntry, AgySkillEntry, SlashCommandItem,
+    AgyConversationStorageOverview, AgyCustomAgentEntry, AgyCustomModelEntry,
+    AgyDesktopAppPolicies, AgyDesktopProjectPolicy, AgyHookGroupEntry, AgyMcpServerEntry,
+    AgyMicServeStatus, AgyPluginAuthProvider, AgyPluginEntry, AgyRemoteControlStatus,
+    AgyRuleFileEntry, AgySidecarEntry, AgySkillEntry, SlashCommandItem,
 };
 use crate::system_tools::{kill_owned_child_tree, open_url_or_path};
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::Stdio;
-use std::sync::{OnceLock, RwLock};
+use std::process::{Child, Stdio};
+use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
@@ -43,8 +45,58 @@ pub fn agy_cli_settings_path() -> PathBuf {
         .join("settings.json")
 }
 
+pub fn agy_shared_config_path() -> PathBuf {
+    gemini_root_dir().join("config").join("config.json")
+}
+
 fn mcp_config_path() -> PathBuf {
     gemini_root_dir().join("config").join("mcp_config.json")
+}
+
+pub fn agy_mcp_config_path() -> PathBuf {
+    mcp_config_path()
+}
+
+fn core_agy_json_config_paths() -> [PathBuf; 4] {
+    [
+        canonicalize_preserving_tail(&agy_cli_settings_path()),
+        canonicalize_preserving_tail(&agy_shared_config_path()),
+        canonicalize_preserving_tail(&crate::agy_hooks::antigravity_hooks_json_path()),
+        canonicalize_preserving_tail(&mcp_config_path()),
+    ]
+}
+
+fn write_dated_json_backup(path: &Path, keep_max: usize) {
+    if !path.is_file() {
+        return;
+    }
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
+        return;
+    };
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let prefix = format!("{fname}.nova-bak-");
+    let bak = parent.join(format!("{prefix}{stamp}"));
+    if fs::copy(path, &bak).is_ok() {
+        if let Ok(entries) = fs::read_dir(parent) {
+            let mut baks: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with(&prefix))
+                })
+                .collect();
+            baks.sort();
+            while baks.len() > keep_max {
+                let oldest = baks.remove(0);
+                let _ = fs::remove_file(oldest);
+            }
+        }
+    }
 }
 
 fn cached_cli_version_store() -> &'static RwLock<Option<String>> {
@@ -500,6 +552,34 @@ fn save_agy_cli_settings_root(path: &Path, root: Map<String, Value>) -> Result<(
     atomic_write_text_file(path, &format!("{serialized}\n"))
 }
 
+fn load_agy_shared_config_root() -> Result<(PathBuf, Map<String, Value>), String> {
+    let path = agy_shared_config_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed creating config dir: {e}"))?;
+    }
+    let raw = match fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("Failed reading config.json: {e}")),
+    };
+    let root: Map<String, Value> = if raw.trim().is_empty() {
+        Map::new()
+    } else {
+        serde_json::from_str::<Value>(&raw)
+            .map_err(|e| format!("Malformed config.json: {e}"))?
+            .as_object()
+            .cloned()
+            .ok_or_else(|| "config.json root must be a JSON object".to_string())?
+    };
+    Ok((path, root))
+}
+
+fn save_agy_shared_config_root(path: &Path, root: Map<String, Value>) -> Result<(), String> {
+    let serialized = serde_json::to_string_pretty(&Value::Object(root))
+        .map_err(|e| format!("Failed serializing config.json: {e}"))?;
+    atomic_write_text_file(path, &format!("{serialized}\n"))
+}
+
 /// Reads `orchestrator.planner` and `orchestrator.executor` from `~/.gemini/antigravity-cli/settings.json`.
 pub fn read_agy_cli_orchestrator() -> (Option<String>, Option<String>) {
     let path = agy_cli_settings_path();
@@ -532,6 +612,44 @@ pub fn read_agy_cli_permissions() -> AgyCliPermissionsConfig {
     let val = serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({}));
     let perms = val.get("permissions").unwrap_or(&Value::Null);
     let (orchestrator_planner, orchestrator_executor) = read_agy_cli_orchestrator();
+
+    let shared_path = agy_shared_config_path();
+    let shared_raw = fs::read_to_string(&shared_path).unwrap_or_default();
+    let shared_val = serde_json::from_str::<Value>(&shared_raw).unwrap_or_else(|_| json!({}));
+    let shared_grants = shared_val
+        .pointer("/userSettings/globalPermissionGrants")
+        .unwrap_or(&Value::Null);
+
+    let custom_models: Vec<AgyCustomModelEntry> = val
+        .get("customModels")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let obj = item.as_object()?;
+                    let id = obj.get("id").and_then(Value::as_str)?.trim().to_string();
+                    if id.is_empty() {
+                        return None;
+                    }
+                    let opt_str = |k: &str| {
+                        obj.get(k)
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                    };
+                    Some(AgyCustomModelEntry {
+                        id,
+                        name: opt_str("name"),
+                        url: opt_str("url").or_else(|| opt_str("baseUrl")),
+                        api_key_env: opt_str("apiKeyEnv"),
+                        thinking_level: opt_str("thinkingLevel"),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
     AgyCliPermissionsConfig {
         settings_path: path.to_string_lossy().to_string(),
         allow: read_string_array(perms, "allow"),
@@ -546,6 +664,21 @@ pub fn read_agy_cli_permissions() -> AgyCliPermissionsConfig {
         enable_telemetry: val.get("enableTelemetry").and_then(|v| v.as_bool()),
         orchestrator_planner,
         orchestrator_executor,
+        shared_config_path: shared_path.to_string_lossy().to_string(),
+        shared_allow: read_string_array(shared_grants, "allow"),
+        shared_ask: read_string_array(shared_grants, "ask"),
+        shared_deny: read_string_array(shared_grants, "deny"),
+        custom_models,
+        color_scheme: val
+            .get("colorScheme")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        editor_mode: val
+            .get("editorMode")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
     }
 }
 
@@ -610,6 +743,83 @@ pub fn mutate_agy_cli_permission_rule(
     Ok(read_agy_cli_permissions())
 }
 
+fn apply_shared_permission_rule_to_config_map(
+    root: &mut Map<String, Value>,
+    action: &str,
+    list_name: &str,
+    rule: &str,
+) -> Result<(), String> {
+    if !matches!(action, "add" | "remove") {
+        return Err("Action must be `add` or `remove`".into());
+    }
+    if !matches!(list_name, "allow" | "ask" | "deny") {
+        return Err("List must be `allow`, `ask`, or `deny`".into());
+    }
+    let clean_rule = rule.trim();
+    if clean_rule.is_empty() {
+        return Err("Permission rule cannot be empty".into());
+    }
+
+    let mut user_settings = match root.get("userSettings") {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(obj)) => obj.clone(),
+        Some(_) => return Err("config.json `userSettings` must be a JSON object".into()),
+    };
+
+    let mut grants = match user_settings.get("globalPermissionGrants") {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(obj)) => obj.clone(),
+        Some(_) => {
+            return Err(
+                "config.json `userSettings.globalPermissionGrants` must be a JSON object".into(),
+            )
+        }
+    };
+
+    let mut list: Vec<String> = grants
+        .get(list_name)
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if action == "add" {
+        if !list.iter().any(|existing| existing == clean_rule) {
+            list.push(clean_rule.to_string());
+        }
+    } else {
+        list.retain(|existing| existing != clean_rule);
+    }
+
+    grants.insert(
+        list_name.to_string(),
+        Value::Array(list.into_iter().map(Value::String).collect()),
+    );
+    user_settings.insert("globalPermissionGrants".to_string(), Value::Object(grants));
+    root.insert("userSettings".to_string(), Value::Object(user_settings));
+    Ok(())
+}
+
+/// Adds or removes a shared (`~/.gemini/config/config.json`) or CLI-only permission rule.
+pub fn mutate_agy_permission_rule(
+    scope: &str,
+    action: &str,
+    list_name: &str,
+    rule: &str,
+) -> Result<AgyCliPermissionsConfig, String> {
+    if scope.trim().eq_ignore_ascii_case("shared") {
+        let (path, mut root) = load_agy_shared_config_root()?;
+        apply_shared_permission_rule_to_config_map(&mut root, action, list_name, rule)?;
+        save_agy_shared_config_root(&path, root)?;
+        Ok(read_agy_cli_permissions())
+    } else {
+        mutate_agy_cli_permission_rule(action, list_name, rule)
+    }
+}
+
 fn apply_trusted_workspace_to_settings_map(
     root: &mut Map<String, Value>,
     action: &str,
@@ -657,6 +867,163 @@ pub fn mutate_agy_cli_trusted_workspace(
 pub fn set_agy_cli_telemetry(enabled: bool) -> Result<AgyCliPermissionsConfig, String> {
     let (path, mut root) = load_agy_cli_settings_root()?;
     root.insert("enableTelemetry".to_string(), Value::Bool(enabled));
+    save_agy_cli_settings_root(&path, root)?;
+    Ok(read_agy_cli_permissions())
+}
+
+fn validate_thinking_level_opt(level: Option<&str>) -> Result<Option<String>, String> {
+    let Some(clean) = level.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let lower = clean.to_ascii_lowercase();
+    if !matches!(lower.as_str(), "low" | "medium" | "high" | "xhigh" | "max") {
+        return Err(format!(
+            "Invalid thinkingLevel '{clean}' (expected low, medium, high, xhigh, or max)"
+        ));
+    }
+    Ok(Some(lower))
+}
+
+pub fn apply_custom_model_to_settings_map(
+    root: &mut Map<String, Value>,
+    entry: &AgyCustomModelEntry,
+) -> Result<(), String> {
+    let clean_id = entry.id.trim();
+    if clean_id.is_empty() || clean_id.chars().any(|c| c.is_control()) {
+        return Err("Custom model ID is required".into());
+    }
+    let validated_thinking = validate_thinking_level_opt(entry.thinking_level.as_deref())?;
+
+    let mut list: Vec<Value> = root
+        .get("customModels")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let existing_idx = list.iter().position(|item| {
+        item.get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case(clean_id))
+    });
+
+    let mut obj = existing_idx
+        .and_then(|idx| list[idx].as_object().cloned())
+        .unwrap_or_default();
+    obj.insert("id".to_string(), Value::String(clean_id.to_string()));
+
+    let apply_opt = |m: &mut Map<String, Value>, key: &str, val: Option<&str>| {
+        if let Some(clean) = val.map(str::trim).filter(|s| !s.is_empty()) {
+            m.insert(key.to_string(), Value::String(clean.to_string()));
+        } else {
+            m.remove(key);
+        }
+    };
+    apply_opt(&mut obj, "name", entry.name.as_deref());
+    apply_opt(&mut obj, "url", entry.url.as_deref());
+    apply_opt(&mut obj, "apiKeyEnv", entry.api_key_env.as_deref());
+    apply_opt(&mut obj, "thinkingLevel", validated_thinking.as_deref());
+
+    if let Some(idx) = existing_idx {
+        list[idx] = Value::Object(obj);
+    } else {
+        list.push(Value::Object(obj));
+    }
+    root.insert("customModels".to_string(), Value::Array(list));
+    Ok(())
+}
+
+pub fn remove_custom_model_from_settings_map(
+    root: &mut Map<String, Value>,
+    id: &str,
+) -> Result<(), String> {
+    let clean_id = id.trim();
+    if clean_id.is_empty() {
+        return Err("Custom model ID cannot be empty".into());
+    }
+    let mut list: Vec<Value> = root
+        .get("customModels")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    list.retain(|item| {
+        !item
+            .get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case(clean_id))
+    });
+    if list.is_empty() {
+        root.remove("customModels");
+    } else {
+        root.insert("customModels".to_string(), Value::Array(list));
+    }
+    Ok(())
+}
+
+pub fn upsert_agy_custom_model(
+    entry: AgyCustomModelEntry,
+) -> Result<AgyCliPermissionsConfig, String> {
+    let (path, mut root) = load_agy_cli_settings_root()?;
+    apply_custom_model_to_settings_map(&mut root, &entry)?;
+    save_agy_cli_settings_root(&path, root)?;
+    Ok(read_agy_cli_permissions())
+}
+
+pub fn remove_agy_custom_model(id: &str) -> Result<AgyCliPermissionsConfig, String> {
+    let (path, mut root) = load_agy_cli_settings_root()?;
+    remove_custom_model_from_settings_map(&mut root, id)?;
+    save_agy_cli_settings_root(&path, root)?;
+    Ok(read_agy_cli_permissions())
+}
+
+pub fn set_agy_cli_default_model(model: Option<&str>) -> Result<AgyCliPermissionsConfig, String> {
+    let (path, mut root) = load_agy_cli_settings_root()?;
+    if let Some(clean) = model.map(str::trim).filter(|s| !s.is_empty()) {
+        root.insert("model".to_string(), Value::String(clean.to_string()));
+    } else {
+        root.remove("model");
+    }
+    save_agy_cli_settings_root(&path, root)?;
+    Ok(read_agy_cli_permissions())
+}
+
+pub fn apply_tui_prefs_to_settings_map(
+    root: &mut Map<String, Value>,
+    color_scheme: Option<&str>,
+    editor_mode: Option<&str>,
+) -> Result<(), String> {
+    if let Some(raw) = color_scheme {
+        let clean = raw.trim().to_ascii_lowercase();
+        if clean.is_empty() {
+            root.remove("colorScheme");
+        } else if matches!(clean.as_str(), "auto" | "adaptive" | "dark" | "light") {
+            root.insert("colorScheme".to_string(), Value::String(clean));
+        } else {
+            return Err(format!(
+                "Invalid colorScheme '{raw}' (expected auto, adaptive, dark, or light)"
+            ));
+        }
+    }
+    if let Some(raw) = editor_mode {
+        let clean = raw.trim().to_ascii_lowercase();
+        if clean.is_empty() {
+            root.remove("editorMode");
+        } else if matches!(clean.as_str(), "default" | "vim") {
+            root.insert("editorMode".to_string(), Value::String(clean));
+        } else {
+            return Err(format!(
+                "Invalid editorMode '{raw}' (expected default or vim)"
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn set_agy_cli_tui_prefs(
+    color_scheme: Option<&str>,
+    editor_mode: Option<&str>,
+) -> Result<AgyCliPermissionsConfig, String> {
+    let (path, mut root) = load_agy_cli_settings_root()?;
+    apply_tui_prefs_to_settings_map(&mut root, color_scheme, editor_mode)?;
     save_agy_cli_settings_root(&path, root)?;
     Ok(read_agy_cli_permissions())
 }
@@ -818,6 +1185,46 @@ fn discover_plugin_rules(plugin_path: &str) -> Vec<String> {
     rules
 }
 
+/// Discovers declared auth providers from `<plugin_path>/auth.json` without reading secrets/tokens.
+pub fn discover_plugin_auth_providers(plugin_path: &str) -> Vec<AgyPluginAuthProvider> {
+    let clean = plugin_path.trim();
+    if clean.is_empty() {
+        return Vec::new();
+    }
+    let auth_path = Path::new(clean).join("auth.json");
+    let Ok(raw) = fs::read_to_string(&auth_path) else {
+        return Vec::new();
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return Vec::new();
+    };
+    let Some(providers) = val.get("providers").and_then(|v| v.as_object()) else {
+        return Vec::new();
+    };
+    let mut out: Vec<AgyPluginAuthProvider> = providers
+        .iter()
+        .map(|(provider, cfg)| {
+            let auth_type = cfg
+                .get("type")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("oauth2")
+                .to_string();
+            let clis = read_string_array(cfg, "clis");
+            let domains = read_string_array(cfg, "domains");
+            AgyPluginAuthProvider {
+                provider: provider.clone(),
+                auth_type,
+                clis,
+                domains,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.provider.cmp(&b.provider));
+    out
+}
+
 pub fn parse_agy_plugins_json(raw: &str) -> Vec<AgyPluginEntry> {
     let Ok(arr) = serde_json::from_str::<Vec<Value>>(raw) else {
         return Vec::new();
@@ -844,6 +1251,7 @@ pub fn parse_agy_plugins_json(raw: &str) -> Vec<AgyPluginEntry> {
             let is_builtin = path.to_ascii_lowercase().contains("\\builtin\\")
                 || path.to_ascii_lowercase().contains("/builtin/");
             let rules = discover_plugin_rules(&path);
+            let auth_providers = discover_plugin_auth_providers(&path);
             let str_list = |key: &str| -> Vec<String> {
                 item.get(key)
                     .and_then(|v| v.as_array())
@@ -865,6 +1273,7 @@ pub fn parse_agy_plugins_json(raw: &str) -> Vec<AgyPluginEntry> {
                 mcp_servers: str_list("mcpServers"),
                 agents: str_list("agents"),
                 rules,
+                auth_providers,
             })
         })
         .collect()
@@ -1030,16 +1439,113 @@ pub fn list_agy_custom_agents(
     out
 }
 
+fn find_leading_yaml_frontmatter_bounds(raw: &str) -> Option<(&str, &str)> {
+    let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
+    let after_open = if let Some(rest) = trimmed.strip_prefix("---\r\n") {
+        rest
+    } else if let Some(rest) = trimmed.strip_prefix("---\n") {
+        rest
+    } else {
+        return None;
+    };
+
+    let mut offset = 0usize;
+    for line in after_open.split_inclusive('\n') {
+        let line_trimmed = line.trim_end_matches(['\r', '\n']).trim();
+        if line_trimmed == "---" {
+            let fm = &after_open[..offset];
+            let body = &after_open[offset + line.len()..];
+            return Some((fm, body));
+        }
+        offset += line.len();
+    }
+    None
+}
+
+/// Strips an optional leading YAML frontmatter block (`--- ... ---`) from a Markdown file.
+pub fn strip_leading_yaml_frontmatter(raw: &str) -> &str {
+    find_leading_yaml_frontmatter_bounds(raw)
+        .map(|(_, body)| body)
+        .unwrap_or(raw)
+}
+
+/// Extracts optional `description:` or `summary:` from a rule Markdown file's YAML frontmatter.
+pub fn parse_rule_md_frontmatter_summary(raw: &str) -> Option<String> {
+    let (fm, _) = find_leading_yaml_frontmatter_bounds(raw)?;
+    let mut description: Option<String> = None;
+    let mut summary: Option<String> = None;
+    let mut active_key: Option<&str> = None;
+    let mut block_lines: Vec<String> = Vec::new();
+
+    let flush_block = |key: Option<&str>,
+                       lines: &mut Vec<String>,
+                       desc_out: &mut Option<String>,
+                       sum_out: &mut Option<String>| {
+        if lines.is_empty() {
+            return;
+        }
+        let joined = lines.join(" ");
+        lines.clear();
+        if joined.trim().is_empty() {
+            return;
+        }
+        match key {
+            Some("description") => *desc_out = Some(joined),
+            Some("summary") => *sum_out = Some(joined),
+            _ => {}
+        }
+    };
+
+    for raw_line in fm.lines() {
+        let is_indented = raw_line.starts_with(' ') || raw_line.starts_with('\t');
+        let line = raw_line.trim();
+        if active_key.is_some() {
+            if !is_indented && line.contains(':') {
+                flush_block(active_key, &mut block_lines, &mut description, &mut summary);
+                active_key = None;
+            } else {
+                if !line.is_empty() {
+                    block_lines.push(line.to_string());
+                }
+                continue;
+            }
+        }
+        for (key, prefix) in [("description", "description:"), ("summary", "summary:")] {
+            if let Some(rest) = line.strip_prefix(prefix) {
+                let v = rest.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+                if matches!(v, ">" | ">-" | "|" | "|-") {
+                    active_key = Some(key);
+                    block_lines.clear();
+                } else if !v.is_empty() {
+                    if key == "description" {
+                        description = Some(v.to_string());
+                    } else {
+                        summary = Some(v.to_string());
+                    }
+                }
+                break;
+            }
+        }
+    }
+    if active_key.is_some() {
+        flush_block(active_key, &mut block_lines, &mut description, &mut summary);
+    }
+
+    description.or(summary)
+}
+
 fn build_rule_entry(id: &str, label: &str, scope: &str, path: PathBuf) -> AgyRuleFileEntry {
     let raw = fs::read_to_string(&path).ok();
     let exists = path.is_file() && raw.is_some();
     let content = raw.unwrap_or_default();
+    let description = parse_rule_md_frontmatter_summary(&content);
+    let body = strip_leading_yaml_frontmatter(&content);
     let line_count = if exists {
         content.lines().count().max(1)
     } else {
         0
     };
-    let preview: String = content
+    let preview: String = body
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
@@ -1055,6 +1561,7 @@ fn build_rule_entry(id: &str, label: &str, scope: &str, path: PathBuf) -> AgyRul
         exists,
         line_count,
         preview,
+        description,
     }
 }
 
@@ -1230,6 +1737,7 @@ pub fn validate_customization_path(
         canon_or_self(cfg.join("AGENTS.md")),
         canon_or_self(cfg.join("GEMINI.md")),
     ];
+    allowed_files.extend(core_agy_json_config_paths());
 
     if allow_readonly_sources {
         allowed_dirs.push(canon_or_self(cfg.join("plugins")));
@@ -1272,6 +1780,22 @@ pub fn write_customization_file(
     workspace_path: Option<&str>,
 ) -> Result<(), String> {
     let path = validate_customization_path(file_path, workspace_path, false)?;
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+    {
+        let parsed: Value = serde_json::from_str(content)
+            .map_err(|e| format!("Invalid JSON: {e}"))?;
+        if !parsed.is_object() {
+            return Err("JSON configuration root must be a JSON object ({ ... })".into());
+        }
+        let shared_cfg = canonicalize_preserving_tail(&agy_shared_config_path());
+        let hooks_cfg = canonicalize_preserving_tail(&crate::agy_hooks::antigravity_hooks_json_path());
+        if path_equals_ci(&path, &shared_cfg) || path_equals_ci(&path, &hooks_cfg) {
+            write_dated_json_backup(&path, 5);
+        }
+    }
     atomic_write_text_file(&path, content)?;
     if let Ok(preloaded) = std::thread::spawn(preload_installed_agy_skills).join() {
         agy::replace_live_commands(preloaded);
@@ -1284,6 +1808,12 @@ pub fn delete_customization_file(
     workspace_path: Option<&str>,
 ) -> Result<(), String> {
     let path = validate_customization_path(file_path, workspace_path, false)?;
+    if core_agy_json_config_paths()
+        .iter()
+        .any(|core| path_equals_ci(&path, core))
+    {
+        return Err("Core AGY configuration JSON files cannot be deleted from NOVA.".into());
+    }
     if path.is_file() {
         fs::remove_file(&path).map_err(|e| format!("Failed deleting customization file: {e}"))?;
         if path.file_name().and_then(|n| n.to_str()) == Some("SKILL.md") {
@@ -1606,6 +2136,232 @@ pub fn read_agy_desktop_app_policies_from_dir(cfg_dir: &Path) -> AgyDesktopAppPo
     }
 }
 
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyDesktopPolicyPatch {
+    #[serde(default)]
+    pub permission_preset: Option<String>,
+    #[serde(default)]
+    pub auto_execution_policy: Option<String>,
+    #[serde(default)]
+    pub enable_terminal_sandbox: Option<bool>,
+    #[serde(default)]
+    pub non_workspace_file_access_policy: Option<String>,
+    #[serde(default)]
+    pub browser_js_execution_policy: Option<String>,
+    #[serde(default)]
+    pub remote_control_enabled: Option<bool>,
+}
+
+fn normalize_permission_preset_wire(raw: &str) -> Result<&'static str, String> {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "TURBO" | "FULL_ACCESS" | "AGENT_PERMISSION_PRESET_TURBO" => {
+            Ok("AGENT_PERMISSION_PRESET_TURBO")
+        }
+        "AUTO" | "SMART" | "AGENT_PERMISSION_PRESET_AUTO" => Ok("AGENT_PERMISSION_PRESET_AUTO"),
+        "REVIEW" | "ASK" | "AGENT_PERMISSION_PRESET_REVIEW" => {
+            Ok("AGENT_PERMISSION_PRESET_REVIEW")
+        }
+        "PLAN" | "AGENT_PERMISSION_PRESET_PLAN" => Ok("AGENT_PERMISSION_PRESET_PLAN"),
+        "CUSTOM" | "AGENT_PERMISSION_PRESET_CUSTOM" => Ok("AGENT_PERMISSION_PRESET_CUSTOM"),
+        _ => Err(format!("Unsupported permissionPreset '{raw}'")),
+    }
+}
+
+fn normalize_auto_execution_wire(raw: &str) -> Result<&'static str, String> {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "OFF" | "CASCADE_COMMANDS_AUTO_EXECUTION_OFF" => {
+            Ok("CASCADE_COMMANDS_AUTO_EXECUTION_OFF")
+        }
+        "AUTO" | "CASCADE_COMMANDS_AUTO_EXECUTION_AUTO" => {
+            Ok("CASCADE_COMMANDS_AUTO_EXECUTION_AUTO")
+        }
+        "EAGER" | "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER" => {
+            Ok("CASCADE_COMMANDS_AUTO_EXECUTION_EAGER")
+        }
+        _ => Err(format!("Unsupported autoExecutionPolicy '{raw}'")),
+    }
+}
+
+fn normalize_file_access_wire(raw: &str) -> Result<&'static str, String> {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "ALLOW" | "AGENT_SETTING_POLICY_ALLOW" => Ok("AGENT_SETTING_POLICY_ALLOW"),
+        "ASK" | "AGENT_SETTING_POLICY_ASK" => Ok("AGENT_SETTING_POLICY_ASK"),
+        "DENY" | "AGENT_SETTING_POLICY_DENY" => Ok("AGENT_SETTING_POLICY_DENY"),
+        _ => Err(format!("Unsupported nonWorkspaceFileAccessPolicy '{raw}'")),
+    }
+}
+
+fn normalize_browser_js_wire(raw: &str) -> Result<&'static str, String> {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "DISABLED" | "BROWSER_JS_EXECUTION_POLICY_DISABLED" => {
+            Ok("BROWSER_JS_EXECUTION_POLICY_DISABLED")
+        }
+        "ASK" | "BROWSER_JS_EXECUTION_POLICY_ASK" => Ok("BROWSER_JS_EXECUTION_POLICY_ASK"),
+        "ENABLED" | "ALLOW_TRUSTED" | "BROWSER_JS_EXECUTION_POLICY_ENABLED" => {
+            Ok("BROWSER_JS_EXECUTION_POLICY_ENABLED")
+        }
+        _ => Err(format!("Unsupported browserJsExecutionPolicy '{raw}'")),
+    }
+}
+
+/// Applies Desktop App policy updates to `~/.gemini/config/config.json` while preserving all unknown keys.
+pub fn apply_desktop_policy_patch_to_config_map(
+    root: &mut Map<String, Value>,
+    patch: &AgyDesktopPolicyPatch,
+) -> Result<(), String> {
+    let mut user_settings = root
+        .get("userSettings")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+
+    if let Some(ref raw) = patch.permission_preset {
+        let wire = normalize_permission_preset_wire(raw)?;
+        user_settings.insert("permissionPreset".to_string(), Value::String(wire.to_string()));
+    }
+    if let Some(ref raw) = patch.auto_execution_policy {
+        let wire = normalize_auto_execution_wire(raw)?;
+        user_settings.insert(
+            "autoExecutionPolicy".to_string(),
+            Value::String(wire.to_string()),
+        );
+    }
+    if let Some(enabled) = patch.enable_terminal_sandbox {
+        user_settings.insert("enableTerminalSandbox".to_string(), Value::Bool(enabled));
+    }
+    if let Some(ref raw) = patch.non_workspace_file_access_policy {
+        let wire = normalize_file_access_wire(raw)?;
+        user_settings.insert(
+            "nonWorkspaceFileAccessPolicy".to_string(),
+            Value::String(wire.to_string()),
+        );
+    }
+    if let Some(ref raw) = patch.browser_js_execution_policy {
+        let wire = normalize_browser_js_wire(raw)?;
+        user_settings.insert(
+            "browserJsExecutionPolicy".to_string(),
+            Value::String(wire.to_string()),
+        );
+    }
+    if let Some(enabled) = patch.remote_control_enabled {
+        user_settings.insert("remoteControlEnabled".to_string(), Value::Bool(enabled));
+    }
+
+    root.insert("userSettings".to_string(), Value::Object(user_settings));
+    Ok(())
+}
+
+pub fn update_agy_desktop_policies(
+    patch: &AgyDesktopPolicyPatch,
+) -> Result<AgyDesktopAppPolicies, String> {
+    let (path, mut root) = load_agy_shared_config_root()?;
+    apply_desktop_policy_patch_to_config_map(&mut root, patch)?;
+    write_dated_json_backup(&path, 5);
+    save_agy_shared_config_root(&path, root)?;
+    Ok(read_agy_desktop_app_policies())
+}
+
+pub fn read_agy_sidecars() -> Vec<AgySidecarEntry> {
+    let raw = fs::read_to_string(agy_shared_config_path()).unwrap_or_default();
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return Vec::new();
+    };
+    let Some(map) = val.get("sidecars").and_then(|v| v.as_object()) else {
+        return Vec::new();
+    };
+    let mut out: Vec<AgySidecarEntry> = map
+        .iter()
+        .map(|(id, cfg)| {
+            let plugin = id.split('/').next().unwrap_or(id.as_str()).to_string();
+            let project_id = cfg
+                .get("projectId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let schema_version = cfg.get("schemaVersion").and_then(Value::as_u64);
+            AgySidecarEntry {
+                id: id.clone(),
+                plugin,
+                project_id,
+                schema_version,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
+}
+
+pub fn read_agy_hook_groups_from_path(hooks_path: &Path) -> Vec<AgyHookGroupEntry> {
+    let raw = fs::read_to_string(hooks_path).unwrap_or_default();
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return Vec::new();
+    };
+    let Some(map) = val.as_object() else {
+        return Vec::new();
+    };
+    let mut out: Vec<AgyHookGroupEntry> = map
+        .iter()
+        .filter_map(|(name, cfg)| {
+            let obj = cfg.as_object()?;
+            let enabled = obj
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let mut events: Vec<String> = obj
+                .keys()
+                .filter(|k| k.as_str() != "enabled")
+                .cloned()
+                .collect();
+            events.sort();
+            Some(AgyHookGroupEntry {
+                name: name.clone(),
+                enabled,
+                events,
+                is_nova: name == "nova",
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| match (a.is_nova, b.is_nova) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()),
+    });
+    out
+}
+
+pub fn read_agy_hook_groups() -> Vec<AgyHookGroupEntry> {
+    read_agy_hook_groups_from_path(&crate::agy_hooks::antigravity_hooks_json_path())
+}
+
+pub fn toggle_agy_hook_group(
+    group_name: &str,
+    enabled: bool,
+) -> Result<Vec<AgyHookGroupEntry>, String> {
+    let clean = group_name.trim();
+    if clean.is_empty() || clean.chars().any(|c| c.is_control()) {
+        return Err("Hook group name cannot be empty".into());
+    }
+    let hooks_path = crate::agy_hooks::antigravity_hooks_json_path();
+    let raw = fs::read_to_string(&hooks_path)
+        .map_err(|e| format!("Failed reading hooks.json: {e}"))?;
+    let mut root: Map<String, Value> = serde_json::from_str::<Value>(&raw)
+        .map_err(|e| format!("Malformed hooks.json: {e}"))?
+        .as_object()
+        .cloned()
+        .ok_or_else(|| "hooks.json root must be a JSON object".to_string())?;
+    let Some(group_val) = root.get_mut(clean).and_then(|v| v.as_object_mut()) else {
+        return Err(format!("Hook group '{clean}' not found in hooks.json"));
+    };
+    group_val.insert("enabled".to_string(), Value::Bool(enabled));
+    write_dated_json_backup(&hooks_path, 5);
+    let serialized = serde_json::to_string_pretty(&Value::Object(root))
+        .map_err(|e| format!("Failed serializing hooks.json: {e}"))?;
+    atomic_write_text_file(&hooks_path, &format!("{serialized}\n"))?;
+    Ok(read_agy_hook_groups())
+}
+
 /// Builds the full Antigravity CLI Admin Overview for Hub Settings -> Agents.
 pub async fn inspect_agy_admin_overview(workspace_path: Option<&str>) -> AgyAdminOverview {
     let cli = agy::resolve_cli_path();
@@ -1707,6 +2463,13 @@ pub async fn inspect_agy_admin_overview(workspace_path: Option<&str>) -> AgyAdmi
     let custom_agent_entries = list_agy_custom_agents(ws_ref, &custom_agents);
     let rules = list_agy_rule_files(ws_ref);
     let desktop_policies = read_agy_desktop_app_policies();
+    let sidecars = read_agy_sidecars();
+    let hook_groups = read_agy_hook_groups();
+    let mic_serve = get_agy_mic_serve_status();
+    let mcp_cfg = agy_mcp_config_path().to_string_lossy().to_string();
+    let hooks_cfg = crate::agy_hooks::antigravity_hooks_json_path()
+        .to_string_lossy()
+        .to_string();
 
     AgyAdminOverview {
         cli_available: cli.is_some(),
@@ -1723,6 +2486,11 @@ pub async fn inspect_agy_admin_overview(workspace_path: Option<&str>) -> AgyAdmi
         conversations,
         remote_control,
         desktop_policies,
+        sidecars,
+        hook_groups,
+        mic_serve,
+        mcp_config_path: mcp_cfg,
+        hooks_json_path: hooks_cfg,
     }
 }
 
@@ -1748,9 +2516,10 @@ pub async fn toggle_agy_plugin(
 }
 
 /// Installs, uninstalls, imports, or validates AGY plugins via `agy.exe plugin ...`.
-pub async fn manage_agy_plugin(
+pub async fn manage_agy_plugin_with_marketplace(
     action: &str,
     target: &str,
+    marketplace: Option<&str>,
     workspace_path: Option<&str>,
 ) -> Result<(String, AgyAdminOverview), String> {
     let clean = target.trim();
@@ -1775,6 +2544,17 @@ pub async fn manage_agy_plugin(
             run_agy_subcommand(&cli, &["plugin", "import", clean], 30).await?
         }
         "validate" => run_agy_subcommand(&cli, &["plugin", "validate", clean, "--json"], 20).await?,
+        "link" => {
+            let mp = marketplace
+                .map(str::trim)
+                .filter(|s| {
+                    !s.is_empty()
+                        && !s.chars().any(|c| c.is_control())
+                        && !s.contains([';', '&', '|'])
+                })
+                .ok_or_else(|| "Marketplace name is required to link a plugin".to_string())?;
+            run_agy_subcommand(&cli, &["plugin", "link", mp, clean], 20).await?
+        }
         other => return Err(format!("Unsupported plugin action: {other}")),
     };
 
@@ -1783,6 +2563,14 @@ pub async fn manage_agy_plugin(
     }
     let overview = inspect_agy_admin_overview(workspace_path).await;
     Ok((output, overview))
+}
+
+pub async fn manage_agy_plugin(
+    action: &str,
+    target: &str,
+    workspace_path: Option<&str>,
+) -> Result<(String, AgyAdminOverview), String> {
+    manage_agy_plugin_with_marketplace(action, target, None, workspace_path).await
 }
 
 /// Builds exact CLI args for `agy.exe mcp add` with `--type`, `--header`, and `--env` before `<name>`.
@@ -2005,6 +2793,205 @@ pub async fn manage_agy_remote_control(
         .await
         .unwrap_or_default();
     Ok((out, parse_agy_remote_control_status(&status_raw)))
+}
+
+pub async fn read_agy_changelog() -> Result<String, String> {
+    let cli = agy::resolve_cli_path()
+        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+    let out = run_agy_subcommand(&cli, &["changelog"], 12).await?;
+    if out.chars().count() > 14_000 {
+        let truncated: String = out.chars().take(14_000).collect();
+        Ok(format!("{truncated}\n\n…(truncated to 14,000 characters)"))
+    } else {
+        Ok(out)
+    }
+}
+
+pub async fn run_agy_install() -> Result<String, String> {
+    let cli = agy::resolve_cli_path()
+        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+    run_agy_subcommand(&cli, &["install"], 30).await
+}
+
+pub fn validate_mic_serve_addr(addr: &str) -> Result<String, String> {
+    let clean = addr.trim();
+    if clean.is_empty() {
+        return Ok("127.0.0.1:4713".to_string());
+    }
+    let Some((host, port_str)) = clean.split_once(':') else {
+        return Err("Mic-serve address must be `127.0.0.1:<port>` or `localhost:<port>`".into());
+    };
+    let host_lower = host.trim().to_ascii_lowercase();
+    if host_lower != "127.0.0.1" && host_lower != "localhost" {
+        return Err("Mic-serve address must bind strictly to loopback (`127.0.0.1` or `localhost`)".into());
+    }
+    let port: u16 = port_str
+        .trim()
+        .parse()
+        .map_err(|_| "Mic-serve port must be a valid number between 1024 and 65535".to_string())?;
+    if port < 1024 {
+        return Err("Mic-serve port must be 1024 or higher".into());
+    }
+    Ok(format!("{host_lower}:{port}"))
+}
+
+struct ManagedMicServe {
+    child: Child,
+    addr: String,
+    pid: u32,
+}
+
+fn managed_mic_serve_store() -> &'static Mutex<Option<ManagedMicServe>> {
+    static STORE: OnceLock<Mutex<Option<ManagedMicServe>>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(None))
+}
+
+pub fn get_agy_mic_serve_status() -> AgyMicServeStatus {
+    let mut guard = managed_mic_serve_store().lock().unwrap();
+    if let Some(ref mut proc_entry) = *guard {
+        match proc_entry.child.try_wait() {
+            Ok(None) => {
+                return AgyMicServeStatus {
+                    running: true,
+                    addr: proc_entry.addr.clone(),
+                    pid: Some(proc_entry.pid),
+                };
+            }
+            _ => {
+                *guard = None;
+            }
+        }
+    }
+    AgyMicServeStatus {
+        running: false,
+        addr: "127.0.0.1:4713".to_string(),
+        pid: None,
+    }
+}
+
+pub fn start_agy_mic_serve(addr: Option<&str>) -> Result<AgyMicServeStatus, String> {
+    let clean_addr = validate_mic_serve_addr(addr.unwrap_or(""))?;
+    let cli = agy::resolve_cli_path()
+        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+
+    let mut guard = managed_mic_serve_store().lock().unwrap();
+    if let Some(ref mut existing) = *guard {
+        if existing.child.try_wait().ok().flatten().is_none() {
+            if existing.addr == clean_addr {
+                return Ok(AgyMicServeStatus {
+                    running: true,
+                    addr: existing.addr.clone(),
+                    pid: Some(existing.pid),
+                });
+            }
+            let pid = existing.pid;
+            let _ = kill_owned_child_tree(pid);
+            let _ = existing.child.wait();
+        }
+        *guard = None;
+    }
+
+    let mut cmd = crate::agents::silent_std_command(cli);
+    cmd.args(["mic-serve", "--addr", &clean_addr])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed starting `agy mic-serve`: {e}"))?;
+    let pid = child.id();
+    *guard = Some(ManagedMicServe {
+        child,
+        addr: clean_addr.clone(),
+        pid,
+    });
+    Ok(AgyMicServeStatus {
+        running: true,
+        addr: clean_addr,
+        pid: Some(pid),
+    })
+}
+
+pub fn stop_agy_mic_serve() -> AgyMicServeStatus {
+    let entry = {
+        let mut guard = managed_mic_serve_store().lock().unwrap();
+        guard.take()
+    };
+    if let Some(mut proc_entry) = entry {
+        let _ = kill_owned_child_tree(proc_entry.pid);
+        let _ = proc_entry.child.wait();
+    }
+    AgyMicServeStatus {
+        running: false,
+        addr: "127.0.0.1:4713".to_string(),
+        pid: None,
+    }
+}
+
+pub async fn ask_agy_btw(
+    workspace_path: Option<&str>,
+    conversation_id: Option<&str>,
+    question: &str,
+) -> Result<String, String> {
+    let clean_q = question.trim();
+    if clean_q.is_empty() {
+        return Err("Question cannot be empty".into());
+    }
+    let cli = agy::resolve_cli_path()
+        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+
+    let mut cmd = silent_tokio_command(cli);
+    agy::apply_no_browser_tokio_env(&mut cmd);
+    if let Some(ws) = workspace_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && Path::new(s).is_dir())
+    {
+        cmd.current_dir(ws);
+    }
+    if let Some(cid) = conversation_id.map(str::trim).filter(|s| {
+        !s.is_empty()
+            && !s.starts_with("pending-")
+            && !s.starts_with("session-")
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    }) {
+        cmd.args(["--conversation", cid]);
+    }
+    let prompt_arg = format!("/btw {clean_q}");
+    cmd.args(["--output-format", "json", "-p", &prompt_arg])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    let output = tokio::time::timeout(Duration::from_secs(60), cmd.output())
+        .await
+        .map_err(|_| "Timed out waiting for `/btw` answer".to_string())?
+        .map_err(|e| format!("Failed running `/btw`: {e}"))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !output.status.success() && stdout.is_empty() {
+        return Err(if stderr.is_empty() {
+            "`agy /btw` exited with error".into()
+        } else {
+            stderr
+        });
+    }
+    if let Ok(val) = serde_json::from_str::<Value>(&stdout) {
+        for key in ["response", "result", "text", "content"] {
+            if let Some(s) = val.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                return Ok(s.to_string());
+            }
+        }
+        if let Some(s) = val.pointer("/command/data/response").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            return Ok(s.to_string());
+        }
+    }
+    if stdout.is_empty() && !stderr.is_empty() {
+        Ok(stderr)
+    } else {
+        Ok(stdout)
+    }
 }
 
 pub fn refresh_cached_custom_agents_from_cli() {
@@ -2684,5 +3671,245 @@ mod tests {
             .ends_with("desktop\\nova"));
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn shared_permission_mutations_preserve_unrecognized_config_json_keys_and_handle_fresh_installs() {
+        let mut rich = json!({
+            "plugins": { "canva": { "enabled": true } },
+            "sidecars": { "enabled": true },
+            "customField": "keep-me",
+            "userSettings": {
+                "permissionPreset": "AGENT_PERMISSION_PRESET_TURBO",
+                "voiceName": "Tari",
+                "globalPermissionGrants": {
+                    "allow": ["command(git status)"]
+                }
+            }
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+
+        apply_shared_permission_rule_to_config_map(&mut rich, "add", "allow", "command(npm test)").unwrap();
+        apply_shared_permission_rule_to_config_map(&mut rich, "add", "allow", "command(npm test)").unwrap();
+        apply_shared_permission_rule_to_config_map(&mut rich, "add", "ask", "write_file(src/)").unwrap();
+        assert_eq!(rich["plugins"]["canva"]["enabled"], true);
+        assert_eq!(rich["sidecars"]["enabled"], true);
+        assert_eq!(rich["customField"], "keep-me");
+        assert_eq!(rich["userSettings"]["permissionPreset"], "AGENT_PERMISSION_PRESET_TURBO");
+        assert_eq!(rich["userSettings"]["voiceName"], "Tari");
+        assert_eq!(
+            rich["userSettings"]["globalPermissionGrants"]["allow"],
+            json!(["command(git status)", "command(npm test)"])
+        );
+        assert_eq!(
+            rich["userSettings"]["globalPermissionGrants"]["ask"],
+            json!(["write_file(src/)"])
+        );
+
+        apply_shared_permission_rule_to_config_map(&mut rich, "remove", "allow", "command(git status)").unwrap();
+        assert_eq!(
+            rich["userSettings"]["globalPermissionGrants"]["allow"],
+            json!(["command(npm test)"])
+        );
+
+        let mut fresh = Map::new();
+        apply_shared_permission_rule_to_config_map(&mut fresh, "add", "deny", "command(rm -rf /)").unwrap();
+        assert_eq!(
+            fresh["userSettings"]["globalPermissionGrants"]["deny"],
+            json!(["command(rm -rf /)"])
+        );
+    }
+
+    #[test]
+    fn parses_rule_md_frontmatter_description_and_summary_and_skips_frontmatter_in_preview() {
+        let with_desc = "---\ndescription: \"Workspace build & test rules\"\n---\n# Rules\nAlways run tests.";
+        assert_eq!(
+            parse_rule_md_frontmatter_summary(with_desc).as_deref(),
+            Some("Workspace build & test rules")
+        );
+        assert_eq!(
+            strip_leading_yaml_frontmatter(with_desc).trim(),
+            "# Rules\nAlways run tests."
+        );
+
+        let with_multiline_summary = "---\nsummary: >-\n  Multi-line rule\n  guidance.\n---\nBody line";
+        assert_eq!(
+            parse_rule_md_frontmatter_summary(with_multiline_summary).as_deref(),
+            Some("Multi-line rule guidance.")
+        );
+        assert_eq!(
+            strip_leading_yaml_frontmatter(with_multiline_summary).trim(),
+            "Body line"
+        );
+
+        let plain = "# Rules\nNo frontmatter here.";
+        assert_eq!(parse_rule_md_frontmatter_summary(plain), None);
+        assert_eq!(strip_leading_yaml_frontmatter(plain), plain);
+    }
+
+    #[test]
+    fn discover_plugin_auth_providers_omits_secrets() {
+        let tmp = env::temp_dir().join(format!("nova-plugin-auth-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        fs::write(
+            tmp.join("auth.json"),
+            serde_json::to_string_pretty(&json!({
+                "providers": {
+                    "google": {
+                        "type": "oauth2",
+                        "domains": ["gmail.googleapis.com"],
+                        "clis": ["gmail"],
+                        "oauth2": {
+                            "clientId": "public-client-id",
+                            "clientSecret": "SUPER_SECRET_DO_NOT_LEAK"
+                        }
+                    }
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let providers = discover_plugin_auth_providers(&tmp.to_string_lossy());
+        assert_eq!(providers.len(), 1);
+        assert_eq!(providers[0].provider, "google");
+        assert_eq!(providers[0].auth_type, "oauth2");
+        assert_eq!(providers[0].clis, vec!["gmail"]);
+        assert_eq!(providers[0].domains, vec!["gmail.googleapis.com"]);
+        let serialized = serde_json::to_string(&providers).unwrap();
+        assert!(!serialized.contains("SUPER_SECRET_DO_NOT_LEAK"));
+        assert!(!serialized.contains("clientSecret"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn custom_models_and_tui_prefs_preserve_unknown_settings_keys() {
+        let mut root: Map<String, Value> = serde_json::from_value(json!({
+            "enableTelemetry": false,
+            "unknownSetting": { "nested": 42 },
+            "customModels": [
+                {
+                    "id": "gemini-api://gemini-2.5-pro",
+                    "name": "Direct Pro",
+                    "extraMeta": "keep"
+                }
+            ]
+        }))
+        .unwrap();
+
+        apply_custom_model_to_settings_map(
+            &mut root,
+            &AgyCustomModelEntry {
+                id: "gemini-api://gemini-2.5-pro".to_string(),
+                name: Some("Direct Pro Updated".to_string()),
+                url: Some("gemini-api://gemini-2.5-pro".to_string()),
+                api_key_env: Some("GEMINI_API_KEY".to_string()),
+                thinking_level: Some("xhigh".to_string()),
+            },
+        )
+        .unwrap();
+        apply_custom_model_to_settings_map(
+            &mut root,
+            &AgyCustomModelEntry {
+                id: "local-qwen".to_string(),
+                name: Some("Local Qwen".to_string()),
+                url: Some("http://127.0.0.1:11434/v1".to_string()),
+                api_key_env: None,
+                thinking_level: Some("max".to_string()),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(root["unknownSetting"]["nested"], 42);
+        assert_eq!(root["enableTelemetry"], false);
+        assert_eq!(root["customModels"].as_array().unwrap().len(), 2);
+        assert_eq!(root["customModels"][0]["extraMeta"], "keep");
+        assert_eq!(root["customModels"][0]["name"], "Direct Pro Updated");
+        assert_eq!(root["customModels"][0]["thinkingLevel"], "xhigh");
+
+        remove_custom_model_from_settings_map(&mut root, "local-qwen").unwrap();
+        assert_eq!(root["customModels"].as_array().unwrap().len(), 1);
+
+        apply_tui_prefs_to_settings_map(&mut root, Some("adaptive"), Some("vim")).unwrap();
+        assert_eq!(root["colorScheme"], "adaptive");
+        assert_eq!(root["editorMode"], "vim");
+        assert!(apply_tui_prefs_to_settings_map(&mut root, Some("neon"), None).is_err());
+        assert!(apply_tui_prefs_to_settings_map(&mut root, None, Some("emacs")).is_err());
+    }
+
+    #[test]
+    fn desktop_policy_patch_preserves_unknown_config_keys() {
+        let mut root: Map<String, Value> = serde_json::from_value(json!({
+            "plugins": { "gmail": { "installedFrom": { "version": "0.0.7" } } },
+            "sidecars": { "swarm/swarm_board": { "projectId": "p-1", "schemaVersion": 1 } },
+            "userSettings": {
+                "voiceName": "Tari",
+                "customThemeSeedsDark": { "accent": "#fff" },
+                "permissionPreset": "AGENT_PERMISSION_PRESET_TURBO"
+            }
+        }))
+        .unwrap();
+
+        let patch = AgyDesktopPolicyPatch {
+            permission_preset: Some("auto".to_string()),
+            auto_execution_policy: Some("EAGER".to_string()),
+            enable_terminal_sandbox: Some(true),
+            non_workspace_file_access_policy: Some("ASK".to_string()),
+            browser_js_execution_policy: Some("DISABLED".to_string()),
+            remote_control_enabled: Some(false),
+        };
+        apply_desktop_policy_patch_to_config_map(&mut root, &patch).unwrap();
+
+        assert_eq!(root["plugins"]["gmail"]["installedFrom"]["version"], "0.0.7");
+        assert_eq!(root["sidecars"]["swarm/swarm_board"]["projectId"], "p-1");
+        assert_eq!(root["userSettings"]["voiceName"], "Tari");
+        assert_eq!(root["userSettings"]["customThemeSeedsDark"]["accent"], "#fff");
+        assert_eq!(root["userSettings"]["permissionPreset"], "AGENT_PERMISSION_PRESET_AUTO");
+        assert_eq!(root["userSettings"]["autoExecutionPolicy"], "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER");
+        assert_eq!(root["userSettings"]["enableTerminalSandbox"], true);
+        assert_eq!(root["userSettings"]["nonWorkspaceFileAccessPolicy"], "AGENT_SETTING_POLICY_ASK");
+        assert_eq!(root["userSettings"]["browserJsExecutionPolicy"], "BROWSER_JS_EXECUTION_POLICY_DISABLED");
+        assert_eq!(root["userSettings"]["remoteControlEnabled"], false);
+
+        let bad = AgyDesktopPolicyPatch {
+            permission_preset: Some("bogus".to_string()),
+            ..Default::default()
+        };
+        assert!(apply_desktop_policy_patch_to_config_map(&mut root, &bad).is_err());
+    }
+
+    #[test]
+    fn core_json_configs_validate_json_and_block_delete() {
+        let settings = agy_cli_settings_path();
+        let config = agy_shared_config_path();
+        let hooks = crate::agy_hooks::antigravity_hooks_json_path();
+        let mcp = agy_mcp_config_path();
+
+        for p in [&settings, &config, &hooks, &mcp] {
+            let s = p.to_string_lossy().to_string();
+            assert!(validate_customization_path(&s, None, false).is_ok());
+            assert!(delete_customization_file(&s, None).is_err());
+        }
+
+        // Write validation rejects malformed JSON or array root without mutating real files
+        let settings_str = settings.to_string_lossy().to_string();
+        assert!(write_customization_file(&settings_str, "{ bad json", None).is_err());
+        assert!(write_customization_file(&settings_str, "[1, 2, 3]", None).is_err());
+    }
+
+    #[test]
+    fn mic_serve_addr_requires_loopback() {
+        assert_eq!(validate_mic_serve_addr("").unwrap(), "127.0.0.1:4713");
+        assert_eq!(
+            validate_mic_serve_addr("localhost:4999").unwrap(),
+            "localhost:4999"
+        );
+        assert!(validate_mic_serve_addr("0.0.0.0:4713").is_err());
+        assert!(validate_mic_serve_addr("192.168.1.5:4713").is_err());
+        assert!(validate_mic_serve_addr("127.0.0.1:80").is_err());
+        assert!(validate_mic_serve_addr("127.0.0.1").is_err());
     }
 }
