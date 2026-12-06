@@ -1,8 +1,10 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 //! NOVA Hook Relay (`nova-hook.exe`)
 //!
 //! Invoked synchronously by Antigravity (`~/.gemini/config/hooks.json`) and other
 //! AI coding agents. Strict safety contract:
-//! - Connect timeout to NOVA Core (`127.0.0.1:47920`) is 250 ms.
+//! - Connect timeout to NOVA Core (`127.0.0.1:47920`) is 100 ms so offline relays exit quickly.
 //! - If NOVA is closed, busy, or unreachable, immediately outputs the agent's
 //!   safe non-blocking fallback (`{"decision":"allow"}` passthrough for Antigravity
 //!   PreToolUse, `{}` otherwise) and exits 0 so the coding agent is NEVER stalled.
@@ -191,11 +193,31 @@ fn str_field(v: &Value, keys: &[&str]) -> Option<String> {
     None
 }
 
-fn normalize_payload(agent: &str, cli_event: Option<&str>, payload: Value) -> NormalizedHookEnvelope {
-    let event = cli_event
+fn normalize_payload(
+    agent: &str,
+    cli_event: Option<&str>,
+    payload: Value,
+) -> NormalizedHookEnvelope {
+    let raw_event = cli_event
         .map(|s| s.to_string())
-        .or_else(|| str_field(&payload, &["hookEventName", "hook_event_name", "event"]))
+        .or_else(|| {
+            str_field(
+                &payload,
+                &["hookEventName", "hook_event_name", "event", "type"],
+            )
+        })
         .unwrap_or_else(|| "PostToolUse".to_string());
+    // Codex CLI's `notify` integration currently reports `agent-turn-complete` only.
+    // Route it through NOVA's existing completion lifecycle; it is observational and
+    // never participates in Codex's permission decisions.
+    let event = if agent.eq_ignore_ascii_case("codex")
+        && (raw_event.eq_ignore_ascii_case("agent-turn-complete")
+            || raw_event.eq_ignore_ascii_case("agent_turn_complete"))
+    {
+        "Stop".to_string()
+    } else {
+        raw_event
+    };
 
     let workspace_path = payload
         .get("workspacePaths")
@@ -212,7 +234,14 @@ fn normalize_payload(agent: &str, cli_event: Option<&str>, payload: Value) -> No
 
     let conversation_id = str_field(
         &payload,
-        &["conversationId", "session_id", "sessionId", "threadId"],
+        &[
+            "conversationId",
+            "session_id",
+            "sessionId",
+            "threadId",
+            "thread-id",
+            "session-id",
+        ],
     )
     .unwrap_or_else(|| format!("session-{}", &workspace_path));
 
@@ -220,7 +249,11 @@ fn normalize_payload(agent: &str, cli_event: Option<&str>, payload: Value) -> No
         .get("toolCall")
         .or_else(|| payload.get("tool_call"))
         .cloned()
-        .unwrap_or(Value::Null);
+        .unwrap_or_else(|| {
+            if payload.get("tool_name").is_some() {
+                json!({"name":payload.get("tool_name"),"input":payload.get("tool_input")})
+            } else { Value::Null }
+        });
 
     let tool_call_id = str_field(&tool_obj, &["id", "tool_use_id"])
         .or_else(|| str_field(&payload, &["tool_use_id", "toolCallId"]));
@@ -277,15 +310,28 @@ fn normalize_payload(agent: &str, cli_event: Option<&str>, payload: Value) -> No
         error: str_field(&payload, &["error"]),
         termination_reason: str_field(&payload, &["terminationReason", "reason"]),
         subagent_role,
-        process_chain: collect_process_chain(),
+        process_chain: Vec::new(),
         raw_payload: payload,
     }
 }
 
-fn post_to_nova(envelope: &NormalizedHookEnvelope) -> Option<HookRelayResponse> {
+fn parse_hook_payload(stdin: &str, positional: Option<&str>) -> Value {
+    let raw = if stdin.trim().is_empty() {
+        positional.unwrap_or_default()
+    } else {
+        stdin
+    };
+    if raw.trim().is_empty() {
+        json!({})
+    } else {
+        serde_json::from_str::<Value>(raw).unwrap_or_else(|_| json!({}))
+    }
+}
+
+fn post_to_nova(mut envelope: NormalizedHookEnvelope) -> Option<HookRelayResponse> {
     let (token, port) = ipc_token_and_port();
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let stream = TcpStream::connect_timeout(&addr, Duration::from_millis(250)).ok()?;
+    let stream = TcpStream::connect_timeout(&addr, Duration::from_millis(100)).ok()?;
 
     let is_blocking_approval = envelope.event.eq_ignore_ascii_case("PreToolUse")
         || envelope.event.eq_ignore_ascii_case("BeforeTool");
@@ -295,10 +341,13 @@ fn post_to_nova(envelope: &NormalizedHookEnvelope) -> Option<HookRelayResponse> 
     } else {
         Duration::from_millis(900)
     };
+    // Walking the Windows process tree can cost hundreds of milliseconds. Do it
+    // only after Core accepted the connection, so offline fail-open stays quick.
+    envelope.process_chain = collect_process_chain();
     let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
     let _ = stream.set_read_timeout(Some(read_timeout));
 
-    let body = serde_json::to_vec(envelope).ok()?;
+    let body = serde_json::to_vec(&envelope).ok()?;
     let request = format!(
         "POST /api/hook HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nX-Nova-Token: {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
@@ -430,6 +479,7 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let mut agent = "antigravity".to_string();
     let mut cli_event: Option<String> = None;
+    let mut positional_payload: Option<String> = None;
 
     let mut idx = 0;
     while idx < args.len() {
@@ -438,7 +488,7 @@ fn main() {
                 println!("nova-hook {}", env!("CARGO_PKG_VERSION"));
                 return;
             }
-            "--agent" => {
+            "--agent" | "--source" => {
                 if let Some(val) = args.get(idx + 1) {
                     agent = val.clone();
                     idx += 2;
@@ -446,7 +496,11 @@ fn main() {
                 }
             }
             other if !other.starts_with('-') => {
-                cli_event = Some(other.to_string());
+                if other.trim_start().starts_with('{') {
+                    positional_payload = Some(other.to_string());
+                } else {
+                    cli_event = Some(other.to_string());
+                }
             }
             _ => {}
         }
@@ -455,16 +509,12 @@ fn main() {
 
     let mut stdin_buf = String::new();
     let _ = io::stdin().read_to_string(&mut stdin_buf);
-    let parsed_json = if stdin_buf.trim().is_empty() {
-        json!({})
-    } else {
-        serde_json::from_str::<Value>(&stdin_buf).unwrap_or_else(|_| json!({}))
-    };
+    let parsed_json = parse_hook_payload(&stdin_buf, positional_payload.as_deref());
 
     let envelope = normalize_payload(&agent, cli_event.as_deref(), parsed_json);
     let event_name = envelope.event.clone();
 
-    let output = match post_to_nova(&envelope) {
+    let output = match post_to_nova(envelope) {
         Some(reply) => format_agent_output(&agent, &event_name, reply),
         None => fail_open_stdout(&agent, &event_name),
     };
@@ -497,11 +547,50 @@ mod tests {
         );
         assert_eq!(approved, r#"{"decision":"auto_approve"}"#);
 
-        let passthrough = format_agent_output(
-            "antigravity",
-            "PreToolUse",
-            HookRelayResponse::default(),
-        );
+        let passthrough =
+            format_agent_output("antigravity", "PreToolUse", HookRelayResponse::default());
         assert_eq!(passthrough, r#"{"decision":"allow"}"#);
+    }
+
+    #[test]
+    fn codex_notify_completion_maps_to_nova_stop_without_permission_output() {
+        let envelope = normalize_payload(
+            "codex",
+            None,
+            json!({
+                "type": "agent-turn-complete",
+                "thread-id": "thread-123",
+                "cwd": "C:\\work\\demo"
+            }),
+        );
+        assert_eq!(envelope.event, "Stop");
+        assert_eq!(envelope.conversation_id, "thread-123");
+        assert_eq!(envelope.workspace_path, "C:\\work\\demo");
+        assert_eq!(
+            format_agent_output("codex", &envelope.event, HookRelayResponse::default()),
+            "{}"
+        );
+    }
+
+    #[test]
+    fn codex_notify_json_argument_is_parsed_when_stdin_is_empty() {
+        let payload = parse_hook_payload(
+            "",
+            Some(r#"{"type":"agent-turn-complete","thread-id":"thread-123"}"#),
+        );
+        assert_eq!(payload.get("type").and_then(Value::as_str), Some("agent-turn-complete"));
+        assert_eq!(payload.get("thread-id").and_then(Value::as_str), Some("thread-123"));
+    }
+
+    #[test]
+    fn claude_hook_payload_normalizes_tool_session_and_workspace_fields() {
+        let envelope=normalize_payload("claude",None,json!({"hook_event_name":"PreToolUse","session_id":"s-claude","cwd":"C:\\work\\nova","tool_name":"Bash","tool_input":{"command":"git status"},"transcript_path":"C:\\tmp\\s.jsonl"}));
+        assert_eq!(envelope.event,"PreToolUse");assert_eq!(envelope.conversation_id,"s-claude");assert_eq!(envelope.agent,"claude");assert_eq!(envelope.tool_name.as_deref(),Some("Bash"));assert_eq!(envelope.command_line.as_deref(),Some("git status"));assert_eq!(envelope.workspace_path,"C:\\work\\nova");
+    }
+
+    #[test]
+    fn claude_pretool_output_uses_native_hook_specific_schema_and_offline_fails_open() {
+        assert_eq!(fail_open_stdout("claude","PreToolUse"),"{}");
+        let out=format_agent_output("claude","PreToolUse",HookRelayResponse{decision:Some("deny".into()),reason:Some("NOVA review".into()),..Default::default()});let v:Value=serde_json::from_str(&out).unwrap();assert_eq!(v.pointer("/hookSpecificOutput/hookEventName").and_then(Value::as_str),Some("PreToolUse"));assert_eq!(v.pointer("/hookSpecificOutput/permissionDecision").and_then(Value::as_str),Some("deny"));
     }
 }
