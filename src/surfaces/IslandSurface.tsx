@@ -1,17 +1,19 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  Archive,
   Bell,
   BellRing,
-  CalendarDays,
   Check,
   ChevronDown,
-  Cpu,
   ExternalLink,
   FolderGit2,
-  MessageSquare,
+  GitFork,
+  MoreHorizontal,
   Plus,
+  RefreshCw,
   Settings,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
@@ -29,7 +31,6 @@ import {
   NOVA_ISLAND_FOLD_EVENT,
   novaApi,
 } from "../lib/novaClient";
-import { getRecentProjectPaths, rememberRecentProjectPath } from "../lib/projectHistory";
 import { listenForNativeDialogState, withNativeDialog } from "../lib/nativeDialog";
 import {
   loadCachedCalendarItems,
@@ -104,14 +105,22 @@ import {
   extractFilesFromDataTransfer,
 } from "../lib/fileAttachments";
 import { NewRunBar, SessionCockpit } from "../components/SessionCockpit";
-import { PastCliHistoryPopover } from "../components/PastCliHistoryPopover";
-import { getAgentDescriptor, isNovaCliSession } from "../agents/registry";
-import { fetchAgentUsage } from "../agents/usageCache";
+import { PastCliHistoryPanel } from "../components/PastCliHistoryPopover";
+import { HistorySubtabIcon } from "../components/SubtabIcons";
 import {
-  isAgyAccountSyncPaused,
-  syncActiveAgyAccountUsage,
-} from "../agents/agyAccountSnapshots";
+  getAgentDescriptor,
+  isNovaCliSession,
+  resolveDefaultAgentProvider,
+} from "../agents/registry";
+import { refreshAgentUsageIfStale, supportsLiveCliUsage } from "../agents/usageCache";
 import { ProjectSelectHero } from "../components/ProjectSelectHero";
+import {
+  isInternalChatSandboxPath,
+  markProjectDeletedFromMemory,
+  normalizeProjectPathKey,
+  readRecentProjectPaths,
+  writeRecentProjectPaths,
+} from "../lib/projectHistory";
 import { CalendarPanel } from "../components/CalendarPanel";
 import { ChatPanel } from "../components/ChatPanel";
 import { AttachedImageItem } from "../components/AgentComposer";
@@ -143,9 +152,148 @@ const ISLAND_MODULE_TABS: readonly IslandModuleTabDef[] = [
   { id: "calendar", label: "Calendar" },
 ];
 
+const IslandModuleTabIcon: React.FC<{ tab: IslandModuleTabId; active: boolean }> = ({ tab, active }) => {
+  const maskId = useId();
+
+  if (tab === "agents") {
+    return (
+      <svg
+        className="nova-module-tab-icon"
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+      >
+        {active ? (
+          <>
+            <defs>
+              <mask id={maskId}>
+                <rect width="24" height="24" fill="white" />
+                <path
+                  fill="none"
+                  stroke="black"
+                  strokeWidth={2.15}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M7.5 9.2l3 2.5-3 2.5"
+                />
+                <path
+                  fill="none"
+                  stroke="black"
+                  strokeWidth={2.15}
+                  strokeLinecap="round"
+                  d="M12.2 14.5h4.3"
+                />
+              </mask>
+            </defs>
+            <rect
+              x="2.5"
+              y="3"
+              width="19"
+              height="18"
+              rx="4.8"
+              fill="currentColor"
+              mask={`url(#${maskId})`}
+            />
+          </>
+        ) : (
+          <g
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.85}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <rect x="3" y="3.5" width="18" height="17" rx="4.5" />
+            <path d="M7.5 9.2l3 2.5-3 2.5" />
+            <path d="M12.2 14.5h4.3" />
+          </g>
+        )}
+      </svg>
+    );
+  }
+
+  if (tab === "chat") {
+    return (
+      <svg
+        className="nova-module-tab-icon"
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+      >
+        {active ? (
+          <path
+            fill="currentColor"
+            d="M5 2.5A2.5 2.5 0 0 0 2.5 5v15.4a.85.85 0 0 0 1.45.6l3.35-3.35A.5.5 0 0 1 7.65 17.5H19A2.5 2.5 0 0 0 21.5 15V5A2.5 2.5 0 0 0 19 2.5H5Z"
+          />
+        ) : (
+          <path
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.85}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"
+          />
+        )}
+      </svg>
+    );
+  }
+
+  return (
+    <svg
+      className="nova-module-tab-icon"
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+    >
+      {active ? (
+        <>
+          <path
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={2.1}
+            strokeLinecap="round"
+            d="M8 2.25v3M16 2.25v3"
+          />
+          <path
+            fill="currentColor"
+            d="M5.5 4.5H18.5A2.5 2.5 0 0 1 21 7V9.3H3V7A2.5 2.5 0 0 1 5.5 4.5Z"
+          />
+          <path
+            fill="currentColor"
+            fillRule="evenodd"
+            clipRule="evenodd"
+            d="M3 10.8H21V19A2.5 2.5 0 0 1 18.5 21.5H5.5A2.5 2.5 0 0 1 3 19V10.8ZM7 13.2H9.2V15.4H7V13.2ZM10.9 13.2H13.1V15.4H10.9V13.2ZM14.8 13.2H17V15.4H14.8V13.2ZM7 16.9H9.2V19.1H7V16.9ZM10.9 16.9H13.1V19.1H10.9V16.9Z"
+          />
+        </>
+      ) : (
+        <g
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.85}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M8 2.5v3.5M16 2.5v3.5" />
+          <rect x="3" y="4.5" width="18" height="17" rx="2.5" />
+          <path d="M3 10h18" />
+          <circle cx="8" cy="14.2" r="0.95" fill="currentColor" stroke="none" />
+          <circle cx="12" cy="14.2" r="0.95" fill="currentColor" stroke="none" />
+          <circle cx="16" cy="14.2" r="0.95" fill="currentColor" stroke="none" />
+          <circle cx="8" cy="18" r="0.95" fill="currentColor" stroke="none" />
+          <circle cx="12" cy="18" r="0.95" fill="currentColor" stroke="none" />
+        </g>
+      )}
+    </svg>
+  );
+};
+
 const PILL_HEIGHT = 34;
 const PILL_RADIUS = 17;
-const ALERT_WIDTH = 540;
+const ALERT_WIDTH = 760;
 const EXPANDED_WIDTH = 760;
 const EXPANDED_RADIUS = 24;
 const MIN_PILL_WIDTH = 152;
@@ -166,15 +314,20 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const [islandMode, setIslandMode] = useState<IslandSurfaceMode>("workspace");
   const islandModeRef = useRef<IslandSurfaceMode>("workspace");
   const [activeModuleTab, setActiveModuleTab] = useState<IslandModuleTabId>("agents");
+  const [agentsView, setAgentsView] = useState<"workspace" | "history">("workspace");
+  const [agentsViewDir, setAgentsViewDir] = useState<"forward" | "backward">("forward");
+  const [agentsViewSeq, setAgentsViewSeq] = useState(0);
   const [tabTransitionDir, setTabTransitionDir] = useState<"forward" | "backward">("forward");
   const [tabSwitchSeq, setTabSwitchSeq] = useState(0);
   const tabButtonRefs = useRef<Partial<Record<IslandModuleTabId, HTMLButtonElement | null>>>({});
   const tabInkRef = useRef<HTMLSpanElement | null>(null);
-  const tabPillRef = useRef<HTMLSpanElement | null>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [isNewChatDraft, setIsNewChatDraft] = useState(true);
-  const [selectedWorkspacePath, setSelectedWorkspacePath] = useState("");
-  const [addedWorkspacePaths, setAddedWorkspacePaths] = useState<string[]>([]);
+  const [forkingSessionId, setForkingSessionId] = useState<string | null>(null);
+  const [selectedWorkspacePath, setSelectedWorkspacePath] = useState(
+    () => readRecentProjectPaths()[0] ?? ""
+  );
+  const [addedWorkspacePaths, setAddedWorkspacePaths] = useState<string[]>(readRecentProjectPaths);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [projectMenuPosition, setProjectMenuPosition] = useState<{
     top: number;
@@ -183,7 +336,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   } | null>(null);
   const projectSwitcherRef = useRef<HTMLDivElement | null>(null);
   const projectMenuRef = useRef<HTMLDivElement | null>(null);
-  const [recentProjectPaths, setRecentProjectPaths] = useState<string[]>(getRecentProjectPaths);
   const [hiddenProjectPaths, setHiddenProjectPaths] = useState<string[]>(() => {
     try {
       return JSON.parse(localStorage.getItem("nova_hidden_project_tabs") || "[]");
@@ -198,6 +350,26 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       return [];
     }
   });
+  const [projectActionMenu, setProjectActionMenu] = useState<{
+    path: string;
+    label: string;
+    top: number;
+    left: number;
+  } | null>(null);
+  const projectSubmenuRef = useRef<HTMLDivElement | null>(null);
+  const [deleteProjectTarget, setDeleteProjectTarget] = useState<{
+    path: string;
+    label: string;
+    activeCount: number;
+  } | null>(null);
+  const [deletingProject, setDeletingProject] = useState(false);
+  const [deleteModalBounds, setDeleteModalBounds] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    borderRadius: string;
+  } | null>(null);
 
   const [supernovaIntro, setSupernovaIntro] = useState<{ active: boolean; key: number }>({
     active: false,
@@ -254,6 +426,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         })
       : null
   );
+  const [unsavedChatThread, setUnsavedChatThread] = useState<ChatThread | null>(null);
   const [activeChatId, setActiveChatId] = useState<string>(() => {
     const cached = loadCachedChatThreads();
     return cached[0]?.id ?? "";
@@ -268,6 +441,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     prompt: string;
     seq: number;
     images: AttachedImageItem[];
+  } | null>(null);
+  const [sessionRewindDraft, setSessionRewindDraft] = useState<{
+    prompt: string;
+    seq: number;
   } | null>(null);
   const [dismissedCalNotiIds, setDismissedCalNotiIds] = useState<string[]>([]);
   const [snoozedCalNotiUntil, setSnoozedCalNotiUntil] = useState<Record<string, number>>({});
@@ -311,8 +488,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     sub: string;
   } | null>(null);
   const prevActiveCliIdsRef = useRef<Set<string>>(new Set());
-  const prevAgyBusyRef = useRef<boolean>(false);
-  const lastBgAgyUsageSyncRef = useRef<number>(0);
   const manuallyClosedIdsRef = useRef<Set<string>>(new Set());
   const dockCommitTimerRef = useRef<number | null>(null);
 
@@ -411,6 +586,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     () =>
       cliSessions.filter(
         (s) =>
+          !isInternalChatSandboxPath(s.workspacePath) &&
           !hiddenChatIdSet.has(s.conversationId) &&
           (!s.cliConversationId || !hiddenChatIdSet.has(s.cliConversationId)) &&
           !hiddenProjectSet.has(s.workspacePath.toLowerCase())
@@ -440,11 +616,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   }, [sessions, settings.showAppActivityInPill]);
 
   const isAnyAgentWorking = activeAgentCount > 0 || Boolean(activeAppSession);
-  const agyDesc = useMemo(
-    () => getAgentDescriptor(snapshot, "agy"),
-    [snapshot]
-  );
-  const anyAgyBusy = useMemo(
+
+  const agyDesc = getAgentDescriptor(snapshot, "agy");
+  const codexDesc = getAgentDescriptor(snapshot, "codex_cli");
+  const agyBusy = useMemo(
     () =>
       sessions.some((s) => {
         const active = s.status === "active" || s.status === "waiting_approval";
@@ -454,57 +629,60 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       }),
     [sessions]
   );
+  const codexBusy = useMemo(
+    () =>
+      sessions.some(
+        (s) =>
+          isNovaCliSession(s) &&
+          (s.status === "active" || s.status === "waiting_approval") &&
+          s.runtimeProvider === "codex_cli"
+      ),
+    [sessions]
+  );
+  const prevUsageBusyRef = useRef<{ agy: boolean; codex_cli: boolean }>({
+    agy: false,
+    codex_cli: false,
+  });
+  const lastAutoUsageSyncRef = useRef<{ agy: number; codex_cli: number }>({
+    agy: 0,
+    codex_cli: 0,
+  });
+  const pendingUsageTimersRef = useRef<Partial<Record<"agy" | "codex_cli", number>>>({});
 
-  // Sync live AGY account quota & reset anchors right after AGY turns finish (App or CLI)
   useEffect(() => {
-    const wasBusy = prevAgyBusyRef.current;
-    prevAgyBusyRef.current = anyAgyBusy;
-    if (embeddedPreview || !agyDesc?.available || !wasBusy || anyAgyBusy) return;
+    return () => {
+      for (const timer of Object.values(pendingUsageTimersRef.current)) {
+        if (timer !== undefined) window.clearTimeout(timer);
+      }
+    };
+  }, []);
 
-    const timer = window.setTimeout(() => {
-      if (isAgyAccountSyncPaused()) return;
-      const now = Date.now();
-      if (now - lastBgAgyUsageSyncRef.current < 45_000) return;
-      lastBgAgyUsageSyncRef.current = now;
-      void fetchAgentUsage("agy", { force: true, background: true })
-        .then((entry) => {
-          const syncRes = syncActiveAgyAccountUsage(
-            entry.data,
-            entry.fetchedAt,
-            agyDesc.accountTier
-          );
-          if (syncRes.autoSwitched) {
-            void novaApi.resetAgyWorkers().catch(() => {});
-          }
-        })
-        .catch(() => {});
-    }, 1500);
-    return () => window.clearTimeout(timer);
-  }, [anyAgyBusy, embeddedPreview, agyDesc?.available, agyDesc?.accountTier]);
-
-  // Gentle background sync every 5 minutes to catch Antigravity App switches & keep snapshots fresh
+  // Event-driven post-turn usage refresh (60s cooldown per provider, zero idle polling)
   useEffect(() => {
-    if (embeddedPreview || !agyDesc?.available) return;
-    const id = window.setInterval(() => {
-      if (isAgyAccountSyncPaused()) return;
-      const now = Date.now();
-      if (now - lastBgAgyUsageSyncRef.current < 45_000) return;
-      lastBgAgyUsageSyncRef.current = now;
-      void fetchAgentUsage("agy", { force: true, background: true })
-        .then((entry) => {
-          const syncRes = syncActiveAgyAccountUsage(
-            entry.data,
-            entry.fetchedAt,
-            agyDesc.accountTier
-          );
-          if (syncRes.autoSwitched) {
-            void novaApi.resetAgyWorkers().catch(() => {});
-          }
-        })
-        .catch(() => {});
-    }, 300_000);
-    return () => window.clearInterval(id);
-  }, [embeddedPreview, agyDesc?.available, agyDesc?.accountTier]);
+    const prevAgy = prevUsageBusyRef.current.agy;
+    const prevCodex = prevUsageBusyRef.current.codex_cli;
+    prevUsageBusyRef.current = { agy: agyBusy, codex_cli: codexBusy };
+
+    const transitions = [
+      ["agy", prevAgy, agyBusy, Boolean(agyDesc?.available)],
+      ["codex_cli", prevCodex, codexBusy, Boolean(codexDesc?.available)],
+    ] as const;
+
+    for (const [provider, wasBusy, nowBusy, available] of transitions) {
+      if (embeddedPreview || !available || !wasBusy || nowBusy) continue;
+      const existingTimer = pendingUsageTimersRef.current[provider];
+      if (existingTimer !== undefined) {
+        window.clearTimeout(existingTimer);
+      }
+      pendingUsageTimersRef.current[provider] = window.setTimeout(() => {
+        delete pendingUsageTimersRef.current[provider];
+        const now = Date.now();
+        if (now - lastAutoUsageSyncRef.current[provider] < 60_000) return;
+        lastAutoUsageSyncRef.current[provider] = now;
+        void refreshAgentUsageIfStale(provider, 60_000, { background: true }).catch(() => {});
+      }, 1500);
+    }
+  }, [agyBusy, codexBusy, embeddedPreview, agyDesc?.available, codexDesc?.available]);
 
   // Hydrate persisted Calendar items from NOVA Core once on mount
   useEffect(() => {
@@ -576,6 +754,9 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
 
   // Keep at least one active thread available for ChatPanel
   const activeChatThread = useMemo<ChatThread>(() => {
+    if (unsavedChatThread && activeChatId === unsavedChatThread.id) {
+      return unsavedChatThread;
+    }
     if (ephemeralChatThread && (activeChatId === ephemeralChatThread.id || !activeChatId)) {
       return ephemeralChatThread;
     }
@@ -589,7 +770,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       personaId: normalizedChatSettings.activePersonaId,
       ephemeral: normalizedChatSettings.defaultTemporaryMode,
     });
-  }, [activeChatId, chatThreads, ephemeralChatThread, normalizedChatSettings]);
+  }, [activeChatId, chatThreads, ephemeralChatThread, normalizedChatSettings, unsavedChatThread]);
 
   const commitChatThreads = useCallback((updater: (prev: ChatThread[]) => ChatThread[]) => {
     setChatThreads((prev) => {
@@ -615,20 +796,40 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       });
       if (isEph) {
         setEphemeralChatThread(fresh);
+        setUnsavedChatThread(null);
         setActiveChatId(fresh.id);
       } else {
         setEphemeralChatThread(null);
-        commitChatThreads((prev) => [fresh, ...prev]);
+        setUnsavedChatThread(fresh);
         setActiveChatId(fresh.id);
       }
     },
-    [commitChatThreads, normalizedChatSettings]
+    [normalizedChatSettings]
+  );
+
+  const handleCloseChatThread = useCallback(
+    (threadId: string) => {
+      if (activeChatThread.id !== threadId) return;
+      handleCreateChatThread({ ephemeral: normalizedChatSettings.defaultTemporaryMode });
+    },
+    [activeChatThread.id, handleCreateChatThread, normalizedChatSettings.defaultTemporaryMode]
   );
 
   const handleUpdateChatThread = useCallback(
     (threadId: string, updater: (prev: ChatThread) => ChatThread) => {
       if (ephemeralChatThread && ephemeralChatThread.id === threadId) {
         setEphemeralChatThread((prev) => (prev && prev.id === threadId ? updater(prev) : prev));
+        return;
+      }
+      if (unsavedChatThread && unsavedChatThread.id === threadId) {
+        const updated = updater(unsavedChatThread);
+        if (updated.messages.length > 0) {
+          setUnsavedChatThread(null);
+          commitChatThreads((prev) => [updated, ...prev.filter((thread) => thread.id !== threadId)]);
+        } else {
+          setUnsavedChatThread(updated);
+        }
+        setActiveChatId(threadId);
         return;
       }
       commitChatThreads((prev) => {
@@ -641,7 +842,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       });
       setActiveChatId(threadId);
     },
-    [activeChatThread, commitChatThreads, ephemeralChatThread]
+    [activeChatThread, commitChatThreads, ephemeralChatThread, unsavedChatThread]
   );
 
   const handleSaveEphemeralChatThread = useCallback(() => {
@@ -664,18 +865,34 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     (threadId: string) => {
       if (ephemeralChatThread && ephemeralChatThread.id === threadId) {
         setEphemeralChatThread(null);
-        setActiveChatId(chatThreads[0]?.id ?? "");
+        const fallback = chatThreads[0];
+        if (fallback) {
+          setActiveChatId(fallback.id);
+        } else {
+          handleCreateChatThread({ ephemeral: normalizedChatSettings.defaultTemporaryMode });
+        }
         return;
       }
+      const fallback = chatThreads.find((thread) => thread.id !== threadId);
       commitChatThreads((prev) => {
-        const remaining = prev.filter((t) => t.id !== threadId);
-        if (activeChatId === threadId) {
-          setActiveChatId(remaining[0]?.id ?? "");
-        }
-        return remaining;
+        return prev.filter((t) => t.id !== threadId);
       });
+      if (activeChatId === threadId) {
+        if (fallback) {
+          setActiveChatId(fallback.id);
+        } else {
+          handleCreateChatThread({ ephemeral: normalizedChatSettings.defaultTemporaryMode });
+        }
+      }
     },
-    [activeChatId, chatThreads, commitChatThreads, ephemeralChatThread]
+    [
+      activeChatId,
+      chatThreads,
+      commitChatThreads,
+      ephemeralChatThread,
+      handleCreateChatThread,
+      normalizedChatSettings.defaultTemporaryMode,
+    ]
   );
 
   // Listen for real-time Chat SSE/CLI deltas regardless of which Island tab is currently active
@@ -1315,6 +1532,11 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       const expandedLayer = expandedLayerRef.current;
       if (!shell || !pillLayer || !expandedLayer) return;
 
+      if (shell.scrollTop !== 0) shell.scrollTop = 0;
+      if (shell.scrollLeft !== 0) shell.scrollLeft = 0;
+      if (expandedLayer.scrollTop !== 0) expandedLayer.scrollTop = 0;
+      if (expandedLayer.scrollLeft !== 0) expandedLayer.scrollLeft = 0;
+
       const targetExpW = getMaxExpandedWidth();
       if (lastAppliedExpWRef.current !== targetExpW) {
         lastAppliedExpWRef.current = targetExpW;
@@ -1753,8 +1975,11 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       openedForAlertOnlyRef.current = false;
       suppressCollapseUntilMainReturnRef.current = false;
       setProjectMenuOpen(false);
+      setProjectActionMenu(null);
+      setDeleteProjectTarget(null);
       setNotiPopoverOpen(false);
       setFocusPopoverOpen(false);
+      setAgentsView("workspace");
       expandedRef.current = false;
       isSettledExpandedRef.current = false;
       setIslandExpandedVisual(false);
@@ -2263,10 +2488,17 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   }, []);
 
   useLayoutEffect(() => {
+    const shell = shellRef.current;
     const expLayer = expandedLayerRef.current;
     const expEl = expandedMeasureRef.current;
+    if (shell) {
+      if (shell.scrollTop !== 0) shell.scrollTop = 0;
+      if (shell.scrollLeft !== 0) shell.scrollLeft = 0;
+    }
     const targetExpW = getMaxExpandedWidth();
     if (expLayer) {
+      if (expLayer.scrollTop !== 0) expLayer.scrollTop = 0;
+      if (expLayer.scrollLeft !== 0) expLayer.scrollLeft = 0;
       lastAppliedExpWRef.current = targetExpW;
       expLayer.style.width = `${targetExpW}px`;
     }
@@ -2299,6 +2531,16 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     retargetGeometry,
   ]);
 
+  const switchAgentsView = useCallback(
+    (nextView: "workspace" | "history") => {
+      if (nextView === agentsView) return;
+      setAgentsViewDir(nextView === "history" ? "forward" : "backward");
+      setAgentsViewSeq((n) => n + 1);
+      setAgentsView(nextView);
+    },
+    [agentsView]
+  );
+
   const switchModuleTab = useCallback(
     (nextTab: IslandModuleTabId) => {
       if (nextTab === activeModuleTab) return;
@@ -2306,15 +2548,15 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       const nextIdx = ISLAND_MODULE_TABS.findIndex((t) => t.id === nextTab);
       setTabTransitionDir(nextIdx >= curIdx ? "forward" : "backward");
       setTabSwitchSeq((n) => n + 1);
+      setAgentsView("workspace");
       setActiveModuleTab(nextTab);
     },
     [activeModuleTab]
   );
 
-  // Glide active tab underline & pill smoothly via layout-space offsetLeft/offsetWidth (zero rAF reflows)
+  // Glide active tab underline smoothly via layout-space offsetLeft/offsetWidth (zero rAF reflows)
   useLayoutEffect(() => {
     const ink = tabInkRef.current;
-    const pill = tabPillRef.current;
     const btn = tabButtonRefs.current[activeModuleTab];
     if (!ink || !btn) return;
     const left = btn.offsetLeft;
@@ -2324,15 +2566,9 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     ink.style.transform = transform;
     ink.style.width = `${width}px`;
     ink.style.opacity = "1";
-    if (pill) {
-      pill.style.transform = transform;
-      pill.style.width = `${width}px`;
-      pill.style.opacity = "1";
-    }
     if (!ink.classList.contains("is-ready")) {
       window.requestAnimationFrame(() => {
         tabInkRef.current?.classList.add("is-ready");
-        tabPillRef.current?.classList.add("is-ready");
       });
     }
   }, [activeModuleTab, activeAgentCount, chatStreamingRun, islandMode]);
@@ -2574,10 +2810,13 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const allProjectPaths = [
     ...(snapshot.recentWorkspaces ?? []).map((workspace) => workspace.path),
     ...cliSessions.map((session) => session.workspacePath),
-    ...recentProjectPaths,
     ...addedWorkspacePaths,
   ].reduce<string[]>((unique, path) => {
-    if (path && !unique.some((existing) => existing.toLowerCase() === path.toLowerCase())) {
+    if (
+      path &&
+      !isInternalChatSandboxPath(path) &&
+      !unique.some((existing) => existing.toLowerCase() === path.toLowerCase())
+    ) {
       unique.push(path);
     }
     return unique;
@@ -2615,9 +2854,33 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     }
   }, [activeWorkspacePath, isNewChatDraft, selectedSessionId, selectedSession?.conversationId]);
 
+  // Refresh live usage when the user opens the Island on the Agents tab and cache is >= 5m stale or reset passed
+  useEffect(() => {
+    if (
+      embeddedPreview ||
+      !islandExpandedVisual ||
+      islandMode !== "workspace" ||
+      activeModuleTab !== "agents"
+    ) {
+      return;
+    }
+    const provider = selectedSession?.runtimeProvider ?? resolveDefaultAgentProvider(snapshot);
+    if (!supportsLiveCliUsage(provider)) return;
+    if (!getAgentDescriptor(snapshot, provider)?.available) return;
+    void refreshAgentUsageIfStale(provider, 5 * 60_000, { background: true }).catch(() => {});
+  }, [
+    embeddedPreview,
+    islandExpandedVisual,
+    islandMode,
+    activeModuleTab,
+    selectedSession?.runtimeProvider,
+    snapshot,
+  ]);
+
   useLayoutEffect(() => {
     if (!projectMenuOpen) {
       setProjectMenuPosition(null);
+      setProjectActionMenu(null);
       return;
     }
     const rect = projectSwitcherRef.current?.getBoundingClientRect();
@@ -2641,20 +2904,69 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     });
   }, [projectMenuOpen, projectPaths.length]);
 
+  useLayoutEffect(() => {
+    if (!deleteProjectTarget) {
+      setDeleteModalBounds(null);
+      return;
+    }
+    const host = shellRef.current;
+    if (!host) return;
+    const updateBounds = () => {
+      const rect = host.getBoundingClientRect();
+      setDeleteModalBounds({
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+        borderRadius: window.getComputedStyle(host).borderRadius || "24px",
+      });
+    };
+    updateBounds();
+    window.addEventListener("resize", updateBounds);
+    const observer = new ResizeObserver(updateBounds);
+    observer.observe(host);
+    return () => {
+      window.removeEventListener("resize", updateBounds);
+      observer.disconnect();
+    };
+  }, [deleteProjectTarget]);
+
+  useEffect(() => {
+    if (!deleteProjectTarget) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !deletingProject) {
+        event.preventDefault();
+        event.stopPropagation();
+        setDeleteProjectTarget(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [deleteProjectTarget, deletingProject]);
+
   useIslandHoverRegion(projectMenuOpen, projectMenuRef, projectMenuPosition);
+  useIslandHoverRegion(Boolean(projectActionMenu), projectSubmenuRef, projectActionMenu);
 
   useEffect(() => {
     if (!projectMenuOpen) return;
     const closeOnOutsidePointer = (event: PointerEvent) => {
       if (
         !projectSwitcherRef.current?.contains(event.target as Node) &&
-        !projectMenuRef.current?.contains(event.target as Node)
+        !projectMenuRef.current?.contains(event.target as Node) &&
+        !projectSubmenuRef.current?.contains(event.target as Node)
       ) {
+        setProjectActionMenu(null);
         setProjectMenuOpen(false);
       }
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setProjectMenuOpen(false);
+      if (event.key === "Escape") {
+        if (projectActionMenu) {
+          setProjectActionMenu(null);
+        } else {
+          setProjectMenuOpen(false);
+        }
+      }
     };
     document.addEventListener("pointerdown", closeOnOutsidePointer);
     document.addEventListener("keydown", closeOnEscape);
@@ -2662,7 +2974,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       document.removeEventListener("pointerdown", closeOnOutsidePointer);
       document.removeEventListener("keydown", closeOnEscape);
     };
-  }, [projectMenuOpen]);
+  }, [projectActionMenu, projectMenuOpen]);
 
   useEffect(() => {
     if (pendingQuestions.length > 0) return;
@@ -2689,7 +3001,17 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   }, [activeWorkspacePath, isNewChatDraft, pendingQuestions.length, selectedSession?.conversationId]);
 
   const selectWorkspaceForMission = (workspacePath: string) => {
-    setRecentProjectPaths(rememberRecentProjectPath(workspacePath));
+    if (isInternalChatSandboxPath(workspacePath)) {
+      setProjectMenuOpen(false);
+      return;
+    }
+    const savedPaths = readRecentProjectPaths();
+    const nextSavedPaths = [
+      workspacePath,
+      ...savedPaths.filter((path) => path.toLowerCase() !== workspacePath.toLowerCase()),
+    ];
+    writeRecentProjectPaths(nextSavedPaths);
+    setAddedWorkspacePaths(nextSavedPaths);
     setHiddenProjectPaths((hidden) => {
       const next = hidden.filter((path) => path.toLowerCase() !== workspacePath.toLowerCase());
       try {
@@ -2699,11 +3021,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     });
     setSelectedWorkspacePath(workspacePath);
     setProjectMenuOpen(false);
-    setAddedWorkspacePaths((paths) =>
-      paths.some((path) => path.toLowerCase() === workspacePath.toLowerCase())
-        ? paths
-        : [...paths, workspacePath]
-    );
     setSelectedSessionId(null);
     setIsNewChatDraft(true);
   };
@@ -2728,6 +3045,9 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     setAddedWorkspacePaths((paths) =>
       paths.filter((path) => path.toLowerCase() !== workspacePath.toLowerCase())
     );
+    writeRecentProjectPaths(
+      readRecentProjectPaths().filter((path) => path.toLowerCase() !== workspacePath.toLowerCase())
+    );
     try {
       localStorage.setItem("nova_hidden_project_tabs", JSON.stringify(nextHidden));
     } catch {}
@@ -2741,6 +3061,20 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         setSelectedSessionId(null);
         setIsNewChatDraft(false);
       }
+    }
+  };
+
+  const confirmDeleteProject = async () => {
+    if (!deleteProjectTarget || deletingProject) return;
+    const target = deleteProjectTarget;
+    setDeletingProject(true);
+    try {
+      markProjectDeletedFromMemory(target.path);
+      closeProjectTab(target.path);
+      await novaApi.forgetWorkspaceProject(target.path);
+    } finally {
+      setDeletingProject(false);
+      setDeleteProjectTarget(null);
     }
   };
 
@@ -2767,19 +3101,15 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     try {
       localStorage.setItem("nova_hidden_chat_tabs", JSON.stringify(nextHidden));
     } catch {}
-    if (selectedSessionId === conversationId) {
-      const nextSession = workspaceSessions.find(
-        (session) => session.conversationId !== conversationId
-      );
-      setSelectedSessionId(nextSession?.conversationId ?? null);
-      setIsNewChatDraft(false);
+    if (selectedSessionId === conversationId || selectedSession?.conversationId === conversationId) {
+      setSelectedSessionId(null);
+      setIsNewChatDraft(true);
     }
   };
 
   const handleResumePastSession = (resumed: AgentSession) => {
     const resumedWorkspace = resumed.workspacePath?.trim();
     if (resumedWorkspace) {
-      setRecentProjectPaths(rememberRecentProjectPath(resumedWorkspace));
       setHiddenProjectPaths((hidden) => {
         const next = hidden.filter(
           (path) => path.toLowerCase() !== resumedWorkspace.toLowerCase()
@@ -2807,6 +3137,35 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     }
     setIsNewChatDraft(false);
     setSelectedSessionId(resumed.conversationId);
+    switchAgentsView("workspace");
+  };
+
+  const handleForkSession = async (session: AgentSession) => {
+    if (forkingSessionId) return;
+    setForkingSessionId(session.conversationId);
+    try {
+      const res = await novaApi.forkCliSession(
+        session.cliConversationId || session.conversationId,
+        session.workspacePath,
+        session.runtimeProvider ?? "agy"
+      );
+      if (res.ok && res.session) {
+        const forked = res.session;
+        const nextHidden = hiddenChatIds.filter(
+          (id) => id !== forked.conversationId && id !== forked.cliConversationId
+        );
+        if (nextHidden.length !== hiddenChatIds.length) {
+          setHiddenChatIds(nextHidden);
+          try {
+            localStorage.setItem("nova_hidden_chat_tabs", JSON.stringify(nextHidden));
+          } catch {}
+        }
+        setIsNewChatDraft(false);
+        setSelectedSessionId(forked.conversationId);
+      }
+    } finally {
+      setForkingSessionId(null);
+    }
   };
 
   const addProjectFromFolder = async () => {
@@ -3333,13 +3692,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                           }
                         }}
                       >
-                        {tab.id === "calendar" ? (
-                          <CalendarDays size={13} />
-                        ) : tab.id === "chat" ? (
-                          <MessageSquare size={13} />
-                        ) : (
-                          <Cpu size={13} />
-                        )}
+                        <IslandModuleTabIcon tab={tab.id} active={isActive} />
                         <span>{tab.label}</span>
                         {tab.id === "agents" && activeAgentCount > 0 && (
                           <span className="nova-module-tab-badge">{activeAgentCount}</span>
@@ -3350,7 +3703,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                       </button>
                     );
                   })}
-                  <span ref={tabPillRef} className="nova-module-tab-pill" aria-hidden="true" />
                   <span ref={tabInkRef} className="nova-module-tab-ink" aria-hidden="true" />
                 </div>
               </div>
@@ -3546,6 +3898,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                                       path;
                                     const selected =
                                       activeWorkspacePath.toLowerCase() === path.toLowerCase();
+                                    const actionsOpen = projectActionMenu?.path === path;
                                     return (
                                       <div
                                         key={path}
@@ -3570,15 +3923,42 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                                         </button>
                                         <button
                                           type="button"
-                                          className="nova-project-menu-close"
-                                          aria-label={`Close ${label} project tab`}
-                                          title="Close project tab"
+                                          className={`nova-project-menu-close ${actionsOpen ? "is-active" : ""}`}
+                                          aria-label={`Project options for ${label}`}
+                                          aria-expanded={actionsOpen}
+                                          title="Project options"
                                           onClick={(e) => {
-                                            notifyIslandPopoverSelect(e);
-                                            closeProjectTab(path);
+                                            e.stopPropagation();
+                                            const btnRect = e.currentTarget.getBoundingClientRect();
+                                            const menuRect =
+                                              projectMenuRef.current?.getBoundingClientRect();
+                                            const submenuWidth = 148;
+                                            const submenuHeight = 76;
+                                            const rightLeft =
+                                              (menuRect ? menuRect.right : btnRect.right) + 6;
+                                            const leftFallback =
+                                              (menuRect ? menuRect.left : btnRect.left) -
+                                              submenuWidth -
+                                              6;
+                                            const left =
+                                              rightLeft + submenuWidth <= window.innerWidth - 8
+                                                ? rightLeft
+                                                : Math.max(8, leftFallback);
+                                            const top = Math.max(
+                                              8,
+                                              Math.min(
+                                                btnRect.top - 6,
+                                                window.innerHeight - submenuHeight - 8
+                                              )
+                                            );
+                                            setProjectActionMenu((prev) =>
+                                              prev?.path === path
+                                                ? null
+                                                : { path, label, top, left }
+                                            );
                                           }}
                                         >
-                                          <X size={11} />
+                                          <MoreHorizontal size={12} />
                                         </button>
                                       </div>
                                     );
@@ -3598,12 +3978,105 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                                 </div>,
                                 document.body
                               )}
+                            {projectMenuOpen &&
+                              projectActionMenu &&
+                              createPortal(
+                                <div
+                                  ref={projectSubmenuRef}
+                                  className="nova-project-submenu is-portaled"
+                                  data-nova-island-hover-region="true"
+                                  style={{
+                                    top: `${projectActionMenu.top}px`,
+                                    left: `${projectActionMenu.left}px`,
+                                  }}
+                                  role="menu"
+                                  aria-label={`${projectActionMenu.label} options`}
+                                >
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="nova-project-submenu-btn"
+                                    title="Hide from switcher while keeping history"
+                                    onClick={(e) => {
+                                      notifyIslandPopoverSelect(e);
+                                      const targetPath = projectActionMenu.path;
+                                      setProjectActionMenu(null);
+                                      closeProjectTab(targetPath);
+                                    }}
+                                  >
+                                    <Archive size={12} />
+                                    <span>Archive</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="nova-project-submenu-btn is-danger"
+                                    title="Remove project and conversations from NOVA's memory (keeps files on disk)"
+                                    onClick={(e) => {
+                                      notifyIslandPopoverSelect(e);
+                                      const target = projectActionMenu;
+                                      const key = normalizeProjectPathKey(target.path);
+                                      const activeCount = cliSessions.filter(
+                                        (s) =>
+                                          normalizeProjectPathKey(s.workspacePath) === key &&
+                                          (s.status === "active" ||
+                                            s.status === "waiting_approval")
+                                      ).length;
+                                      setProjectActionMenu(null);
+                                      setProjectMenuOpen(false);
+                                      setDeleteProjectTarget({
+                                        path: target.path,
+                                        label: target.label,
+                                        activeCount,
+                                      });
+                                    }}
+                                  >
+                                    <Trash2 size={12} />
+                                    <span>Delete</span>
+                                  </button>
+                                </div>,
+                                document.body
+                              )}
                           </div>
                           <span className="nova-unified-divider" aria-hidden="true" />
                           <div
                             className="nova-chat-tabs nova-unified-chat-tabs"
                             aria-label="Chats in project"
                           >
+                            {workspaceSessions.length === 0 ? (
+                              <button
+                                type="button"
+                                className={`nova-chat-tab nova-chat-new-tab ${agentsView === "workspace" ? "selected" : ""}`}
+                                aria-pressed={agentsView === "workspace"}
+                                onClick={() => {
+                                  switchAgentsView("workspace");
+                                  setSelectedSessionId(null);
+                                  setIsNewChatDraft(true);
+                                }}
+                              >
+                                <Plus size={12} />
+                                <span>New chat</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className={`nova-chat-add nova-chat-add-icon nova-chat-new-tab ${
+                                  agentsView === "workspace" && (isNewChatDraft || !selectedSession)
+                                    ? "selected"
+                                    : ""
+                                }`}
+                                aria-label="New chat"
+                                title="New chat"
+                                aria-pressed={agentsView === "workspace" && (isNewChatDraft || !selectedSession)}
+                                onClick={() => {
+                                  switchAgentsView("workspace");
+                                  setSelectedSessionId(null);
+                                  setIsNewChatDraft(true);
+                                }}
+                              >
+                                <Plus size={14} />
+                              </button>
+                            )}
                             {workspaceSessions.map((session, index) => {
                               const agentDesc = getAgentDescriptor(
                                 snapshot,
@@ -3613,16 +4086,20 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                                 session.customTitle?.trim() ||
                                 session.lastUserInput?.trim() ||
                                 `Chat ${index + 1}`;
+                              const tabSelected =
+                                agentsView === "workspace" &&
+                                selectedSession?.conversationId === session.conversationId;
                               return (
                                 <div
                                   key={session.conversationId}
-                                  className={`nova-chat-tab ${selectedSession?.conversationId === session.conversationId ? "selected" : ""}`}
+                                  className={`nova-chat-tab ${tabSelected ? "selected" : ""}`}
                                   title={tabTitle || session.workspacePath}
                                 >
                                   <button
                                     type="button"
                                     className="nova-chat-tab-main"
                                     onClick={() => {
+                                      switchAgentsView("workspace");
                                       setSelectedSessionId(session.conversationId);
                                       setIsNewChatDraft(false);
                                     }}
@@ -3650,50 +4127,46 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                                 </div>
                               );
                             })}
-                            {isNewChatDraft && (
-                              <div className="nova-chat-tab selected">
-                                <button
-                                  type="button"
-                                  className="nova-chat-tab-main"
-                                  onClick={() => setIsNewChatDraft(true)}
-                                >
-                                  <span>New chat</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="nova-tab-close"
-                                  aria-label="Close new chat tab"
-                                  title="Close chat tab"
-                                  onClick={() => {
-                                    setIsNewChatDraft(false);
-                                    setSelectedSessionId(null);
-                                  }}
-                                >
-                                  <X size={10} />
-                                </button>
-                              </div>
-                            )}
-                            <button
-                              type="button"
-                              className="nova-chat-add nova-chat-add-icon"
-                              aria-label="New chat"
-                              title="New chat"
-                              onClick={() => {
-                                setSelectedSessionId(null);
-                                setIsNewChatDraft(true);
-                              }}
-                            >
-                              <Plus size={14} />
-                            </button>
                           </div>
                         </div>
 
                         <div className="nova-context-actions">
-                          <PastCliHistoryPopover
-                            workspacePath={activeWorkspacePath}
-                            align="right"
-                            onSelectSession={handleResumePastSession}
-                          />
+                          {selectedSession &&
+                            (selectedSession.runtimeProvider ?? "agy") === "agy" &&
+                            !selectedSession.conversationId.startsWith("pending-") && (
+                              <button
+                                type="button"
+                                className="nova-icon-btn nova-context-ide-btn"
+                                disabled={
+                                  Boolean(forkingSessionId) ||
+                                  selectedSession.status === "active" ||
+                                  selectedSession.status === "waiting_approval"
+                                }
+                                aria-label="Fork conversation"
+                                title="Fork conversation into a new branch (Antigravity ACP session/fork)"
+                                onClick={() => void handleForkSession(selectedSession)}
+                              >
+                                {forkingSessionId === selectedSession.conversationId ? (
+                                  <RefreshCw size={12} className="spinning" />
+                                ) : (
+                                  <GitFork size={13} />
+                                )}
+                              </button>
+                            )}
+                          <button
+                            type="button"
+                            className={`nova-icon-btn history-trigger-btn ${
+                              agentsView === "history" ? "is-active" : ""
+                            }`}
+                            aria-label={agentsView === "history" ? "Back to workspace" : "Past conversations"}
+                            aria-pressed={agentsView === "history"}
+                            title={agentsView === "history" ? "Back to workspace" : "Past conversations"}
+                            onClick={() =>
+                              switchAgentsView(agentsView === "history" ? "workspace" : "history")
+                            }
+                          >
+                            <HistorySubtabIcon active={agentsView === "history"} size={14} />
+                          </button>
                           <button
                             type="button"
                             className="nova-icon-btn nova-context-ide-btn"
@@ -3712,59 +4185,64 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                         </div>
                       </div>
 
-                      {selectedSession ? (
-                        <>
-                          <div className="nova-session-detail nova-session-transcript-panel">
-                            <SessionTelemetryView session={selectedSession} compact />
-                          </div>
-                          <div className="nova-session-composer-dock">
-                            <SessionCockpit
+                      <div
+                        key={agentsView}
+                        className={`nova-cal-view-stage ${
+                          agentsViewSeq > 0 ? `is-${agentsViewDir}` : ""
+                        }`}
+                      >
+                        {agentsView === "history" ? (
+                          <PastCliHistoryPanel
+                            workspacePath={activeWorkspacePath}
+                            openProjectPaths={projectPaths}
+                            provider={selectedSession?.runtimeProvider ?? "agy"}
+                            onSelectSession={handleResumePastSession}
+                            onClose={() => switchAgentsView("workspace")}
+                          />
+                        ) : selectedSession ? (
+                          <>
+                            <div className="nova-session-detail nova-session-transcript-panel">
+                              <SessionTelemetryView
+                                session={selectedSession}
+                                compact
+                                onRewoundPrompt={(restoredPrompt) =>
+                                  setSessionRewindDraft({
+                                    prompt: restoredPrompt,
+                                    seq: Date.now(),
+                                  })
+                                }
+                              />
+                            </div>
+                            <div className="nova-session-composer-dock">
+                              <SessionCockpit
+                                snapshot={snapshot}
+                                session={selectedSession}
+                                compact
+                                initialPrompt={sessionRewindDraft?.prompt}
+                                initialPromptSeq={sessionRewindDraft?.seq}
+                                onRequestNewChat={() => {
+                                  setSelectedSessionId(null);
+                                  setIsNewChatDraft(true);
+                                }}
+                              />
+                            </div>
+                          </>
+                        ) : (
+                          <div className="nova-session-composer-dock nova-session-composer-dock-empty">
+                            <NewRunBar
                               snapshot={snapshot}
-                              session={selectedSession}
-                              compact
-                              onRequestNewChat={() => {
-                                setSelectedSessionId(null);
-                                setIsNewChatDraft(true);
+                              workspacePath={activeWorkspacePath}
+                              initialPrompt={agentHandoffDraft?.prompt}
+                              initialPromptSeq={agentHandoffDraft?.seq}
+                              initialImages={agentHandoffDraft?.images}
+                              onStarted={() => {
+                                keepOpenAfterSendUntilRef.current = Date.now() + 1200;
+                                setIsNewChatDraft(false);
                               }}
                             />
                           </div>
-                        </>
-                      ) : isNewChatDraft ? (
-                        <div className="nova-session-composer-dock nova-session-composer-dock-empty">
-                          <NewRunBar
-                            snapshot={snapshot}
-                            workspacePath={activeWorkspacePath}
-                            initialPrompt={agentHandoffDraft?.prompt}
-                            initialPromptSeq={agentHandoffDraft?.seq}
-                            initialImages={agentHandoffDraft?.images}
-                            onStarted={() => {
-                              keepOpenAfterSendUntilRef.current = Date.now() + 1200;
-                              setIsNewChatDraft(false);
-                            }}
-                          />
-                        </div>
-                      ) : (
-                        <div className="nova-session-detail nova-new-chat-detail">
-                          <div className="nova-new-chat-empty">
-                            <FolderGit2 size={18} />
-                            <span>No chat tab open</span>
-                            <div className="nova-empty-chat-actions">
-                              <button
-                                type="button"
-                                className="nova-btn nova-btn-ghost nova-btn-xs"
-                                onClick={() => setIsNewChatDraft(true)}
-                              >
-                                <Plus size={12} /> New chat
-                              </button>
-                              <PastCliHistoryPopover
-                                workspacePath={activeWorkspacePath}
-                                label="Past chats"
-                                onSelectSession={handleResumePastSession}
-                              />
-                            </div>
-                          </div>
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -3779,6 +4257,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                   secretsStatus={chatSecretsStatus}
                   onSelectThread={handleSelectChatThread}
                   onCreateThread={handleCreateChatThread}
+                  onCloseThread={handleCloseChatThread}
                   onUpdateThread={handleUpdateChatThread}
                   onSaveEphemeralThread={handleSaveEphemeralChatThread}
                   onDeleteThread={handleDeleteChatThread}
@@ -3835,6 +4314,86 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
           </div>
         )}
       </div>
+      {deleteProjectTarget &&
+        createPortal(
+          <div
+            className="ide-rewind-overlay"
+            data-nova-island-hover-region="true"
+            style={
+              deleteModalBounds
+                ? {
+                    left: `${deleteModalBounds.left}px`,
+                    top: `${deleteModalBounds.top}px`,
+                    width: `${deleteModalBounds.width}px`,
+                    height: `${deleteModalBounds.height}px`,
+                    borderRadius: deleteModalBounds.borderRadius,
+                  }
+                : { inset: 0 }
+            }
+            onClick={() => {
+              if (!deletingProject) setDeleteProjectTarget(null);
+            }}
+          >
+            <div
+              className="ide-rewind-confirm-card"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Delete Project"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="ide-rewind-confirm-head">
+                <strong>Delete Project</strong>
+                <button
+                  type="button"
+                  className="ide-rewind-close-btn"
+                  aria-label="Close Delete Project"
+                  disabled={deletingProject}
+                  onClick={() => setDeleteProjectTarget(null)}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <div className="nova-project-delete-copy">
+                <p>
+                  Are you sure you want to delete the project{" "}
+                  <strong>{deleteProjectTarget.label}</strong>?
+                </p>
+                <p>
+                  This will remove{" "}
+                  {deleteProjectTarget.activeCount > 0 && (
+                    <>
+                      <strong>
+                        {deleteProjectTarget.activeCount} active conversation
+                        {deleteProjectTarget.activeCount === 1 ? "" : "s"}
+                      </strong>{" "}
+                      and{" "}
+                    </>
+                  )}
+                  history from NOVA&apos;s memory.
+                </p>
+              </div>
+              <div className="ide-rewind-actions">
+                <button
+                  type="button"
+                  className="nova-modal-cancel-pill"
+                  disabled={deletingProject}
+                  onClick={() => setDeleteProjectTarget(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="nova-modal-danger-btn"
+                  disabled={deletingProject}
+                  onClick={() => void confirmDeleteProject()}
+                >
+                  {deletingProject ? "Deleting…" : "Delete"}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

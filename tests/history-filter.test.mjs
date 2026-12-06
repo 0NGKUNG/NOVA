@@ -140,3 +140,67 @@ test("filterAndSliceHistorySessions supports single-project filter, 30->100 prog
   assert.equal(otherOnly.remainingBrowsable, 27);
   assert.equal(otherOnly.hiddenBeyondBrowseCap, 0);
 });
+
+async function loadProjectHistoryModule() {
+  const tsPath = path.resolve("src/lib/projectHistory.ts");
+  const source = fs.readFileSync(tsPath, "utf8");
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
+    },
+  });
+  const dataUrl = `data:text/javascript;base64,${Buffer.from(
+    transpiled.outputText,
+    "utf8"
+  ).toString("base64")}`;
+  return import(dataUrl);
+}
+
+test("isInternalChatSandboxPath excludes NOVA chat_sandbox from agent working projects while preserving normal repos", async () => {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+
+  const {
+    isInternalChatSandboxPath,
+    readRecentProjectPaths,
+    writeRecentProjectPaths,
+  } = await loadProjectHistoryModule();
+
+  assert.equal(
+    isInternalChatSandboxPath("C:\\Users\\ongch\\AppData\\Local\\NOVA\\chat_sandbox"),
+    true
+  );
+  assert.equal(
+    isInternalChatSandboxPath("C:/Users/ongch/AppData/Local/NOVA/chat_sandbox/"),
+    true
+  );
+  assert.equal(
+    isInternalChatSandboxPath("\\\\?\\C:\\Users\\ongch\\AppData\\Local\\NOVA\\chat_sandbox\\sub"),
+    true
+  );
+  assert.equal(isInternalChatSandboxPath("chat_sandbox"), true);
+
+  assert.equal(isInternalChatSandboxPath("C:\\Users\\ongch\\Desktop\\NOVA"), false);
+  assert.equal(isInternalChatSandboxPath("C:\\Users\\ongch\\Desktop\\chat_sandbox_app"), false);
+
+  store.set(
+    "nova_recent_projects_v2",
+    JSON.stringify([
+      "C:\\Users\\ongch\\AppData\\Local\\NOVA\\chat_sandbox",
+      "C:\\Users\\ongch\\Desktop\\NOVA",
+    ])
+  );
+  assert.deepEqual(readRecentProjectPaths(), ["C:\\Users\\ongch\\Desktop\\NOVA"]);
+
+  writeRecentProjectPaths([
+    "C:\\Users\\ongch\\AppData\\Local\\NOVA\\chat_sandbox\\",
+    "C:\\Users\\ongch\\Desktop\\OtherRepo",
+  ]);
+  assert.deepEqual(JSON.parse(store.get("nova_recent_projects_v2")), [
+    "C:\\Users\\ongch\\Desktop\\OtherRepo",
+  ]);
+});

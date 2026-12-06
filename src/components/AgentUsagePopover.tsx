@@ -1,19 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, ChevronDown, Gauge, LogIn, RefreshCw } from "lucide-react";
-import { AgentDefaultConfig, AgentDescriptor, AgentUsageSnapshot } from "../types";
+import { ChevronDown, Gauge, LogIn, RefreshCw } from "lucide-react";
+import { AgentDescriptor, AgentUsageSnapshot } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { notifyIslandPopoverSelect } from "../lib/islandHover";
 import { groupUsageWindows } from "../agents/registry";
-import { invalidateAndRefreshAgentUsage, useAgentUsage } from "../agents/usageCache";
-import {
-  computeSlotLowestRemaining,
-  evaluateSnapshotWindow,
-  formatSnapshotAge,
-  syncActiveAgyAccountUsage,
-  useAgyAccountLedger,
-  usePendingExternalAgySwitch,
-} from "../agents/agyAccountSnapshots";
+import { useAgentUsage, supportsLiveCliUsage } from "../agents/usageCache";
 import { useIslandPopover } from "./IslandPopover";
 
 export function getUsageTone(remainingPct: number): "ok" | "warn" | "low" {
@@ -93,8 +85,7 @@ export const AgentUsageWindowList: React.FC<{
   loading: boolean;
   error: string | null;
   onRetry: () => void;
-  isSnapshot?: boolean;
-}> = ({ usage, loading, error, onRetry, isSnapshot = false }) => {
+}> = ({ usage, loading, error, onRetry }) => {
   const groups = useMemo(
     () => (usage ? groupUsageWindows(usage.windows) : []),
     [usage]
@@ -134,24 +125,18 @@ export const AgentUsageWindowList: React.FC<{
             <div className="agent-usage-window-group-title">{section.group}</div>
           )}
           {section.windows.map((win) => {
-            const evaluated = evaluateSnapshotWindow(win, Date.now(), isSnapshot);
-            const remaining = evaluated.remaining;
+            const remaining = Math.max(0, Math.min(100, Math.round(win.remainingPercent)));
             const tone = getUsageTone(remaining);
-            const resetInfo = evaluated.resetPassed ? null : formatResetCountdown(win.resetsAt);
+            const resetInfo = formatResetCountdown(win.resetsAt);
             const display = formatUsageWindowDisplay(win.name, win.window);
-            const resetFullTitle = win.resetsAt
-              ? `Window reset at ${new Date(Date.parse(win.resetsAt)).toLocaleString()} — switch to this account to confirm live usage.`
-              : "Reset window passed";
             return (
               <div
                 className="agent-usage-window-card"
                 key={win.id}
                 title={
-                  evaluated.resetPassed
-                    ? `${display.label}: ${resetFullTitle}`
-                    : resetInfo?.full
-                      ? `${display.label}: ${remaining}% left · ${resetInfo.full}`
-                      : `${display.label}: ${remaining}% left`
+                  resetInfo?.full
+                    ? `${display.label}: ${remaining}% left · ${resetInfo.full}`
+                    : `${display.label}: ${remaining}% left`
                 }
               >
                 <div className="agent-usage-window-row">
@@ -163,16 +148,12 @@ export const AgentUsageWindowList: React.FC<{
                     {resetInfo && (
                       <small title={resetInfo.full}>↻ {resetInfo.short}</small>
                     )}
-                    {evaluated.resetPassed ? (
-                      <b className="tone-ok is-projected">~100% (reset)</b>
-                    ) : (
-                      <b className={`tone-${tone}`}>{remaining}% left</b>
-                    )}
+                    <b className={`tone-${tone}`}>{remaining}% left</b>
                   </span>
                 </div>
                 <div className="agent-usage-window-track">
                   <span
-                    className={`tone-${tone} ${evaluated.resetPassed ? "is-projected" : ""}`}
+                    className={`tone-${tone}`}
                     style={{ width: `${remaining}%` }}
                   />
                 </div>
@@ -187,65 +168,15 @@ export const AgentUsageWindowList: React.FC<{
 
 export const AgentUsagePopover: React.FC<{
   descriptor: AgentDescriptor;
-  agentConfig?: AgentDefaultConfig;
   onOpen?: () => void;
-}> = ({ descriptor, agentConfig, onOpen }) => {
+}> = ({ descriptor, onOpen }) => {
   const [open, setOpen] = useState(false);
-  const [switchingAccount, setSwitchingAccount] = useState(false);
   const pickerRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
-
   const { usage, fetchedAt, loading, error, refresh } = useAgentUsage(descriptor.id, {
-    autoFetch: descriptor.available,
+    autoFetch: descriptor.available && supportsLiveCliUsage(descriptor.id),
+    background: true,
   });
-
-  const agyLedger = useAgyAccountLedger();
-  const pendingExternalSwitch = usePendingExternalAgySwitch();
-  const activeAgySlot = useMemo(
-    () =>
-      descriptor.id === "agy"
-        ? agyLedger.slots.find((s) => s.id === agyLedger.activeSlotId) ?? agyLedger.slots[0] ?? null
-        : null,
-    [descriptor.id, agyLedger]
-  );
-  const hasExternalMismatch = Boolean(
-    descriptor.id === "agy" &&
-      activeAgySlot &&
-      pendingExternalSwitch &&
-      pendingExternalSwitch.previousSlotId === activeAgySlot.id
-  );
-  const otherAgySlots = useMemo(
-    () =>
-      descriptor.id === "agy"
-        ? agyLedger.slots
-            .filter((s) => s.id !== agyLedger.activeSlotId)
-            .sort((a, b) => (b.capturedAt || 0) - (a.capturedAt || 0))
-        : [],
-    [descriptor.id, agyLedger]
-  );
-
-  // Keep the active saved AGY account snapshot fresh whenever live usage updates in Island
-  useEffect(() => {
-    if (descriptor.id === "agy" && usage && fetchedAt > 0) {
-      const syncRes = syncActiveAgyAccountUsage(usage, fetchedAt, descriptor.accountTier);
-      if (syncRes.autoSwitched) {
-        void novaApi.resetAgyWorkers().catch(() => {});
-      }
-    }
-  }, [descriptor.id, descriptor.accountTier, usage, fetchedAt]);
-
-  const codexAccounts = useMemo(() => {
-    if (descriptor.id !== "codex_cli") return [];
-    const custom = agentConfig?.accounts ?? [];
-    const activeId =
-      agentConfig?.activeAccountId && custom.some((a) => a.id === agentConfig.activeAccountId)
-        ? agentConfig.activeAccountId
-        : "default";
-    return [
-      { id: "default", label: "Default", active: activeId === "default" },
-      ...custom.map((a) => ({ id: a.id, label: a.label, active: activeId === a.id })),
-    ];
-  }, [descriptor.id, agentConfig?.activeAccountId, agentConfig?.accounts]);
 
   const lowestRemaining = useMemo(() => {
     if (!usage?.windows?.length) return null;
@@ -269,7 +200,7 @@ export const AgentUsagePopover: React.FC<{
     gap: 7,
     margin: 8,
     preferMoreSpace: true,
-    deps: [usage, loading, error, codexAccounts.length, otherAgySlots.length, hasExternalMismatch],
+    deps: [usage, loading, error],
   });
 
   const showUsage = () => {
@@ -289,191 +220,62 @@ export const AgentUsagePopover: React.FC<{
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => (open ? setOpen(false) : showUsage())}
-        title={
-          lowestRemaining !== null
-            ? `View ${label} usage (${lowestRemaining}% left)`
-            : `View ${label} usage`
-        }
+        title={lowestRemaining !== null ? `View ${label} usage (${lowestRemaining}% left)` : `View ${label} usage`}
       >
         <Gauge size={12} />
         {lowestRemaining !== null ? (
-          <span className={`agent-usage-badge tone-${triggerTone}`}>
-            {lowestRemaining}% left
-          </span>
-        ) : (
-          <span>Usage</span>
-        )}
+          <span className={`agent-usage-badge tone-${triggerTone}`}>{lowestRemaining}% left</span>
+        ) : <span>Usage</span>}
         <ChevronDown size={11} className={`agy-trigger-chev ${open ? "is-open" : ""}`} />
       </button>
-      {open &&
-        createPortal(
-          <div
-            ref={menuRef}
-            className="agent-usage-menu is-portaled"
-            data-nova-island-hover-region={position ? "true" : undefined}
-            style={{
-              top: `${position?.top ?? -10000}px`,
-              left: `${position?.left ?? 8}px`,
-              maxHeight: position ? `${position.maxHeight}px` : undefined,
-              visibility: position ? "visible" : "hidden",
-            }}
-            role="dialog"
-            aria-label={`${label} usage`}
-          >
-            <div className="agent-usage-header">
-              <div>
-                <Gauge size={12} />
-                <strong>
-                  {descriptor.id === "agy" && otherAgySlots.length > 0 && activeAgySlot
-                    ? `${label} · ${activeAgySlot.label}`
-                    : `${label} Usage`}
-                </strong>
-              </div>
-              <span className="agent-usage-age">
-                {fetchedAt > 0 && !loading ? formatFetchedAge(fetchedAt) : ""}
-              </span>
+      {open && createPortal(
+        <div
+          ref={menuRef}
+          className="agent-usage-menu is-portaled"
+          data-nova-island-hover-region={position ? "true" : undefined}
+          style={{ top: `${position?.top ?? -10000}px`, left: `${position?.left ?? 8}px`, maxHeight: position ? `${position.maxHeight}px` : undefined, visibility: position ? "visible" : "hidden" }}
+          role="dialog"
+          aria-label={`${label} usage`}
+        >
+          <div className="agent-usage-header">
+            <div><Gauge size={12} /><strong>{label} Usage</strong></div>
+            <span className="agent-usage-age">{fetchedAt > 0 && !loading ? formatFetchedAge(fetchedAt) : ""}</span>
+            <button type="button" className="agent-usage-refresh" aria-label="Refresh usage" title="Refresh usage" disabled={loading} onClick={() => void refresh(true)}>
+              <RefreshCw size={11} className={loading ? "spinning" : undefined} />
+            </button>
+          </div>
+          <AgentUsageWindowList usage={usage} loading={loading} error={error} onRetry={() => void refresh(true)} />
+          {descriptor.id === "agy" ? (
+            <div className="agent-usage-footer">
+              {descriptor.accountTier ? (
+                <span className="agent-usage-tier-pill">{descriptor.accountTier}</span>
+              ) : (
+                <span />
+              )}
               <button
                 type="button"
-                className="agent-usage-refresh"
-                aria-label="Refresh usage"
-                title="Refresh usage"
-                disabled={loading}
-                onClick={() => void refresh(true)}
-              >
-                <RefreshCw size={11} className={loading ? "spinning" : undefined} />
-              </button>
-            </div>
-            {hasExternalMismatch && (
-              <button
-                type="button"
-                className="agent-usage-ext-notice"
-                title="Live quota changed outside NOVA (for example, after switching accounts in the Antigravity app). Click to confirm the active account without losing your saved snapshot."
+                className="agent-usage-switch-btn"
+                title="Switch Google account in CLI Agents -> Antigravity"
                 onClick={(e) => {
                   notifyIslandPopoverSelect(e);
                   setOpen(false);
                   void novaApi.openHubWindow("agy_workspace");
                 }}
               >
-                <AlertTriangle size={11} aria-hidden="true" />
-                <span>Account changed outside NOVA?</span>
-                <em>Confirm</em>
+                <LogIn size={11} />
+                <span>Switch account</span>
               </button>
-            )}
-            <AgentUsageWindowList
-              usage={usage}
-              loading={loading}
-              error={error}
-              onRetry={() => void refresh(true)}
-            />
-            {descriptor.id === "agy" && otherAgySlots.length > 0 && (
-              <div className="agent-usage-other-accounts">
-                <div className="agent-usage-other-head">Other accounts</div>
-                {otherAgySlots.map((slot) => {
-                  const summary = computeSlotLowestRemaining(slot, true);
-                  const tone = summary.lowest !== null ? getUsageTone(summary.lowest) : null;
-                  const age = formatSnapshotAge(slot.capturedAt);
-                  return (
-                    <button
-                      key={slot.id}
-                      type="button"
-                      className="agent-usage-other-row"
-                      title={`Checked ${age} (read-only snapshot). Click to open Quota & Account in Settings.`}
-                      onClick={(e) => {
-                        notifyIslandPopoverSelect(e);
-                        setOpen(false);
-                        void novaApi.openHubWindow("agy_workspace");
-                      }}
-                    >
-                      <span className="agent-usage-other-name">{slot.label}</span>
-                      <span className="agent-usage-other-meta">
-                        <small>{age}</small>
-                        {summary.lowest !== null ? (
-                          <b className={`tone-${tone}`}>
-                            {summary.anyResetPassed && summary.lowest === 100
-                              ? "~100%"
-                              : `${summary.lowest}% left`}
-                          </b>
-                        ) : (
-                          <small>No data</small>
-                        )}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            {descriptor.id === "agy" && (
+            </div>
+          ) : (
+            descriptor.accountTier && (
               <div className="agent-usage-footer">
-                {descriptor.accountTier ? (
-                  <span className="agent-usage-tier-pill">{descriptor.accountTier}</span>
-                ) : (
-                  <span className="agent-usage-tier-muted">Antigravity CLI</span>
-                )}
-                <button
-                  type="button"
-                  className="agent-usage-switch-btn"
-                  title="Switch Google account in CLI Agents -> Antigravity CLI"
-                  onClick={(e) => {
-                    notifyIslandPopoverSelect(e);
-                    setOpen(false);
-                    void novaApi.openHubWindow("agy_workspace");
-                  }}
-                >
-                  <LogIn size={11} />
-                  <span>Switch account</span>
-                </button>
+                <span className="agent-usage-tier-pill">{descriptor.accountTier}</span>
               </div>
-            )}
-            {descriptor.id === "codex_cli" && (
-              <div className="agent-usage-footer agent-usage-footer-col">
-                {codexAccounts.length > 1 && (
-                  <div className="island-account-pills" role="group" aria-label="Codex accounts">
-                    {codexAccounts.map((acc) => (
-                      <button
-                        key={acc.id}
-                        type="button"
-                        disabled={acc.active || switchingAccount}
-                        className={`island-account-pill ${acc.active ? "is-active" : ""}`}
-                        onClick={async () => {
-                          setSwitchingAccount(true);
-                          try {
-                            const r = await novaApi.selectAgentAccount("codex_cli", acc.id);
-                            if (r.ok) {
-                              invalidateAndRefreshAgentUsage("codex_cli");
-                            }
-                          } finally {
-                            setSwitchingAccount(false);
-                          }
-                        }}
-                      >
-                        {acc.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className="agent-usage-footer-row">
-                  <span className="agent-usage-tier-muted">
-                    {codexAccounts.find((a) => a.active)?.label ?? "Default"} account
-                  </span>
-                  <button
-                    type="button"
-                    className="agent-usage-switch-btn"
-                    title="Manage Codex accounts & monitor all quotas in Settings"
-                    onClick={(e) => {
-                      notifyIslandPopoverSelect(e);
-                      setOpen(false);
-                      void novaApi.openHubWindow("agents");
-                    }}
-                  >
-                    <LogIn size={11} />
-                    <span>Accounts</span>
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>,
-          document.body
-        )}
+            )
+          )}
+        </div>,
+        document.body
+      )}
     </div>
   );
 };

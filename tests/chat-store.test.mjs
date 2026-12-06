@@ -185,6 +185,26 @@ test("Chat UI strictly follows Obsidian Instrument design system with zero legac
   );
 });
 
+test("closing a Chat tab returns to the persistent New chat tab and keeps history", () => {
+  const chatPanelSrc = fs.readFileSync(path.resolve("src/components/ChatPanel.tsx"), "utf8");
+  const islandSurfaceSrc = fs.readFileSync(path.resolve("src/surfaces/IslandSurface.tsx"), "utf8");
+  const stylesSrc = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
+  const closeButtonStart = chatPanelSrc.indexOf('aria-label="Close chat tab"');
+  assert.notEqual(closeButtonStart, -1, "ChatPanel must render its close-tab control");
+
+  const closeButtonEnd = chatPanelSrc.indexOf("</button>", closeButtonStart);
+  const closeButton = chatPanelSrc.slice(closeButtonStart, closeButtonEnd);
+  assert.ok(closeButton.includes("onCloseThread(activeThread.id)"), "Closing a tab must return to New chat without deleting history");
+  assert.equal(closeButton.includes("onDeleteThread(activeThread.id)"), false);
+
+  assert.match(chatPanelSrc, /nova-chat-new-tab[\s\S]*?New chat/);
+  assert.match(islandSurfaceSrc, /nova-chat-new-tab[\s\S]*?New chat/);
+  assert.doesNotMatch(chatPanelSrc, /No chat tab open|Ready for a new chat|nova-new-chat-empty/);
+  assert.doesNotMatch(islandSurfaceSrc, /No chat tab open|Ready for a new chat|nova-new-chat-empty/);
+  assert.doesNotMatch(stylesSrc, /nova-new-chat-empty|is-chat-tab-closed/);
+  assert.match(islandSurfaceSrc, /handleCreateChatThread\(\{ ephemeral: normalizedChatSettings\.defaultTemporaryMode \}\)/);
+});
+
 test("CHAT_PROVIDER_CATALOG uses current 2026 models and normalizeChatSettings auto-migrates legacy IDs", async () => {
   const { CHAT_PROVIDER_CATALOG, normalizeChatSettings } = await loadChatStoreModule();
 

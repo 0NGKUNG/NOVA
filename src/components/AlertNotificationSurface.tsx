@@ -73,16 +73,27 @@ export const AlertNotificationSurface: React.FC<AlertNotificationSurfaceProps> =
     [pendingApprovals, pendingQuestions]
   );
 
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [activeItemId, setActiveItemId] = useState<string | null>(
+    () => items[0]?.id ?? null
+  );
+
+  const resolvedIndex = useMemo(() => {
+    if (items.length === 0) return 0;
+    if (activeItemId) {
+      const idx = items.findIndex((item) => item.id === activeItemId);
+      if (idx >= 0) return idx;
+    }
+    return 0;
+  }, [activeItemId, items]);
 
   useEffect(() => {
-    setActiveIndex((prev) => {
-      if (items.length === 0) return 0;
-      return Math.min(prev, items.length - 1);
-    });
-  }, [items.length]);
+    const resolved = items[resolvedIndex]?.id ?? null;
+    if (resolved !== activeItemId) {
+      setActiveItemId(resolved);
+    }
+  }, [activeItemId, items, resolvedIndex]);
 
-  const activeItem = items[Math.min(activeIndex, Math.max(0, items.length - 1))];
+  const activeItem = items[resolvedIndex];
   if (!activeItem) return null;
 
   const isCliOrigin =
@@ -126,20 +137,26 @@ export const AlertNotificationSurface: React.FC<AlertNotificationSurfaceProps> =
               <button
                 type="button"
                 className="nova-alert-pager-btn"
-                disabled={activeIndex === 0}
-                onClick={() => setActiveIndex((i) => Math.max(0, i - 1))}
+                disabled={resolvedIndex === 0}
+                onClick={() => {
+                  const prevItem = items[resolvedIndex - 1];
+                  if (prevItem) setActiveItemId(prevItem.id);
+                }}
                 title="Previous alert"
               >
                 <ChevronLeft size={13} />
               </button>
               <span className="nova-alert-pager-count">
-                {activeIndex + 1}/{items.length}
+                {resolvedIndex + 1}/{items.length}
               </span>
               <button
                 type="button"
                 className="nova-alert-pager-btn"
-                disabled={activeIndex + 1 >= items.length}
-                onClick={() => setActiveIndex((i) => Math.min(items.length - 1, i + 1))}
+                disabled={resolvedIndex + 1 >= items.length}
+                onClick={() => {
+                  const nextItem = items[resolvedIndex + 1];
+                  if (nextItem) setActiveItemId(nextItem.id);
+                }}
                 title="Next alert"
               >
                 <ChevronRight size={13} />

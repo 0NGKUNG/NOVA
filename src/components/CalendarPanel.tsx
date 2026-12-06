@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   CalendarCheck2,
@@ -16,6 +16,7 @@ import { CalendarItem, CalendarRepeatSlot, CalendarWeekStart, NovaSettings } fro
 import { novaApi } from "../lib/novaClient";
 import { useCloseWhenIslandFolds, useIslandHoverRegion } from "./IslandPopover";
 import { NovaSwitch } from "./NovaSwitch";
+import { RepeatSubtabIcon } from "./SubtabIcons";
 import {
   buildMonthGridCells,
   CALENDAR_COLORS,
@@ -158,6 +159,30 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
 
   const modalTitleInputRef = useRef<HTMLInputElement | null>(null);
   const modalCardRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const [overlayCenter, setOverlayCenter] = useState<{ x: number; y: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!modalState) {
+      setOverlayCenter(null);
+      return;
+    }
+    const panel = panelRef.current;
+    if (!panel) return;
+
+    const updateCenter = () => {
+      const rect = panel.getBoundingClientRect();
+      setOverlayCenter({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+    };
+    updateCenter();
+    window.addEventListener("resize", updateCenter);
+    const observer = new ResizeObserver(updateCenter);
+    observer.observe(panel);
+    return () => {
+      window.removeEventListener("resize", updateCenter);
+      observer.disconnect();
+    };
+  }, [Boolean(modalState), isExpanded, calView]);
 
   // Refresh local midnight date key automatically
   useEffect(() => {
@@ -307,6 +332,15 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
   }, [calView, isActive, isExpanded, modalState, stepDay]);
 
   const focusedDateObj = useMemo(() => parseDateKey(focusedDateKey), [focusedDateKey]);
+  const relativeDayLabel = useMemo(() => {
+    const dayNumber = (date: Date) =>
+      Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
+    const offset = Math.round(dayNumber(focusedDateObj) - dayNumber(parseDateKey(todayKey)));
+    if (offset === 0) return "Today";
+    const days = Math.abs(offset);
+    const duration = `${days} ${days === 1 ? "day" : "days"}`;
+    return offset > 0 ? `in ${duration}` : `${duration} ago`;
+  }, [focusedDateObj, todayKey]);
 
   const focusedOccurrences = useMemo(
     () => getOccurrencesForDate(items, focusedDateKey, weekStart),
@@ -648,16 +682,19 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
             </button>
           </div>
 
-          <div className="nova-cal-info-box">
-            <div className="nova-cal-info-row">
-              <span className="nova-cal-info-k">When</span>
-              <span className="nova-cal-info-v is-mono">
-                {dateLabel} · {timeStr}
+          <div className="nova-cal-event-details">
+            <div className="nova-cal-event-when">
+              <span className="nova-cal-event-icon" aria-hidden="true">
+                <CalendarDays size={16} />
               </span>
+              <div className="nova-cal-event-when-copy">
+                <span className="nova-cal-event-date">{dateLabel}</span>
+                <span className="nova-cal-event-time">{timeStr}</span>
+              </div>
             </div>
             {noteText && (
-              <div className="nova-cal-info-row">
-                <span className="nova-cal-info-k">Note</span>
+              <div className="nova-cal-event-note">
+                <span className="nova-cal-event-note-label">Note</span>
                 <div className="nova-cal-info-note-val">
                   <span>{noteText}</span>
                   {noteUrl && (
@@ -672,11 +709,9 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
                 </div>
               </div>
             )}
-            <div className="nova-cal-info-row">
-              <span className="nova-cal-info-k">Google Calendar</span>
-              <span className={it.gcal ? "nova-cal-sync-on" : "nova-cal-sync-off"}>
-                {it.gcal ? "Synced" : "Local only"}
-              </span>
+            <div className="nova-cal-event-sync">
+              <span className={`nova-cal-event-sync-dot ${it.gcal ? "is-synced" : ""}`} />
+              <span>{it.gcal ? "Synced with Google Calendar" : "Only on this device"}</span>
             </div>
           </div>
 
@@ -1180,6 +1215,7 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
       <div
         ref={modalCardRef}
         className={`nova-cal-modal-card ${isWide ? "is-wide" : ""}`}
+        style={overlayCenter ? { left: `${overlayCenter.x}px`, top: `${overlayCenter.y}px` } : undefined}
         data-nova-island-hover-region="true"
         role="dialog"
         aria-modal="true"
@@ -1198,6 +1234,7 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
 
   return (
     <div
+      ref={panelRef}
       className="nova-cal-panel"
       role="tabpanel"
       id="island-module-panel-calendar"
@@ -1276,7 +1313,7 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
             aria-label={calView === "repeat" ? "Back to calendar" : "Manage repeating schedules"}
             onClick={() => switchCalView(calView === "repeat" ? "month" : "repeat")}
           >
-            <Repeat size={13} />
+            <RepeatSubtabIcon active={calView === "repeat"} size={14} />
           </button>
 
           <button
@@ -1343,7 +1380,7 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
                 {SHORT_DAYS[focusedDateObj.getDay()]}, {SHORT_MONTHS[focusedDateObj.getMonth()]}{" "}
                 {focusedDateObj.getDate()}
               </span>
-              {focusedDateKey === todayKey && <span className="nova-cal-today-tag">· Today</span>}
+              <span className="nova-cal-relative-day">{relativeDayLabel}</span>
             </div>
             <div key={focusedDateKey} className="nova-cal-day-stage-inner">
               <div className="nova-cal-day-scroll">

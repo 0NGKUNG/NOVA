@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  Archive,
   Check,
   ChevronDown,
   Folder,
@@ -10,9 +11,10 @@ import {
   Pin,
   RefreshCw,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
-import { AgentSession, PastCliSession } from "../types";
+import { AgentProvider, AgentSession, PastCliSession } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { notifyIslandPopoverSelect } from "../lib/islandHover";
 import {
@@ -23,6 +25,14 @@ import {
   HISTORY_CHATS_PAGE_SIZE,
   normalizeHistoryProjectKey,
 } from "../lib/historyFilter";
+import {
+  hideHistorySessionIds,
+  isSessionHiddenByDeletedProject,
+  normalizeProjectPathKey,
+  readDeletedProjectCutoffs,
+  readHiddenHistorySessionIds,
+  workspaceLabelFromPath,
+} from "../lib/projectHistory";
 import { useIslandPopover } from "./IslandPopover";
 
 const HISTORY_PROJECT_STORAGE_KEY = "nova_history_project_filter";
@@ -30,9 +40,23 @@ const LEGACY_HISTORY_SCOPE_STORAGE_KEY = "nova_history_scope";
 
 interface PastCliHistoryPopoverProps {
   workspacePath: string;
+  provider?: AgentProvider;
   label?: string;
   align?: "left" | "right";
   onSelectSession: (session: AgentSession) => void;
+}
+
+export interface PastCliHistoryPanelProps {
+  workspacePath: string;
+  openProjectPaths?: string[];
+  provider?: AgentProvider;
+  onSelectSession: (session: AgentSession) => void;
+  onClose: () => void;
+}
+
+function getProviderHistoryLabel(provider: AgentProvider): string {
+  if (provider === "codex_cli") return "Codex CLI";
+  return "AGY CLI";
 }
 
 function formatRelativeIso(iso: string): string {
@@ -73,12 +97,780 @@ function sortHistoryItems(sessions: PastCliSession[]): PastCliSession[] {
   });
 }
 
+const OTHER_PROJECTS_SCOPE_KEY = "__other__";
+
+export const PastCliHistoryPanel: React.FC<PastCliHistoryPanelProps> = ({
+  workspacePath,
+  openProjectPaths = [],
+  provider = "agy",
+  onSelectSession,
+  onClose,
+}) => {
+  const providerLabel = getProviderHistoryLabel(provider);
+  const [loading, setLoading] = useState(true);
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const [busyMetaId, setBusyMetaId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingValue, setEditingValue] = useState("");
+  const [selectedProjectKey, setSelectedProjectKey] = useState<string>(() =>
+    readStoredProjectFilter(workspacePath)
+  );
+  const [cleanConfirmOpen, setCleanConfirmOpen] = useState(false);
+  const [recentLimit, setRecentLimit] = useState<number>(HISTORY_CHATS_PAGE_SIZE);
+  const [error, setError] = useState<string | null>(null);
+  const [items, setItems] = useState<PastCliSession[]>([]);
+  const [query, setQuery] = useState("");
+
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const renameSettledRef = useRef(false);
+
+  const loadHistory = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await novaApi.listPastCliSessions(provider, undefined);
+      if (res.ok) {
+        const cutoffs = readDeletedProjectCutoffs();
+        const hiddenIds = readHiddenHistorySessionIds();
+        const visible = (res.sessions ?? []).filter(
+          (s) =>
+            !hiddenIds.has(s.sessionId) &&
+            !isSessionHiddenByDeletedProject(s.cwd, s.updatedAt, cutoffs)
+        );
+        setItems(sortHistoryItems(visible));
+      } else {
+        setError(res.error || `Could not load past ${providerLabel} chats.`);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Could not load past ${providerLabel} chats.`);
+    } finally {
+      setLoading(false);
+    }
+  }, [provider, providerLabel]);
+
+  useEffect(() => {
+    setQuery("");
+    setEditingId(null);
+    setCleanConfirmOpen(false);
+    setRecentLimit(HISTORY_CHATS_PAGE_SIZE);
+    void loadHistory();
+  }, [loadHistory]);
+
+  useEffect(() => {
+    if (!editingId) return;
+    const input = renameInputRef.current;
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }, [editingId]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (cleanConfirmOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        setCleanConfirmOpen(false);
+        return;
+      }
+      if (!editingId) {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [cleanConfirmOpen, editingId, onClose]);
+
+  const openProjectChips = useMemo(() => {
+    const seen = new Set<string>();
+    const chips: Array<{ key: string; path: string; name: string; count: number }> = [];
+    for (const rawPath of openProjectPaths) {
+      const key = normalizeProjectPathKey(rawPath);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const count = items.filter((s) => normalizeProjectPathKey(s.cwd) === key).length;
+      chips.push({
+        key,
+        path: rawPath,
+        name: workspaceLabelFromPath(rawPath) || rawPath,
+        count,
+      });
+    }
+    return chips;
+  }, [items, openProjectPaths]);
+
+  const openProjectKeySet = useMemo(
+    () => new Set(openProjectChips.map((c) => c.key)),
+    [openProjectChips]
+  );
+
+  const openItems = useMemo(() => {
+    if (openProjectKeySet.size === 0) return items;
+    return items.filter((s) => openProjectKeySet.has(normalizeProjectPathKey(s.cwd)));
+  }, [items, openProjectKeySet]);
+
+  const otherItems = useMemo(() => {
+    if (openProjectKeySet.size === 0) return [];
+    return items.filter((s) => !openProjectKeySet.has(normalizeProjectPathKey(s.cwd)));
+  }, [items, openProjectKeySet]);
+
+  const defaultOpenScopeKey = useMemo(() => {
+    if (openProjectChips.length === 1) return openProjectChips[0].key;
+    return "all";
+  }, [openProjectChips]);
+
+  const effectiveProjectKey = useMemo(() => {
+    if (selectedProjectKey === OTHER_PROJECTS_SCOPE_KEY) {
+      if (otherItems.length > 0 || loading) return OTHER_PROJECTS_SCOPE_KEY;
+      return defaultOpenScopeKey;
+    }
+    if (selectedProjectKey === "all") {
+      return openProjectChips.length === 1 ? openProjectChips[0].key : "all";
+    }
+    if (openProjectKeySet.has(selectedProjectKey)) {
+      return selectedProjectKey;
+    }
+    return loading ? selectedProjectKey : defaultOpenScopeKey;
+  }, [
+    defaultOpenScopeKey,
+    loading,
+    openProjectChips,
+    openProjectKeySet,
+    otherItems.length,
+    selectedProjectKey,
+  ]);
+
+  const selectedProjectChip = useMemo(
+    () => openProjectChips.find((p) => p.key === effectiveProjectKey) ?? null,
+    [effectiveProjectKey, openProjectChips]
+  );
+
+  const handleSelectProject = (nextKey: string) => {
+    const resolved =
+      nextKey === effectiveProjectKey && nextKey !== defaultOpenScopeKey
+        ? defaultOpenScopeKey
+        : nextKey;
+    setSelectedProjectKey(resolved);
+    setEditingId(null);
+    setCleanConfirmOpen(false);
+    setRecentLimit(HISTORY_CHATS_PAGE_SIZE);
+    try {
+      localStorage.setItem(HISTORY_PROJECT_STORAGE_KEY, resolved);
+    } catch {}
+  };
+
+  const scopedBaseItems = useMemo(
+    () => (effectiveProjectKey === OTHER_PROJECTS_SCOPE_KEY ? otherItems : openItems),
+    [effectiveProjectKey, openItems, otherItems]
+  );
+
+  const scopedItemsForChip = useMemo(() => {
+    if (
+      effectiveProjectKey === "all" ||
+      effectiveProjectKey === OTHER_PROJECTS_SCOPE_KEY
+    ) {
+      return scopedBaseItems;
+    }
+    return scopedBaseItems.filter(
+      (s) => normalizeProjectPathKey(s.cwd) === effectiveProjectKey
+    );
+  }, [effectiveProjectKey, scopedBaseItems]);
+
+  const historySlice = useMemo(
+    () =>
+      filterAndSliceHistorySessions({
+        sessions: scopedItemsForChip,
+        selectedProjectKey: "all",
+        query,
+        recentLimit,
+      }),
+    [query, recentLimit, scopedItemsForChip]
+  );
+  const {
+    matchedTotal,
+    pinned: pinnedItems,
+    visibleRecent: recentItems,
+    remainingBrowsable,
+    hiddenBeyondBrowseCap,
+    isSearching,
+  } = historySlice;
+
+  const activeScopeLabel = useMemo(() => {
+    if (effectiveProjectKey === OTHER_PROJECTS_SCOPE_KEY) return "Other";
+    if (selectedProjectChip) return selectedProjectChip.name;
+    return openProjectChips.length > 0 ? "open projects" : providerLabel;
+  }, [effectiveProjectKey, openProjectChips.length, providerLabel, selectedProjectChip]);
+
+  const cleanUnpinnedCount = useMemo(
+    () => scopedItemsForChip.filter((s) => !s.pinned).length,
+    [scopedItemsForChip]
+  );
+
+  const handleRemoveSingleHistory = (
+    event: React.MouseEvent<HTMLButtonElement>,
+    item: PastCliSession
+  ) => {
+    event.stopPropagation();
+    event.preventDefault();
+    hideHistorySessionIds([item.sessionId]);
+    setItems((current) => current.filter((s) => s.sessionId !== item.sessionId));
+  };
+
+  const handleCleanScopedHistory = (includePinned: boolean) => {
+    const targets = includePinned
+      ? scopedItemsForChip
+      : scopedItemsForChip.filter((s) => !s.pinned);
+    if (targets.length === 0) {
+      setCleanConfirmOpen(false);
+      return;
+    }
+    const ids = targets.map((s) => s.sessionId);
+    const idSet = new Set(ids);
+    hideHistorySessionIds(ids);
+    setItems((current) => current.filter((s) => !idSet.has(s.sessionId)));
+    setCleanConfirmOpen(false);
+  };
+
+  const handleOpenItem = async (item: PastCliSession) => {
+    if (openingId || editingId === item.sessionId) return;
+    setOpeningId(item.sessionId);
+    setError(null);
+    try {
+      const res = await novaApi.openPastCliSession(
+        item.sessionId,
+        item.cwd || workspacePath,
+        item.title,
+        provider
+      );
+      if (res.ok && res.session) {
+        onSelectSession(res.session);
+      } else {
+        setError(res.error || "Failed to resume chat.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to resume chat.");
+    } finally {
+      setOpeningId(null);
+    }
+  };
+
+  const handleTogglePin = async (
+    event: React.MouseEvent<HTMLButtonElement>,
+    item: PastCliSession
+  ) => {
+    event.stopPropagation();
+    event.preventDefault();
+    if (busyMetaId) return;
+    const nextPinned = !item.pinned;
+    const prevItems = items;
+    const nowIso = new Date().toISOString();
+
+    setBusyMetaId(item.sessionId);
+    setError(null);
+    setItems((current) =>
+      sortHistoryItems(
+        current.map((s) =>
+          s.sessionId === item.sessionId
+            ? { ...s, pinned: nextPinned, pinnedAt: nextPinned ? nowIso : null }
+            : s
+        )
+      )
+    );
+    try {
+      const res = await novaApi.updatePastCliSessionMeta(item.sessionId, {
+        pinned: nextPinned,
+      });
+      if (res.ok && res.meta) {
+        setItems((current) =>
+          sortHistoryItems(
+            current.map((s) =>
+              s.sessionId === item.sessionId
+                ? {
+                    ...s,
+                    pinned: res.meta!.pinned,
+                    pinnedAt: res.meta!.pinnedAt ?? null,
+                  }
+                : s
+            )
+          )
+        );
+      } else {
+        setItems(prevItems);
+        setError(res.error || "Failed to update pin.");
+      }
+    } catch (err) {
+      setItems(prevItems);
+      setError(err instanceof Error ? err.message : "Failed to update pin.");
+    } finally {
+      setBusyMetaId(null);
+    }
+  };
+
+  const startRename = (
+    event: React.MouseEvent<HTMLButtonElement>,
+    item: PastCliSession
+  ) => {
+    event.stopPropagation();
+    event.preventDefault();
+    renameSettledRef.current = false;
+    setEditingId(item.sessionId);
+    setEditingValue(item.title);
+    setError(null);
+  };
+
+  const cancelRename = () => {
+    renameSettledRef.current = true;
+    setEditingId(null);
+    setEditingValue("");
+  };
+
+  const commitRename = async (item: PastCliSession) => {
+    if (renameSettledRef.current || busyMetaId === item.sessionId) return;
+    renameSettledRef.current = true;
+    const trimmed = editingValue.replace(/\s+/g, " ").trim();
+    const fallbackTitle = (item.originalTitle || item.title || "Untitled chat").trim();
+    const isUnchanged =
+      (trimmed === "" && !item.customTitle) ||
+      (trimmed !== "" && trimmed === item.title);
+
+    setEditingId(null);
+    if (isUnchanged) return;
+
+    const prevItems = items;
+    const nextCustom = trimmed.length > 0 ? trimmed.slice(0, 120) : null;
+    const nextDisplay = nextCustom ?? fallbackTitle;
+
+    setBusyMetaId(item.sessionId);
+    setError(null);
+    setItems((current) =>
+      current.map((s) =>
+        s.sessionId === item.sessionId
+          ? { ...s, title: nextDisplay, customTitle: nextCustom }
+          : s
+      )
+    );
+
+    try {
+      const res = await novaApi.updatePastCliSessionMeta(item.sessionId, {
+        customTitle: nextCustom ?? "",
+      });
+      if (res.ok && res.meta) {
+        const savedCustom = res.meta.customTitle ?? null;
+        setItems((current) =>
+          current.map((s) =>
+            s.sessionId === item.sessionId
+              ? {
+                  ...s,
+                  customTitle: savedCustom,
+                  title: savedCustom || s.originalTitle || s.title,
+                }
+              : s
+          )
+        );
+      } else {
+        setItems(prevItems);
+        setError(res.error || "Failed to rename chat.");
+      }
+    } catch (err) {
+      setItems(prevItems);
+      setError(err instanceof Error ? err.message : "Failed to rename chat.");
+    } finally {
+      setBusyMetaId(null);
+    }
+  };
+
+  const renderSessionRow = (item: PastCliSession) => {
+    const isBusy = openingId === item.sessionId;
+    const isEditing = editingId === item.sessionId;
+    const relTime = formatRelativeIso(item.updatedAt);
+    const projectName = getHistoryProjectName(item.cwd, item.workspaceName);
+    const showProjectBadge = Boolean(
+      projectName &&
+        (effectiveProjectKey === OTHER_PROJECTS_SCOPE_KEY ||
+          (effectiveProjectKey === "all" && openProjectChips.length !== 1))
+    );
+
+    if (isEditing) {
+      return (
+        <div
+          key={item.sessionId}
+          className={`history-popover-item is-editing ${item.pinned ? "is-pinned" : ""}`}
+        >
+          <span className="history-item-edit-icon" aria-hidden="true">
+            {item.pinned ? (
+              <Pin size={12} className="history-item-icon is-pinned" />
+            ) : (
+              <Pencil size={12} className="history-item-icon" />
+            )}
+          </span>
+          <div className="history-item-edit-wrap">
+            <input
+              ref={renameInputRef}
+              type="text"
+              className="history-item-rename-input"
+              value={editingValue}
+              maxLength={120}
+              placeholder={item.originalTitle || "Rename chat…"}
+              aria-label="Rename chat"
+              onChange={(e) => setEditingValue(e.target.value)}
+              onBlur={() => void commitRename(item)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void commitRename(item);
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.nativeEvent.stopImmediatePropagation();
+                  cancelRename();
+                }
+              }}
+            />
+            <div className="history-item-edit-actions">
+              <button
+                type="button"
+                className="history-row-action-btn is-save"
+                title="Save name (Enter)"
+                aria-label="Save name"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void commitRename(item)}
+              >
+                <Check size={12} />
+              </button>
+              <button
+                type="button"
+                className="history-row-action-btn"
+                title="Cancel (Esc)"
+                aria-label="Cancel rename"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={cancelRename}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        key={item.sessionId}
+        className={`history-popover-item ${item.alreadyOpen ? "is-already-open" : ""} ${
+          item.pinned ? "is-pinned" : ""
+        }`}
+      >
+        <button
+          type="button"
+          className="history-popover-item-main"
+          disabled={Boolean(openingId)}
+          title={item.cwd ? `${item.title}\n${item.cwd}` : item.title}
+          onClick={() => void handleOpenItem(item)}
+        >
+          {item.pinned ? (
+            <Pin size={12} className="history-item-icon is-pinned" />
+          ) : (
+            <MessageSquare size={12} className="history-item-icon" />
+          )}
+          <span className="history-item-copy">
+            <span className="history-item-title">{item.title}</span>
+            {(showProjectBadge || item.alreadyOpen || isBusy) && (
+              <span className="history-item-badges">
+                {showProjectBadge && (
+                  <span className="history-item-project" title={item.cwd}>
+                    <Folder size={9.5} />
+                    <span>{projectName}</span>
+                  </span>
+                )}
+                {item.alreadyOpen && (
+                  <span className="history-item-open-pill">Open</span>
+                )}
+                {isBusy && <span className="history-item-meta">Resuming…</span>}
+              </span>
+            )}
+          </span>
+        </button>
+
+        <div className="history-item-trailing">
+          {relTime && <span className="history-item-time">{relTime}</span>}
+          <div className="history-item-actions">
+            <button
+              type="button"
+              className={`history-row-action-btn ${item.pinned ? "is-active" : ""}`}
+              title={item.pinned ? "Unpin chat" : "Pin chat"}
+              aria-label={item.pinned ? "Unpin chat" : "Pin chat"}
+              disabled={busyMetaId === item.sessionId}
+              onClick={(e) => void handleTogglePin(e, item)}
+            >
+              <Pin size={11} />
+            </button>
+            <button
+              type="button"
+              className="history-row-action-btn"
+              title="Rename chat"
+              aria-label="Rename chat"
+              disabled={busyMetaId === item.sessionId}
+              onClick={(e) => startRename(e, item)}
+            >
+              <Pencil size={11} />
+            </button>
+            <button
+              type="button"
+              className="history-row-action-btn is-danger"
+              title="Remove from NOVA history"
+              aria-label="Remove from NOVA history"
+              disabled={busyMetaId === item.sessionId}
+              onClick={(e) => handleRemoveSingleHistory(e, item)}
+            >
+              <Trash2 size={11} />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="nova-inline-history-wrap" role="region" aria-label={`Past ${providerLabel} chats`}>
+      <div className="nova-inline-history-bar">
+        <div className="nova-inline-history-bar-left">
+          <History size={13} />
+          <span>Past {providerLabel} chats</span>
+          {scopedItemsForChip.length > 0 && (
+            <span className="history-popover-count">
+              {isSearching
+                ? `${matchedTotal}/${scopedItemsForChip.length}`
+                : scopedItemsForChip.length}
+            </span>
+          )}
+        </div>
+        <div className="nova-inline-history-bar-right">
+          <div className="history-search-box nova-inline-history-search">
+            <Search size={12} />
+            <input
+              type="text"
+              placeholder="Search chats…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {query && (
+              <button
+                type="button"
+                className="history-search-clear"
+                aria-label="Clear search"
+                onClick={() => setQuery("")}
+              >
+                <X size={11} />
+              </button>
+            )}
+          </div>
+          {scopedItemsForChip.length > 0 && (
+            <button
+              type="button"
+              className={`history-refresh-btn ${cleanConfirmOpen ? "is-active" : ""}`}
+              title={`Clean ${activeScopeLabel} history`}
+              aria-label={`Clean ${activeScopeLabel} history`}
+              aria-expanded={cleanConfirmOpen}
+              onClick={() => setCleanConfirmOpen((prev) => !prev)}
+            >
+              <Trash2 size={12} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="history-refresh-btn"
+            title="Refresh history"
+            aria-label="Refresh history"
+            disabled={loading}
+            onClick={() => void loadHistory()}
+          >
+            <RefreshCw size={12} className={loading ? "spinning" : undefined} />
+          </button>
+          <button
+            type="button"
+            className="history-refresh-btn"
+            title="Back to workspace"
+            aria-label="Back to workspace"
+            onClick={onClose}
+          >
+            <X size={12} />
+          </button>
+        </div>
+      </div>
+
+      {cleanConfirmOpen && scopedItemsForChip.length > 0 && (
+        <div className="nova-inline-history-clean-bar" role="region" aria-label="Clean history">
+          <span className="nova-inline-history-clean-copy">
+            Clean <strong>{activeScopeLabel}</strong> history from NOVA?
+          </span>
+          <div className="nova-inline-history-clean-actions">
+            {cleanUnpinnedCount > 0 && cleanUnpinnedCount < scopedItemsForChip.length ? (
+              <>
+                <button
+                  type="button"
+                  className="nova-inline-history-clean-btn is-danger"
+                  onClick={() => handleCleanScopedHistory(false)}
+                >
+                  Clear {cleanUnpinnedCount} unpinned
+                </button>
+                <button
+                  type="button"
+                  className="nova-inline-history-clean-btn is-danger"
+                  onClick={() => handleCleanScopedHistory(true)}
+                >
+                  Clear all ({scopedItemsForChip.length})
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="nova-inline-history-clean-btn is-danger"
+                onClick={() => handleCleanScopedHistory(true)}
+              >
+                Clear {scopedItemsForChip.length}{" "}
+                {scopedItemsForChip.length === 1 ? "chat" : "chats"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="nova-inline-history-clean-btn"
+              onClick={() => setCleanConfirmOpen(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {(openProjectChips.length > 0 || otherItems.length > 0) && (
+        <div className="nova-inline-history-chips">
+          <div className="history-scope-tabs" role="tablist" aria-label="Filter by project">
+            {openProjectChips.length > 1 && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveProjectKey === "all"}
+                className={`history-scope-tab ${effectiveProjectKey === "all" ? "is-active" : ""}`}
+                onClick={() => handleSelectProject("all")}
+              >
+                <span>All</span>
+              </button>
+            )}
+            {openProjectChips.map((proj) => {
+              const isActive = effectiveProjectKey === proj.key;
+              return (
+                <button
+                  key={proj.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  className={`history-scope-tab ${isActive ? "is-active" : ""}`}
+                  title={proj.path}
+                  onClick={() => handleSelectProject(proj.key)}
+                >
+                  <Folder size={10} />
+                  <span>{proj.name}</span>
+                </button>
+              );
+            })}
+            {otherItems.length > 0 && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveProjectKey === OTHER_PROJECTS_SCOPE_KEY}
+                className={`history-scope-tab is-other ${
+                  effectiveProjectKey === OTHER_PROJECTS_SCOPE_KEY ? "is-active" : ""
+                }`}
+                title="Chats from archived or external CLI project folders"
+                onClick={() => handleSelectProject(OTHER_PROJECTS_SCOPE_KEY)}
+              >
+                <Archive size={10} />
+                <span>Other</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {error && <div className="history-popover-empty is-error">{error}</div>}
+      {!error && loading && items.length === 0 && (
+        <div className="history-popover-empty">Loading saved {providerLabel} chats…</div>
+      )}
+      {!error && !loading && matchedTotal === 0 && (
+        <div className="history-popover-empty">
+          {items.length === 0
+            ? `No saved ${providerLabel} chats found.`
+            : isSearching
+              ? "No chats match your search."
+              : effectiveProjectKey === OTHER_PROJECTS_SCOPE_KEY
+                ? "No chats from other folders."
+                : `No saved ${providerLabel} chats found for ${
+                    selectedProjectChip?.name || "open projects"
+                  }.`}
+        </div>
+      )}
+
+      {matchedTotal > 0 && (
+        <div className="nova-inline-history-list">
+          {pinnedItems.length > 0 ? (
+            <>
+              <div className="history-section-label">
+                <Pin size={9.5} />
+                <span>Pinned</span>
+              </div>
+              {pinnedItems.map(renderSessionRow)}
+              {recentItems.length > 0 && (
+                <div className="history-section-label">
+                  <span>Recent</span>
+                </div>
+              )}
+              {recentItems.map(renderSessionRow)}
+            </>
+          ) : (
+            recentItems.map(renderSessionRow)
+          )}
+
+          {remainingBrowsable > 0 && (
+            <div className="history-load-more-wrap">
+              <button
+                type="button"
+                className="history-load-more-btn"
+                onClick={() =>
+                  setRecentLimit((prev) =>
+                    Math.min(HISTORY_CHATS_BROWSE_CAP, prev + HISTORY_CHATS_PAGE_SIZE)
+                  )
+                }
+              >
+                <ChevronDown size={12} />
+                <span>Show more</span>
+                <span className="history-load-more-count">+{remainingBrowsable}</span>
+              </button>
+            </div>
+          )}
+          {remainingBrowsable === 0 && hiddenBeyondBrowseCap > 0 && !isSearching && (
+            <div className="history-cap-hint">
+              Showing latest {HISTORY_CHATS_BROWSE_CAP} · Search to find {hiddenBeyondBrowseCap} older{" "}
+              {hiddenBeyondBrowseCap === 1 ? "chat" : "chats"}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
   workspacePath,
+  provider = "agy",
   label,
   align = "left",
   onSelectSession,
 }) => {
+  const providerLabel = getProviderHistoryLabel(provider);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
@@ -105,18 +897,25 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
     setError(null);
     try {
       // Load all saved sessions once so switching between any project filter is instant (0ms)
-      const res = await novaApi.listPastCliSessions("agy", undefined);
+      const res = await novaApi.listPastCliSessions(provider, undefined);
       if (res.ok) {
-        setItems(sortHistoryItems(res.sessions ?? []));
+        const cutoffs = readDeletedProjectCutoffs();
+        const hiddenIds = readHiddenHistorySessionIds();
+        const visible = (res.sessions ?? []).filter(
+          (s) =>
+            !hiddenIds.has(s.sessionId) &&
+            !isSessionHiddenByDeletedProject(s.cwd, s.updatedAt, cutoffs)
+        );
+        setItems(sortHistoryItems(visible));
       } else {
-        setError(res.error || "Could not load past AGY CLI chats.");
+        setError(res.error || `Could not load past ${providerLabel} chats.`);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load past AGY CLI chats.");
+      setError(err instanceof Error ? err.message : `Could not load past ${providerLabel} chats.`);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [provider]);
 
   useEffect(() => {
     if (open) {
@@ -258,7 +1057,8 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
       const res = await novaApi.openPastCliSession(
         item.sessionId,
         item.cwd || workspacePath,
-        item.title
+        item.title,
+        provider
       );
       if (res.ok && res.session) {
         setOpen(false);
@@ -545,10 +1345,10 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
             ? "nova-btn nova-btn-ghost nova-btn-xs"
             : `nova-icon-btn history-trigger-btn ${open ? "is-open" : ""}`
         }
-        aria-label={label ?? "Resume past AGY CLI chat"}
+        aria-label={label ?? `Resume past ${providerLabel} chat`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title="Past AGY CLI chats"
+        title={`Past ${providerLabel} chats`}
         onClick={handleToggle}
       >
         <History size={label ? 12 : 13} />
@@ -571,12 +1371,12 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
               visibility: position ? "visible" : "hidden",
             }}
             role="dialog"
-            aria-label="Past AGY CLI chats"
+            aria-label={`Past ${providerLabel} chats`}
           >
             <div className="history-popover-head">
               <div className="history-popover-title">
                 <History size={13} />
-                <span>Past AGY CLI chats</span>
+                <span>Past {providerLabel} chats</span>
                 {items.length > 0 && (
                   <span className="history-popover-count">
                     {isSearching || effectiveProjectKey !== "all"
@@ -685,15 +1485,15 @@ export const PastCliHistoryPopover: React.FC<PastCliHistoryPopoverProps> = ({
 
             {error && <div className="history-popover-empty is-error">{error}</div>}
             {!error && loading && items.length === 0 && (
-              <div className="history-popover-empty">Loading saved AGY CLI chats…</div>
+              <div className="history-popover-empty">Loading saved {providerLabel} chats…</div>
             )}
             {!error && !loading && matchedTotal === 0 && (
               <div className="history-popover-empty">
                 {items.length === 0
-                  ? "No saved AGY CLI chats found."
+                  ? `No saved ${providerLabel} chats found.`
                   : isSearching
                     ? "No chats match your search."
-                    : `No saved AGY CLI chats found for ${selectedProjectChip?.name || "this project"}.`}
+                    : `No saved ${providerLabel} chats found for ${selectedProjectChip?.name || "this project"}.`}
               </div>
             )}
 
