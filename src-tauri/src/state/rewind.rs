@@ -444,10 +444,14 @@ pub fn build_rewind_context_prompt(
     ))
 }
 
-fn is_agy_session(sess: &AgentSession) -> bool {
-    sess.runtime_provider == Some(AgentProvider::Agy)
-        || sess.agent.eq_ignore_ascii_case("agy")
-        || sess.agent.eq_ignore_ascii_case("antigravity")
+fn is_rewindable_cli_session(sess: &AgentSession) -> bool {
+    matches!(
+        sess.runtime_provider,
+        Some(AgentProvider::Agy | AgentProvider::CodexCli | AgentProvider::ClaudeCli)
+    ) || matches!(
+        sess.agent.to_ascii_lowercase().as_str(),
+        "agy" | "antigravity" | "codex" | "codex_cli" | "claude" | "claude_code" | "claude_cli"
+    )
 }
 
 fn effective_turns_for_session(sess: &AgentSession) -> Vec<SessionTurn> {
@@ -500,8 +504,8 @@ fn compute_rewind_plan_locked(
         })
         .ok_or_else(|| "Conversation not found".to_string())?;
 
-    if !is_agy_session(sess) {
-        return Err("Undo to this point currently supports Antigravity CLI sessions first.".into());
+    if !is_rewindable_cli_session(sess) {
+        return Err("Undo to this point supports Antigravity, Codex, and Claude Code CLI sessions.".into());
     }
     if sess.status == "active" || sess.status == "waiting_approval" {
         return Err("Wait for the active turn to finish (or stop it) before rewinding.".into());
@@ -936,5 +940,67 @@ mod tests {
         assert!(ctx.contains("Inspect config"));
         assert!(ctx.contains("Checked settings.json"));
         assert!(ctx.contains("Turn 1"));
+    }
+
+    #[test]
+    fn rewindable_cli_session_covers_agy_codex_and_claude() {
+        let base_session = |runtime_provider: Option<AgentProvider>, agent: &str| AgentSession {
+            conversation_id: "conv-1".into(),
+            agent: agent.into(),
+            runtime_provider,
+            runtime_sandbox: None,
+            runtime_approval: None,
+            runtime_model: None,
+            runtime_effort: None,
+            runtime_permission_preset: None,
+            workspace_path: ".".into(),
+            workspace_name: "ws".into(),
+            git_branch: None,
+            model_name: None,
+            custom_title: None,
+            last_user_input: None,
+            status: "completed".into(),
+            phase: "done".into(),
+            current_focus: None,
+            mid_process_note: None,
+            latest_thinking: None,
+            latest_output: None,
+            plan_steps: Vec::new(),
+            focus_groups: Vec::new(),
+            question_exchanges: Vec::new(),
+            artifacts: Vec::new(),
+            turns: Vec::new(),
+            transcript_path: None,
+            queued_messages: Vec::new(),
+            stop_requested: false,
+            bg_running: false,
+            cli_conversation_id: None,
+            last_error: None,
+            active_tool: None,
+            steps: Vec::new(),
+            diffs: Vec::new(),
+            subagents: Vec::new(),
+            process_chain: Vec::new(),
+            started_at: String::new(),
+            updated_at: String::new(),
+            commands_count: 0,
+            files_touched_count: 0,
+            context_used_tokens: None,
+            context_window_tokens: None,
+            available_commands: Vec::new(),
+            runtime_sandbox_enabled: false,
+            runtime_extra_dirs: Vec::new(),
+            runtime_custom_agent: None,
+            runtime_service_tier: None,
+            runtime_orchestrator_planner: None,
+            runtime_orchestrator_executor: None,
+            rewind_context_prompt: None,
+            fork_on_next_turn: false,
+        };
+
+        assert!(is_rewindable_cli_session(&base_session(Some(AgentProvider::Agy), "agy")));
+        assert!(is_rewindable_cli_session(&base_session(Some(AgentProvider::CodexCli), "codex_cli")));
+        assert!(is_rewindable_cli_session(&base_session(Some(AgentProvider::ClaudeCli), "claude_cli")));
+        assert!(!is_rewindable_cli_session(&base_session(None, "Antigravity App")));
     }
 }

@@ -2761,6 +2761,65 @@ pub async fn run_agy_conversations_action(
     Ok((out, overview))
 }
 
+/// Validates an Antigravity conversation ID before passing it to `agy conversations clean`.
+pub fn validate_agy_conversation_id(raw: &str) -> Result<String, String> {
+    let clean = raw.trim();
+    if clean.len() < 4 || clean.len() > 128 || clean.starts_with('-') {
+        return Err("Invalid Antigravity conversation ID.".into());
+    }
+    if !clean
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("Invalid Antigravity conversation ID.".into());
+    }
+    Ok(clean.to_string())
+}
+
+/// Permanently deletes specific Antigravity conversations on disk via `agy conversations clean --yes <id...>`.
+pub async fn delete_agy_conversations(
+    ids: &[String],
+) -> Result<(Vec<String>, Vec<(String, String)>), String> {
+    let mut unique_ids = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for raw in ids {
+        let valid = validate_agy_conversation_id(raw)?;
+        if seen.insert(valid.clone()) {
+            unique_ids.push(valid);
+        }
+    }
+    if unique_ids.is_empty() {
+        return Err("At least one conversation ID is required.".into());
+    }
+    let cli = agy::resolve_cli_path()
+        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+
+    let mut deleted = Vec::new();
+    let mut failed = Vec::new();
+    for chunk in unique_ids.chunks(25) {
+        let mut args: Vec<&str> = vec!["conversations", "clean", "--yes"];
+        args.extend(chunk.iter().map(String::as_str));
+        match run_agy_subcommand(&cli, &args, 45).await {
+            Ok(_) => deleted.extend(chunk.iter().cloned()),
+            Err(_) => {
+                // Fall back to single-ID clean so an already-deleted ID doesn't block valid siblings.
+                for id in chunk {
+                    match run_agy_subcommand(&cli, &["conversations", "clean", "--yes", id], 20)
+                        .await
+                    {
+                        Ok(_) => deleted.push(id.clone()),
+                        Err(err) if err.to_ascii_lowercase().contains("not found") => {
+                            deleted.push(id.clone());
+                        }
+                        Err(err) => failed.push((id.clone(), err)),
+                    }
+                }
+            }
+        }
+    }
+    Ok((deleted, failed))
+}
+
 /// Starts or stops the `agy remote-control` background daemon.
 pub async fn manage_agy_remote_control(
     action: &str,
@@ -3911,5 +3970,19 @@ mod tests {
         assert!(validate_mic_serve_addr("192.168.1.5:4713").is_err());
         assert!(validate_mic_serve_addr("127.0.0.1:80").is_err());
         assert!(validate_mic_serve_addr("127.0.0.1").is_err());
+    }
+
+    #[test]
+    fn validate_agy_conversation_id_and_delete_guard() {
+        assert_eq!(
+            validate_agy_conversation_id(" 7a40568a-9360-471a-9c15-1592b917046e ").unwrap(),
+            "7a40568a-9360-471a-9c15-1592b917046e"
+        );
+        for bad in ["", "abc", "--yes", "--older-than", "../foo", "a/b", "id with spaces"] {
+            assert!(
+                validate_agy_conversation_id(bad).is_err(),
+                "expected invalid id rejection for {bad:?}"
+            );
+        }
     }
 }

@@ -896,11 +896,33 @@ fn is_nova_cli_session_origin(
 }
 
 fn is_cli_hook_event(env: &NormalizedHookEnvelope, transcript_path: Option<&str>) -> bool {
-    transcript_path.is_some_and(is_antigravity_cli_transcript)
+    env.agent.eq_ignore_ascii_case("codex")
+        || env.agent.eq_ignore_ascii_case("claude")
+        || env.agent.eq_ignore_ascii_case("claude_code")
+        || transcript_path.is_some_and(is_antigravity_cli_transcript)
         || env.process_chain.iter().any(|process| {
-            let name = process.name.rsplit(['\\', '/']).next().unwrap_or(&process.name);
-            name.eq_ignore_ascii_case("agy.exe") || name.eq_ignore_ascii_case("agy")
+            let name = process
+                .name
+                .rsplit(['\\', '/'])
+                .next()
+                .unwrap_or(&process.name);
+            name.eq_ignore_ascii_case("agy.exe")
+                || name.eq_ignore_ascii_case("agy")
+                || name.eq_ignore_ascii_case("codex.exe")
+                || name.eq_ignore_ascii_case("codex")
+                || name.eq_ignore_ascii_case("claude.exe")
+                || name.eq_ignore_ascii_case("claude")
         })
+}
+
+fn hook_cli_provider(agent: &str) -> AgentProvider {
+    if agent.eq_ignore_ascii_case("codex") {
+        AgentProvider::CodexCli
+    } else if agent.eq_ignore_ascii_case("claude") || agent.eq_ignore_ascii_case("claude_code") {
+        AgentProvider::ClaudeCli
+    } else {
+        AgentProvider::Agy
+    }
 }
 
 #[derive(Default, Debug)]
@@ -2100,6 +2122,65 @@ impl AppCore {
         Ok(updated)
     }
 
+    pub fn running_session_ids(&self) -> std::collections::HashSet<String> {
+        let g = self.inner.lock().unwrap();
+        let mut running = std::collections::HashSet::new();
+        for s in &g.sessions {
+            if s.bg_running || g.bg_pids.contains_key(&s.conversation_id) {
+                running.insert(s.conversation_id.clone());
+                if let Some(cli_id) = &s.cli_conversation_id {
+                    running.insert(cli_id.clone());
+                }
+            }
+        }
+        running
+    }
+
+    pub fn purge_deleted_sessions(&self, session_ids: &[String]) {
+        if session_ids.is_empty() {
+            return;
+        }
+        let targets: std::collections::HashSet<&str> =
+            session_ids.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+        if targets.is_empty() {
+            return;
+        }
+        let mut stale_pids: Vec<u32> = Vec::new();
+        {
+            let mut g = self.inner.lock().unwrap();
+            for id in &targets {
+                g.chat_metadata.remove(*id);
+            }
+            let mut removed_cids = Vec::new();
+            g.sessions.retain(|s| {
+                let matches = targets.contains(s.conversation_id.as_str())
+                    || s.cli_conversation_id
+                        .as_deref()
+                        .is_some_and(|cli_id| targets.contains(cli_id));
+                let is_running = s.bg_running;
+                if matches && !is_running {
+                    removed_cids.push(s.conversation_id.clone());
+                    if let Some(cli_id) = &s.cli_conversation_id {
+                        removed_cids.push(cli_id.clone());
+                    }
+                    false
+                } else {
+                    true
+                }
+            });
+            for cid in removed_cids {
+                if let Some(worker) = g.acp_workers.remove(&cid) {
+                    stale_pids.push(worker.client.pid());
+                }
+            }
+        }
+        for pid in stale_pids {
+            let _ = kill_owned_child_tree(pid);
+        }
+        self.persist();
+        self.broadcast_snapshot(None);
+    }
+
     pub fn snapshot(&self) -> NovaSnapshot {
         // Clone lightweight in-memory state first so blocking I/O never holds `self.inner.lock()`.
         let (
@@ -2611,17 +2692,38 @@ impl AppCore {
                 }
                 (pos, false)
             } else {
-                let agy_default_preset = cli_hook_event.then(|| {
-                    let configured = g
-                        .settings
-                        .agent_configs
-                        .get("agy")
-                        .and_then(|cfg| {
+                let cli_provider = cli_hook_event.then(|| hook_cli_provider(&env.agent));
+                let cli_default_preset = cli_provider.map(|provider| match provider {
+                    AgentProvider::Agy => {
+                        let configured = g.settings.agent_configs.get("agy").and_then(|cfg| {
                             cfg.default_permission
                                 .as_deref()
                                 .or(cfg.last_used_permission.as_deref())
                         });
-                    crate::agents::agy::normalize_permission_preset(configured).to_string()
+                        crate::agents::agy::normalize_permission_preset(configured).to_string()
+                    }
+                    AgentProvider::CodexCli => g
+                        .settings
+                        .agent_configs
+                        .get("codex_cli")
+                        .and_then(|cfg| {
+                            cfg.default_permission
+                                .as_deref()
+                                .or(cfg.last_used_permission.as_deref())
+                        })
+                        .unwrap_or("ask")
+                        .to_string(),
+                    AgentProvider::ClaudeCli => g
+                        .settings
+                        .agent_configs
+                        .get("claude_cli")
+                        .and_then(|cfg| {
+                            cfg.default_permission
+                                .as_deref()
+                                .or(cfg.last_used_permission.as_deref())
+                        })
+                        .unwrap_or("default")
+                        .to_string(),
                 });
                 let saved_custom_title = g
                     .chat_metadata
@@ -2632,12 +2734,12 @@ impl AppCore {
                     AgentSession {
                         conversation_id: env.conversation_id.clone(),
                         agent: env.agent.clone(),
-                        runtime_provider: cli_hook_event.then_some(AgentProvider::Agy),
+                        runtime_provider: cli_provider,
                         runtime_sandbox: None,
                         runtime_approval: None,
                         runtime_model: None,
                         runtime_effort: None,
-                        runtime_permission_preset: agy_default_preset,
+                        runtime_permission_preset: cli_default_preset,
                         workspace_path: env.workspace_path.clone(),
                         workspace_name: workspace_name.clone(),
                         git_branch: env.git_branch.clone(),
@@ -2680,6 +2782,7 @@ impl AppCore {
                         runtime_orchestrator_planner: None,
                         runtime_orchestrator_executor: None,
                         rewind_context_prompt: None,
+                        fork_on_next_turn: false,
                     },
                 );
                 (0, true)
@@ -2720,7 +2823,7 @@ impl AppCore {
                 let sess = &mut g.sessions[idx];
                 if cli_hook_event {
                     if sess.runtime_provider.is_none() {
-                        sess.runtime_provider = Some(AgentProvider::Agy);
+                        sess.runtime_provider = Some(hook_cli_provider(&env.agent));
                     }
                     if sess.cli_conversation_id.is_none() {
                         sess.cli_conversation_id = Some(env.conversation_id.clone());
@@ -4413,6 +4516,7 @@ impl AppCore {
                         let still_turning = {
                             let g = core_bg.inner.lock().unwrap();
                             g.acp_workers.get(&cid_bg).is_some_and(|w| w.turn_active)
+                                || g.bg_pids.contains_key(&cid_bg)
                         };
                         if !still_turning || tokio::time::Instant::now() >= deadline {
                             break;
@@ -5096,6 +5200,7 @@ mod tests {
             runtime_orchestrator_planner: None,
             runtime_orchestrator_executor: None,
             rewind_context_prompt: None,
+            fork_on_next_turn: false,
         };
 
         let stale_ins = TranscriptInsights {
@@ -5323,6 +5428,7 @@ mod tests {
         let descriptors = crate::agents::build_agent_descriptors();
         assert!(descriptors.iter().any(|d| d.id == AgentProvider::Agy));
         assert!(descriptors.iter().any(|d| d.id == AgentProvider::CodexCli));
+        assert!(descriptors.iter().any(|d| d.id == AgentProvider::ClaudeCli));
         let agy = descriptors
             .iter()
             .find(|d| d.id == AgentProvider::Agy)

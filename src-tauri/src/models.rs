@@ -342,6 +342,8 @@ pub struct AgentAccountProfile {
     #[serde(default)]
     pub codex_home: Option<String>,
     #[serde(default)]
+    pub claude_config_dir: Option<String>,
+    #[serde(default)]
     pub email: Option<String>,
     #[serde(default)]
     pub plan_type: Option<String>,
@@ -387,6 +389,8 @@ pub struct AgentDefaultConfig {
     pub custom_agent: Option<String>,
     #[serde(default)]
     pub active_account_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_account_label: Option<String>,
     #[serde(default)]
     pub accounts: Vec<AgentAccountProfile>,
 }
@@ -411,6 +415,7 @@ impl Default for AgentDefaultConfig {
             sandbox_enabled: false,
             custom_agent: None,
             active_account_id: None,
+            default_account_label: None,
             accounts: Vec::new(),
         }
     }
@@ -849,6 +854,8 @@ pub struct AgentSession {
     pub runtime_orchestrator_executor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rewind_context_prompt: Option<String>,
+    #[serde(default)]
+    pub fork_on_next_turn: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
