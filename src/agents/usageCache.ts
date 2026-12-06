@@ -18,6 +18,47 @@ export function getCachedAgentUsage(provider: AgentProvider): UsageCacheEntry | 
   return usageCache[provider] ?? null;
 }
 
+export function supportsLiveCliUsage(provider: AgentProvider): boolean {
+  return provider === "agy" || provider === "codex_cli";
+}
+
+export function hasExpiredResetWindow(
+  usage: AgentUsageSnapshot | null,
+  nowMs: number = Date.now()
+): boolean {
+  if (!usage?.windows?.length) return false;
+  const minRealResetTs = Date.UTC(2000, 0, 1);
+  return usage.windows.some((win) => {
+    if (!win.resetsAt) return false;
+    const ts = Date.parse(win.resetsAt);
+    return Number.isFinite(ts) && ts > minRealResetTs && ts <= nowMs;
+  });
+}
+
+export async function refreshAgentUsageIfStale(
+  provider: AgentProvider,
+  maxAgeMs: number,
+  options?: { background?: boolean }
+): Promise<UsageCacheEntry | null> {
+  if (!supportsLiveCliUsage(provider)) {
+    return null;
+  }
+  const existing = getCachedAgentUsage(provider);
+  if (
+    existing &&
+    Date.now() - existing.fetchedAt < maxAgeMs &&
+    !hasExpiredResetWindow(existing.data)
+  ) {
+    return existing;
+  }
+  const entry = await fetchAgentUsage(provider, {
+    force: true,
+    background: options?.background,
+  });
+  primeAgentUsage(provider, entry.data, entry.fetchedAt);
+  return entry;
+}
+
 /**
  * Seeds the in-memory usage cache with an already-fetched snapshot (avoiding a redundant CLI call)
  * and notifies any other open NOVA windows to refresh.
@@ -36,7 +77,7 @@ export function primeAgentUsage(
   try {
     localStorage.setItem(
       USAGE_INVALIDATE_STORAGE_KEY,
-      JSON.stringify({ provider, ts: fetchedAt })
+      JSON.stringify({ provider, ts: fetchedAt, data })
     );
   } catch {
     // ignore storage errors
@@ -99,7 +140,7 @@ export async function fetchAgentUsage(
 
 export function useAgentUsage(
   provider: AgentProvider,
-  options?: { autoFetch?: boolean }
+  options?: { autoFetch?: boolean; background?: boolean }
 ): {
   usage: AgentUsageSnapshot | null;
   fetchedAt: number;
@@ -108,6 +149,7 @@ export function useAgentUsage(
   refresh: (force?: boolean) => Promise<void>;
 } {
   const autoFetch = options?.autoFetch ?? false;
+  const background = Boolean(options?.background);
   const [usage, setUsage] = useState<AgentUsageSnapshot | null>(
     () => getCachedAgentUsage(provider)?.data ?? null
   );
@@ -131,7 +173,11 @@ export function useAgentUsage(
       setLoading(true);
       setError(null);
       try {
-        const entry = await fetchAgentUsage(provider, { force });
+        const expiredReset = !force && hasExpiredResetWindow(getCachedAgentUsage(provider)?.data ?? null);
+        const entry = await fetchAgentUsage(provider, {
+          force: force || expiredReset,
+          background: force ? false : background,
+        });
         if (providerRef.current === provider) {
           setUsage(entry.data);
           setFetchedAt(entry.fetchedAt);
@@ -148,7 +194,7 @@ export function useAgentUsage(
         }
       }
     },
-    [provider]
+    [background, provider]
   );
 
   useEffect(() => {
@@ -178,9 +224,23 @@ export function useAgentUsage(
     const onStorage = (ev: StorageEvent) => {
       if (ev.key !== USAGE_INVALIDATE_STORAGE_KEY || !ev.newValue) return;
       try {
-        const parsed = JSON.parse(ev.newValue) as { provider?: AgentProvider };
+        const parsed = JSON.parse(ev.newValue) as {
+          provider?: AgentProvider;
+          ts?: number;
+          data?: AgentUsageSnapshot;
+        };
         if (parsed.provider === providerRef.current) {
-          onInvalidate(parsed.provider);
+          if (parsed.data) {
+            const entry: UsageCacheEntry = {
+              data: parsed.data,
+              fetchedAt: typeof parsed.ts === "number" ? parsed.ts : Date.now(),
+            };
+            usageCache[parsed.provider] = entry;
+            delete inflightUsage[parsed.provider];
+            onPrime(parsed.provider, entry);
+          } else {
+            onInvalidate(parsed.provider);
+          }
         }
       } catch {
         // ignore malformed storage event

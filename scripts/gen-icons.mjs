@@ -3,7 +3,7 @@
 // - Circular silhouette (no squircle box) with dark obsidian inner disc behind core/ring gap
 // - Violet (#a78bfa) ambient aura & sleek circular orbital ring
 // - Solid purple (#a78bfa) core
-// - Coucou-style 3D spherical rounded-pill eyes
+// - 3D spherical rounded-pill eyes
 // - Lower-right orbiting white moon with violet-white lunar glow (clean on dark & light taskbars)
 import fs from "node:fs";
 import path from "node:path";
@@ -80,7 +80,7 @@ function renderNovaMascotPng(size) {
   );
   const coreR = baseR * 0.94;
 
-  // Coucou spherical eye constants from NovaOrb.tsx
+  // Spherical eye constants from NovaOrb.tsx
   const EYE_SP = 0.34;
   const EYE_P = 0.06;
   const eyeW = Math.max(size <= 24 ? 1.8 : 0, orbSize * 0.094);

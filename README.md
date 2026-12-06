@@ -10,7 +10,7 @@ See [INTERVIEW.md](./INTERVIEW.md) for the complete 25-decision personalization 
 - **Detachable Desktop Floating Orb / Mini HUD** (`?surface=orb`).
 - **1st-Class Antigravity Hook Integration (`nova-hook.exe`)**:
   - Sub-250ms fail-open native Rust CLI relay (`target/release/nova-hook.exe`).
-  - Safe `~/.gemini/config/hooks.json` diff-preview installer with dated backups & Coucou co-existence toggle.
+  - Safe `~/.gemini/config/hooks.json` diff-preview installer with dated backups that preserves unrelated agent hooks.
   - **Mission Control**: Parallel workspace & subagent tracking, git branch badges, live unified file diffs, and 1-click Window/IDE jump.
   - **All 4 Smart Approval Upgrades**: Command Risk Analyzer, 1-Click Scoped Rule Builder, Inline File-Write Diff Preview, and Safe Auto-Approve Rules.
 - **Unified Raycast-Style Command Bar (`Ctrl+Alt+Space`)** with AltGr layout guard.

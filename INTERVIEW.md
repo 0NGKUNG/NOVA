@@ -1,6 +1,6 @@
 # NOVA — Product & Personalization Interview Spec
 
-> Recorded live one-by-one to define the custom architecture, UX, workflows, and personal style of **NOVA** (evolving beyond Coucou).
+> Recorded live one-by-one to define the custom architecture, UX, workflows, and personal style of **NOVA**.
 
 ## Interview Responses
 
@@ -9,7 +9,7 @@
 - **Answer:** **NOVA** (`nova-hook` CLI relay & brand identity).
 
 ### 2. Companion / Avatar Persona
-- **Question:** Instead of Coucou's Mochi, how should NOVA visually represent itself in the island?
+- **Question:** How should NOVA visually represent itself in the island?
 - **Answer:** **Switchable** — Animated **NOVA AI Core/Orb** (reactive rings, pulse, voice waveform) + optional **Pro Minimal HUD** mode.
 
 ### 3. Visual Theme & Materials
@@ -45,7 +45,7 @@
 - **Answer:** **Mission Control View** — track multiple parallel Antigravity workspaces, subagents/swarms, branch names, and queued approvals side-by-side.
 
 ### 11. Permission & Approval Card Upgrades
-- **Question:** Which smart approval features should NOVA add beyond Coucou's basic Allow/Deny?
+- **Question:** Which smart approval features should NOVA add beyond basic Allow/Deny?
 - **Answer:** **All 4 upgrades** — Command Risk Analyzer + 1-Click Scoped Rule Builder + Inline File-Write Diff Preview + Configurable Safe Auto-Approve Rules.
 
 ### 12. Editor & Terminal Jump
@@ -70,7 +70,7 @@
 
 ### 17. Languages & Bilingual Code-Switching
 - **Question:** Which language(s) should NOVA's voice dictation, AI cleanup, and UI optimize for?
-- **Answer:** **Bilingual Thai + English** (seamless Thai + English technical code-switching in dictation/AI cleanup, plus full **English / ไทย UI toggle** — fixing Coucou Windows's missing Thai localization!).
+- **Answer:** **Bilingual Thai + English** (seamless Thai + English technical code-switching in dictation/AI cleanup, plus a full **English / ไทย UI toggle**).
 
 ### 18. Meeting Notetaker & Voice Commands
 - **Question:** Beyond dictation, how should NOVA handle voice notes, calls, and spoken commands?

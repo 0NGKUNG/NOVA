@@ -12,12 +12,18 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { AgyDesktopAppPolicies, CalendarWeekStart, NovaSnapshot, TimeFormat } from "../types";
+import {
+  AgyDesktopAppPolicies,
+  CalendarWeekStart,
+  NovaSnapshot,
+  TimeFormat,
+} from "../types";
 import { novaApi } from "../lib/novaClient";
 import { normalizeCalendarDotTags, normalizeCalendarTags } from "../lib/calendarStore";
 import { Nova } from "../components/Nova";
 import { NovaSelect, NovaSwitch, SettingRow, StatusBanner } from "../components/NovaSwitch";
 import { AgentsFocusTarget, AgentsSettingsSection } from "../components/AgentsSettingsSection";
+import type { AgyDesktopAppHooksExtras } from "../components/AgyWorkspaceAdminSection";
 import { ChatSettingsSection } from "../components/ChatSettingsSection";
 
 interface HubSurfaceProps {
@@ -182,7 +188,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
       id: "agents",
       label: "Agents",
         keywords:
-        "agents cli agy codex antigravity app desktop hooks.json backup rules auto-approve risk turbo preset activity pill chime coucou default model effort permission usage sandbox accounts plugins skills mcp servers settings.json tier version update switch account login custom agents trusted workspaces conversations compact clean remote control rules AGENTS.md GEMINI.md",
+        "agents cli agy codex antigravity app desktop hooks.json backup rules auto-approve risk turbo preset activity pill chime default model effort permission usage sandbox account plugins skills mcp servers settings.json tier version update login custom agents trusted workspaces conversations compact clean remote control rules AGENTS.md GEMINI.md",
       icon: <Cpu size={15} />,
     },
     {
@@ -242,7 +248,29 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
     );
   };
 
-  const renderAppHooksPanel = (desktopPolicies?: AgyDesktopAppPolicies) => (
+  const renderAppHooksPanel = (
+    desktopPolicies?: AgyDesktopAppPolicies,
+    extras?: AgyDesktopAppHooksExtras
+  ) => {
+    const canEditPolicies = Boolean(extras?.onUpdateDesktopPolicies);
+    const presetSelectVal = (() => {
+      switch (desktopPolicies?.permissionPreset) {
+        case "turbo":
+          return "AGENT_PERMISSION_PRESET_TURBO";
+        case "auto":
+          return "AGENT_PERMISSION_PRESET_AUTO";
+        case "request_review":
+          return "AGENT_PERMISSION_PRESET_REVIEW";
+        case "plan":
+          return "AGENT_PERMISSION_PRESET_PLAN";
+        case "custom":
+          return "AGENT_PERMISSION_PRESET_CUSTOM";
+        default:
+          return "AGENT_PERMISSION_PRESET_TURBO";
+      }
+    })();
+
+    return (
     <section className="agent-rail-panel agent-panel-enter" role="tabpanel">
       <div className="agent-rail-panel-head">
         <div>
@@ -254,9 +282,6 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
             {[
               presetLabel || "Antigravity Desktop App",
               hooksFileName,
-              agyHooks.coucouDetected
-                ? `Coucou ${agyHooks.coucouEnabled ? "Enabled" : "Paused"}`
-                : null,
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -284,19 +309,6 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
             </button>
           )}
 
-          {agyHooks.coucouDetected && (
-            <button
-              type="button"
-              className="nova-btn nova-btn-ghost nova-btn-xs"
-              onClick={() =>
-                void novaApi.applyAntigravityHooks(
-                  agyHooks.coucouEnabled ? "disable_coucou" : "enable_coucou"
-                )
-              }
-            >
-              {agyHooks.coucouEnabled ? "Pause Coucou" : "Resume Coucou"}
-            </button>
-          )}
         </div>
       </div>
 
@@ -411,57 +423,188 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
             <div>
               <h4>Desktop App Policies</h4>
               <p className="agent-rail-panel-desc">
-                Live read-only view from Antigravity App <code>config.json</code>.
+                {canEditPolicies
+                  ? "Live controls synced with Antigravity App config.json (saves dated backup)."
+                  : "Live read-only view from Antigravity App config.json."}
               </p>
             </div>
-            {desktopPolicies.configPath && (
-              <button
-                type="button"
-                className="nova-btn nova-btn-ghost nova-btn-xs"
-                title={desktopPolicies.configPath}
-                onClick={() => {
-                  const dir = desktopPolicies.configPath.replace(/[\\/][^\\/]+$/, "");
-                  void novaApi.openExternalUrl(dir || desktopPolicies.configPath);
-                }}
-              >
-                Open config folder
-              </button>
-            )}
+            <div className="nova-btn-group">
+              {desktopPolicies.configPath && extras?.onOpenJsonEditor && (
+                <button
+                  type="button"
+                  className="nova-btn nova-btn-ghost nova-btn-xs"
+                  onClick={() =>
+                    extras.onOpenJsonEditor!("Shared config.json", desktopPolicies.configPath)
+                  }
+                >
+                  Edit config.json
+                </button>
+              )}
+              {desktopPolicies.configPath && (
+                <button
+                  type="button"
+                  className="nova-btn nova-btn-ghost nova-btn-xs"
+                  title={desktopPolicies.configPath}
+                  onClick={() => {
+                    const dir = desktopPolicies.configPath.replace(/[\\/][^\\/]+$/, "");
+                    void novaApi.openExternalUrl(dir || desktopPolicies.configPath);
+                  }}
+                >
+                  Open config folder
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="agy-policy-grid">
             <div className="agy-policy-cell">
               <span className="agy-policy-key">Permission Preset</span>
-              <span className="agy-policy-val">
-                {formatAppPresetLabel(desktopPolicies.permissionPreset).replace("Preset: ", "")}
-              </span>
+              {canEditPolicies ? (
+                <div className="agy-policy-control">
+                  <NovaSelect
+                    ariaLabel="Desktop App Permission Preset"
+                    value={presetSelectVal}
+                    options={[
+                      { value: "AGENT_PERMISSION_PRESET_TURBO", label: "Turbo" },
+                      { value: "AGENT_PERMISSION_PRESET_AUTO", label: "Auto" },
+                      { value: "AGENT_PERMISSION_PRESET_REVIEW", label: "Review" },
+                      { value: "AGENT_PERMISSION_PRESET_PLAN", label: "Plan" },
+                      { value: "AGENT_PERMISSION_PRESET_CUSTOM", label: "Custom" },
+                    ]}
+                    onChange={(val) =>
+                      void extras!.onUpdateDesktopPolicies!({ permissionPreset: val })
+                    }
+                  />
+                </div>
+              ) : (
+                <span className="agy-policy-val">
+                  {formatAppPresetLabel(desktopPolicies.permissionPreset).replace("Preset: ", "")}
+                </span>
+              )}
             </div>
+
             <div className="agy-policy-cell">
-              <span className="agy-policy-key">Terminal Sandbox</span>
-              <span className="agy-policy-val">
-                {desktopPolicies.enableTerminalSandbox == null
-                  ? "Default"
-                  : desktopPolicies.enableTerminalSandbox
-                    ? "Enabled"
-                    : "Off"}
-              </span>
+              <span className="agy-policy-key">Auto-Execution</span>
+              {canEditPolicies ? (
+                <div className="agy-policy-control">
+                  <NovaSelect
+                    ariaLabel="Desktop App Auto-Execution Policy"
+                    value={desktopPolicies.autoExecutionPolicy || "CASCADE_COMMANDS_AUTO_EXECUTION_AUTO"}
+                    options={[
+                      { value: "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER", label: "Eager" },
+                      { value: "CASCADE_COMMANDS_AUTO_EXECUTION_AUTO", label: "Auto" },
+                      { value: "CASCADE_COMMANDS_AUTO_EXECUTION_OFF", label: "Off" },
+                    ]}
+                    onChange={(val) =>
+                      void extras!.onUpdateDesktopPolicies!({ autoExecutionPolicy: val })
+                    }
+                  />
+                </div>
+              ) : (
+                <span className="agy-policy-val">
+                  {(desktopPolicies.autoExecutionPolicy || "Default")
+                    .replace("CASCADE_COMMANDS_AUTO_EXECUTION_", "")
+                    .toLowerCase()}
+                </span>
+              )}
             </div>
+
             <div className="agy-policy-cell">
               <span className="agy-policy-key">Non-Workspace Files</span>
-              <span className="agy-policy-val">
-                {(desktopPolicies.nonWorkspaceFileAccessPolicy || "Default")
-                  .replace("AGENT_SETTING_POLICY_", "")
-                  .toLowerCase()}
-              </span>
+              {canEditPolicies ? (
+                <div className="agy-policy-control">
+                  <NovaSelect
+                    ariaLabel="Non-Workspace File Access"
+                    value={desktopPolicies.nonWorkspaceFileAccessPolicy || "AGENT_SETTING_POLICY_ASK"}
+                    options={[
+                      { value: "AGENT_SETTING_POLICY_ALLOW", label: "Allow" },
+                      { value: "AGENT_SETTING_POLICY_ASK", label: "Ask" },
+                      { value: "AGENT_SETTING_POLICY_DENY", label: "Deny" },
+                    ]}
+                    onChange={(val) =>
+                      void extras!.onUpdateDesktopPolicies!({
+                        nonWorkspaceFileAccessPolicy: val,
+                      })
+                    }
+                  />
+                </div>
+              ) : (
+                <span className="agy-policy-val">
+                  {(desktopPolicies.nonWorkspaceFileAccessPolicy || "Default")
+                    .replace("AGENT_SETTING_POLICY_", "")
+                    .toLowerCase()}
+                </span>
+              )}
             </div>
+
             <div className="agy-policy-cell">
               <span className="agy-policy-key">Browser JS</span>
-              <span className="agy-policy-val">
-                {(desktopPolicies.browserJsExecutionPolicy || "Default")
-                  .replace("BROWSER_JS_EXECUTION_POLICY_", "")
-                  .toLowerCase()}
-              </span>
+              {canEditPolicies ? (
+                <div className="agy-policy-control">
+                  <NovaSelect
+                    ariaLabel="Browser JS Execution Policy"
+                    value={desktopPolicies.browserJsExecutionPolicy || "BROWSER_JS_EXECUTION_POLICY_DISABLED"}
+                    options={[
+                      { value: "BROWSER_JS_EXECUTION_POLICY_DISABLED", label: "Disabled" },
+                      { value: "BROWSER_JS_EXECUTION_POLICY_ASK", label: "Ask" },
+                      { value: "BROWSER_JS_EXECUTION_POLICY_ENABLED", label: "Enabled" },
+                    ]}
+                    onChange={(val) =>
+                      void extras!.onUpdateDesktopPolicies!({ browserJsExecutionPolicy: val })
+                    }
+                  />
+                </div>
+              ) : (
+                <span className="agy-policy-val">
+                  {(desktopPolicies.browserJsExecutionPolicy || "Default")
+                    .replace("BROWSER_JS_EXECUTION_POLICY_", "")
+                    .toLowerCase()}
+                </span>
+              )}
             </div>
+
+            <div className="agy-policy-cell">
+              <span className="agy-policy-key">Terminal Sandbox</span>
+              {canEditPolicies ? (
+                <div className="agy-policy-control">
+                  <NovaSwitch
+                    ariaLabel="Desktop App Terminal Sandbox"
+                    checked={Boolean(desktopPolicies.enableTerminalSandbox)}
+                    onChange={(checked) =>
+                      void extras!.onUpdateDesktopPolicies!({ enableTerminalSandbox: checked })
+                    }
+                  />
+                </div>
+              ) : (
+                <span className="agy-policy-val">
+                  {desktopPolicies.enableTerminalSandbox == null
+                    ? "Default"
+                    : desktopPolicies.enableTerminalSandbox
+                      ? "Enabled"
+                      : "Off"}
+                </span>
+              )}
+            </div>
+
+            <div className="agy-policy-cell">
+              <span className="agy-policy-key">Remote Control</span>
+              {canEditPolicies ? (
+                <div className="agy-policy-control">
+                  <NovaSwitch
+                    ariaLabel="Desktop App Remote Control"
+                    checked={Boolean(desktopPolicies.remoteControlEnabled)}
+                    onChange={(checked) =>
+                      void extras!.onUpdateDesktopPolicies!({ remoteControlEnabled: checked })
+                    }
+                  />
+                </div>
+              ) : (
+                <span className="agy-policy-val">
+                  {desktopPolicies.remoteControlEnabled ? "Enabled" : "Off"}
+                </span>
+              )}
+            </div>
+
             <div className="agy-policy-cell">
               <span className="agy-policy-key">Global Grants</span>
               <span className="agy-policy-val">
@@ -510,8 +653,59 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
           )}
         </div>
       )}
+
+      {extras?.hookGroups && (
+        <div className="agy-app-policies-card">
+          <div className="agy-app-policies-head">
+            <div>
+              <h4>All Hook Groups (<code>hooks.json</code>)</h4>
+              <p className="agent-rail-panel-desc">
+                Toggle individual hook groups or edit raw <code>hooks.json</code> directly.
+              </p>
+            </div>
+            {(extras.hooksJsonPath || agyHooks.hooksJsonPath) && extras.onOpenJsonEditor && (
+              <button
+                type="button"
+                className="nova-btn nova-btn-ghost nova-btn-xs"
+                onClick={() =>
+                  extras.onOpenJsonEditor!(
+                    "AGY hooks.json",
+                    extras.hooksJsonPath || agyHooks.hooksJsonPath
+                  )
+                }
+              >
+                Edit hooks.json
+              </button>
+            )}
+          </div>
+          {extras.hookGroups.length === 0 ? (
+            <div className="settings-empty-note">No hook groups found in hooks.json.</div>
+          ) : (
+            <div className="agy-conv-list">
+              {extras.hookGroups.map((hg) => (
+                <div key={hg.name} className="agy-conv-row">
+                  <div style={{ minWidth: 0, flex: "1 1 auto" }}>
+                    <strong style={{ fontSize: 12.5, color: "#f4f3f0" }}>{hg.name}</strong>
+                    <div className="muted-note" style={{ fontSize: 11 }}>
+                      {hg.events.join(" · ") || "no events"}
+                    </div>
+                  </div>
+                  {extras.onToggleHookGroup && (
+                    <NovaSwitch
+                      ariaLabel={`${hg.enabled ? "Disable" : "Enable"} hook group ${hg.name}`}
+                      checked={hg.enabled}
+                      onChange={(checked) => void extras.onToggleHookGroup!(hg.name, checked)}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
+  };
 
   const renderAppRulesPanel = () => (
     <section className="agent-rail-panel agent-panel-enter" role="tabpanel">

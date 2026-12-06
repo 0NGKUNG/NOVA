@@ -153,8 +153,6 @@ function makeSnapshotFixture() {
       hookBinaryExists: false,
       novaInstalled: false,
       novaEnabled: false,
-      coucouDetected: false,
-      coucouEnabled: false,
       detectedAppPreset: "default",
       diffPreview: "",
       proposedJson: "",

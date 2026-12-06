@@ -11,7 +11,10 @@ import {
   FolderPlus,
   Gauge,
   HardDrive,
+  KeyRound,
+  Link2,
   LogIn,
+  Mic,
   Monitor,
   Package,
   Pencil,
@@ -25,39 +28,26 @@ import {
   Shield,
   SlidersHorizontal,
   Sparkles,
+  Terminal,
   Trash2,
+  Wrench,
   X,
 } from "lucide-react";
 import {
-  AgentUsageSnapshot,
   AgyAdminOverview,
+  AgyCustomModelEntry,
   AgyDesktopAppPolicies,
+  AgyHookGroupEntry,
   NovaSnapshot,
 } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { pickDirectoryDialog } from "../lib/nativeDialog";
 import {
-  getCachedAgentUsage,
+  fetchAgentUsage,
   invalidateAndRefreshAgentUsage,
   primeAgentUsage,
 } from "../agents/usageCache";
-import {
-  AgySavedAccountSlot,
-  AgySwitchCommitAction,
-  commitAgyAccountSwitch,
-  compareAgyUsageSnapshots,
-  findAgySlotByEmail,
-  isDefaultAgySlotLabel,
-  loadAgyAccountLedger,
-  loadPendingExternalAgySwitch,
-  setAgyAccountSyncPaused,
-  syncActiveAgyAccountUsage,
-} from "../agents/agyAccountSnapshots";
-import {
-  AgySwitchAccountModal,
-  AgySwitchConfirmContext,
-  AgySwitchModalPhase,
-} from "./AgySwitchAccountModal";
+import { AgySwitchAccountModal, AgySwitchModalPhase } from "./AgySwitchAccountModal";
 import { NovaSelect, NovaSwitch, StatusBanner } from "./NovaSwitch";
 
 function isLikelyGoogleAuthPayload(raw: string): boolean {
@@ -83,12 +73,30 @@ export interface AgyAdminHeaderActions {
   onNotify?: (tone: "info" | "success" | "error", text: string) => void;
 }
 
+export interface AgyDesktopAppHooksExtras {
+  hookGroups?: AgyHookGroupEntry[];
+  hooksJsonPath?: string;
+  onUpdateDesktopPolicies?: (patch: {
+    permissionPreset?: string;
+    autoExecutionPolicy?: string;
+    enableTerminalSandbox?: boolean;
+    nonWorkspaceFileAccessPolicy?: string;
+    browserJsExecutionPolicy?: string;
+    remoteControlEnabled?: boolean;
+  }) => Promise<void>;
+  onToggleHookGroup?: (name: string, enabled: boolean) => Promise<void>;
+  onOpenJsonEditor?: (title: string, filePath: string) => void;
+}
+
 export interface AgyDesktopAppRailIntegration {
   hooksInstalled: boolean;
   hooksFileName: string;
   hooksJsonPath: string;
   approvalRulesCount: number;
-  renderAppHooksPanel: (desktopPolicies?: AgyDesktopAppPolicies) => React.ReactNode;
+  renderAppHooksPanel: (
+    desktopPolicies?: AgyDesktopAppPolicies,
+    extras?: AgyDesktopAppHooksExtras
+  ) => React.ReactNode;
   renderAppRulesPanel: () => React.ReactNode;
 }
 
@@ -228,29 +236,14 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
   const [updatingCli, setUpdatingCli] = useState(false);
   const [resettingWorkers, setResettingWorkers] = useState(false);
 
-  // Interactive 2-step `agy acp --login` modal state + clipboard auto-detect
+  // Interactive `agy acp --login` modal state + clipboard auto-detect
   const [loginPhase, setLoginPhase] = useState<AgySwitchModalPhase>("idle");
   const [pendingAuthUrl, setPendingAuthUrl] = useState<string | null>(null);
   const [authCodeInput, setAuthCodeInput] = useState("");
   const [clipboardDetected, setClipboardDetected] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
-  const [confirmContext, setConfirmContext] = useState<AgySwitchConfirmContext | null>(null);
   const baselineClipboardRef = useRef<string>("");
   const lastTriedClipboardRef = useRef<string>("");
-  const frozenPreviousRef = useRef<AgySavedAccountSlot | null>(null);
-  const pendingResultRef = useRef<{
-    nextUsage: AgentUsageSnapshot | null;
-    nextTier: string | null;
-    nextFetchedAt: number;
-    recycledWorkers: number;
-    baseMessage: string;
-  } | null>(null);
-
-  useEffect(() => {
-    return () => {
-      setAgyAccountSyncPaused(false);
-    };
-  }, []);
 
   // Plugins search & install state
   const [pluginQuery, setPluginQuery] = useState("");
@@ -258,6 +251,8 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
   const [expandedPlugin, setExpandedPlugin] = useState<string | null>(null);
   const [installOpen, setInstallOpen] = useState(false);
   const [installTarget, setInstallTarget] = useState("");
+  const [linkMarketplace, setLinkMarketplace] = useState("");
+  const [linkTarget, setLinkTarget] = useState("");
   const [managingPlugin, setManagingPlugin] = useState(false);
   const [confirmUninstallPlugin, setConfirmUninstallPlugin] = useState<string | null>(null);
 
@@ -272,7 +267,8 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
   const [creatingItem, setCreatingItem] = useState(false);
   const [editor, setEditor] = useState<InlineEditorState | null>(null);
 
-  // Native settings.json rule & workspace editor state
+  // Native shared config.json & CLI settings.json rule + workspace editor state
+  const [ruleScope, setRuleScope] = useState<"shared" | "cli">("shared");
   const [ruleList, setRuleList] = useState<"allow" | "ask" | "deny">("allow");
   const [ruleInput, setRuleInput] = useState("");
   const [mutatingRule, setMutatingRule] = useState(false);
@@ -287,7 +283,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
   const [mcpAdvancedOpen, setMcpAdvancedOpen] = useState(false);
   const [mutatingMcp, setMutatingMcp] = useState(false);
 
-  // Conversations & Remote Control maintenance state
+  // Conversations, Remote Control, Custom Models, TUI Prefs & CLI Ops state
   const [convBusy, setConvBusy] = useState(false);
   const [cleanOpen, setCleanOpen] = useState(false);
   const [cleanPresetKey, setCleanPresetKey] = useState("30d:10");
@@ -295,6 +291,28 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
   const [confirmDeleteBackups, setConfirmDeleteBackups] = useState(false);
   const [rcInstanceInput, setRcInstanceInput] = useState("");
   const [rcBusy, setRcBusy] = useState(false);
+  const [customModelOpen, setCustomModelOpen] = useState(false);
+  const [cmId, setCmId] = useState("");
+  const [cmName, setCmName] = useState("");
+  const [cmUrl, setCmUrl] = useState("");
+  const [cmApiKeyEnv, setCmApiKeyEnv] = useState("");
+  const [cmThinking, setCmThinking] = useState("");
+  const [cliModelDraft, setCliModelDraft] = useState("");
+  const [micAddrInput, setMicAddrInput] = useState("127.0.0.1:4713");
+  const [opsBusy, setOpsBusy] = useState<string | null>(null);
+  const [changelogText, setChangelogText] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (overview?.permissions.cliModel !== undefined) {
+      setCliModelDraft(overview.permissions.cliModel ?? "");
+    }
+  }, [overview?.permissions.cliModel]);
+
+  useEffect(() => {
+    if (overview?.micServe?.addr) {
+      setMicAddrInput(overview.micServe.addr);
+    }
+  }, [overview?.micServe?.addr]);
 
   const loadOverview = useCallback(
     async (wsOverride?: string) => {
@@ -413,243 +431,80 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
     });
   }, [overview?.customAgentEntries, skillFilter, skillQuery]);
 
-  const commitAndFinishSwitch = useCallback(
-    (
-      action: AgySwitchCommitAction,
-      renamePreviousLabel?: string | null,
-      overridePending?: {
-        frozenPrevious: AgySavedAccountSlot | null;
-        nextUsage: AgentUsageSnapshot | null;
-        nextTier: string | null;
-        nextFetchedAt: number;
-        recycledWorkers: number;
-        baseMessage: string;
+  const finalizeAuthenticatedLogin = useCallback(
+    async (res: {
+      overview?: AgyAdminOverview;
+      message?: string;
+      recycledWorkers?: number;
+    }) => {
+      if (res.overview) {
+        setOverview(res.overview);
       }
-    ) => {
-      const pending =
-        overridePending ??
-        (pendingResultRef.current
-          ? { ...pendingResultRef.current, frozenPrevious: frozenPreviousRef.current }
-          : null);
-      const nextUsage = pending?.nextUsage ?? null;
-      const nextTier = pending?.nextTier ?? null;
-      const nextFetchedAt = pending?.nextFetchedAt ?? Date.now();
-      const recycled = pending?.recycledWorkers ?? 0;
-
-      const { activeSlot, archivedLabel } = commitAgyAccountSwitch({
-        action,
-        frozenPrevious: pending?.frozenPrevious ?? null,
-        nextUsage,
-        nextTier,
-        capturedAt: nextFetchedAt,
-        renamePreviousLabel,
-      });
-
-      setAgyAccountSyncPaused(false);
-      frozenPreviousRef.current = null;
-      pendingResultRef.current = null;
-      setConfirmContext(null);
+      setLoginPhase("fetching_usage");
+      const freshUsage = await fetchAgentUsage("agy", { force: true }).catch(() => null);
+      if (freshUsage) {
+        primeAgentUsage("agy", freshUsage.data, freshUsage.fetchedAt);
+      } else {
+        invalidateAndRefreshAgentUsage("agy");
+      }
+      const baseMessage = res.message || "Signed in with Google.";
+      const recycled = res.recycledWorkers ?? 0;
+      const workerNote =
+        recycled > 0
+          ? ` · Recycled ${recycled} warm worker${recycled === 1 ? "" : "s"}.`
+          : "";
+      setBanner({ tone: "success", text: `${baseMessage}${workerNote}` });
       setLoginPhase("idle");
       setPendingAuthUrl(null);
       setAuthCodeInput("");
       setClipboardDetected(false);
       setLoginError(null);
-
-      if (nextUsage) {
-        primeAgentUsage("agy", nextUsage, nextFetchedAt);
-      } else {
-        invalidateAndRefreshAgentUsage("agy");
-      }
-
-      const recycledNote =
-        recycled > 0
-          ? ` Recycled ${recycled} warm CLI worker${recycled === 1 ? "" : "s"}.`
-          : "";
-      const summary =
-        action.kind === "same"
-          ? `Signed in as ${activeSlot.label}.${recycledNote}`
-          : archivedLabel
-            ? `Switched to ${activeSlot.label}. Saved ${archivedLabel} under Other accounts.${recycledNote}`
-            : `${pending?.baseMessage || "Signed in with Google."} Active: ${activeSlot.label}.${recycledNote}`;
-      setBanner({ tone: "success", text: summary });
     },
     []
   );
 
-  const finalizeAuthenticatedLogin = useCallback(
-    async (res: {
-      message?: string;
-      detectedEmail?: string | null;
-      recycledWorkers?: number;
-      overview?: AgyAdminOverview;
-    }) => {
-      if (res.overview) setOverview(res.overview);
-      setLoginPhase("fetching_usage");
-
-      let nextUsage: AgentUsageSnapshot | null = null;
-      let nextFetchedAt = Date.now();
-      try {
-        const usageRes = await novaApi.refreshAgentUsage("agy", true);
-        if (usageRes.ok && usageRes.usage) {
-          nextUsage = usageRes.usage;
-          nextFetchedAt = Date.now();
-        }
-      } catch {
-        // Proceed cleanly to account confirmation even if live usage probe hiccups
-      }
-
-      const nextTier = res.overview?.accountTier ?? agyDesc?.accountTier ?? null;
-      const ledger = loadAgyAccountLedger();
-      const currentActive =
-        ledger.slots.find((s) => s.id === ledger.activeSlotId) ?? ledger.slots[0];
-      const frozenPrevious = frozenPreviousRef.current ?? currentActive;
-      const otherSlots = ledger.slots.filter((s) => s.id !== frozenPrevious.id);
-      const comparison = compareAgyUsageSnapshots({
-        prevUsage: frozenPrevious.usage,
-        prevTier: frozenPrevious.tier,
-        nextUsage,
-        nextTier,
-        otherSlots,
-      });
-
-      const detectedEmail = res.detectedEmail?.trim() || null;
-      const pendingPayload = {
-        frozenPrevious,
-        nextUsage,
-        nextTier,
-        nextFetchedAt,
-        recycledWorkers: res.recycledWorkers ?? 0,
-        baseMessage: res.message || "Signed in with Google.",
-      };
-
-      if (detectedEmail) {
-        const emailMatch = findAgySlotByEmail(ledger, detectedEmail);
-        if (emailMatch?.kind === "same") {
-          commitAndFinishSwitch({ kind: "same" }, null, pendingPayload);
-          return;
-        }
-        if (emailMatch?.kind === "existing") {
-          commitAndFinishSwitch(
-            { kind: "existing", slotId: emailMatch.slot.id },
-            null,
-            pendingPayload
-          );
-          return;
-        }
-        if (!isDefaultAgySlotLabel(frozenPrevious.label)) {
-          commitAndFinishSwitch({ kind: "new", label: detectedEmail }, null, pendingPayload);
-          return;
-        }
-      }
-
-      pendingResultRef.current = {
-        nextUsage,
-        nextTier,
-        nextFetchedAt,
-        recycledWorkers: res.recycledWorkers ?? 0,
-        baseMessage: res.message || "Signed in with Google.",
-      };
-      setConfirmContext({
-        frozenPrevious,
-        otherSlots,
-        nextUsage,
-        nextTier,
-        detectedEmail,
-        comparison,
-      });
-      setLoginPhase("confirm_account");
-    },
-    [agyDesc?.accountTier, commitAndFinishSwitch]
-  );
-
   const submitAuthCode = useCallback(
-    async (rawCode: string, _fromClipboard = false) => {
-      const clean = rawCode.trim();
-      if (!clean) return;
+    async (rawCode: string, fromClipboard: boolean) => {
+      const trimmed = rawCode.trim();
+      if (!trimmed) return;
       setLoginPhase("completing");
       setLoginError(null);
-      try {
-        const res = await novaApi.completeAgyLogin(clean);
-        if (res.ok) {
-          setPendingAuthUrl(null);
-          setAuthCodeInput("");
-          setClipboardDetected(false);
-          await finalizeAuthenticatedLogin(res);
-        } else {
-          setAgyAccountSyncPaused(false);
-          setPendingAuthUrl(null);
-          setClipboardDetected(false);
-          setLoginError(res.error || "Sign-in failed. Try again with a fresh Google code.");
-          setLoginPhase("error");
-        }
-      } catch (err) {
-        setAgyAccountSyncPaused(false);
-        setPendingAuthUrl(null);
+      if (!fromClipboard) {
         setClipboardDetected(false);
-        setLoginError(err instanceof Error ? err.message : "Sign-in failed.");
+      }
+      try {
+        const res = await novaApi.completeAgyLogin(trimmed);
+        if (!res.ok) {
+          setLoginError(res.error || "Could not complete Google sign-in.");
+          setLoginPhase("error");
+          return;
+        }
+        await finalizeAuthenticatedLogin(res);
+      } catch (err) {
+        setLoginError(err instanceof Error ? err.message : "Could not complete Google sign-in.");
         setLoginPhase("error");
       }
     },
     [finalizeAuthenticatedLogin]
   );
 
-  const handleStartSwitchAccount = async (allowFromError = false) => {
-    if (loginPhase !== "idle" && !(allowFromError && loginPhase === "error")) return;
-    setConfirmContext(null);
-    pendingResultRef.current = null;
-    setLoginError(null);
-    setLoginPhase("starting");
-    setBanner(null);
+  const handleStartSwitchAccount = async () => {
+    try {
+      const clip = await novaApi.readClipboardText().catch(() => null);
+      baselineClipboardRef.current = clip?.text?.trim() ?? "";
+    } catch {
+      baselineClipboardRef.current = "";
+    }
+    lastTriedClipboardRef.current = "";
     setAuthCodeInput("");
     setClipboardDetected(false);
-    lastTriedClipboardRef.current = "";
+    setLoginError(null);
+    setPendingAuthUrl(null);
+    setLoginPhase("starting");
 
-    const preLiveTier = overview?.accountTier ?? agyDesc?.accountTier ?? null;
-    const initialCached = getCachedAgentUsage("agy");
-    if (
-      !loadPendingExternalAgySwitch() &&
-      (!initialCached || Date.now() - initialCached.fetchedAt > 15_000)
-    ) {
-      const freshRes = await Promise.race([
-        novaApi.refreshAgentUsage("agy", true).catch(() => null),
-        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 4000)),
-      ]);
-      if (freshRes?.ok && freshRes.usage) {
-        const nowTs = Date.now();
-        primeAgentUsage("agy", freshRes.usage, nowTs);
-        syncActiveAgyAccountUsage(freshRes.usage, nowTs, preLiveTier);
-      }
-    }
-
-    const currentLedger = loadAgyAccountLedger();
-    const activeSlot =
-      currentLedger.slots.find((s) => s.id === currentLedger.activeSlotId) ??
-      currentLedger.slots[0];
-    const cachedLive = getCachedAgentUsage("agy");
-    const liveTier = overview?.accountTier ?? agyDesc?.accountTier ?? activeSlot.tier ?? null;
-    const pendingExt = loadPendingExternalAgySwitch();
-    const preserveFrozenSlot = Boolean(
-      pendingExt && pendingExt.previousSlotId === activeSlot.id && activeSlot.usage
-    );
-    frozenPreviousRef.current = preserveFrozenSlot
-      ? { ...activeSlot }
-      : {
-          ...activeSlot,
-          tier: liveTier,
-          usage: cachedLive?.data ?? activeSlot.usage,
-          capturedAt:
-            cachedLive && cachedLive.fetchedAt > (activeSlot.capturedAt || 0)
-              ? cachedLive.fetchedAt
-              : activeSlot.capturedAt,
-        };
-
-    setAgyAccountSyncPaused(true);
     try {
-      const cb = await novaApi.readClipboardText().catch(() => ({ ok: false, text: null }));
-      baselineClipboardRef.current = (cb.text ?? "").trim();
       const res = await novaApi.startAgyLogin();
       if (!res.ok) {
-        setAgyAccountSyncPaused(false);
         setLoginError(res.error || "Could not start Google sign-in.");
         setLoginPhase("error");
         return;
@@ -661,7 +516,6 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
       setPendingAuthUrl(res.authUrl || null);
       setLoginPhase("awaiting_code");
     } catch (err) {
-      setAgyAccountSyncPaused(false);
       setLoginError(err instanceof Error ? err.message : "Could not start Google sign-in.");
       setLoginPhase("error");
     }
@@ -711,10 +565,6 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
   }, [loginPhase, submitAuthCode]);
 
   const handleCancelSwitchAccount = async () => {
-    setAgyAccountSyncPaused(false);
-    frozenPreviousRef.current = null;
-    pendingResultRef.current = null;
-    setConfirmContext(null);
     setLoginError(null);
     setLoginPhase("idle");
     setPendingAuthUrl(null);
@@ -775,13 +625,21 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
     setMutatingRule(true);
     setBanner(null);
     try {
-      const res = await novaApi.mutateAgyPermissionRule("add", ruleList, clean);
+      const res = await novaApi.mutateAgyPermissionRule("add", ruleList, clean, ruleScope);
       if (res.ok && res.permissions) {
         setOverview((prev) => (prev ? { ...prev, permissions: res.permissions! } : prev));
         if (!overrideRule) setRuleInput("");
-        setBanner({ tone: "success", text: `Added "${clean}" to ${ruleList} list.` });
+        setBanner({
+          tone: "success",
+          text: `Added "${clean}" to ${ruleScope === "shared" ? "shared" : "CLI"} ${ruleList} list.`,
+        });
       } else {
-        setBanner({ tone: "error", text: res.error || "Failed to update settings.json." });
+        setBanner({
+          tone: "error",
+          text:
+            res.error ||
+            `Failed to update ${ruleScope === "shared" ? "config.json" : "settings.json"}.`,
+        });
       }
     } finally {
       setMutatingRule(false);
@@ -793,7 +651,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
     setMutatingRule(true);
     setBanner(null);
     try {
-      const res = await novaApi.mutateAgyPermissionRule("remove", list, rule);
+      const res = await novaApi.mutateAgyPermissionRule("remove", list, rule, ruleScope);
       if (res.ok && res.permissions) {
         setOverview((prev) => (prev ? { ...prev, permissions: res.permissions! } : prev));
       } else {
@@ -805,9 +663,21 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
   };
 
   const handleCliSettingAction = async (payload: {
-    action: "add_trusted" | "remove_trusted" | "set_telemetry";
+    action:
+      | "add_trusted"
+      | "remove_trusted"
+      | "set_telemetry"
+      | "upsert_custom_model"
+      | "remove_custom_model"
+      | "set_cli_model"
+      | "set_tui_prefs";
     path?: string;
     enabled?: boolean;
+    customModel?: AgyCustomModelEntry;
+    modelId?: string;
+    cliModel?: string | null;
+    colorScheme?: string | null;
+    editorMode?: string | null;
   }) => {
     if (mutatingCliSettings) return;
     setMutatingCliSettings(true);
@@ -816,11 +686,89 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
       const res = await novaApi.updateAgyCliSettings(payload);
       if (res.ok && res.permissions) {
         setOverview((prev) => (prev ? { ...prev, permissions: res.permissions! } : prev));
+        if (payload.action === "upsert_custom_model") {
+          setCustomModelOpen(false);
+          setCmId("");
+          setCmName("");
+          setCmUrl("");
+          setCmApiKeyEnv("");
+          setCmThinking("");
+          setBanner({ tone: "success", text: "Saved custom model in settings.json." });
+        } else if (payload.action === "set_cli_model") {
+          setBanner({ tone: "success", text: "Updated default CLI model." });
+        } else if (payload.action === "set_tui_prefs") {
+          setBanner({ tone: "success", text: "Updated CLI appearance/editor preferences." });
+        }
       } else {
         setBanner({ tone: "error", text: res.error || "Could not update settings.json." });
       }
     } finally {
       setMutatingCliSettings(false);
+    }
+  };
+
+  const handleUpdateDesktopPolicies = async (patch: {
+    permissionPreset?: string;
+    autoExecutionPolicy?: string;
+    enableTerminalSandbox?: boolean;
+    nonWorkspaceFileAccessPolicy?: string;
+    browserJsExecutionPolicy?: string;
+    remoteControlEnabled?: boolean;
+  }) => {
+    setBanner(null);
+    const res = await novaApi.updateAgyDesktopPolicies(patch);
+    if (res.ok && res.desktopPolicies) {
+      setOverview((prev) => (prev ? { ...prev, desktopPolicies: res.desktopPolicies } : prev));
+      setBanner({ tone: "success", text: "Updated Desktop App policy in config.json (backup saved)." });
+    } else {
+      setBanner({ tone: "error", text: res.error || "Could not update Desktop App policy." });
+    }
+  };
+
+  const handleToggleHookGroup = async (name: string, enabled: boolean) => {
+    setBanner(null);
+    const res = await novaApi.toggleAgyHookGroup(name, enabled);
+    if (res.ok && res.hookGroups) {
+      setOverview((prev) => (prev ? { ...prev, hookGroups: res.hookGroups } : prev));
+      setBanner({
+        tone: "success",
+        text: `${enabled ? "Enabled" : "Disabled"} hook group "${name}".`,
+      });
+    } else {
+      setBanner({ tone: "error", text: res.error || `Could not toggle hook group ${name}.` });
+    }
+  };
+
+  const handleAgyOps = async (
+    action: "changelog" | "install" | "mic_serve_start" | "mic_serve_stop"
+  ) => {
+    if (opsBusy) return;
+    setOpsBusy(action);
+    setBanner(null);
+    try {
+      const res = await novaApi.runAgyOps({
+        action,
+        addr: action === "mic_serve_start" ? micAddrInput.trim() || undefined : undefined,
+      });
+      if (!res.ok) {
+        setBanner({ tone: "error", text: res.error || `Failed running ${action}.` });
+        return;
+      }
+      if (action === "changelog") {
+        setChangelogText(res.output || "No changelog output.");
+      } else if (action === "install") {
+        setBanner({ tone: "success", text: res.output || "Configured AGY PATH & shell settings." });
+      } else if (res.micServe) {
+        setOverview((prev) => (prev ? { ...prev, micServe: res.micServe } : prev));
+        setBanner({
+          tone: "info",
+          text: res.micServe.running
+            ? `Mic Serve running on ${res.micServe.addr}`
+            : "Mic Serve stopped.",
+        });
+      }
+    } finally {
+      setOpsBusy(null);
     }
   };
 
@@ -845,8 +793,9 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
   };
 
   const handlePluginManage = async (
-    action: "install" | "uninstall" | "import" | "validate",
-    target: string
+    action: "install" | "uninstall" | "import" | "validate" | "link",
+    target: string,
+    marketplace?: string
   ) => {
     if (!target.trim() || managingPlugin) return;
     setManagingPlugin(true);
@@ -855,6 +804,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
       const res = await novaApi.manageAgyPlugin({
         action,
         target: target.trim(),
+        marketplace: marketplace?.trim() || undefined,
         workspacePath: selectedWorkspace || undefined,
       });
       if (res.ok && res.overview) {
@@ -863,6 +813,9 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
         if (action === "install") {
           setInstallTarget("");
           setInstallOpen(false);
+        } else if (action === "link") {
+          setLinkMarketplace("");
+          setLinkTarget("");
         }
         setBanner({
           tone: "success",
@@ -1132,10 +1085,15 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
   const enabledPluginsCount = (overview?.plugins ?? []).filter((p) => p.enabled).length;
   const totalPluginsCount = overview?.plugins.length ?? 0;
   const totalMcpCount = overview?.mcpServers.length ?? 0;
-  const totalRulesCount =
+  const sharedRulesCount =
+    (overview?.permissions.sharedAllow?.length ?? 0) +
+    (overview?.permissions.sharedAsk?.length ?? 0) +
+    (overview?.permissions.sharedDeny?.length ?? 0);
+  const cliRulesCount =
     (overview?.permissions.allow.length ?? 0) +
     (overview?.permissions.ask.length ?? 0) +
     (overview?.permissions.deny.length ?? 0);
+  const totalRulesCount = sharedRulesCount + cliRulesCount;
   const trustedWorkspaces = overview?.permissions.trustedWorkspaces ?? [];
   const untrackedRecentWorkspaces = (snapshot.recentWorkspaces ?? []).filter(
     (rw) => !trustedWorkspaces.some((tw) => normalizePathCompare(tw) === normalizePathCompare(rw.path))
@@ -1152,12 +1110,10 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
       authCodeInput={authCodeInput}
       clipboardDetected={clipboardDetected}
       errorMessage={loginError}
-      confirmContext={confirmContext}
       onAuthCodeChange={setAuthCodeInput}
       onSubmitAuthCode={() => void handleCompleteSwitchAccount()}
       onCancel={() => void handleCancelSwitchAccount()}
-      onRetry={() => void handleStartSwitchAccount(true)}
-      onCommitAccount={(action, renamePrev) => commitAndFinishSwitch(action, renamePrev)}
+      onRetry={() => void handleStartSwitchAccount()}
     />
   );
 
@@ -1166,7 +1122,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
     loginPhase,
     resettingWorkers,
     updatingCli,
-    onStartSwitchAccount: () => void handleStartSwitchAccount(false),
+    onStartSwitchAccount: () => void handleStartSwitchAccount(),
     onResetWorkers: () => void handleResetWorkers(),
     onRunUpdate: () => void handleRunUpdate(),
     onNotify: (tone, text) => {
@@ -1375,6 +1331,31 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
               Import from Gemini
             </button>
           </div>
+          <div className="agy-install-row">
+            <input
+              type="text"
+              className="nova-input"
+              placeholder="Marketplace name (for link)"
+              value={linkMarketplace}
+              onChange={(e) => setLinkMarketplace(e.target.value)}
+            />
+            <input
+              type="text"
+              className="nova-input"
+              placeholder="Target plugin path or URL"
+              value={linkTarget}
+              onChange={(e) => setLinkTarget(e.target.value)}
+            />
+            <button
+              type="button"
+              className="nova-btn nova-btn-ghost nova-btn-xs"
+              disabled={!linkMarketplace.trim() || !linkTarget.trim() || managingPlugin}
+              onClick={() => void handlePluginManage("link", linkTarget, linkMarketplace)}
+            >
+              <Link2 size={11} />
+              <span>Link</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -1488,7 +1469,39 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
                       ))}
                     </div>
                   )}
+                  {plugin.authProviders && plugin.authProviders.length > 0 && (
+                    <div className="agy-plugin-detail-chips">
+                      <span className="muted-note">Auth:</span>
+                      {plugin.authProviders.map((ap) => (
+                        <span
+                          key={ap.provider}
+                          className="workspace-chip"
+                          title={ap.domains.join(", ")}
+                        >
+                          <KeyRound size={10} />{" "}
+                          {ap.provider} ({ap.authType})
+                          {ap.clis.length > 0 ? ` · ${ap.clis.join(",")}` : ""}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <div className="agy-plugin-detail-actions">
+                    {plugin.authProviders && plugin.authProviders.length > 0 && (
+                      <button
+                        type="button"
+                        className="nova-btn nova-btn-ghost nova-btn-xs"
+                        title="Open Antigravity CLI in terminal to run plugin sign-in"
+                        onClick={() =>
+                          void novaApi.launchSession(
+                            selectedWorkspace || "",
+                            "antigravity"
+                          )
+                        }
+                      >
+                        <Terminal size={11} />
+                        <span>Auth in Terminal</span>
+                      </button>
+                    )}
                     {plugin.path && (
                       <button
                         type="button"
@@ -1828,6 +1841,17 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
                   <div className="agy-plugin-meta">
                     <code>{rule.filePath}</code>
                   </div>
+                  {rule.exists && (rule.description || rule.preview) && (
+                    <div className="agy-plugin-meta">
+                      {rule.description ? (
+                        <span title="Parsed from YAML frontmatter">
+                          {rule.description}
+                        </span>
+                      ) : (
+                        <span>{rule.preview}</span>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -1838,7 +1862,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
                       subtitle: "Global Rule",
                       filePath: rule.filePath,
                       editable: true,
-                      templateContent: `# ${rule.label}\n\n- Add always-on instructions for Antigravity here.\n`,
+                      templateContent: `---\ndescription: Global instructions for Antigravity\n---\n# ${rule.label}\n\n- Add always-on instructions for Antigravity here.\n`,
                     })
                   }
                 >
@@ -1882,6 +1906,17 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
                     <div className="agy-plugin-meta">
                       <code>{rule.filePath}</code>
                     </div>
+                    {rule.exists && (rule.description || rule.preview) && (
+                      <div className="agy-plugin-meta">
+                        {rule.description ? (
+                          <span title="Parsed from YAML frontmatter">
+                            {rule.description}
+                          </span>
+                        ) : (
+                          <span>{rule.preview}</span>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -1892,7 +1927,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
                         subtitle: "Workspace Rule",
                         filePath: rule.filePath,
                         editable: true,
-                        templateContent: `# Project Instructions\n\n- Document build, test, and style conventions for this repository.\n`,
+                        templateContent: `---\ndescription: Project build, test, and style instructions\n---\n# Project Instructions\n\n- Document build, test, and style conventions for this repository.\n`,
                       })
                     }
                   >
@@ -2081,7 +2116,9 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
           <div>
             <h3>Permissions</h3>
             <p className="agent-rail-panel-desc">
-              CLI rules and trusted workspaces synced with <code>settings.json</code>.
+              {ruleScope === "shared"
+                ? "Shared rules synced across Antigravity CLI & Desktop App (config.json)."
+                : "CLI-only rules and trusted workspaces synced with settings.json."}
             </p>
           </div>
           <button
@@ -2100,10 +2137,32 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
       <div className="agy-section-card">
         <div className="agy-section-card-head">
           <div>
-            <h4>CLI Permission Rules</h4>
+            <h4>{ruleScope === "shared" ? "Shared Permission Rules" : "CLI Permission Rules"}</h4>
             <p className="agent-rail-panel-desc">
               Priority order: <strong>Deny</strong> → <strong>Ask</strong> → <strong>Allow</strong>
+              {" · "}
+              <code>
+                {ruleScope === "shared"
+                  ? overview?.permissions.sharedConfigPath || "~/.gemini/config/config.json"
+                  : overview?.permissions.settingsPath || "~/.gemini/antigravity-cli/settings.json"}
+              </code>
             </p>
+          </div>
+          <div className="agy-filter-chips" role="group" aria-label="Permission rule scope">
+            <button
+              type="button"
+              className={`agy-filter-chip ${ruleScope === "shared" ? "is-active" : ""}`}
+              onClick={() => setRuleScope("shared")}
+            >
+              Shared · CLI + App ({sharedRulesCount})
+            </button>
+            <button
+              type="button"
+              className={`agy-filter-chip ${ruleScope === "cli" ? "is-active" : ""}`}
+              onClick={() => setRuleScope("cli")}
+            >
+              CLI only ({cliRulesCount})
+            </button>
           </div>
         </div>
 
@@ -2158,7 +2217,14 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
 
         <div className="agy-rules-columns">
           {(["allow", "ask", "deny"] as const).map((bucket) => {
-            const entries = overview?.permissions?.[bucket] ?? [];
+            const entries =
+              ruleScope === "shared"
+                ? bucket === "allow"
+                  ? overview?.permissions?.sharedAllow ?? []
+                  : bucket === "ask"
+                    ? overview?.permissions?.sharedAsk ?? []
+                    : overview?.permissions?.sharedDeny ?? []
+                : overview?.permissions?.[bucket] ?? [];
             return (
               <div key={bucket} className="agy-rule-bucket">
                 <div className={`agy-rule-bucket-title is-${bucket}`}>
@@ -2261,6 +2327,260 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
           </div>
         )}
       </div>
+
+      <div className="agy-section-card">
+        <div className="agy-section-card-head">
+          <div>
+            <h4>Custom Models (<code>customModels</code>)</h4>
+            <p className="agent-rail-panel-desc">
+              BYOK <code>gemini-api://</code> or custom OpenAI-compatible endpoints in{" "}
+              <code>settings.json</code>
+            </p>
+          </div>
+          <button
+            type="button"
+            className={`nova-btn nova-btn-xs ${customModelOpen ? "nova-btn-primary" : "nova-btn-ghost"}`}
+            onClick={() => setCustomModelOpen((v) => !v)}
+          >
+            <Plus size={12} />
+            <span>Add Model</span>
+          </button>
+        </div>
+
+        {customModelOpen && (
+          <div className="agy-install-drawer">
+            <div className="agy-custom-model-grid">
+              <input
+                type="text"
+                className="nova-input"
+                placeholder="Model ID (e.g. gemini-api://gemini-2.5-pro)"
+                value={cmId}
+                onChange={(e) => setCmId(e.target.value)}
+              />
+              <input
+                type="text"
+                className="nova-input"
+                placeholder="Display name (optional)"
+                value={cmName}
+                onChange={(e) => setCmName(e.target.value)}
+              />
+              <input
+                type="text"
+                className="nova-input"
+                placeholder="Endpoint URL (optional, e.g. gemini-api://...)"
+                value={cmUrl}
+                onChange={(e) => setCmUrl(e.target.value)}
+              />
+              <input
+                type="text"
+                className="nova-input"
+                placeholder="API Key Env (optional, e.g. GEMINI_API_KEY)"
+                value={cmApiKeyEnv}
+                onChange={(e) => setCmApiKeyEnv(e.target.value)}
+              />
+              <NovaSelect
+                ariaLabel="Custom model thinking level"
+                value={cmThinking}
+                options={[
+                  { value: "", label: "Thinking: Default" },
+                  { value: "low", label: "low" },
+                  { value: "medium", label: "medium" },
+                  { value: "high", label: "high" },
+                  { value: "xhigh", label: "xhigh" },
+                  { value: "max", label: "max" },
+                ]}
+                onChange={setCmThinking}
+              />
+              <button
+                type="button"
+                className="nova-btn nova-btn-primary nova-btn-xs"
+                disabled={!cmId.trim() || mutatingCliSettings}
+                onClick={() =>
+                  void handleCliSettingAction({
+                    action: "upsert_custom_model",
+                    customModel: {
+                      id: cmId.trim(),
+                      name: cmName.trim() || null,
+                      url: cmUrl.trim() || null,
+                      apiKeyEnv: cmApiKeyEnv.trim() || null,
+                      thinkingLevel: cmThinking || null,
+                    },
+                  })
+                }
+              >
+                <Save size={12} />
+                <span>Save Model</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {(overview?.permissions.customModels?.length ?? 0) === 0 ? (
+          <div className="settings-empty-note">No custom models configured in settings.json.</div>
+        ) : (
+          <div className="agy-conv-list">
+            {overview!.permissions.customModels!.map((cm) => (
+              <div key={cm.id} className="agy-conv-row">
+                <div style={{ minWidth: 0, flex: "1 1 auto" }}>
+                  <strong style={{ fontSize: 12.5, color: "#f4f3f0" }}>
+                    {cm.name || cm.id}
+                  </strong>
+                  <div className="muted-note" style={{ fontSize: 11 }}>
+                    <code>{cm.id}</code>
+                    {cm.url && cm.url !== cm.id ? ` · ${cm.url}` : ""}
+                    {cm.apiKeyEnv ? ` · $${cm.apiKeyEnv}` : ""}
+                    {cm.thinkingLevel ? ` · ${cm.thinkingLevel}` : ""}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="nova-btn nova-btn-ghost nova-btn-xs"
+                  title="Remove custom model"
+                  disabled={mutatingCliSettings}
+                  onClick={() =>
+                    void handleCliSettingAction({
+                      action: "remove_custom_model",
+                      modelId: cm.id,
+                    })
+                  }
+                >
+                  <Trash2 size={11} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="agy-section-card">
+        <div className="agy-section-card-head">
+          <div>
+            <h4>CLI Preferences &amp; Raw Config Files</h4>
+            <p className="agent-rail-panel-desc">
+              CLI TUI settings (<code>settings.json</code>) and direct JSON inspection
+            </p>
+          </div>
+        </div>
+
+        <div className="agy-custom-model-grid">
+          <div className="agy-policy-cell">
+            <span className="agy-policy-key">Default CLI Model</span>
+            <div className="agy-install-row" style={{ marginTop: 4 }}>
+              <input
+                type="text"
+                className="nova-input"
+                placeholder="CLI default model slug"
+                value={cliModelDraft}
+                onChange={(e) => setCliModelDraft(e.target.value)}
+              />
+              <button
+                type="button"
+                className="nova-btn nova-btn-ghost nova-btn-xs"
+                disabled={mutatingCliSettings}
+                onClick={() =>
+                  void handleCliSettingAction({
+                    action: "set_cli_model",
+                    cliModel: cliModelDraft.trim() || null,
+                  })
+                }
+              >
+                Save
+              </button>
+            </div>
+          </div>
+
+          <div className="agy-policy-cell">
+            <span className="agy-policy-key">Color Scheme</span>
+            <div className="agy-policy-control">
+              <NovaSelect
+                ariaLabel="CLI Color Scheme"
+                value={overview?.permissions.colorScheme || ""}
+                disabled={mutatingCliSettings}
+                options={[
+                  { value: "", label: "Default" },
+                  { value: "auto", label: "Auto" },
+                  { value: "adaptive", label: "Adaptive (Light/Dark)" },
+                  { value: "dark", label: "Dark" },
+                  { value: "light", label: "Light" },
+                ]}
+                onChange={(val) =>
+                  void handleCliSettingAction({ action: "set_tui_prefs", colorScheme: val })
+                }
+              />
+            </div>
+          </div>
+
+          <div className="agy-policy-cell">
+            <span className="agy-policy-key">Editor Mode</span>
+            <div className="agy-policy-control">
+              <NovaSelect
+                ariaLabel="CLI Editor Mode"
+                value={overview?.permissions.editorMode || ""}
+                disabled={mutatingCliSettings}
+                options={[
+                  { value: "", label: "Default" },
+                  { value: "default", label: "Standard" },
+                  { value: "vim", label: "Vim" },
+                ]}
+                onChange={(val) =>
+                  void handleCliSettingAction({ action: "set_tui_prefs", editorMode: val })
+                }
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="agy-config-file-row">
+          <span className="muted-note" style={{ fontSize: 11.5 }}>
+            Raw JSON configs:
+          </span>
+          {[
+            {
+              label: "settings.json",
+              path: overview?.permissions.settingsPath || "",
+              title: "CLI settings.json",
+            },
+            {
+              label: "config.json",
+              path: overview?.permissions.sharedConfigPath || "",
+              title: "Shared config.json",
+            },
+            {
+              label: "hooks.json",
+              path: overview?.hooksJsonPath || "",
+              title: "AGY hooks.json",
+            },
+            {
+              label: "mcp_config.json",
+              path: overview?.mcpConfigPath || "",
+              title: "AGY mcp_config.json",
+            },
+          ]
+            .filter((item) => Boolean(item.path))
+            .map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                className="nova-btn nova-btn-ghost nova-btn-xs"
+                title={item.path}
+                onClick={() =>
+                  void openInlineEditor({
+                    title: item.title,
+                    subtitle: item.path,
+                    filePath: item.path,
+                    editable: true,
+                    templateContent: "{\n}\n",
+                  })
+                }
+              >
+                <FileCode2 size={11} />
+                <span>{item.label}</span>
+              </button>
+            ))}
+        </div>
+      </div>
+
+      {renderInlineEditorCard()}
     </section>
   );
 
@@ -2439,6 +2759,126 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
             </div>
           </div>
         </div>
+
+        <div className="agy-section-card">
+          <div className="agy-section-card-head">
+            <div>
+              <h4>Sidecars ({overview?.sidecars?.length ?? 0})</h4>
+              <p className="agent-rail-panel-desc">
+                Plugin sidecar panes registered in shared <code>config.json</code>
+              </p>
+            </div>
+            {overview?.permissions.sharedConfigPath && (
+              <button
+                type="button"
+                className="nova-btn nova-btn-ghost nova-btn-xs"
+                onClick={() =>
+                  void openInlineEditor({
+                    title: "Shared config.json",
+                    subtitle: overview.permissions.sharedConfigPath!,
+                    filePath: overview.permissions.sharedConfigPath!,
+                    editable: true,
+                    templateContent: "{\n}\n",
+                  })
+                }
+              >
+                <FileCode2 size={11} />
+                <span>Edit config.json</span>
+              </button>
+            )}
+          </div>
+          {(overview?.sidecars?.length ?? 0) === 0 ? (
+            <div className="settings-empty-note">No sidecars registered in config.json.</div>
+          ) : (
+            <div className="agy-conv-list">
+              {overview!.sidecars!.map((sc) => (
+                <div key={sc.id} className="agy-conv-row">
+                  <span className="agy-conv-title">
+                    <code>{sc.id}</code>
+                  </span>
+                  <span className="agy-conv-meta">
+                    {sc.projectId ? <code>{sc.projectId.slice(0, 8)}</code> : "unassigned"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="agy-section-card">
+          <div className="agy-section-card-head">
+            <div>
+              <h4>CLI Maintenance &amp; Extras</h4>
+              <p className="agent-rail-panel-desc">
+                Remote mic streaming (<code>agy mic-serve</code>), PATH repair, and CLI changelog
+              </p>
+            </div>
+            <div className="nova-btn-group">
+              <button
+                type="button"
+                className="nova-btn nova-btn-ghost nova-btn-xs"
+                disabled={opsBusy !== null || !overview?.cliAvailable}
+                onClick={() => void handleAgyOps("install")}
+              >
+                <Wrench size={11} />
+                <span>{opsBusy === "install" ? "Installing…" : "Repair PATH (install)"}</span>
+              </button>
+              <button
+                type="button"
+                className="nova-btn nova-btn-ghost nova-btn-xs"
+                disabled={opsBusy !== null || !overview?.cliAvailable}
+                onClick={() => void handleAgyOps("changelog")}
+              >
+                <span>{opsBusy === "changelog" ? "Loading…" : "View Changelog"}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="agy-conv-row">
+            <div style={{ minWidth: 0, flex: "1 1 auto" }}>
+              <span
+                className={`agent-rail-mini-dot ${overview?.micServe?.running ? "is-ok" : "is-muted"}`}
+                aria-hidden="true"
+              />{" "}
+              <strong style={{ fontSize: 12.5, color: "#f4f3f0" }}>
+                Mic Serve ({overview?.micServe?.running ? "Running" : "Stopped"})
+              </strong>
+              <span className="muted-note" style={{ fontSize: 11.5, marginLeft: 8 }}>
+                Loopback audio bridge
+              </span>
+            </div>
+            <div className="nova-btn-group">
+              {!overview?.micServe?.running && (
+                <input
+                  type="text"
+                  className="nova-input agy-rc-name-input"
+                  value={micAddrInput}
+                  onChange={(e) => setMicAddrInput(e.target.value)}
+                  placeholder="127.0.0.1:4713"
+                />
+              )}
+              <button
+                type="button"
+                className={`nova-btn nova-btn-xs ${overview?.micServe?.running ? "nova-btn-deny" : "nova-btn-ghost"}`}
+                disabled={opsBusy !== null || !overview?.cliAvailable}
+                onClick={() =>
+                  void handleAgyOps(
+                    overview?.micServe?.running ? "mic_serve_stop" : "mic_serve_start"
+                  )
+                }
+              >
+                <Mic size={11} />
+                <span>{overview?.micServe?.running ? "Stop Mic Serve" : "Start Mic Serve"}</span>
+              </button>
+            </div>
+          </div>
+
+          {changelogText !== null && (
+            <pre className="nova-diff-pre agy-changelog-pre">{changelogText}</pre>
+          )}
+        </div>
+
+        {renderInlineEditorCard()}
       </section>
     );
   };
@@ -2658,8 +3098,25 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
             {activeSubTab === "mcp" && renderMcpPanel(true)}
             {activeSubTab === "permissions" && renderPermissionsPanel(true)}
             {activeSubTab === "storage" && renderStoragePanel(true)}
-            {activeSubTab === "app_hooks" &&
-              desktopApp?.renderAppHooksPanel(overview?.desktopPolicies)}
+            {activeSubTab === "app_hooks" && (
+              <>
+                {desktopApp?.renderAppHooksPanel(overview?.desktopPolicies, {
+                  hookGroups: overview?.hookGroups,
+                  hooksJsonPath: overview?.hooksJsonPath,
+                  onUpdateDesktopPolicies: handleUpdateDesktopPolicies,
+                  onToggleHookGroup: handleToggleHookGroup,
+                  onOpenJsonEditor: (title, filePath) =>
+                    void openInlineEditor({
+                      title,
+                      subtitle: filePath,
+                      filePath,
+                      editable: true,
+                      templateContent: "{\n}\n",
+                    }),
+                })}
+                {renderInlineEditorCard()}
+              </>
+            )}
             {activeSubTab === "app_rules" && desktopApp?.renderAppRulesPanel()}
           </div>
         </div>
