@@ -1408,6 +1408,7 @@ mod tests {
             sandbox_enabled: false,
             extra_dirs: &[],
             custom_agent: None,
+            fork_session: false,
         }
     }
 

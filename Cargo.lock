@@ -2296,6 +2296,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tokio",
+ "toml_edit 0.19.15",
  "tower-http",
  "uuid",
  "windows 0.58.0",

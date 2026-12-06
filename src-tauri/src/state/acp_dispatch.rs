@@ -572,6 +572,7 @@ impl AppCore {
                         runtime_orchestrator_planner: req.orchestrator_planner.clone(),
                         runtime_orchestrator_executor: req.orchestrator_executor.clone(),
                         rewind_context_prompt: None,
+                        fork_on_next_turn: false,
                     },
                 );
             }
@@ -1940,6 +1941,7 @@ impl AppCore {
                 runtime_orchestrator_planner: None,
                 runtime_orchestrator_executor: None,
                 rewind_context_prompt: None,
+                fork_on_next_turn: false,
             };
             if let Some(ins) = insights {
                 apply_insights_to_session(&mut sess, ins, true);
@@ -2261,6 +2263,7 @@ impl AppCore {
                 runtime_orchestrator_executor: src
                     .and_then(|s| s.runtime_orchestrator_executor.clone()),
                 rewind_context_prompt: None,
+                fork_on_next_turn: false,
             };
             if let Some(ins) = insights {
                 apply_insights_to_session(&mut sess, ins, true);
@@ -2273,6 +2276,290 @@ impl AppCore {
         self.persist();
         self.broadcast_snapshot(None);
         Ok(session_out)
+    }
+
+    /// Opens a saved Codex CLI or Desktop conversation as a resumable NOVA tab.
+    pub fn open_past_codex_session(
+        &self,
+        session_id: &str,
+        workspace_path: &str,
+        title: Option<&str>,
+    ) -> Result<AgentSession, String> {
+        self.open_past_cli_session(AgentProvider::CodexCli, session_id, workspace_path, title)
+    }
+
+    pub fn open_past_claude_session(
+        &self,
+        session_id: &str,
+        workspace_path: &str,
+        title: Option<&str>,
+    ) -> Result<AgentSession, String> {
+        self.open_past_cli_session(AgentProvider::ClaudeCli, session_id, workspace_path, title)
+    }
+
+    fn open_past_cli_session(
+        &self,
+        provider: AgentProvider,
+        session_id: &str,
+        workspace_path: &str,
+        title: Option<&str>,
+    ) -> Result<AgentSession, String> {
+        let sid = session_id.trim();
+        if sid.is_empty() {
+            return Err("Session ID is required".into());
+        }
+        let clean_ws = workspace_path.trim();
+        if clean_ws.is_empty() || !Path::new(clean_ws).is_dir() {
+            return Err(format!(
+                "The {} session workspace is no longer available.",
+                provider.display_name()
+            ));
+        }
+        let ws_name = workspace_display_name(clean_ws);
+        let now = chrono::Utc::now().to_rfc3339();
+        let mut g = self.inner.lock().unwrap();
+        if let Some(existing) = g
+            .sessions
+            .iter()
+            .find(|s| s.conversation_id == sid || s.cli_conversation_id.as_deref() == Some(sid))
+        {
+            return Ok(existing.clone());
+        }
+        let key = provider.id();
+        let cfg = g
+            .settings
+            .agent_configs
+            .get(key)
+            .cloned()
+            .unwrap_or_default();
+        let preset = cfg
+            .default_permission
+            .as_deref()
+            .or(cfg.last_used_permission.as_deref())
+            .unwrap_or(if provider == AgentProvider::CodexCli {
+                "ask"
+            } else {
+                "default"
+            });
+        let (sandbox, approval) = if provider == AgentProvider::CodexCli {
+            crate::agents::codex_cli::resolve_permission_preset(preset)
+        } else {
+            ("workspace-write", "on-request")
+        };
+        let session = AgentSession {
+            conversation_id: sid.to_string(),
+            agent: key.into(),
+            runtime_provider: Some(provider),
+            runtime_sandbox: Some(sandbox.into()),
+            runtime_approval: Some(approval.into()),
+            runtime_model: cfg.default_model.clone().or(cfg.last_used_model.clone()),
+            runtime_effort: cfg.default_effort.clone().or(cfg.last_used_effort.clone()),
+            runtime_permission_preset: Some(preset.into()),
+            workspace_path: clean_ws.into(),
+            workspace_name: ws_name,
+            git_branch: None,
+            model_name: None,
+            custom_title: g
+                .chat_metadata
+                .get(sid)
+                .and_then(|m| m.custom_title.clone()),
+            last_user_input: title
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            status: "completed".into(),
+            phase: "done".into(),
+            current_focus: None,
+            mid_process_note: None,
+            latest_thinking: None,
+            latest_output: None,
+            plan_steps: Vec::new(),
+            focus_groups: Vec::new(),
+            question_exchanges: Vec::new(),
+            artifacts: Vec::new(),
+            turns: Vec::new(),
+            transcript_path: None,
+            queued_messages: Vec::new(),
+            stop_requested: false,
+            bg_running: false,
+            cli_conversation_id: Some(sid.into()),
+            last_error: None,
+            active_tool: None,
+            steps: Vec::new(),
+            diffs: Vec::new(),
+            subagents: Vec::new(),
+            process_chain: Vec::new(),
+            started_at: now.clone(),
+            updated_at: now,
+            commands_count: 0,
+            files_touched_count: 0,
+            context_used_tokens: None,
+            context_window_tokens: None,
+            available_commands: crate::agents::adapter_for(provider).slash_commands(),
+            runtime_sandbox_enabled: cfg.sandbox_enabled,
+            runtime_extra_dirs: Vec::new(),
+            runtime_custom_agent: cfg.custom_agent,
+            runtime_service_tier: cfg.default_service_tier.or(cfg.last_used_service_tier),
+            runtime_orchestrator_planner: None,
+            runtime_orchestrator_executor: None,
+            rewind_context_prompt: None,
+            fork_on_next_turn: false,
+        };
+        g.sessions.insert(0, session.clone());
+        drop(g);
+        self.persist();
+        self.broadcast_snapshot(None);
+        Ok(session)
+    }
+
+    /// Forks a Codex CLI or Claude Code session into a new branch tab whose next prompt runs
+    /// `codex exec fork <id>` or `claude --resume <id> --fork-session`.
+    pub fn fork_cli_session(
+        &self,
+        provider: AgentProvider,
+        session_id: &str,
+        workspace_path: &str,
+    ) -> Result<AgentSession, String> {
+        let sid = session_id.trim();
+        if sid.is_empty() {
+            return Err("Session ID is required to fork.".into());
+        }
+        if !matches!(provider, AgentProvider::CodexCli | AgentProvider::ClaudeCli) {
+            return Err("Unsupported provider for CLI session fork.".into());
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        let forked = {
+            let mut g = self.inner.lock().unwrap();
+            let src = g.sessions.iter().find(|s| {
+                s.conversation_id == sid || s.cli_conversation_id.as_deref() == Some(sid)
+            });
+            let src_cli_id = src
+                .and_then(|s| s.cli_conversation_id.clone())
+                .unwrap_or_else(|| sid.to_string());
+            let clean_ws = src
+                .map(|s| s.workspace_path.clone())
+                .filter(|w| !w.trim().is_empty())
+                .unwrap_or_else(|| workspace_path.trim().to_string());
+            if clean_ws.is_empty() || !Path::new(&clean_ws).is_dir() {
+                return Err(format!(
+                    "The {} session workspace is no longer available.",
+                    provider.display_name()
+                ));
+            }
+            let ws_name = src
+                .map(|s| s.workspace_name.clone())
+                .unwrap_or_else(|| workspace_display_name(&clean_ws));
+            let base_title = src
+                .and_then(|s| {
+                    s.custom_title
+                        .as_deref()
+                        .or(s.last_user_input.as_deref())
+                })
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Session");
+            let new_cid = format!("fork-{}", uuid::Uuid::new_v4().simple());
+            let cloned = if let Some(s) = src {
+                let mut c = s.clone();
+                c.conversation_id = new_cid;
+                c.cli_conversation_id = Some(src_cli_id);
+                c.custom_title = Some(format!("{base_title} (Fork)"));
+                c.status = "completed".into();
+                c.phase = "done".into();
+                c.bg_running = false;
+                c.stop_requested = false;
+                c.queued_messages.clear();
+                c.last_error = None;
+                c.active_tool = None;
+                c.updated_at = now.clone();
+                c.rewind_context_prompt = None;
+                c.fork_on_next_turn = true;
+                c
+            } else {
+                let key = provider.id();
+                let cfg = g
+                    .settings
+                    .agent_configs
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_default();
+                let preset = cfg
+                    .default_permission
+                    .as_deref()
+                    .or(cfg.last_used_permission.as_deref())
+                    .unwrap_or(if provider == AgentProvider::CodexCli {
+                        "ask"
+                    } else {
+                        "default"
+                    });
+                let (sandbox, approval) = if provider == AgentProvider::CodexCli {
+                    crate::agents::codex_cli::resolve_permission_preset(preset)
+                } else {
+                    ("workspace-write", "on-request")
+                };
+                AgentSession {
+                    conversation_id: new_cid,
+                    agent: key.into(),
+                    runtime_provider: Some(provider),
+                    runtime_sandbox: Some(sandbox.into()),
+                    runtime_approval: Some(approval.into()),
+                    runtime_model: cfg.default_model.clone().or(cfg.last_used_model.clone()),
+                    runtime_effort: cfg.default_effort.clone().or(cfg.last_used_effort.clone()),
+                    runtime_permission_preset: Some(preset.into()),
+                    workspace_path: clean_ws,
+                    workspace_name: ws_name,
+                    git_branch: None,
+                    model_name: None,
+                    custom_title: Some(format!("{base_title} (Fork)")),
+                    last_user_input: Some(format!("{base_title} (Fork)")),
+                    status: "completed".into(),
+                    phase: "done".into(),
+                    current_focus: None,
+                    mid_process_note: None,
+                    latest_thinking: None,
+                    latest_output: None,
+                    plan_steps: Vec::new(),
+                    focus_groups: Vec::new(),
+                    question_exchanges: Vec::new(),
+                    artifacts: Vec::new(),
+                    turns: Vec::new(),
+                    transcript_path: None,
+                    queued_messages: Vec::new(),
+                    stop_requested: false,
+                    bg_running: false,
+                    cli_conversation_id: Some(src_cli_id),
+                    last_error: None,
+                    active_tool: None,
+                    steps: Vec::new(),
+                    diffs: Vec::new(),
+                    subagents: Vec::new(),
+                    process_chain: Vec::new(),
+                    started_at: now.clone(),
+                    updated_at: now,
+                    commands_count: 0,
+                    files_touched_count: 0,
+                    context_used_tokens: None,
+                    context_window_tokens: None,
+                    available_commands: crate::agents::adapter_for(provider).slash_commands(),
+                    runtime_sandbox_enabled: cfg.sandbox_enabled,
+                    runtime_extra_dirs: Vec::new(),
+                    runtime_custom_agent: cfg.custom_agent,
+                    runtime_service_tier: cfg
+                        .default_service_tier
+                        .or(cfg.last_used_service_tier),
+                    runtime_orchestrator_planner: None,
+                    runtime_orchestrator_executor: None,
+                    rewind_context_prompt: None,
+                    fork_on_next_turn: true,
+                }
+            };
+            let ret = cloned.clone();
+            g.sessions.insert(0, cloned);
+            ret
+        };
+        self.persist();
+        self.broadcast_snapshot(None);
+        Ok(forked)
     }
 
     /// Gracefully recycles all idle warm `agy` ACP and legacy stream workers (e.g. after

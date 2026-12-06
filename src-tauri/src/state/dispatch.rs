@@ -491,7 +491,7 @@ impl AppCore {
             return Err("Prompt cannot be empty".to_string());
         }
 
-        // 2. If targeting an active/running session, queue for live hook injection ONLY when supported
+        // 2. If targeting an active/running session, queue follow-up messages cleanly for all CLI providers
         if let Some(cid) = params
             .conversation_id
             .map(str::trim)
@@ -499,22 +499,17 @@ impl AppCore {
         {
             enum ActiveAction {
                 Proceed,
-                QueuedHook,
-                BusyNoHook,
+                QueuedTurn,
             }
             let action = {
                 let mut g = self.inner.lock().unwrap();
                 if let Some(sess) = g.sessions.iter_mut().find(|s| {
                     s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid)
                 }) {
-                    if sess.status == "active" || sess.status == "waiting_approval" {
-                        if caps.ide_hook_observation {
-                            sess.queued_messages.push(final_prompt.clone());
-                            sess.updated_at = chrono::Utc::now().to_rfc3339();
-                            ActiveAction::QueuedHook
-                        } else {
-                            ActiveAction::BusyNoHook
-                        }
+                    if sess.bg_running || sess.status == "active" || sess.status == "waiting_approval" {
+                        sess.queued_messages.push(final_prompt.clone());
+                        sess.updated_at = chrono::Utc::now().to_rfc3339();
+                        ActiveAction::QueuedTurn
                     } else {
                         ActiveAction::Proceed
                     }
@@ -523,19 +518,14 @@ impl AppCore {
                 }
             };
             match action {
-                ActiveAction::QueuedHook => {
+                ActiveAction::QueuedTurn => {
+                    self.persist();
                     self.broadcast_snapshot(Some("step"));
                     return Ok(json!({
                         "ok": true,
-                        "delivery": "queued_hook",
+                        "delivery": if caps.ide_hook_observation { "queued_hook" } else { "queued_turn" },
                         "conversationId": cid
                     }));
-                }
-                ActiveAction::BusyNoHook => {
-                    return Err(format!(
-                        "{} is currently running a turn. Wait for it to finish or click Stop first.",
-                        adapter.display_name()
-                    ));
                 }
                 ActiveAction::Proceed => {}
             }
@@ -630,7 +620,7 @@ impl AppCore {
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| clean_ws.clone());
 
-        let (resume_cli_cid, ide_handoff_context) = {
+        let (resume_cli_cid, ide_handoff_context, should_fork_session) = {
             let mut g = self.inner.lock().unwrap();
             let target_idx = params.conversation_id.and_then(|cid| {
                 g.sessions.iter().position(|s| {
@@ -638,6 +628,8 @@ impl AppCore {
                 })
             });
             let cli_cid = target_idx.and_then(|idx| g.sessions[idx].cli_conversation_id.clone());
+            let should_fork = target_idx
+                .is_some_and(|idx| std::mem::take(&mut g.sessions[idx].fork_on_next_turn));
             let handoff_ctx = if let Some(idx) = target_idx {
                 let rewind_ctx = g.sessions[idx].rewind_context_prompt.take();
                 if let Some(rctx) = rewind_ctx {
@@ -666,7 +658,7 @@ impl AppCore {
             } else {
                 None
             };
-            (cli_cid, handoff_ctx)
+            (cli_cid, handoff_ctx, should_fork)
         };
 
         let req_model: Option<String> = params
@@ -1023,12 +1015,8 @@ impl AppCore {
             }
         }
 
-        // Cap warm workers to max 4 idle processes before spawning a new one
-        let pre_turn_checkpoint = if runtime_provider == AgentProvider::Agy {
-            super::rewind::capture_turn_checkpoint(&dir_buf)
-        } else {
-            None
-        };
+        // Capture pre-turn Git shadow checkpoint before dispatching turn (all CLI providers)
+        let pre_turn_checkpoint = super::rewind::capture_turn_checkpoint(&dir_buf);
         let evicted_pids: Vec<u32> = if use_persistent_stream {
             let mut g = self.inner.lock().unwrap();
             let mut evicted = Vec::new();
@@ -1056,9 +1044,9 @@ impl AppCore {
         }
 
         // 4. Spawn fresh CLI process via the owning AgentAdapter
-        let active_account_home = if runtime_provider == AgentProvider::CodexCli {
+        let active_account_home = if matches!(runtime_provider, AgentProvider::CodexCli | AgentProvider::ClaudeCli) {
             let settings_snapshot = self.inner.lock().unwrap().settings.clone();
-            codex_cli::resolve_active_codex_home(&settings_snapshot)
+            crate::agents::resolve_active_account_home(runtime_provider, &settings_snapshot)
         } else {
             None
         };
@@ -1076,7 +1064,11 @@ impl AppCore {
             account_home: active_account_home.as_deref(),
             service_tier: req_service_tier.as_deref(),
             orchestrator_planner: resolved_orch_planner.as_deref(),
-            orchestrator_executor: resolved_orch_executor.as_deref().or(saved_orch_executor.as_deref()),
+            orchestrator_executor: if runtime_provider == AgentProvider::ClaudeCli {
+                params.custom_agent
+            } else {
+                resolved_orch_executor.as_deref().or(saved_orch_executor.as_deref())
+            },
             remote_agent: params.remote_agent.unwrap_or(false),
             remote_project: params.remote_project,
             new_project: params.new_project.unwrap_or(false),
@@ -1085,6 +1077,7 @@ impl AppCore {
             sandbox_enabled: resolved_sandbox_enabled,
             extra_dirs: &resolved_extra_dirs,
             custom_agent: resolved_custom_agent.as_deref(),
+            fork_session: should_fork_session,
         };
         let mut child = adapter.spawn_turn(&agent_cli, &turn_req)?;
         let pid = child.id();
@@ -1257,6 +1250,7 @@ impl AppCore {
                         runtime_orchestrator_planner: None,
                         runtime_orchestrator_executor: None,
                         rewind_context_prompt: None,
+                        fork_on_next_turn: false,
                     },
                 );
                 pending_id
@@ -1700,6 +1694,24 @@ impl AppCore {
                     .cloned()
             };
 
+            struct NextQueuedDispatch {
+                cid: String,
+                ws: String,
+                prompt: String,
+                model: Option<String>,
+                effort: Option<String>,
+                provider: Option<String>,
+                preset: Option<String>,
+                sandbox: Option<String>,
+                approval: Option<String>,
+                sandbox_enabled: bool,
+                extra_dirs: Vec<String>,
+                custom_agent: Option<String>,
+                service_tier: Option<String>,
+                orch_planner: Option<String>,
+                orch_executor: Option<String>,
+            }
+            let mut next_queued: Option<NextQueuedDispatch> = None;
             let now_done = chrono::Utc::now().to_rfc3339();
             let mut changed = false;
             {
@@ -1726,12 +1738,12 @@ impl AppCore {
                     .iter_mut()
                     .find(|s| s.conversation_id == matching_cid || s.conversation_id == active_cid)
                 {
+                    let was_stopped = sess.stop_requested;
+                    sess.stop_requested = false;
                     if sess.bg_running
                         || sess.status == "active"
                         || sess.status == "waiting_approval"
                     {
-                        let was_stopped = sess.stop_requested;
-                        sess.stop_requested = false;
                         let effective_ok = exit_ok || was_stopped;
                         let fallback_out = (!streamed_text.trim().is_empty())
                             .then(|| streamed_text.trim().to_string());
@@ -1752,11 +1764,59 @@ impl AppCore {
                         );
                         changed = true;
                     }
+                    if !was_stopped && sess.status == "completed" && !sess.queued_messages.is_empty() {
+                        let q_prompt = sess.queued_messages.remove(0);
+                        next_queued = Some(NextQueuedDispatch {
+                            cid: sess.conversation_id.clone(),
+                            ws: sess.workspace_path.clone(),
+                            prompt: q_prompt,
+                            model: sess.runtime_model.clone(),
+                            effort: sess.runtime_effort.clone(),
+                            provider: sess.runtime_provider.map(|p| p.id().to_string()),
+                            preset: sess.runtime_permission_preset.clone(),
+                            sandbox: sess.runtime_sandbox.clone(),
+                            approval: sess.runtime_approval.clone(),
+                            sandbox_enabled: sess.runtime_sandbox_enabled,
+                            extra_dirs: sess.runtime_extra_dirs.clone(),
+                            custom_agent: sess.runtime_custom_agent.clone(),
+                            service_tier: sess.runtime_service_tier.clone(),
+                            orch_planner: sess.runtime_orchestrator_planner.clone(),
+                            orch_executor: sess.runtime_orchestrator_executor.clone(),
+                        });
+                        changed = true;
+                    }
                 }
             }
             if changed {
                 reaper_core.persist();
                 reaper_core.broadcast_snapshot(Some(if exit_ok { "ready" } else { "denied" }));
+            }
+            if let Some(nq) = next_queued {
+                let _ = reaper_core.dispatch_agent_prompt(DispatchPromptParams {
+                    workspace_path: &nq.ws,
+                    conversation_id: Some(&nq.cid),
+                    prompt: &nq.prompt,
+                    model: nq.model.as_deref(),
+                    effort: nq.effort.as_deref(),
+                    requested_provider: nq.provider.as_deref(),
+                    requested_permission_preset: nq.preset.as_deref(),
+                    requested_sandbox: nq.sandbox.as_deref(),
+                    requested_approval: nq.approval.as_deref(),
+                    sandbox_enabled: Some(nq.sandbox_enabled),
+                    extra_dirs: Some(&nq.extra_dirs),
+                    custom_agent: nq.custom_agent.as_deref(),
+                    remote_agent: None,
+                    remote_project: None,
+                    new_project: None,
+                    disable_slash_commands: None,
+                    json_schema: None,
+                    service_tier: nq.service_tier.as_deref(),
+                    orchestrator_planner: nq.orch_planner.as_deref(),
+                    orchestrator_executor: nq.orch_executor.as_deref(),
+                    image_data_url: None,
+                    images: None,
+                    files: None,
+                });
             }
         });
 

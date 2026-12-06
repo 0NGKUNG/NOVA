@@ -11,18 +11,289 @@ use super::{
 use crate::models::{
     AgentAccountProfile, AgentAccountUsageEntry, AgentCapabilities, AgentModelOption,
     AgentPermissionOption, AgentServiceTierOption, AgentUsageSnapshot, AgentUsageWindow,
-    CodexModelOption, NovaSettings,
+    CodexModelOption, NovaSettings, PastCliSession,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+const NOVA_DEFAULT_CODEX_PROFILE_ID: &str = "__nova-default";
+
+pub fn default_codex_home() -> Option<PathBuf> {
+    ensure_nova_default_codex_home().ok()
+}
+
+pub fn ensure_nova_default_codex_home() -> Result<PathBuf, String> {
+    ensure_codex_profile_dir(NOVA_DEFAULT_CODEX_PROFILE_ID)
+}
+
+fn collect_rollout_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+            collect_rollout_files(&path, out);
+        } else if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
+        {
+            out.push(path);
+        }
+    }
+}
+
+fn rollout_cwd(path: &Path) -> Option<String> {
+    use std::io::{BufRead, BufReader};
+    let file = std::fs::File::open(path).ok()?;
+    for line in BufReader::new(file).lines().take(8).flatten() {
+        let value: Value = serde_json::from_str(&line).ok()?;
+        if value.get("type").and_then(Value::as_str) == Some("session_meta") {
+            return value
+                .pointer("/payload/cwd")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+        }
+    }
+    None
+}
+
+fn rollout_id(path: &Path) -> Option<String> {
+    let stem = path.file_stem()?.to_str()?;
+    if !stem.starts_with("rollout-") {
+        return None;
+    }
+    let id = stem.get(stem.len().checked_sub(36)?..)?;
+    uuid::Uuid::parse_str(id).ok()?;
+    Some(id.to_string())
+}
+
+fn rollout_title(path: &Path) -> Option<String> {
+    use std::io::{BufRead, BufReader};
+    let file = std::fs::File::open(path).ok()?;
+    for line in BufReader::new(file).lines().take(256).flatten() {
+        let Ok(value) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if value.get("type").and_then(Value::as_str) != Some("response_item")
+            || value.pointer("/payload/role").and_then(Value::as_str) != Some("user")
+        {
+            continue;
+        }
+        let Some(content) = value.pointer("/payload/content").and_then(Value::as_array) else {
+            continue;
+        };
+        for part in content {
+            let Some(text) = part.get("text").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(first_line) = text.lines().map(str::trim).find(|line| !line.is_empty()) else {
+                continue;
+            };
+            if first_line.starts_with("<environment_context>") {
+                continue;
+            }
+            return Some(first_line.chars().take(120).collect());
+        }
+    }
+    None
+}
+
+pub fn list_past_codex_sessions(
+    codex_home: Option<PathBuf>,
+    workspace_path: Option<&str>,
+) -> Result<Vec<PastCliSession>, String> {
+    let home = codex_home
+        .or_else(default_codex_home)
+        .ok_or_else(|| "Could not determine the Codex home directory.".to_string())?;
+    let index_path = home.join("session_index.jsonl");
+    let index = match std::fs::read_to_string(&index_path) {
+        Ok(index) => index,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("Could not read Codex session index: {error}")),
+    };
+    let mut rollout_files = Vec::new();
+    collect_rollout_files(&home.join("sessions"), &mut rollout_files);
+
+    let wanted = workspace_path.map(|p| p.trim_end_matches(['\\', '/']).to_ascii_lowercase());
+    let matches_workspace = |cwd: &str| {
+        !wanted
+            .as_deref()
+            .is_some_and(|want| cwd.trim_end_matches(['\\', '/']).to_ascii_lowercase() != want)
+    };
+    let mut sessions = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in index.lines() {
+        let Ok(row) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let Some(id) = row
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let Some(path) = rollout_files.iter().find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.contains(id))
+        }) else {
+            continue;
+        };
+        let Some(cwd) = rollout_cwd(path) else {
+            continue;
+        };
+        if crate::chat::is_chat_sandbox_path(&cwd)
+            || !matches_workspace(&cwd)
+            || !seen.insert(id.to_string())
+        {
+            continue;
+        }
+        let workspace_name = Path::new(&cwd)
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| cwd.clone());
+        let title = row
+            .get("thread_name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Codex session")
+            .to_string();
+        let updated_at = row
+            .get("updated_at")
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| v.to_string())
+            })
+            .unwrap_or_default();
+        sessions.push(PastCliSession {
+            session_id: id.to_string(),
+            cwd,
+            workspace_name,
+            title: title.clone(),
+            original_title: Some(title),
+            custom_title: None,
+            updated_at,
+            already_open: false,
+            pinned: false,
+            pinned_at: None,
+        });
+    }
+    for path in &rollout_files {
+        let Some(id) = rollout_id(path) else {
+            continue;
+        };
+        if seen.contains(&id) {
+            continue;
+        }
+        let Some(cwd) = rollout_cwd(path) else {
+            continue;
+        };
+        if crate::chat::is_chat_sandbox_path(&cwd) || !matches_workspace(&cwd) {
+            continue;
+        }
+        let workspace_name = Path::new(&cwd)
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| cwd.clone());
+        let title = rollout_title(path).unwrap_or_else(|| "Codex session".to_string());
+        let updated_at = std::fs::metadata(path)
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+            .map(|time| chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339())
+            .unwrap_or_default();
+        seen.insert(id.clone());
+        sessions.push(PastCliSession {
+            session_id: id,
+            cwd,
+            workspace_name,
+            title: title.clone(),
+            original_title: Some(title),
+            custom_title: None,
+            updated_at,
+            already_open: false,
+            pinned: false,
+            pinned_at: None,
+        });
+    }
+    crate::state::sort_past_cli_sessions(&mut sessions);
+    Ok(sessions)
+}
 
 pub struct CodexAdapter;
 
 pub static CODEX_ADAPTER: CodexAdapter = CodexAdapter;
+
+fn cached_cli_version() -> Option<String> {
+    static VERSION: OnceLock<Option<String>> = OnceLock::new();
+    VERSION
+        .get_or_init(|| {
+            let cli = resolve_cli_path()?;
+            let output = silent_std_command(cli).arg("--version").output().ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let raw = String::from_utf8_lossy(&output.stdout);
+            raw.split_whitespace()
+                .find(|part| part.chars().next().is_some_and(|c| c.is_ascii_digit()))
+                .map(str::to_string)
+        })
+        .clone()
+}
+
+fn codex_tier_cache() -> &'static Mutex<Option<String>> {
+    static TIER: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    TIER.get_or_init(|| Mutex::new(None))
+}
+
+fn cached_account_tier() -> Option<String> {
+    let state_path = crate::agy_hooks::nova_data_dir().join("state.json");
+    if let Ok(raw) = std::fs::read_to_string(state_path) {
+        if let Ok(state) = serde_json::from_str::<Value>(&raw) {
+            let config = state.pointer("/settings/agentConfigs/codex_cli");
+            if let Some(active) = config
+                .and_then(|v| v.get("activeAccountId"))
+                .and_then(Value::as_str)
+            {
+                if active != "default" {
+                    return config
+                        .and_then(|v| v.get("accounts"))
+                        .and_then(Value::as_array)
+                        .and_then(|accounts| {
+                            accounts
+                                .iter()
+                                .find(|a| a.get("id").and_then(Value::as_str) == Some(active))
+                        })
+                        .and_then(|account| account.get("planType"))
+                        .and_then(Value::as_str)
+                        .and_then(|tier| format_plan_type(Some(tier)));
+                }
+            }
+        }
+    }
+    codex_tier_cache().lock().ok()?.clone()
+}
+
+pub fn set_cached_account_tier(tier: Option<String>) -> bool {
+    if let Ok(mut cached) = codex_tier_cache().lock() {
+        if *cached == tier {
+            return false;
+        }
+        *cached = tier;
+        return true;
+    }
+    false
+}
 
 pub fn resolve_cli_path() -> Option<PathBuf> {
     static CODEX_CLI_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -245,7 +516,10 @@ fn push_codex_usage_windows(
                 let h = value / 60;
                 (format!("{h}h"), format!("{h}-Hour Limit Remaining"))
             }
-            Some(value) => (format!("{value}m"), format!("{value}-Minute Limit Remaining")),
+            Some(value) => (
+                format!("{value}m"),
+                format!("{value}-Minute Limit Remaining"),
+            ),
             None => (
                 fallback_name.to_ascii_lowercase(),
                 format!("{fallback_name} Limit Remaining"),
@@ -320,6 +594,14 @@ impl AgentAdapter for CodexAdapter {
         "ask"
     }
 
+    fn cli_version(&self) -> Option<String> {
+        cached_cli_version()
+    }
+
+    fn account_tier(&self) -> Option<String> {
+        cached_account_tier()
+    }
+
     fn format_prompt_with_images(&self, prompt: &str, images: &[PathBuf]) -> String {
         // Codex CLI attaches images natively via `--image <path>`; do NOT inject AGY's `read_file` prompt text.
         let base = prompt.trim();
@@ -356,7 +638,11 @@ impl AgentAdapter for CodexAdapter {
             .is_some_and(|value| !value.trim().is_empty());
 
         if has_resume {
-            cmd.args(["exec", "resume", "--json"]);
+            if req.fork_session {
+                cmd.args(["exec", "fork", "--json", "--skip-git-repo-check"]);
+            } else {
+                cmd.args(["exec", "resume", "--json"]);
+            }
             cmd.args(["--config", &format!("sandbox_mode=\"{sandbox}\"")]);
             if approval == "never" {
                 cmd.arg("--dangerously-bypass-approvals-and-sandbox");
@@ -439,10 +725,7 @@ impl AgentAdapter for CodexAdapter {
             "item.started" | "item.updated" | "item.completed" => {
                 let item = event.get("item")?;
                 let item_type = item.get("type")?.as_str()?;
-                let call_id = item
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
+                let call_id = item.get("id").and_then(Value::as_str).map(str::to_string);
                 match item_type {
                     "agent_message" if kind == "item.completed" => {
                         let text = item.get("text").and_then(Value::as_str).unwrap_or_default();
@@ -637,6 +920,7 @@ impl AgentAdapter for CodexAdapter {
     ) -> BoxFuture<'a, Result<AgentUsageSnapshot, String>> {
         Box::pin(async move {
             let probe = probe_codex_account_and_usage(account_home).await;
+            set_cached_account_tier(probe.plan_type.clone());
             if let Some(usage) = probe.usage {
                 return Ok(usage);
             }
@@ -651,7 +935,7 @@ impl AgentAdapter for CodexAdapter {
 }
 
 // ============================================================================
-// Multi-Account CODEX_HOME Profile Management & Parallel Usage Monitor
+// Active account profile management
 // ============================================================================
 
 #[derive(Debug, Clone)]
@@ -688,22 +972,53 @@ impl Default for CodexLoginStatus {
     }
 }
 
-struct CachedAccountsUsage {
-    signature: String,
+struct CodexAccountsUsageCache {
+    fetched_at: Option<std::time::Instant>,
     entries: Vec<AgentAccountUsageEntry>,
-    fetched_at: Instant,
 }
 
-const ACCOUNTS_USAGE_TTL: Duration = Duration::from_secs(30);
-
-fn accounts_usage_cache() -> &'static Mutex<Option<CachedAccountsUsage>> {
-    static CACHE: OnceLock<Mutex<Option<CachedAccountsUsage>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(None))
+fn accounts_usage_cache() -> &'static Mutex<CodexAccountsUsageCache> {
+    static CACHE: OnceLock<Mutex<CodexAccountsUsageCache>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        Mutex::new(CodexAccountsUsageCache {
+            fetched_at: None,
+            entries: Vec::new(),
+        })
+    })
 }
 
 pub fn clear_accounts_usage_cache() {
-    if let Ok(mut guard) = accounts_usage_cache().lock() {
-        *guard = None;
+    set_cached_account_tier(None);
+    if let Ok(mut g) = accounts_usage_cache().lock() {
+        g.fetched_at = None;
+        g.entries.clear();
+    }
+}
+
+pub fn logout_codex_profile(codex_home: Option<&Path>) -> Result<(), String> {
+    let cli = resolve_cli_path().ok_or_else(|| "Codex CLI was not found.".to_string())?;
+    let mut command = silent_std_command(cli);
+    command.arg("logout");
+    if let Some(home) = codex_home {
+        command.env("CODEX_HOME", home);
+    }
+    let output = command
+        .output()
+        .map_err(|e| format!("Could not sign out of Codex: {e}"))?;
+    clear_accounts_usage_cache();
+    super::clear_usage_cache(AgentProvider::CodexCli);
+    if output.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Err(if !stderr.is_empty() {
+            stderr
+        } else if !stdout.is_empty() {
+            stdout
+        } else {
+            "Codex sign-out did not succeed.".to_string()
+        })
     }
 }
 
@@ -714,13 +1029,15 @@ fn user_home_dir() -> Option<PathBuf> {
 }
 
 pub fn nova_codex_profiles_root() -> Result<PathBuf, String> {
-    let home = user_home_dir().ok_or_else(|| "Could not determine user home directory.".to_string())?;
+    let home =
+        user_home_dir().ok_or_else(|| "Could not determine user home directory.".to_string())?;
     Ok(home.join(".nova").join("profiles").join("codex"))
 }
 
 fn is_valid_profile_id(id: &str) -> bool {
     !id.is_empty()
         && id != "default"
+        && id != NOVA_DEFAULT_CODEX_PROFILE_ID
         && id.len() <= 40
         && id
             .bytes()
@@ -759,7 +1076,7 @@ pub fn slugify_profile_id(label: &str, existing: &[AgentAccountProfile]) -> Stri
 }
 
 pub fn ensure_codex_profile_dir(profile_id: &str) -> Result<PathBuf, String> {
-    if !is_valid_profile_id(profile_id) {
+    if profile_id != NOVA_DEFAULT_CODEX_PROFILE_ID && !is_valid_profile_id(profile_id) {
         return Err("Invalid Codex profile ID.".to_string());
     }
     let root = nova_codex_profiles_root()?;
@@ -769,13 +1086,16 @@ pub fn ensure_codex_profile_dir(profile_id: &str) -> Result<PathBuf, String> {
 
     let config_path = dir.join("config.toml");
     let existing = std::fs::read_to_string(&config_path).unwrap_or_default();
-    if !existing.contains("cli_auth_credentials_store") {
-        let mut next = existing;
-        if !next.is_empty() && !next.ends_with('\n') {
-            next.push('\n');
-        }
-        next.push_str("cli_auth_credentials_store = \"file\"\n");
-        std::fs::write(&config_path, next)
+    let mut config = existing.parse::<toml_edit::Document>().map_err(|e| {
+        format!("Could not initialize profile config.toml because it is invalid TOML: {e}")
+    })?;
+    if config
+        .get("cli_auth_credentials_store")
+        .and_then(|item| item.as_str())
+        != Some("file")
+    {
+        config["cli_auth_credentials_store"] = toml_edit::value("file");
+        std::fs::write(&config_path, config.to_string())
             .map_err(|e| format!("Could not initialize profile config.toml: {e}"))?;
     }
     Ok(dir)
@@ -785,8 +1105,12 @@ pub fn resolve_codex_profile_home(
     settings: &NovaSettings,
     account_id: Option<&str>,
 ) -> Option<PathBuf> {
-    let id = account_id.map(str::trim).filter(|s| !s.is_empty())?;
-    if id == "default" || !is_valid_profile_id(id) {
+    let id = account_id.map(str::trim).filter(|s| !s.is_empty());
+    if id.is_none() || id == Some("default") {
+        return default_codex_home();
+    }
+    let id = id?;
+    if !is_valid_profile_id(id) {
         return None;
     }
     let cfg = settings.agent_configs.get("codex_cli")?;
@@ -808,12 +1132,12 @@ pub fn resolve_active_codex_home(settings: &NovaSettings) -> Option<PathBuf> {
     let active_id = settings
         .agent_configs
         .get("codex_cli")
-        .and_then(|c| c.active_account_id.as_deref());
+        .and_then(|config| config.active_account_id.as_deref());
     resolve_codex_profile_home(settings, active_id)
 }
 
 pub fn remove_codex_profile_dir(profile_id: &str) -> Result<(), String> {
-    if !is_valid_profile_id(profile_id) {
+    if !is_valid_profile_id(profile_id) || profile_id == NOVA_DEFAULT_CODEX_PROFILE_ID {
         return Err("Cannot delete the default Codex profile.".to_string());
     }
     let root = nova_codex_profiles_root()?;
@@ -960,9 +1284,8 @@ pub async fn probe_codex_account_and_usage(codex_home: Option<PathBuf>) -> Codex
             match message.get("id").and_then(Value::as_i64) {
                 Some(2) => {
                     got_account = true;
-                    if let Some(account) = message
-                        .pointer("/result/account")
-                        .filter(|v| v.is_object())
+                    if let Some(account) =
+                        message.pointer("/result/account").filter(|v| v.is_object())
                     {
                         signed_in = true;
                         email = account
@@ -998,7 +1321,9 @@ pub async fn probe_codex_account_and_usage(codex_home: Option<PathBuf>) -> Codex
                     } else if let Some(result) = message.get("result") {
                         if plan_type.is_none() {
                             plan_type = format_plan_type(
-                                result.pointer("/rateLimits/planType").and_then(Value::as_str),
+                                result
+                                    .pointer("/rateLimits/planType")
+                                    .and_then(Value::as_str),
                             );
                         }
                         let mut windows = Vec::new();
@@ -1064,99 +1389,81 @@ pub async fn read_all_codex_accounts_usage(
     settings: &NovaSettings,
     force: bool,
 ) -> Vec<AgentAccountUsageEntry> {
-    let codex_cfg = settings.agent_configs.get("codex_cli");
-    let active_id = codex_cfg
+    let cfg = settings.agent_configs.get("codex_cli");
+    let active_id = cfg
         .and_then(|c| c.active_account_id.as_deref())
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("default")
         .to_string();
 
-    let mut specs: Vec<(String, String, bool, Option<PathBuf>)> = vec![(
-        "default".to_string(),
-        "Default".to_string(),
-        true,
-        None,
-    )];
+    let default_label = cfg
+        .and_then(|c| c.default_account_label.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Default")
+        .to_string();
 
-    if let Some(cfg) = codex_cfg {
+    let mut targets: Vec<(String, String, Option<PathBuf>, bool)> = Vec::new();
+    targets.push((
+        "default".to_string(),
+        default_label,
+        default_codex_home(),
+        true,
+    ));
+    if let Some(cfg) = cfg {
         for profile in &cfg.accounts {
-            if !is_valid_profile_id(&profile.id) {
-                continue;
+            if let Some(home) = resolve_codex_profile_home(settings, Some(&profile.id)) {
+                targets.push((profile.id.clone(), profile.label.clone(), Some(home), false));
             }
-            let home = resolve_codex_profile_home(settings, Some(&profile.id));
-            specs.push((profile.id.clone(), profile.label.clone(), false, home));
         }
     }
 
-    let resolved_active_id = if specs.iter().any(|(id, _, _, _)| id == &active_id) {
-        active_id
-    } else {
-        "default".to_string()
-    };
-
-    let signature = format!(
-        "{}|{}",
-        resolved_active_id,
-        specs
-            .iter()
-            .map(|(id, label, _, _)| format!("{id}:{label}"))
-            .collect::<Vec<_>>()
-            .join(",")
-    );
-
     if !force {
-        if let Ok(guard) = accounts_usage_cache().lock() {
-            if let Some(cached) = guard.as_ref() {
-                if cached.signature == signature && cached.fetched_at.elapsed() < ACCOUNTS_USAGE_TTL
-                {
-                    return cached.entries.clone();
+        if let Ok(g) = accounts_usage_cache().lock() {
+            if let Some(ts) = g.fetched_at {
+                if ts.elapsed() < Duration::from_secs(45) && !g.entries.is_empty() {
+                    let cached_ids: Vec<&str> =
+                        g.entries.iter().map(|e| e.id.as_str()).collect();
+                    let target_ids: Vec<&str> =
+                        targets.iter().map(|(id, _, _, _)| id.as_str()).collect();
+                    if cached_ids == target_ids {
+                        let mut entries = g.entries.clone();
+                        for entry in &mut entries {
+                            entry.is_active = entry.id == active_id;
+                        }
+                        return entries;
+                    }
                 }
             }
         }
     }
 
-    let mut join_set = tokio::task::JoinSet::new();
-    for (idx, (id, label, is_default, home)) in specs.into_iter().enumerate() {
-        let is_active = id == resolved_active_id;
-        join_set.spawn(async move {
+    let futs = targets.into_iter().map(|(id, label, home, is_default)| {
+        let active_id = active_id.clone();
+        async move {
             let probe = probe_codex_account_and_usage(home).await;
-            (
-                idx,
-                AgentAccountUsageEntry {
-                    id,
-                    label,
-                    is_default,
-                    is_active,
-                    signed_in: probe.signed_in,
-                    email: probe.email,
-                    plan_type: probe.plan_type,
-                    workspace_name: probe.workspace_name,
-                    usage: probe.usage,
-                    error: probe.error,
-                    updated_at: probe.updated_at,
-                },
-            )
-        });
-    }
-
-    let mut indexed = Vec::new();
-    while let Some(res) = join_set.join_next().await {
-        if let Ok(item) = res {
-            indexed.push(item);
+            AgentAccountUsageEntry {
+                is_active: id == active_id,
+                id,
+                label,
+                is_default,
+                signed_in: probe.signed_in,
+                email: probe.email,
+                plan_type: probe.plan_type,
+                workspace_name: probe.workspace_name,
+                usage: probe.usage,
+                error: probe.error,
+                updated_at: probe.updated_at,
+            }
         }
-    }
-    indexed.sort_by_key(|(idx, _)| *idx);
-    let entries: Vec<AgentAccountUsageEntry> = indexed.into_iter().map(|(_, e)| e).collect();
+    });
 
-    if let Ok(mut guard) = accounts_usage_cache().lock() {
-        *guard = Some(CachedAccountsUsage {
-            signature,
-            entries: entries.clone(),
-            fetched_at: Instant::now(),
-        });
+    let entries = futures_util::future::join_all(futs).await;
+    if let Ok(mut g) = accounts_usage_cache().lock() {
+        g.fetched_at = Some(std::time::Instant::now());
+        g.entries = entries.clone();
     }
-
     entries
 }
 
@@ -1398,6 +1705,7 @@ mod tests {
             id: "work".to_string(),
             label: "Work".to_string(),
             codex_home: None,
+            claude_config_dir: None,
             email: None,
             plan_type: None,
             workspace_name: None,
@@ -1411,8 +1719,89 @@ mod tests {
         assert!(is_valid_profile_id("work-2"));
         assert_eq!(format_plan_type(Some("plus")).as_deref(), Some("Plus"));
         assert_eq!(
-            extract_openai_auth_url("Open https://auth.openai.com/oauth/authorize?client_id=abc in browser"),
+            extract_openai_auth_url(
+                "Open https://auth.openai.com/oauth/authorize?client_id=abc in browser"
+            ),
             Some("https://auth.openai.com/oauth/authorize?client_id=abc".to_string())
         );
+    }
+
+    #[test]
+    fn default_codex_home_is_private_to_nova() {
+        let settings = NovaSettings::default();
+        let private_home =
+            default_codex_home().expect("NOVA profile root should be available");
+        let profiles_root =
+            nova_codex_profiles_root().expect("NOVA profile root should be available");
+        let app_home = user_home_dir().map(|home| home.join(".codex"));
+        let profile_config = std::fs::read_to_string(private_home.join("config.toml"))
+            .expect("NOVA default should have its own profile configuration");
+
+        assert_eq!(private_home, profiles_root.join(NOVA_DEFAULT_CODEX_PROFILE_ID));
+        assert_eq!(
+            resolve_codex_profile_home(&settings, None),
+            Some(private_home.clone())
+        );
+        assert_eq!(
+            resolve_codex_profile_home(&settings, Some("default")),
+            Some(private_home.clone())
+        );
+        assert_ne!(Some(private_home), app_home);
+        assert!(profile_config.contains("cli_auth_credentials_store = \"file\""));
+        assert!(!is_valid_profile_id(NOVA_DEFAULT_CODEX_PROFILE_ID));
+    }
+
+    #[test]
+    fn codex_history_uses_session_index_and_rollout_workspace() {
+        let root =
+            std::env::temp_dir().join(format!("nova-codex-history-{}", uuid::Uuid::new_v4()));
+        let sessions = root.join("sessions").join("2026").join("12").join("04");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let id = "01abc123-def4-5678-9abc-def012345678";
+        let index_row = json!({"id": id, "thread_name": "Fixture session", "updated_at": "2026-12-04T10:00:00Z"});
+        std::fs::write(root.join("session_index.jsonl"), format!("{}\n", index_row)).unwrap();
+        let rollout = sessions.join(format!("rollout-2026-12-04T10-00-00-{id}.jsonl"));
+        std::fs::write(
+            &rollout,
+            format!(
+                "{}\n",
+                json!({"type":"session_meta", "payload":{"cwd":"C:\\work\\fixture"}})
+            ),
+        )
+        .unwrap();
+
+        let unindexed_id = "01abc123-def4-5678-9abc-def012345679";
+        let unindexed = sessions.join(format!("rollout-2026-12-04T11-00-00-{unindexed_id}.jsonl"));
+        std::fs::write(
+            &unindexed,
+            format!(
+                "{}\n{}\n",
+                json!({"type":"session_meta", "payload":{"cwd":"C:\\work\\fixture"}}),
+                json!({"type":"response_item", "payload":{"role":"user", "content":[{"type":"input_text", "text":"Unindexed CLI prompt"}]}}),
+            ),
+        ).unwrap();
+
+        let listed = list_past_codex_sessions(Some(root.clone()), None).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert!(listed.iter().any(|session| session.session_id == id
+            && session.cwd == "C:\\work\\fixture"
+            && session.title == "Fixture session"));
+        assert!(listed
+            .iter()
+            .any(|session| session.session_id == unindexed_id
+                && session.title == "Unindexed CLI prompt"));
+        assert!(
+            list_past_codex_sessions(Some(root.clone()), Some("C:\\work\\other"))
+                .unwrap()
+                .is_empty()
+        );
+        std::fs::remove_file(root.join("session_index.jsonl")).unwrap();
+        assert_eq!(
+            list_past_codex_sessions(Some(root.clone()), None)
+                .unwrap()
+                .len(),
+            2
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

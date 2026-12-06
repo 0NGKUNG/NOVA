@@ -9,10 +9,11 @@
 pub mod acp;
 pub mod agy;
 pub mod codex_cli;
+pub mod claude_cli;
 
 use crate::models::{
     AgentCapabilities, AgentDescriptor, AgentModelOption, AgentPermissionOption,
-    AgentUsageSnapshot, SlashCommandItem,
+    AgentUsageSnapshot, NovaSettings, SlashCommandItem,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -56,6 +57,8 @@ pub enum AgentProvider {
     Agy,
     /// OpenAI Codex CLI (`codex.exe`).
     CodexCli,
+    /// Anthropic Claude Code CLI.
+    ClaudeCli,
 }
 
 impl AgentProvider {
@@ -81,6 +84,7 @@ impl AgentProvider {
         match normalized.as_deref() {
             None | Some("agy") | Some("antigravity") => Ok(Self::Agy),
             Some("codex") | Some("codex_cli") => Ok(Self::CodexCli),
+            Some("claude") | Some("claude_code") | Some("claude_cli") => Ok(Self::ClaudeCli),
             Some(other) => {
                 let supported = all_adapters()
                     .iter()
@@ -111,6 +115,7 @@ pub struct AgentTurnRequest<'a> {
     pub approval_policy: Option<&'a str>,
     pub images: &'a [PathBuf],
     pub persistent_stream: bool,
+    /// Provider-specific account configuration home (CODEX_HOME or CLAUDE_CONFIG_DIR).
     pub account_home: Option<&'a Path>,
     pub service_tier: Option<&'a str>,
     pub orchestrator_planner: Option<&'a str>,
@@ -123,6 +128,7 @@ pub struct AgentTurnRequest<'a> {
     pub sandbox_enabled: bool,
     pub extra_dirs: &'a [String],
     pub custom_agent: Option<&'a str>,
+    pub fork_session: bool,
 }
 
 /// Typed, provider-neutral stream event emitted by every `AgentAdapter::parse_stream_line`.
@@ -212,8 +218,20 @@ pub trait AgentAdapter: Send + Sync {
     }
 }
 
-static REGISTERED_ADAPTERS: [&'static dyn AgentAdapter; 2] =
-    [&agy::AGY_ADAPTER, &codex_cli::CODEX_ADAPTER];
+static REGISTERED_ADAPTERS: [&'static dyn AgentAdapter; 3] =
+    [&agy::AGY_ADAPTER, &codex_cli::CODEX_ADAPTER, &claude_cli::CLAUDE_ADAPTER];
+
+/// Resolves the selected provider profile directory used by chat, usage, and session operations.
+pub fn resolve_active_account_home(
+    provider: AgentProvider,
+    settings: &NovaSettings,
+) -> Option<PathBuf> {
+    match provider {
+        AgentProvider::CodexCli => codex_cli::resolve_active_codex_home(settings),
+        AgentProvider::ClaudeCli => claude_cli::resolve_active_claude_config_dir(settings),
+        AgentProvider::Agy => None,
+    }
+}
 
 /// Ordered registry of all supported coding agents.
 pub fn all_adapters() -> &'static [&'static dyn AgentAdapter] {
@@ -224,6 +242,7 @@ pub fn adapter_for(provider: AgentProvider) -> &'static dyn AgentAdapter {
     match provider {
         AgentProvider::Agy => &agy::AGY_ADAPTER,
         AgentProvider::CodexCli => &codex_cli::CODEX_ADAPTER,
+        AgentProvider::ClaudeCli => &claude_cli::CLAUDE_ADAPTER,
     }
 }
 

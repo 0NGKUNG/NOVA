@@ -791,6 +791,11 @@ pub fn start_chat_turn(core: AppCore, req: ChatSendRequest) -> Result<ChatSendSt
                 return Err("Codex CLI (codex.exe) was not found.".to_string());
             }
         }
+        "cli_claude" => {
+            if adapter_for(AgentProvider::ClaudeCli).resolve_cli_path().is_none() {
+                return Err("Claude Code CLI (claude.exe) was not found.".to_string());
+            }
+        }
         "gemini" | "openai" | "anthropic" | "groq" | "openrouter" => {
             let secrets = load_secrets_map();
             let has_key = secrets
@@ -921,7 +926,7 @@ async fn run_chat_provider_turn(
     message_id: &str,
     child_pid: Arc<Mutex<Option<u32>>>,
 ) -> Result<(String, Option<String>, Option<String>, Option<String>), String> {
-    if provider == "cli_agy" || provider == "cli_codex" {
+    if provider == "cli_agy" || provider == "cli_codex" || provider == "cli_claude" {
         return run_cli_relay_turn(
             core,
             settings,
@@ -1026,6 +1031,8 @@ async fn run_cli_relay_turn(
 ) -> Result<(String, Option<String>, Option<String>, Option<String>), String> {
     let agent_provider = if provider == "cli_codex" {
         AgentProvider::CodexCli
+    } else if provider == "cli_claude" {
+        AgentProvider::ClaudeCli
     } else {
         AgentProvider::Agy
     };
@@ -1092,8 +1099,8 @@ async fn run_cli_relay_turn(
     );
     let formatted_prompt = adapter.format_prompt_with_images(&composed_text, &image_paths);
     let sandbox_dir = chat_sandbox_dir();
-    let account_home = if agent_provider == AgentProvider::CodexCli {
-        crate::agents::codex_cli::resolve_active_codex_home(settings)
+    let account_home = if matches!(agent_provider, AgentProvider::CodexCli | AgentProvider::ClaudeCli) {
+        crate::agents::resolve_active_account_home(agent_provider, settings)
     } else {
         None
     };
@@ -1101,6 +1108,7 @@ async fn run_cli_relay_turn(
     let (permission_preset, sandbox_mode, approval_policy) = match agent_provider {
         AgentProvider::Agy => (Some("auto"), None, None),
         AgentProvider::CodexCli => (Some("review"), Some("read-only"), Some("on-request")),
+        AgentProvider::ClaudeCli => (Some("default"), None, None),
     };
 
     let mut child = adapter.spawn_turn(
@@ -1132,6 +1140,7 @@ async fn run_cli_relay_turn(
             sandbox_enabled: false,
             extra_dirs: &[],
             custom_agent: None,
+            fork_session: false,
         },
     )?;
 
@@ -1771,6 +1780,10 @@ pub async fn test_chat_provider(
             started.elapsed().as_millis(),
             format!("Codex CLI ready ({})", p.display()),
         ));
+    }
+    if normalized == "cli_claude" {
+        let p = adapter_for(AgentProvider::ClaudeCli).resolve_cli_path().ok_or_else(|| "Claude Code CLI (claude.exe) not found.".to_string())?;
+        return Ok((started.elapsed().as_millis(), format!("Claude Code CLI ready ({})", p.display())));
     }
 
     let secrets = load_secrets_map();
