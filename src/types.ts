@@ -760,6 +760,7 @@ export interface AgentSession {
   filesTouchedCount: number;
   contextUsedTokens?: number | null;
   contextWindowTokens?: number | null;
+  sessionCostUsd?: number | null;
   availableCommands?: SlashCommandItem[];
   runtimeSandboxEnabled?: boolean;
   runtimeExtraDirs?: string[];

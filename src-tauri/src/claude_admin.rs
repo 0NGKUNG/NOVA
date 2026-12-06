@@ -413,6 +413,27 @@ fn collect_storage_jsonl(dir: &Path, out: &mut Vec<ClaudeAdminEntry>) {
     }
 }
 
+/// Fast non-blocking check for whether NOVA's Claude hooks are configured in `config_dir/settings.json`.
+pub fn are_hooks_installed(config_dir: Option<&Path>) -> bool {
+    let Ok(p) = config_path(config_dir) else {
+        return false;
+    };
+    let Ok(bytes) = fs::read(&p) else {
+        return false;
+    };
+    let Ok(settings) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    settings
+        .pointer("/hooks")
+        .and_then(Value::as_object)
+        .map(|o| {
+            o.values()
+                .any(|x| x.to_string().contains("--source claude"))
+        })
+        .unwrap_or(false)
+}
+
 pub fn inspect_with_workspace(
     config_dir: Option<&Path>,
     workspace: Option<&str>,
@@ -431,14 +452,7 @@ pub fn inspect_with_workspace(
         .unwrap_or_default();
     let paths = desktop_paths();
     let hook = hook_binary();
-    let entries = settings
-        .pointer("/hooks")
-        .and_then(Value::as_object)
-        .map(|o| {
-            o.values()
-                .any(|x| x.to_string().contains("--source claude"))
-        })
-        .unwrap_or(false);
+    let entries = are_hooks_installed(Some(&cfg_root));
     let backups = fs::read_dir(&cfg_root)
         .into_iter()
         .flatten()

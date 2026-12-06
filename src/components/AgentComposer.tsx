@@ -1969,6 +1969,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                 <ContextMeterPopover
                   usedTokens={session.contextUsedTokens ?? 0}
                   windowTokens={session.contextWindowTokens ?? 0}
+                  costUsd={session.sessionCostUsd}
                   disabled={running}
                   onOpen={() => setAttachmentMenuOpen(false)}
                   onCompact={() => void sendRawPrompt("/compact", false)}

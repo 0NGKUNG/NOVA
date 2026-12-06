@@ -1222,7 +1222,7 @@ async fn run_cli_relay_turn(
                         AgentStreamEvent::ErrorMessage { message } => {
                             stream_err = Some(message);
                         }
-                        AgentStreamEvent::TurnResult { ok, response, error } => {
+                        AgentStreamEvent::TurnResult { ok, response, error, .. } => {
                             if let Some(resp) = response {
                                 if acc_content.trim().is_empty() {
                                     acc_content = resp.clone();

@@ -7,9 +7,16 @@ import { useIslandPopover } from "./IslandPopover";
 interface ContextMeterPopoverProps {
   usedTokens: number;
   windowTokens: number;
+  costUsd?: number | null;
   disabled?: boolean;
   onOpen?: () => void;
   onCompact: () => void;
+}
+
+function formatCostUsd(cost?: number | null): string | null {
+  if (typeof cost !== "number" || !Number.isFinite(cost) || cost <= 0) return null;
+  if (cost < 0.01) return "<$0.01";
+  return `$${cost.toFixed(2)}`;
 }
 
 function formatCompactTokens(n: number): string {
@@ -27,6 +34,7 @@ function formatCompactTokens(n: number): string {
 export const ContextMeterPopover: React.FC<ContextMeterPopoverProps> = ({
   usedTokens,
   windowTokens,
+  costUsd,
   disabled = false,
   onOpen,
   onCompact,
@@ -34,6 +42,8 @@ export const ContextMeterPopover: React.FC<ContextMeterPopoverProps> = ({
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const formattedCost = formatCostUsd(costUsd);
 
   const pct = windowTokens > 0 ? Math.min(100, Math.max(0, Math.round((usedTokens / windowTokens) * 100))) : 0;
   const tone = pct >= 88 ? "is-high" : pct >= 70 ? "is-warn" : "";
@@ -63,7 +73,7 @@ export const ContextMeterPopover: React.FC<ContextMeterPopoverProps> = ({
         className={`context-meter-trigger ${tone} ${open ? "is-open" : ""}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={`Context window: ${usedTokens.toLocaleString()} / ${windowTokens.toLocaleString()} tokens (${pct}%)`}
+        title={`Context window: ${usedTokens.toLocaleString()} / ${windowTokens.toLocaleString()} tokens (${pct}%)${formattedCost ? ` · ${formattedCost}` : ""}`}
         onClick={() =>
           setOpen((wasOpen) => {
             if (!wasOpen) onOpen?.();
@@ -128,6 +138,7 @@ export const ContextMeterPopover: React.FC<ContextMeterPopoverProps> = ({
             </div>
             <div className="context-meter-stats">
               {usedTokens.toLocaleString()} / {windowTokens.toLocaleString()} tokens
+              {formattedCost ? ` · ${formattedCost}` : ""}
             </div>
             <button
               type="button"

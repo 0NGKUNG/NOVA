@@ -45,5 +45,14 @@ test("Claude NOVA profiles stay selected across auth, turns, quota status, sessi
   assert.match(ui, /<ClaudeWorkspaceAdminSection/);
   assert.match(ui, /provider="claude_cli"/);
   assert.match(ui, /CLAUDE_CONFIG_DIR/);
+
+  const composer = read("src/components/AgentComposer.tsx");
+  const meter = read("src/components/ContextMeterPopover.tsx");
+  const typesTs = read("src/types.ts");
+  assert.match(typesTs, /sessionCostUsd\?: number \| null/);
+  assert.match(composer, /costUsd=\{session\.sessionCostUsd\}/);
+  assert.match(meter, /costUsd\?: number \| null/);
+  assert.match(claude, /total_cost_usd/);
+  assert.match(claude, /AgentStreamEvent::FileEdited/);
 });
 

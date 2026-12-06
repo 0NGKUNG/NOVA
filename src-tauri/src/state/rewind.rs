@@ -987,6 +987,7 @@ mod tests {
             files_touched_count: 0,
             context_used_tokens: None,
             context_window_tokens: None,
+            session_cost_usd: None,
             available_commands: Vec::new(),
             runtime_sandbox_enabled: false,
             runtime_extra_dirs: Vec::new(),
