@@ -187,7 +187,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
     text: string;
   } | null>(null);
   const [activeSubTab, setActiveSubTab] = useState<AdminSubTab>(
-    embedded ? (focusRequest?.tab ?? "defaults") : "plugins"
+    embedded ? (focusRequest?.tab ?? (renderQuotaTab ? "quota" : "defaults")) : "plugins"
   );
   const activeSubTabRef = useRef(activeSubTab);
   activeSubTabRef.current = activeSubTab;
