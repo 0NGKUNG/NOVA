@@ -214,6 +214,14 @@ pub trait AgentAdapter: Send + Sync {
         None
     }
     fn format_prompt_with_images(&self, prompt: &str, images: &[PathBuf]) -> String;
+    fn format_stream_input_line(&self, prompt: &str) -> Result<String, String> {
+        serde_json::to_string(&serde_json::json!({
+            "event": "user",
+            "message": { "content": prompt }
+        }))
+        .map(|line| format!("{line}\n"))
+        .map_err(|e| format!("Failed serializing stream-json prompt: {e}"))
+    }
     fn spawn_turn(&self, cli_path: &Path, req: &AgentTurnRequest<'_>) -> Result<Child, String>;
     fn parse_stream_line(&self, line: &str) -> Option<AgentStreamEvent>;
     fn parse_non_json_error(&self, line: &str) -> Option<String>;

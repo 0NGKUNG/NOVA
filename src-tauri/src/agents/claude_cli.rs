@@ -732,7 +732,7 @@ impl AgentAdapter for ClaudeAdapter {
     }
     fn capabilities(&self) -> AgentCapabilities {
         AgentCapabilities {
-            persistent_stream: false,
+            persistent_stream: true,
             resume: true,
             model_selection: true,
             effort_selection: true,
@@ -834,6 +834,14 @@ impl AgentAdapter for ClaudeAdapter {
         }
         p
     }
+    fn format_stream_input_line(&self, prompt: &str) -> Result<String, String> {
+        serde_json::to_string(&serde_json::json!({
+            "type": "user",
+            "message": { "role": "user", "content": prompt }
+        }))
+        .map(|line| format!("{line}\n"))
+        .map_err(|e| format!("Failed serializing Claude stream-json prompt: {e}"))
+    }
     fn spawn_turn(&self, cli: &Path, req: &AgentTurnRequest<'_>) -> Result<Child, String> {
         let Some(config_dir) = req.account_home else {
             return Err("Could not determine the active NOVA Claude profile directory.".into());
@@ -846,62 +854,18 @@ impl AgentAdapter for ClaudeAdapter {
             );
         }
         clear_auth_pause();
+        let (args, uses_stdin_stream) = build_claude_spawn_args(req);
         let mut c = silent_std_command(cli);
         c.env("CLAUDE_CONFIG_DIR", config_dir);
         c.current_dir(req.workspace_dir)
-            .stdin(Stdio::null())
+            .stdin(if uses_stdin_stream {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .args([
-                "-p",
-                "--output-format",
-                "stream-json",
-                "--verbose",
-                "--include-partial-messages",
-            ]);
-        if let Some(id) = req.resume_conversation_id.filter(|s| !s.trim().is_empty()) {
-            c.args(["--resume", id]);
-            if req.fork_session {
-                c.arg("--fork-session");
-            }
-        }
-        if let Some(m) = req.model.filter(|s| !s.is_empty() && *s != "default") {
-            c.args(["--model", m]);
-        }
-        if let Some(e) = req
-            .effort
-            .filter(|s| matches!(*s, "low" | "medium" | "high" | "xhigh" | "max"))
-        {
-            c.args(["--effort", e]);
-        }
-        if let Some(p) = req
-            .permission_preset
-            .filter(|s| matches!(*s, "default" | "acceptEdits" | "plan" | "bypassPermissions"))
-        {
-            c.args(["--permission-mode", p]);
-        }
-        if let Some(a) = req
-            .custom_agent
-            .or(req.orchestrator_executor)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            c.args(["--agent", a]);
-        }
-        if req.disable_slash_commands {
-            c.arg("--disable-slash-commands");
-        }
-        if let Some(schema) = req.json_schema.map(str::trim).filter(|s| !s.is_empty()) {
-            c.args(["--json-schema", schema]);
-        }
-        c.arg("--add-dir").arg(req.workspace_dir);
-        for extra in req.extra_dirs {
-            let trimmed = extra.trim();
-            if !trimmed.is_empty() {
-                c.arg("--add-dir").arg(trimmed);
-            }
-        }
-        c.arg(req.prompt);
+            .args(&args);
         c.spawn()
             .map_err(|e| format!("Failed to start Claude Code: {e}"))
     }
@@ -1104,6 +1068,75 @@ impl AgentAdapter for ClaudeAdapter {
     }
 }
 
+fn build_claude_spawn_args(req: &AgentTurnRequest<'_>) -> (Vec<String>, bool) {
+    let uses_stdin_stream = req.persistent_stream && !req.fork_session;
+    let mut args = vec![
+        "-p".to_string(),
+        "--output-format".to_string(),
+        "stream-json".to_string(),
+        "--verbose".to_string(),
+        "--include-partial-messages".to_string(),
+    ];
+    if uses_stdin_stream {
+        args.push("--input-format".to_string());
+        args.push("stream-json".to_string());
+    }
+    if let Some(id) = req.resume_conversation_id.filter(|s| !s.trim().is_empty()) {
+        args.push("--resume".to_string());
+        args.push(id.to_string());
+        if req.fork_session {
+            args.push("--fork-session".to_string());
+        }
+    }
+    if let Some(m) = req.model.filter(|s| !s.is_empty() && *s != "default") {
+        args.push("--model".to_string());
+        args.push(m.to_string());
+    }
+    if let Some(e) = req
+        .effort
+        .filter(|s| matches!(*s, "low" | "medium" | "high" | "xhigh" | "max"))
+    {
+        args.push("--effort".to_string());
+        args.push(e.to_string());
+    }
+    if let Some(p) = req
+        .permission_preset
+        .filter(|s| matches!(*s, "default" | "acceptEdits" | "plan" | "bypassPermissions"))
+    {
+        args.push("--permission-mode".to_string());
+        args.push(p.to_string());
+    }
+    if let Some(a) = req
+        .custom_agent
+        .or(req.orchestrator_executor)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        args.push("--agent".to_string());
+        args.push(a.to_string());
+    }
+    if req.disable_slash_commands {
+        args.push("--disable-slash-commands".to_string());
+    }
+    if let Some(schema) = req.json_schema.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--json-schema".to_string());
+        args.push(schema.to_string());
+    }
+    args.push("--add-dir".to_string());
+    args.push(req.workspace_dir.to_string_lossy().to_string());
+    for extra in req.extra_dirs {
+        let trimmed = extra.trim();
+        if !trimmed.is_empty() {
+            args.push("--add-dir".to_string());
+            args.push(trimmed.to_string());
+        }
+    }
+    if !uses_stdin_stream {
+        args.push(req.prompt.to_string());
+    }
+    (args, uses_stdin_stream)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1242,5 +1275,57 @@ mod tests {
             }
             other => panic!("expected FileEdited for Edit tool, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn claude_persistent_stream_formats_ndjson_and_spawn_args() {
+        assert!(CLAUDE_ADAPTER.capabilities().persistent_stream);
+        let ndjson = CLAUDE_ADAPTER.format_stream_input_line("hello").unwrap();
+        let parsed: Value = serde_json::from_str(ndjson.trim()).unwrap();
+        assert_eq!(parsed["type"], "user");
+        assert_eq!(parsed["message"]["role"], "user");
+        assert_eq!(parsed["message"]["content"], "hello");
+
+        let ws = PathBuf::from(".");
+        let warm_req = AgentTurnRequest {
+            workspace_dir: &ws,
+            resume_conversation_id: None,
+            prompt: "warm prompt",
+            model: Some("sonnet"),
+            effort: Some("high"),
+            permission_preset: Some("acceptEdits"),
+            sandbox_mode: None,
+            approval_policy: None,
+            images: &[],
+            persistent_stream: true,
+            account_home: None,
+            service_tier: None,
+            orchestrator_planner: None,
+            orchestrator_executor: None,
+            remote_agent: false,
+            remote_project: None,
+            new_project: false,
+            disable_slash_commands: false,
+            json_schema: None,
+            sandbox_enabled: false,
+            extra_dirs: &[],
+            custom_agent: None,
+            fork_session: false,
+        };
+        let (warm_args, uses_stdin) = build_claude_spawn_args(&warm_req);
+        assert!(uses_stdin);
+        assert!(warm_args.windows(2).any(|w| w == ["--input-format", "stream-json"]));
+        assert!(!warm_args.iter().any(|a| a == "warm prompt"));
+
+        let fork_req = AgentTurnRequest {
+            resume_conversation_id: Some("sess-1"),
+            fork_session: true,
+            ..warm_req
+        };
+        let (fork_args, fork_stdin) = build_claude_spawn_args(&fork_req);
+        assert!(!fork_stdin);
+        assert!(!fork_args.iter().any(|a| a == "--input-format"));
+        assert!(fork_args.iter().any(|a| a == "--fork-session"));
+        assert_eq!(fork_args.last().map(String::as_str), Some("warm prompt"));
     }
 }

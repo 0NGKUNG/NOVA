@@ -187,7 +187,7 @@ function fallbackDescriptors(snapshot: NovaSnapshot): AgentDescriptor[] {
     {
       id: "claude_cli", displayName: "Claude Code", shortName: "Claude", iconPath: AGENT_BRAND_LOGO_PATHS.claude_cli,
       available: false, cliPath: null,
-      capabilities: { persistentStream: false, resume: true, modelSelection: true, effortSelection: true, ideHookObservation: true, imageAttachments: true, usageTracking: false },
+      capabilities: { persistentStream: true, resume: true, modelSelection: true, effortSelection: true, ideHookObservation: true, imageAttachments: true, usageTracking: false },
       models: [], permissionPresets: [
         {id:"default",label:"Default",hint:"Claude Code permission prompts."},
         {id:"acceptEdits",label:"Accept edits",hint:"Allow file edits automatically."},

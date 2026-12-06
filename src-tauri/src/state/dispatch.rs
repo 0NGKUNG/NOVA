@@ -23,12 +23,116 @@ use std::sync::{Arc, Mutex};
 pub struct WarmAgyWorker {
     pub pid: u32,
     pub stdin: Arc<Mutex<std::process::ChildStdin>>,
+    pub provider: AgentProvider,
+    pub account_home: Option<PathBuf>,
     pub permission_preset: String,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub workspace_path: String,
     pub turn_active: bool,
     pub last_used_at: std::time::Instant,
+}
+
+struct NextQueuedDispatch {
+    cid: String,
+    ws: String,
+    prompt: String,
+    model: Option<String>,
+    effort: Option<String>,
+    provider: Option<String>,
+    preset: Option<String>,
+    sandbox: Option<String>,
+    approval: Option<String>,
+    sandbox_enabled: bool,
+    extra_dirs: Vec<String>,
+    custom_agent: Option<String>,
+    service_tier: Option<String>,
+    orch_planner: Option<String>,
+    orch_executor: Option<String>,
+}
+
+fn pop_next_queued_dispatch(sess: &mut AgentSession) -> Option<NextQueuedDispatch> {
+    if sess.stop_requested || sess.status != "completed" || sess.queued_messages.is_empty() {
+        return None;
+    }
+    let q_prompt = sess.queued_messages.remove(0);
+    Some(NextQueuedDispatch {
+        cid: sess.conversation_id.clone(),
+        ws: sess.workspace_path.clone(),
+        prompt: q_prompt,
+        model: sess.runtime_model.clone(),
+        effort: sess.runtime_effort.clone(),
+        provider: sess.runtime_provider.map(|p| p.id().to_string()),
+        preset: sess.runtime_permission_preset.clone(),
+        sandbox: sess.runtime_sandbox.clone(),
+        approval: sess.runtime_approval.clone(),
+        sandbox_enabled: sess.runtime_sandbox_enabled,
+        extra_dirs: sess.runtime_extra_dirs.clone(),
+        custom_agent: sess.runtime_custom_agent.clone(),
+        service_tier: sess.runtime_service_tier.clone(),
+        orch_planner: sess.runtime_orchestrator_planner.clone(),
+        orch_executor: sess.runtime_orchestrator_executor.clone(),
+    })
+}
+
+fn run_queued_dispatch(core: &AppCore, nq: NextQueuedDispatch) {
+    let _ = core.dispatch_agent_prompt(DispatchPromptParams {
+        workspace_path: &nq.ws,
+        conversation_id: Some(&nq.cid),
+        prompt: &nq.prompt,
+        model: nq.model.as_deref(),
+        effort: nq.effort.as_deref(),
+        requested_provider: nq.provider.as_deref(),
+        requested_permission_preset: nq.preset.as_deref(),
+        requested_sandbox: nq.sandbox.as_deref(),
+        requested_approval: nq.approval.as_deref(),
+        sandbox_enabled: Some(nq.sandbox_enabled),
+        extra_dirs: Some(&nq.extra_dirs),
+        custom_agent: nq.custom_agent.as_deref(),
+        remote_agent: None,
+        remote_project: None,
+        new_project: None,
+        disable_slash_commands: None,
+        json_schema: None,
+        service_tier: nq.service_tier.as_deref(),
+        orchestrator_planner: nq.orch_planner.as_deref(),
+        orchestrator_executor: nq.orch_executor.as_deref(),
+        image_data_url: None,
+        images: None,
+        files: None,
+    });
+}
+
+pub(crate) fn is_warm_worker_compatible(
+    w: &WarmAgyWorker,
+    provider: AgentProvider,
+    account_home: Option<&std::path::Path>,
+    workspace_path: &str,
+    effective_preset: &str,
+    req_model: Option<&str>,
+    req_effort: Option<&str>,
+) -> bool {
+    let same_ws = normalize_path_key(&w.workspace_path) == normalize_path_key(workspace_path);
+    let model_ok = match req_model {
+        None => true,
+        Some(rm) => w.model.as_deref() == Some(rm),
+    };
+    let effort_ok = match req_effort {
+        None => true,
+        Some(re) => {
+            w.model
+                .as_deref()
+                .is_some_and(agy::model_slug_has_effort_suffix)
+                || w.effort.as_deref() == Some(re)
+        }
+    };
+    !w.turn_active
+        && w.provider == provider
+        && w.account_home.as_deref() == account_home
+        && same_ws
+        && w.permission_preset == effective_preset
+        && model_ok
+        && effort_ok
 }
 
 pub struct DispatchPromptParams<'a> {
@@ -822,22 +926,25 @@ impl AppCore {
             Some(ctx) => format!("{ctx}{final_prompt}"),
             None => final_prompt.clone(),
         };
-        let ndjson_line = format!(
-            "{}\n",
-            serde_json::to_string(&json!({
-                "event": "user",
-                "message": { "content": prompt_for_cli }
-            }))
-            .map_err(|e| format!("Failed serializing stream-json prompt: {e}"))?
-        );
+        let active_account_home =
+            if matches!(runtime_provider, AgentProvider::CodexCli | AgentProvider::ClaudeCli) {
+                let settings_snapshot = self.inner.lock().unwrap().settings.clone();
+                crate::agents::resolve_active_account_home(runtime_provider, &settings_snapshot)
+            } else {
+                None
+            };
+        let ndjson_line = adapter.format_stream_input_line(&prompt_for_cli)?;
 
         let now = chrono::Utc::now().to_rfc3339();
         let summary_prompt = clean_user_prompt(&display_prompt_raw)
             .unwrap_or_else(|| truncate_chars(&display_prompt_raw, 16_000));
 
-        let use_persistent_stream = caps.persistent_stream && !wants_cli_stream_flags;
+        let use_persistent_stream =
+            caps.persistent_stream && !wants_cli_stream_flags && !should_fork_session;
+        // Capture pre-turn Git shadow checkpoint before dispatching turn (all CLI providers, including warm turns)
+        let pre_turn_checkpoint = super::rewind::capture_turn_checkpoint(&dir_buf);
 
-        // 3. Reuse an idle compatible persistent stream worker when the adapter supports it (AGY Turn 2+ in ~3-6s)
+        // 3. Reuse an idle compatible persistent stream worker when the adapter supports it
         let mut stale_worker_pids: Vec<u32> = Vec::new();
         let warm_candidate: Option<(String, String, u32, Arc<Mutex<std::process::ChildStdin>>)> = {
             let mut g = self.inner.lock().unwrap();
@@ -867,26 +974,15 @@ impl AppCore {
                 };
                 if let Some(key) = wk_key {
                     let compatible = g.warm_workers.get(&key).is_some_and(|w| {
-                        let same_ws =
-                            normalize_path_key(&w.workspace_path) == normalize_path_key(&clean_ws);
-                        let model_ok = match req_model.as_deref() {
-                            None => true,
-                            Some(rm) => w.model.as_deref() == Some(rm),
-                        };
-                        let effort_ok = match req_effort.as_deref() {
-                            None => true,
-                            Some(re) => {
-                                w.model
-                                    .as_deref()
-                                    .is_some_and(agy::model_slug_has_effort_suffix)
-                                    || w.effort.as_deref() == Some(re)
-                            }
-                        };
-                        !w.turn_active
-                            && same_ws
-                            && w.permission_preset == effective_preset
-                            && model_ok
-                            && effort_ok
+                        is_warm_worker_compatible(
+                            w,
+                            runtime_provider,
+                            active_account_home.as_deref(),
+                            &clean_ws,
+                            &effective_preset,
+                            req_model.as_deref(),
+                            req_effort.as_deref(),
+                        )
                     });
                     if compatible {
                         if let Some(w) = g.warm_workers.get_mut(&key) {
@@ -938,7 +1034,7 @@ impl AppCore {
                                     started_at: Some(now.clone()),
                                     completed_at: None,
                                     is_active: true,
-                                    checkpoint: None,
+                                    checkpoint: pre_turn_checkpoint.clone(),
                                 });
                                 sess.latest_output = None;
                                 sess.last_error = None;
@@ -984,9 +1080,14 @@ impl AppCore {
             if write_ok {
                 self.persist();
                 self.broadcast_snapshot(Some("step"));
+                let delivery = if runtime_provider == AgentProvider::Agy {
+                    "warm_agy_stream".to_string()
+                } else {
+                    format!("warm_{}_stream", adapter.id())
+                };
                 return Ok(json!({
                     "ok": true,
-                    "delivery": "warm_agy_stream",
+                    "delivery": delivery,
                     "conversationId": canonical_cid,
                     "pid": w_pid
                 }));
@@ -1015,8 +1116,6 @@ impl AppCore {
             }
         }
 
-        // Capture pre-turn Git shadow checkpoint before dispatching turn (all CLI providers)
-        let pre_turn_checkpoint = super::rewind::capture_turn_checkpoint(&dir_buf);
         let evicted_pids: Vec<u32> = if use_persistent_stream {
             let mut g = self.inner.lock().unwrap();
             let mut evicted = Vec::new();
@@ -1044,12 +1143,6 @@ impl AppCore {
         }
 
         // 4. Spawn fresh CLI process via the owning AgentAdapter
-        let active_account_home = if matches!(runtime_provider, AgentProvider::CodexCli | AgentProvider::ClaudeCli) {
-            let settings_snapshot = self.inner.lock().unwrap().settings.clone();
-            crate::agents::resolve_active_account_home(runtime_provider, &settings_snapshot)
-        } else {
-            None
-        };
         let turn_req = AgentTurnRequest {
             workspace_dir: &dir_buf,
             resume_conversation_id: resume_cli_cid.as_deref(),
@@ -1264,6 +1357,8 @@ impl AppCore {
                     WarmAgyWorker {
                         pid,
                         stdin: stdin.clone(),
+                        provider: runtime_provider,
+                        account_home: active_account_home.clone(),
                         permission_preset: effective_preset,
                         model: req_model,
                         effort: req_effort,
@@ -1613,6 +1708,7 @@ impl AppCore {
                             let final_out = resp_str.or(fallback_stream);
 
                             let mut tp_to_backfill: Option<String> = None;
+                            let mut warm_next_queued: Option<NextQueuedDispatch> = None;
                             {
                                 let mut g = reaper_core.inner.lock().unwrap();
                                 let pid_cid = g
@@ -1656,6 +1752,13 @@ impl AppCore {
                                     if let Some(w) = g.warm_workers.get_mut(&active_cid) {
                                         w.turn_active = false;
                                         w.last_used_at = std::time::Instant::now();
+                                        if let Some(sess) = g
+                                            .sessions
+                                            .iter_mut()
+                                            .find(|s| s.conversation_id == active_cid)
+                                        {
+                                            warm_next_queued = pop_next_queued_dispatch(sess);
+                                        }
                                     }
                                 } else {
                                     g.warm_workers.remove(&active_cid);
@@ -1671,6 +1774,16 @@ impl AppCore {
                             } else {
                                 "denied"
                             }));
+
+                            if let Some(nq) = warm_next_queued {
+                                let q_core = reaper_core.clone();
+                                tokio::spawn(async move {
+                                    let _ = tokio::task::spawn_blocking(move || {
+                                        run_queued_dispatch(&q_core, nq);
+                                    })
+                                    .await;
+                                });
+                            }
 
                             if caps.ide_hook_observation {
                                 if let Some(tp) = tp_to_backfill {
@@ -1732,23 +1845,6 @@ impl AppCore {
                     .cloned()
             };
 
-            struct NextQueuedDispatch {
-                cid: String,
-                ws: String,
-                prompt: String,
-                model: Option<String>,
-                effort: Option<String>,
-                provider: Option<String>,
-                preset: Option<String>,
-                sandbox: Option<String>,
-                approval: Option<String>,
-                sandbox_enabled: bool,
-                extra_dirs: Vec<String>,
-                custom_agent: Option<String>,
-                service_tier: Option<String>,
-                orch_planner: Option<String>,
-                orch_executor: Option<String>,
-            }
             let mut next_queued: Option<NextQueuedDispatch> = None;
             let now_done = chrono::Utc::now().to_rfc3339();
             let mut changed = false;
@@ -1802,25 +1898,8 @@ impl AppCore {
                         );
                         changed = true;
                     }
-                    if !was_stopped && sess.status == "completed" && !sess.queued_messages.is_empty() {
-                        let q_prompt = sess.queued_messages.remove(0);
-                        next_queued = Some(NextQueuedDispatch {
-                            cid: sess.conversation_id.clone(),
-                            ws: sess.workspace_path.clone(),
-                            prompt: q_prompt,
-                            model: sess.runtime_model.clone(),
-                            effort: sess.runtime_effort.clone(),
-                            provider: sess.runtime_provider.map(|p| p.id().to_string()),
-                            preset: sess.runtime_permission_preset.clone(),
-                            sandbox: sess.runtime_sandbox.clone(),
-                            approval: sess.runtime_approval.clone(),
-                            sandbox_enabled: sess.runtime_sandbox_enabled,
-                            extra_dirs: sess.runtime_extra_dirs.clone(),
-                            custom_agent: sess.runtime_custom_agent.clone(),
-                            service_tier: sess.runtime_service_tier.clone(),
-                            orch_planner: sess.runtime_orchestrator_planner.clone(),
-                            orch_executor: sess.runtime_orchestrator_executor.clone(),
-                        });
+                    if let Some(nq) = pop_next_queued_dispatch(sess) {
+                        next_queued = Some(nq);
                         changed = true;
                     }
                 }
@@ -1830,31 +1909,7 @@ impl AppCore {
                 reaper_core.broadcast_snapshot(Some(if exit_ok { "ready" } else { "denied" }));
             }
             if let Some(nq) = next_queued {
-                let _ = reaper_core.dispatch_agent_prompt(DispatchPromptParams {
-                    workspace_path: &nq.ws,
-                    conversation_id: Some(&nq.cid),
-                    prompt: &nq.prompt,
-                    model: nq.model.as_deref(),
-                    effort: nq.effort.as_deref(),
-                    requested_provider: nq.provider.as_deref(),
-                    requested_permission_preset: nq.preset.as_deref(),
-                    requested_sandbox: nq.sandbox.as_deref(),
-                    requested_approval: nq.approval.as_deref(),
-                    sandbox_enabled: Some(nq.sandbox_enabled),
-                    extra_dirs: Some(&nq.extra_dirs),
-                    custom_agent: nq.custom_agent.as_deref(),
-                    remote_agent: None,
-                    remote_project: None,
-                    new_project: None,
-                    disable_slash_commands: None,
-                    json_schema: None,
-                    service_tier: nq.service_tier.as_deref(),
-                    orchestrator_planner: nq.orch_planner.as_deref(),
-                    orchestrator_executor: nq.orch_executor.as_deref(),
-                    image_data_url: None,
-                    images: None,
-                    files: None,
-                });
+                run_queued_dispatch(&reaper_core, nq);
             }
         });
 
@@ -1958,5 +2013,61 @@ mod tests {
         ));
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn warm_worker_compatibility_isolates_provider_and_account_home() {
+        let mut child = crate::agents::silent_std_command("cmd")
+            .args(["/c", "exit 0"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = Arc::new(Mutex::new(child.stdin.take().unwrap()));
+        let home_a = PathBuf::from("C:\\nova\\profiles\\claude\\work");
+        let home_b = PathBuf::from("C:\\nova\\profiles\\claude\\personal");
+        let worker = WarmAgyWorker {
+            pid: child.id(),
+            stdin,
+            provider: AgentProvider::ClaudeCli,
+            account_home: Some(home_a.clone()),
+            permission_preset: "acceptEdits".into(),
+            model: Some("sonnet".into()),
+            effort: Some("high".into()),
+            workspace_path: "C:\\repo".into(),
+            turn_active: false,
+            last_used_at: std::time::Instant::now(),
+        };
+
+        assert!(is_warm_worker_compatible(
+            &worker,
+            AgentProvider::ClaudeCli,
+            Some(&home_a),
+            "c:/repo/",
+            "acceptEdits",
+            Some("sonnet"),
+            Some("high"),
+        ));
+        assert!(!is_warm_worker_compatible(
+            &worker,
+            AgentProvider::Agy,
+            Some(&home_a),
+            "C:\\repo",
+            "acceptEdits",
+            Some("sonnet"),
+            Some("high"),
+        ));
+        assert!(!is_warm_worker_compatible(
+            &worker,
+            AgentProvider::ClaudeCli,
+            Some(&home_b),
+            "C:\\repo",
+            "acceptEdits",
+            Some("sonnet"),
+            Some("high"),
+        ));
+
+        let _ = child.wait();
     }
 }
