@@ -1242,6 +1242,7 @@ impl AppCore {
                         files_touched_count: 0,
                         context_used_tokens: None,
                         context_window_tokens: None,
+                        session_cost_usd: None,
                         available_commands: Vec::new(),
                         runtime_sandbox_enabled: false,
                         runtime_extra_dirs: Vec::new(),
@@ -1298,11 +1299,16 @@ impl AppCore {
 
         // Stream provider-neutral `AgentStreamEvent`s from the adapter
         let reaper_core = self.clone();
+        let reaper_account_home = active_account_home.clone();
         tokio::task::spawn_blocking(move || {
             let adapter = adapter_for(runtime_provider);
             let caps = adapter.capabilities();
-            let hooks_active =
-                caps.ide_hook_observation && reaper_core.cached_agy_hooks(false).nova_enabled;
+            let hooks_active = compute_hooks_active_for_provider(
+                runtime_provider,
+                runtime_provider == AgentProvider::Agy
+                    && reaper_core.cached_agy_hooks(false).nova_enabled,
+                reaper_account_home.as_deref(),
+            );
             let record_stream_steps = !hooks_active;
 
             let mut active_cid = tracked_cid;
@@ -1562,10 +1568,36 @@ impl AppCore {
                                 should_broadcast = true;
                             }
                         }
+                        AgentStreamEvent::UsageUpdate {
+                            used_tokens,
+                            window_tokens,
+                            cost_usd,
+                        } => {
+                            let mut g = reaper_core.inner.lock().unwrap();
+                            if let Some(sess) = g
+                                .sessions
+                                .iter_mut()
+                                .find(|s| s.conversation_id == active_cid)
+                            {
+                                apply_session_usage_telemetry(
+                                    sess,
+                                    Some(used_tokens),
+                                    window_tokens,
+                                    cost_usd,
+                                );
+                                sess.updated_at = ev_now;
+                                if last_broadcast.elapsed().as_millis() >= 120 {
+                                    should_broadcast = true;
+                                }
+                            }
+                        }
                         AgentStreamEvent::TurnResult {
                             ok: turn_ok,
                             response: resp_str,
                             error: err_str,
+                            used_tokens,
+                            window_tokens,
+                            cost_usd,
                         } => {
                             let err_for_turn = err_str
                                 .or_else(|| {
@@ -1593,6 +1625,12 @@ impl AppCore {
                                         || pid_cid.as_deref() == Some(s.conversation_id.as_str())
                                 }) {
                                     active_cid = sess.conversation_id.clone();
+                                    apply_session_usage_telemetry(
+                                        sess,
+                                        used_tokens,
+                                        window_tokens,
+                                        cost_usd,
+                                    );
                                     Self::finalize_session_turn(
                                         sess,
                                         turn_ok,
@@ -1853,5 +1891,72 @@ impl AppCore {
             let _ = kill_owned_child_tree(pid);
         }
         let _ = crate::agy_admin::stop_agy_mic_serve();
+    }
+}
+
+pub(crate) fn compute_hooks_active_for_provider(
+    provider: AgentProvider,
+    agy_hooks_enabled: bool,
+    claude_account_home: Option<&std::path::Path>,
+) -> bool {
+    match provider {
+        AgentProvider::Agy => agy_hooks_enabled,
+        AgentProvider::ClaudeCli => crate::claude_admin::are_hooks_installed(claude_account_home),
+        AgentProvider::CodexCli => false,
+    }
+}
+
+pub(crate) fn apply_session_usage_telemetry(
+    sess: &mut AgentSession,
+    used_tokens: Option<u64>,
+    window_tokens: Option<u64>,
+    cost_usd: Option<f64>,
+) {
+    if let Some(used) = used_tokens {
+        sess.context_used_tokens = Some(used);
+    }
+    if let Some(win) = window_tokens.filter(|&w| w > 0) {
+        sess.context_window_tokens = Some(sess.context_window_tokens.map_or(win, |prev| prev.max(win)));
+    }
+    if let Some(cost) = cost_usd {
+        sess.session_cost_usd = Some(cost);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hooks_active_scoping_isolates_agy_claude_and_codex() {
+        let root = std::env::temp_dir().join(format!("nova-dispatch-hooks-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+
+        // AGY hooks enabled must NOT disable streamed steps for Claude (when Claude hooks aren't installed) or Codex
+        assert!(compute_hooks_active_for_provider(AgentProvider::Agy, true, None));
+        assert!(!compute_hooks_active_for_provider(
+            AgentProvider::ClaudeCli,
+            true,
+            Some(&root)
+        ));
+        assert!(!compute_hooks_active_for_provider(
+            AgentProvider::CodexCli,
+            true,
+            Some(&root)
+        ));
+
+        // When Claude profile settings.json configures NOVA hooks (`--source claude`), Claude hooks_active is true
+        std::fs::write(
+            root.join("settings.json"),
+            r#"{"hooks":{"PreToolUse":[{"hooks":[{"command":"nova-hook.exe --source claude"}]}]}}"#,
+        )
+        .unwrap();
+        assert!(compute_hooks_active_for_provider(
+            AgentProvider::ClaudeCli,
+            false,
+            Some(&root)
+        ));
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

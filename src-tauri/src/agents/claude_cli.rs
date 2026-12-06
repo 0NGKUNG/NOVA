@@ -650,6 +650,20 @@ pub fn custom_agents_in(config_dir: Option<&Path>, workspace: Option<&Path>) -> 
     names
 }
 
+fn sum_claude_usage_tokens(usage: &Value) -> Option<u64> {
+    let obj = usage.as_object()?;
+    let total = [
+        "input_tokens",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+        "output_tokens",
+    ]
+    .iter()
+    .filter_map(|k| obj.get(*k).and_then(Value::as_u64))
+    .sum::<u64>();
+    (total > 0).then_some(total)
+}
+
 fn claude_tool_summary(name: &str, input: Option<&Value>) -> (String, String, Option<String>) {
     let file_path = input
         .and_then(|v| {
@@ -907,6 +921,22 @@ impl AgentAdapter for ClaudeAdapter {
             "stream_event" => {
                 let e = v.get("event")?;
                 match e.get("type")?.as_str()? {
+                    "message_start" => {
+                        let used = e.pointer("/message/usage").and_then(sum_claude_usage_tokens)?;
+                        Some(AgentStreamEvent::UsageUpdate {
+                            used_tokens: used,
+                            window_tokens: Some(200_000),
+                            cost_usd: None,
+                        })
+                    }
+                    "message_delta" => {
+                        let used = e.get("usage").and_then(sum_claude_usage_tokens)?;
+                        Some(AgentStreamEvent::UsageUpdate {
+                            used_tokens: used,
+                            window_tokens: Some(200_000),
+                            cost_usd: None,
+                        })
+                    }
                     "content_block_delta" => {
                         let d = e.get("delta")?;
                         match d.get("type")?.as_str()? {
@@ -947,8 +977,24 @@ impl AgentAdapter for ClaudeAdapter {
                         .find(|b| b.get("type").and_then(Value::as_str) == Some("tool_use"))
                     {
                         if let Some(name) = tool.get("name").and_then(Value::as_str) {
-                            let (verb, summary, file_path) =
-                                claude_tool_summary(name, tool.get("input"));
+                            let input = tool.get("input");
+                            let (verb, summary, file_path) = claude_tool_summary(name, input);
+                            if matches!(name, "Edit" | "Write") {
+                                if let Some(inp) = input {
+                                    if let Some(dp) = crate::risk::build_file_diff_preview(
+                                        name,
+                                        file_path.as_deref(),
+                                        inp,
+                                    ) {
+                                        return Some(AgentStreamEvent::FileEdited {
+                                            file_path: dp.file_path,
+                                            added_lines: dp.added_lines,
+                                            removed_lines: dp.removed_lines,
+                                            unified_diff: dp.unified_diff,
+                                        });
+                                    }
+                                }
+                            }
                             return Some(AgentStreamEvent::ToolStarted {
                                 call_id: tool.get("id").and_then(Value::as_str).map(str::to_string),
                                 tool_name: name.to_string(),
@@ -977,10 +1023,24 @@ impl AgentAdapter for ClaudeAdapter {
                 {
                     AUTH_PAUSED.store(true, Ordering::Relaxed)
                 }
+                let used_tokens = v.get("usage").and_then(sum_claude_usage_tokens);
+                let window_tokens = v
+                    .get("modelUsage")
+                    .and_then(Value::as_object)
+                    .and_then(|models| {
+                        models
+                            .values()
+                            .find_map(|m| m.get("contextWindow").and_then(Value::as_u64))
+                    })
+                    .or_else(|| used_tokens.map(|_| 200_000));
+                let cost_usd = v.get("total_cost_usd").and_then(Value::as_f64);
                 Some(AgentStreamEvent::TurnResult {
                     ok: !err,
                     response: message.clone(),
                     error: if err { message } else { None },
+                    used_tokens,
+                    window_tokens,
+                    cost_usd,
                 })
             }
             "user" => {
@@ -1128,6 +1188,59 @@ mod tests {
                 assert_eq!(file_path, None);
             }
             other => panic!("expected ToolStarted, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_claude_usage_cost_and_edit_diff_events() {
+        let a = &CLAUDE_ADAPTER;
+
+        let start = r#"{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":1200,"cache_read_input_tokens":400,"cache_creation_input_tokens":100,"output_tokens":50}}}}"#;
+        assert!(matches!(
+            a.parse_stream_line(start),
+            Some(AgentStreamEvent::UsageUpdate {
+                used_tokens: 1750,
+                window_tokens: Some(200_000),
+                cost_usd: None,
+            })
+        ));
+
+        let delta = r#"{"type":"stream_event","event":{"type":"message_delta","usage":{"input_tokens":1200,"output_tokens":200}}}"#;
+        assert!(matches!(
+            a.parse_stream_line(delta),
+            Some(AgentStreamEvent::UsageUpdate {
+                used_tokens: 1400,
+                window_tokens: Some(200_000),
+                cost_usd: None,
+            })
+        ));
+
+        let result = r#"{"type":"result","subtype":"success","is_error":false,"result":"Done","total_cost_usd":0.0425,"usage":{"input_tokens":2000,"cache_read_input_tokens":500,"output_tokens":300},"modelUsage":{"claude-sonnet-4-6":{"contextWindow":1000000}}}"#;
+        match a.parse_stream_line(result) {
+            Some(AgentStreamEvent::TurnResult {
+                ok: true,
+                used_tokens: Some(2800),
+                window_tokens: Some(1_000_000),
+                cost_usd: Some(c),
+                ..
+            }) => assert!((c - 0.0425).abs() < 1e-6),
+            other => panic!("expected TurnResult with telemetry, got {other:?}"),
+        }
+
+        let edit_tool = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-edit","name":"Edit","input":{"file_path":"src/demo.ts","old_string":"const a = 1;","new_string":"const a = 2;\nconst b = 3;"}}]}}"#;
+        match a.parse_stream_line(edit_tool) {
+            Some(AgentStreamEvent::FileEdited {
+                file_path,
+                added_lines,
+                removed_lines,
+                unified_diff,
+            }) => {
+                assert_eq!(file_path, "src/demo.ts");
+                assert_eq!(added_lines, 2);
+                assert_eq!(removed_lines, 1);
+                assert!(unified_diff.contains("+const a = 2;"));
+            }
+            other => panic!("expected FileEdited for Edit tool, got {other:?}"),
         }
     }
 }

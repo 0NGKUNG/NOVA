@@ -838,6 +838,8 @@ pub struct AgentSession {
     pub context_used_tokens: Option<u64>,
     #[serde(default)]
     pub context_window_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_cost_usd: Option<f64>,
     #[serde(default)]
     pub available_commands: Vec<SlashCommandItem>,
     #[serde(default)]

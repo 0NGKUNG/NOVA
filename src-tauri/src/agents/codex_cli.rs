@@ -878,11 +878,23 @@ impl AgentAdapter for CodexAdapter {
                     _ => None,
                 }
             }
-            "turn.completed" => Some(AgentStreamEvent::TurnResult {
-                ok: true,
-                response: None,
-                error: None,
-            }),
+            "turn.completed" => {
+                let used_tokens = event.get("usage").and_then(|u| {
+                    let input = u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+                    let output = u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+                    let total = input.saturating_add(output);
+                    (total > 0).then_some(total)
+                });
+                let window_tokens = used_tokens.map(|_| 272_000);
+                Some(AgentStreamEvent::TurnResult {
+                    ok: true,
+                    response: None,
+                    error: None,
+                    used_tokens,
+                    window_tokens,
+                    cost_usd: None,
+                })
+            }
             "turn.failed" | "error" => Some(AgentStreamEvent::TurnResult {
                 ok: false,
                 response: None,
@@ -894,6 +906,9 @@ impl AgentAdapter for CodexAdapter {
                         .unwrap_or("Codex CLI failed")
                         .to_string(),
                 ),
+                used_tokens: None,
+                window_tokens: None,
+                cost_usd: None,
             }),
             _ => None,
         }
@@ -1803,5 +1818,31 @@ mod tests {
             2
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn turn_completed_extracts_codex_token_usage() {
+        let line = r#"{"type":"turn.completed","usage":{"input_tokens":1420,"cached_input_tokens":800,"output_tokens":380}}"#;
+        match CODEX_ADAPTER.parse_stream_line(line) {
+            Some(AgentStreamEvent::TurnResult {
+                ok: true,
+                used_tokens: Some(1800),
+                window_tokens: Some(272_000),
+                cost_usd: None,
+                ..
+            }) => {}
+            other => panic!("expected TurnResult with usage, got {other:?}"),
+        }
+
+        let no_usage = r#"{"type":"turn.completed"}"#;
+        assert!(matches!(
+            CODEX_ADAPTER.parse_stream_line(no_usage),
+            Some(AgentStreamEvent::TurnResult {
+                ok: true,
+                used_tokens: None,
+                window_tokens: None,
+                ..
+            })
+        ));
     }
 }

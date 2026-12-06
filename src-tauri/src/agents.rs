@@ -171,10 +171,18 @@ pub enum AgentStreamEvent {
     ErrorMessage {
         message: String,
     },
+    UsageUpdate {
+        used_tokens: u64,
+        window_tokens: Option<u64>,
+        cost_usd: Option<f64>,
+    },
     TurnResult {
         ok: bool,
         response: Option<String>,
         error: Option<String>,
+        used_tokens: Option<u64>,
+        window_tokens: Option<u64>,
+        cost_usd: Option<f64>,
     },
 }
 

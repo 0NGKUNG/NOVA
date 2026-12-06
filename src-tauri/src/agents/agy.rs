@@ -1294,6 +1294,9 @@ impl AgentAdapter for AgyAdapter {
                     ok,
                     response: resp_str,
                     error: err_str,
+                    used_tokens: None,
+                    window_tokens: None,
+                    cost_usd: None,
                 })
             }
             _ => None,
