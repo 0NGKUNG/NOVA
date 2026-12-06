@@ -39,6 +39,8 @@ test("Claude NOVA profiles stay selected across auth, turns, quota status, sessi
   assert.match(server, /\/claude\/admin\/permissions/);
   assert.match(server, /\/claude\/admin\/mcp/);
   assert.match(claude, /--include-partial-messages/);
+  assert.match(claude, /--input-format/);
+  assert.match(claude, /persistent_stream:\s*true/);
   assert.match(claude, /--fork-session/);
   assert.match(admin, /config_path\(config_dir\)/);
   assert.match(ui, /<AgentAccountSection/);
