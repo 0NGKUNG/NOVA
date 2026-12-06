@@ -7,6 +7,10 @@ import {
   AgyAdminOverview,
   AgyCliPermissionsConfig,
   AgyConversationStorageOverview,
+  AgyCustomModelEntry,
+  AgyDesktopAppPolicies,
+  AgyHookGroupEntry,
+  AgyMicServeStatus,
   AgyRemoteControlStatus,
   ApprovalRule,
   CalendarItem,
@@ -22,6 +26,8 @@ import {
   NovaSettings,
   NovaSnapshot,
   PastCliSession,
+  SessionRewindPreview,
+  SessionRewindResult,
   SlashCommandItem,
 } from "../types";
 import { playNovaCue, SoundCue } from "./soundEngine";
@@ -336,6 +342,11 @@ export const novaApi = {
     sandboxEnabled?: boolean;
     extraDirs?: string[];
     customAgent?: string | null;
+    remoteAgent?: boolean;
+    remoteProject?: string;
+    newProject?: boolean;
+    disableSlashCommands?: boolean;
+    jsonSchema?: string;
     serviceTier?: string | null;
     orchestratorPlanner?: string | null;
     orchestratorExecutor?: string | null;
@@ -348,6 +359,22 @@ export const novaApi = {
   stopSession: (conversationId: string) =>
     postJson<{ ok: boolean; error?: string }>("/api/session/stop", { conversationId }),
 
+  forgetWorkspaceProject: (workspacePath: string) =>
+    postJson<{ ok: boolean; removedSessions?: number; error?: string }>("/api/project/forget", {
+      workspacePath,
+    }),
+
+  manageSessionQueue: (
+    conversationId: string,
+    action: "delete" | "update" | "send_now",
+    index: number,
+    prompt?: string
+  ) =>
+    postJson<{ ok: boolean; queuedMessages?: string[]; delivery?: string; error?: string }>(
+      "/api/session/queue",
+      { conversationId, action, index, prompt }
+    ),
+
   setSessionPermissionPreset: (conversationId: string, permissionPreset: string) =>
     postJson<{ ok: boolean; error?: string }>("/api/session/permission", {
       conversationId,
@@ -358,6 +385,19 @@ export const novaApi = {
     postJson<{ ok: boolean; message?: string; error?: string }>("/api/session/revert-diff", {
       conversationId,
       filePath,
+    }),
+
+  previewSessionRewind: (conversationId: string, turnIndex: number) =>
+    postJson<{ ok: boolean; preview?: SessionRewindPreview; error?: string }>(
+      "/api/session/rewind/preview",
+      { conversationId, turnIndex }
+    ),
+
+  rewindSession: (conversationId: string, turnIndex: number, revertCode: boolean) =>
+    postJson<{ ok: boolean; result?: SessionRewindResult; error?: string }>("/api/session/rewind", {
+      conversationId,
+      turnIndex,
+      revertCode,
     }),
 
   addRule: (rule: Partial<ApprovalRule>) => postJson("/api/rules/add", rule),
@@ -409,12 +449,22 @@ export const novaApi = {
       `/api/agent/sessions?${qs.toString()}`
     );
   },
-  openPastCliSession: (sessionId: string, workspacePath: string, title?: string) =>
+  openPastCliSession: (sessionId: string, workspacePath: string, title?: string, provider: AgentProvider = "agy") =>
     postJson<{ ok: boolean; session?: AgentSession; error?: string }>("/api/agent/sessions/open", {
       sessionId,
       workspacePath,
       title,
+      provider,
     }),
+  forkCliSession: (
+    sessionId: string,
+    workspacePath?: string,
+    provider: AgentProvider = "agy"
+  ) =>
+    postJson<{ ok: boolean; session?: AgentSession; error?: string }>(
+      "/api/agent/sessions/fork",
+      { sessionId, workspacePath, provider }
+    ),
   updatePastCliSessionMeta: (
     sessionId: string,
     patch: { customTitle?: string; pinned?: boolean }
@@ -453,18 +503,32 @@ export const novaApi = {
   mutateAgyPermissionRule: (
     action: "add" | "remove",
     list: "allow" | "ask" | "deny",
-    rule: string
+    rule: string,
+    scope: "shared" | "cli" = "cli"
   ) =>
     postJson<{ ok: boolean; permissions?: AgyCliPermissionsConfig; error?: string }>(
       "/api/agy/permissions",
-      { action, list, rule }
+      { action, list, rule, scope }
     ),
   updateAgyCliSettings: (payload: {
-    action: "add_trusted" | "remove_trusted" | "set_telemetry" | "set_orchestrator";
+    action:
+      | "add_trusted"
+      | "remove_trusted"
+      | "set_telemetry"
+      | "set_orchestrator"
+      | "upsert_custom_model"
+      | "remove_custom_model"
+      | "set_cli_model"
+      | "set_tui_prefs";
     path?: string;
     enabled?: boolean;
     orchestratorPlanner?: string | null;
     orchestratorExecutor?: string | null;
+    customModel?: AgyCustomModelEntry;
+    modelId?: string;
+    cliModel?: string | null;
+    colorScheme?: string | null;
+    editorMode?: string | null;
   }) =>
     postJson<{ ok: boolean; permissions?: AgyCliPermissionsConfig; error?: string }>(
       "/api/agy/cli-settings",
@@ -476,8 +540,9 @@ export const novaApi = {
       { name, enable, workspacePath }
     ),
   manageAgyPlugin: (payload: {
-    action: "install" | "uninstall" | "import" | "validate";
+    action: "install" | "uninstall" | "import" | "validate" | "link";
     target: string;
+    marketplace?: string;
     workspacePath?: string;
   }) =>
     postJson<{ ok: boolean; output?: string; overview?: AgyAdminOverview; error?: string }>(
@@ -563,6 +628,38 @@ export const novaApi = {
       "/api/agy/update",
       {}
     ),
+  updateAgyDesktopPolicies: (patch: {
+    permissionPreset?: string;
+    autoExecutionPolicy?: string;
+    enableTerminalSandbox?: boolean;
+    nonWorkspaceFileAccessPolicy?: string;
+    browserJsExecutionPolicy?: string;
+    remoteControlEnabled?: boolean;
+  }) =>
+    postJson<{ ok: boolean; desktopPolicies?: AgyDesktopAppPolicies; error?: string }>(
+      "/api/agy/desktop-policies",
+      patch
+    ),
+  toggleAgyHookGroup: (name: string, enabled: boolean) =>
+    postJson<{ ok: boolean; hookGroups?: AgyHookGroupEntry[]; error?: string }>(
+      "/api/agy/hooks/toggle",
+      { name, enabled }
+    ),
+  runAgyOps: (payload: {
+    action: "changelog" | "install" | "mic_serve_start" | "mic_serve_stop" | "mic_serve_status";
+    addr?: string;
+  }) =>
+    postJson<{
+      ok: boolean;
+      output?: string;
+      micServe?: AgyMicServeStatus;
+      error?: string;
+    }>("/api/agy/ops", payload),
+  askAgyBtw: (payload: {
+    workspacePath?: string;
+    conversationId?: string | null;
+    question: string;
+  }) => postJson<{ ok: boolean; answer?: string; error?: string }>("/api/agy/btw", payload),
   startAgyLogin: () =>
     postJson<{
       ok: boolean;
@@ -593,7 +690,7 @@ export const novaApi = {
       activeSkipped?: number;
       error?: string;
     }>("/api/agy/workers/reset", {}),
-  applyAntigravityHooks: (action: "install" | "uninstall" | "disable_coucou" | "enable_coucou") =>
+  applyAntigravityHooks: (action: "install" | "uninstall") =>
     postJson<{ ok: boolean; backupPath?: string; error?: string }>("/api/hooks/antigravity", {
       action,
     }),
@@ -710,9 +807,6 @@ export const novaApi = {
   openHubWindow: async (
     section?: "general" | "agents" | "chat" | "calendar" | "focus" | "agy_workspace" | "hooks"
   ) => {
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent(NOVA_ISLAND_FOLD_EVENT));
-    }
     if (section) {
       try {
         localStorage.setItem(
@@ -728,6 +822,7 @@ export const novaApi = {
         const invoke = cachedInvoke ?? (await getTauriInvoke());
         if (invoke) {
           await invoke("show_hub_window");
+          window.dispatchEvent(new CustomEvent(NOVA_ISLAND_FOLD_EVENT));
           return;
         }
       } catch {
@@ -735,6 +830,7 @@ export const novaApi = {
       }
     }
     window.open("/?surface=hub", "_blank");
+    window.dispatchEvent(new CustomEvent(NOVA_ISLAND_FOLD_EVENT));
   },
 };
 

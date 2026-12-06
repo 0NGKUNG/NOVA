@@ -136,6 +136,13 @@ export interface InlineShellResult {
   timedOut: boolean;
 }
 
+export interface AgyPluginAuthProvider {
+  provider: string;
+  authType: string;
+  clis: string[];
+  domains: string[];
+}
+
 export interface AgyPluginEntry {
   name: string;
   enabled: boolean;
@@ -147,6 +154,15 @@ export interface AgyPluginEntry {
   mcpServers: string[];
   agents: string[];
   rules?: string[];
+  authProviders?: AgyPluginAuthProvider[];
+}
+
+export interface AgyCustomModelEntry {
+  id: string;
+  name?: string | null;
+  url?: string | null;
+  apiKeyEnv?: string | null;
+  thinkingLevel?: string | null;
 }
 
 export interface AgyMcpServerEntry {
@@ -171,6 +187,13 @@ export interface AgyCliPermissionsConfig {
   enableTelemetry?: boolean | null;
   orchestratorPlanner?: string | null;
   orchestratorExecutor?: string | null;
+  sharedConfigPath?: string;
+  sharedAllow?: string[];
+  sharedAsk?: string[];
+  sharedDeny?: string[];
+  customModels?: AgyCustomModelEntry[];
+  colorScheme?: string | null;
+  editorMode?: string | null;
 }
 
 export interface AgySkillEntry {
@@ -198,6 +221,7 @@ export interface AgyRuleFileEntry {
   exists: boolean;
   lineCount: number;
   preview: string;
+  description?: string | null;
 }
 
 export interface AgyConversationStorageItem {
@@ -244,6 +268,26 @@ export interface AgyDesktopAppPolicies {
   projects: AgyDesktopProjectPolicy[];
 }
 
+export interface AgySidecarEntry {
+  id: string;
+  plugin: string;
+  projectId?: string | null;
+  schemaVersion?: number | null;
+}
+
+export interface AgyHookGroupEntry {
+  name: string;
+  enabled: boolean;
+  events: string[];
+  isNova?: boolean;
+}
+
+export interface AgyMicServeStatus {
+  running: boolean;
+  addr: string;
+  pid?: number | null;
+}
+
 export interface AgyAdminOverview {
   cliAvailable: boolean;
   cliVersion?: string | null;
@@ -259,6 +303,11 @@ export interface AgyAdminOverview {
   conversations?: AgyConversationStorageOverview;
   remoteControl?: AgyRemoteControlStatus;
   desktopPolicies?: AgyDesktopAppPolicies;
+  sidecars?: AgySidecarEntry[];
+  hookGroups?: AgyHookGroupEntry[];
+  micServe?: AgyMicServeStatus;
+  mcpConfigPath?: string;
+  hooksJsonPath?: string;
 }
 
 export type CalendarWeekStart = "monday" | "sunday";
@@ -507,6 +556,34 @@ export interface PendingQuestion {
   isHeadlessCli?: boolean;
 }
 
+export interface TurnCheckpoint {
+  gitTree?: string | null;
+  preDirtyPaths?: string[];
+  capturedAt: string;
+}
+
+export interface SessionRewindPreview {
+  turnIndex: number;
+  turnId: string;
+  userPrompt: string;
+  droppedTurnsCount: number;
+  canRevertCode: boolean;
+  codeRevertMethod: "git_checkpoint" | "diff_replay" | "none" | string;
+  filesToRevert: string[];
+  filesToDelete: string[];
+  warning?: string | null;
+}
+
+export interface SessionRewindResult {
+  conversationId: string;
+  restoredPrompt: string;
+  remainingTurns: number;
+  revertedFiles: string[];
+  deletedFiles: string[];
+  skippedFiles: string[];
+  message: string;
+}
+
 export interface SessionTurn {
   id: string;
   userPrompt: string;
@@ -522,6 +599,7 @@ export interface SessionTurn {
   startedAt?: string | null;
   completedAt?: string | null;
   isActive?: boolean;
+  checkpoint?: TurnCheckpoint | null;
 }
 
 export interface AgentSession {
@@ -613,8 +691,6 @@ export interface AgyHookStatus {
   hookBinaryExists: boolean;
   novaInstalled: boolean;
   novaEnabled: boolean;
-  coucouDetected: boolean;
-  coucouEnabled: boolean;
   detectedAppPreset?: string;
   diffPreview: string;
   proposedJson: string;
