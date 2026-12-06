@@ -4,6 +4,11 @@ import "@fontsource-variable/inter/standard.css";
 import { App } from "./App";
 import { resolveNovaSurface } from "./lib/surface";
 import "./styles.css";
+import "./styles/calendar.css";
+import "./styles/notifications.css";
+import "./styles/focus.css";
+import "./styles/chat-settings.css";
+import "./styles/codex-claude-admin.css";
 
 const bootSurface = resolveNovaSurface();
 document.documentElement.dataset.surface = bootSurface;
