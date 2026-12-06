@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Archive,
@@ -122,8 +122,12 @@ import {
   readRecentProjectPaths,
   writeRecentProjectPaths,
 } from "../lib/projectHistory";
-import { CalendarPanel } from "../components/CalendarPanel";
-import { ChatPanel } from "../components/ChatPanel";
+const CalendarPanel = React.lazy(() =>
+  import("../components/CalendarPanel").then((m) => ({ default: m.CalendarPanel }))
+);
+const ChatPanel = React.lazy(() =>
+  import("../components/ChatPanel").then((m) => ({ default: m.ChatPanel }))
+);
 import { AttachedImageItem } from "../components/AgentComposer";
 import {
   createChatThread,
@@ -133,37 +137,35 @@ import {
 } from "../lib/chatStore";
 import { FocusPopover } from "../components/FocusPopover";
 import { NotificationsPopover } from "../components/NotificationsPopover";
+import {
+  ALERT_WIDTH,
+  EXPANDED_RADIUS,
+  EXPANDED_WIDTH,
+  ISLAND_MODULE_TABS,
+  IslandModuleTabId,
+  IslandSurfaceMode,
+  MAX_EXPANDED_HEIGHT,
+  MAX_PILL_WIDTH,
+  MIN_PILL_WIDTH,
+  PILL_BREATHING_EXTRA_PX,
+  PILL_HEIGHT,
+  PILL_RADIUS,
+  readStoredStringList,
+  resolveWorkspaceLabel,
+  SHADOW_BASE_H,
+  SHADOW_BASE_W,
+  writeStoredStringList,
+} from "./island/islandHelpers";
+import {
+  DeleteModalBounds,
+  ProjectDeleteModal,
+  ProjectDeleteTarget,
+} from "./island/ProjectDeleteModal";
 
 interface IslandSurfaceProps {
   snapshot: NovaSnapshot;
   embeddedPreview?: boolean;
 }
-
-type IslandSurfaceMode = "workspace" | "alert";
-type IslandModuleTabId = "agents" | "chat" | "calendar";
-
-interface IslandModuleTabDef {
-  id: IslandModuleTabId;
-  label: string;
-}
-
-const ISLAND_MODULE_TABS: readonly IslandModuleTabDef[] = [
-  { id: "agents", label: "Agents" },
-  { id: "chat", label: "Chat" },
-  { id: "calendar", label: "Calendar" },
-];
-
-const PILL_HEIGHT = 34;
-const PILL_RADIUS = 17;
-const ALERT_WIDTH = 760;
-const EXPANDED_WIDTH = 760;
-const EXPANDED_RADIUS = 24;
-const MIN_PILL_WIDTH = 152;
-const PILL_BREATHING_EXTRA_PX = 20;
-const MAX_PILL_WIDTH = 360;
-const MAX_EXPANDED_HEIGHT = 540;
-const SHADOW_BASE_W = 880;
-const SHADOW_BASE_H = 520;
 
 export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   snapshot,
@@ -194,20 +196,12 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   } | null>(null);
   const projectSwitcherRef = useRef<HTMLDivElement | null>(null);
   const projectMenuRef = useRef<HTMLDivElement | null>(null);
-  const [hiddenProjectPaths, setHiddenProjectPaths] = useState<string[]>(() => {
-    try {
-      return JSON.parse(localStorage.getItem("nova_hidden_project_tabs") || "[]");
-    } catch {
-      return [];
-    }
-  });
-  const [hiddenChatIds, setHiddenChatIds] = useState<string[]>(() => {
-    try {
-      return JSON.parse(localStorage.getItem("nova_hidden_chat_tabs") || "[]");
-    } catch {
-      return [];
-    }
-  });
+  const [hiddenProjectPaths, setHiddenProjectPaths] = useState<string[]>(() =>
+    readStoredStringList("nova_hidden_project_tabs")
+  );
+  const [hiddenChatIds, setHiddenChatIds] = useState<string[]>(() =>
+    readStoredStringList("nova_hidden_chat_tabs")
+  );
   const [projectActionMenu, setProjectActionMenu] = useState<{
     path: string;
     label: string;
@@ -215,19 +209,9 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     left: number;
   } | null>(null);
   const projectSubmenuRef = useRef<HTMLDivElement | null>(null);
-  const [deleteProjectTarget, setDeleteProjectTarget] = useState<{
-    path: string;
-    label: string;
-    activeCount: number;
-  } | null>(null);
+  const [deleteProjectTarget, setDeleteProjectTarget] = useState<ProjectDeleteTarget | null>(null);
   const [deletingProject, setDeletingProject] = useState(false);
-  const [deleteModalBounds, setDeleteModalBounds] = useState<{
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-    borderRadius: string;
-  } | null>(null);
+  const [deleteModalBounds, setDeleteModalBounds] = useState<DeleteModalBounds | null>(null);
 
   const [supernovaIntro, setSupernovaIntro] = useState<{ active: boolean; key: number }>({
     active: false,
@@ -2866,9 +2850,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     setAddedWorkspacePaths(nextSavedPaths);
     setHiddenProjectPaths((hidden) => {
       const next = hidden.filter((path) => path.toLowerCase() !== workspacePath.toLowerCase());
-      try {
-        localStorage.setItem("nova_hidden_project_tabs", JSON.stringify(next));
-      } catch {}
+      writeStoredStringList("nova_hidden_project_tabs", next);
       return next;
     });
     setSelectedWorkspacePath(workspacePath);
@@ -2900,9 +2882,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     writeRecentProjectPaths(
       readRecentProjectPaths().filter((path) => path.toLowerCase() !== workspacePath.toLowerCase())
     );
-    try {
-      localStorage.setItem("nova_hidden_project_tabs", JSON.stringify(nextHidden));
-    } catch {}
+    writeStoredStringList(
+      "nova_hidden_project_tabs",
+      nextHidden
+    );
     if (activeWorkspacePath.toLowerCase() === workspacePath.toLowerCase()) {
       const nextProject = projectPaths.find(
         (path) => path.toLowerCase() !== workspacePath.toLowerCase()
@@ -2950,9 +2933,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       ...idsToHide,
     ];
     setHiddenChatIds(nextHidden);
-    try {
-      localStorage.setItem("nova_hidden_chat_tabs", JSON.stringify(nextHidden));
-    } catch {}
+    writeStoredStringList("nova_hidden_chat_tabs", nextHidden);
     if (selectedSessionId === conversationId || selectedSession?.conversationId === conversationId) {
       setSelectedSessionId(null);
       setIsNewChatDraft(true);
@@ -2966,9 +2947,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         const next = hidden.filter(
           (path) => path.toLowerCase() !== resumedWorkspace.toLowerCase()
         );
-        try {
-          localStorage.setItem("nova_hidden_project_tabs", JSON.stringify(next));
-        } catch {}
+        writeStoredStringList("nova_hidden_project_tabs", next);
         return next;
       });
       setAddedWorkspacePaths((paths) =>
@@ -3695,18 +3674,11 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                               >
                                 <FolderGit2 size={12} />
                                 <span>
-                                  {snapshot.recentWorkspaces?.find(
-                                    (workspace) =>
-                                      workspace.path.toLowerCase() ===
-                                      activeWorkspacePath.toLowerCase()
-                                  )?.name ||
-                                    sessions.find(
-                                      (session) =>
-                                        session.workspacePath.toLowerCase() ===
-                                        activeWorkspacePath.toLowerCase()
-                                    )?.workspaceName ||
-                                    activeWorkspacePath.split(/[\\/]/).filter(Boolean).pop() ||
-                                    activeWorkspacePath}
+                                  {resolveWorkspaceLabel(
+                                    activeWorkspacePath,
+                                    snapshot.recentWorkspaces,
+                                    sessions
+                                  )}
                                 </span>
                                 <ChevronDown size={12} />
                               </button>
@@ -3732,17 +3704,11 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                                 >
                                   <div className="nova-popover-heading">Projects</div>
                                   {projectPaths.map((path) => {
-                                    const label =
-                                      snapshot.recentWorkspaces?.find(
-                                        (workspace) =>
-                                          workspace.path.toLowerCase() === path.toLowerCase()
-                                      )?.name ||
-                                      sessions.find(
-                                        (session) =>
-                                          session.workspacePath.toLowerCase() === path.toLowerCase()
-                                      )?.workspaceName ||
-                                      path.split(/[\\/]/).filter(Boolean).pop() ||
-                                      path;
+                                    const label = resolveWorkspaceLabel(
+                                      path,
+                                      snapshot.recentWorkspaces,
+                                      sessions
+                                    );
                                     const selected =
                                       activeWorkspacePath.toLowerCase() === path.toLowerCase();
                                     const actionsOpen = projectActionMenu?.path === path;
@@ -4096,50 +4062,54 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
               )}
 
               {activeModuleTab === "chat" && (
-                <ChatPanel
-                  snapshot={snapshot}
-                  threads={chatThreads}
-                  activeThread={activeChatThread}
-                  streamingRun={chatStreamingRun}
-                  secretsStatus={chatSecretsStatus}
-                  onSelectThread={handleSelectChatThread}
-                  onCreateThread={handleCreateChatThread}
-                  onCloseThread={handleCloseChatThread}
-                  onUpdateThread={handleUpdateChatThread}
-                  onSaveEphemeralThread={handleSaveEphemeralChatThread}
-                  onDeleteThread={handleDeleteChatThread}
-                  onRefreshSecrets={refreshChatSecretsStatus}
-                  onStartStreamingRun={(run) => setChatStreamingRun(run)}
-                  onKeepOpen={() => {
-                    keepOpenAfterSendUntilRef.current = Date.now() + 1400;
-                  }}
-                  onHandoffToAgent={(handoff) => {
-                    setAgentHandoffDraft({
-                      prompt: handoff.prompt,
-                      images: handoff.images.map((att) => ({
-                        id: att.id,
-                        name: att.name,
-                        dataUrl: att.dataUrl,
-                      })),
-                      seq: Date.now(),
-                    });
-                    setSelectedSessionId(null);
-                    setIsNewChatDraft(true);
-                    switchModuleTab("agents");
-                  }}
-                />
+                <Suspense fallback={null}>
+                  <ChatPanel
+                    snapshot={snapshot}
+                    threads={chatThreads}
+                    activeThread={activeChatThread}
+                    streamingRun={chatStreamingRun}
+                    secretsStatus={chatSecretsStatus}
+                    onSelectThread={handleSelectChatThread}
+                    onCreateThread={handleCreateChatThread}
+                    onCloseThread={handleCloseChatThread}
+                    onUpdateThread={handleUpdateChatThread}
+                    onSaveEphemeralThread={handleSaveEphemeralChatThread}
+                    onDeleteThread={handleDeleteChatThread}
+                    onRefreshSecrets={refreshChatSecretsStatus}
+                    onStartStreamingRun={(run) => setChatStreamingRun(run)}
+                    onKeepOpen={() => {
+                      keepOpenAfterSendUntilRef.current = Date.now() + 1400;
+                    }}
+                    onHandoffToAgent={(handoff) => {
+                      setAgentHandoffDraft({
+                        prompt: handoff.prompt,
+                        images: handoff.images.map((att) => ({
+                          id: att.id,
+                          name: att.name,
+                          dataUrl: att.dataUrl,
+                        })),
+                        seq: Date.now(),
+                      });
+                      setSelectedSessionId(null);
+                      setIsNewChatDraft(true);
+                      switchModuleTab("agents");
+                    }}
+                  />
+                </Suspense>
               )}
 
               {activeModuleTab === "calendar" && (
-                <CalendarPanel
-                  settings={settings}
-                  isActive={activeModuleTab === "calendar" && islandMode === "workspace"}
-                  isExpanded={islandExpandedVisual}
-                  items={calendarItems}
-                  onCommitItems={commitCalendarItems}
-                  focusDateKey={calendarJumpTarget?.dateKey ?? null}
-                  focusDateSeq={calendarJumpTarget?.seq}
-                />
+                <Suspense fallback={null}>
+                  <CalendarPanel
+                    settings={settings}
+                    isActive={activeModuleTab === "calendar" && islandMode === "workspace"}
+                    isExpanded={islandExpandedVisual}
+                    items={calendarItems}
+                    onCommitItems={commitCalendarItems}
+                    focusDateKey={calendarJumpTarget?.dateKey ?? null}
+                    focusDateSeq={calendarJumpTarget?.seq}
+                  />
+                </Suspense>
               )}
               </TabStage>
             </div>
@@ -4161,86 +4131,13 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
           </div>
         )}
       </div>
-      {deleteProjectTarget &&
-        createPortal(
-          <div
-            className="ide-rewind-overlay"
-            data-nova-island-hover-region="true"
-            style={
-              deleteModalBounds
-                ? {
-                    left: `${deleteModalBounds.left}px`,
-                    top: `${deleteModalBounds.top}px`,
-                    width: `${deleteModalBounds.width}px`,
-                    height: `${deleteModalBounds.height}px`,
-                    borderRadius: deleteModalBounds.borderRadius,
-                  }
-                : { inset: 0 }
-            }
-            onClick={() => {
-              if (!deletingProject) setDeleteProjectTarget(null);
-            }}
-          >
-            <div
-              className="ide-rewind-confirm-card"
-              role="dialog"
-              aria-modal="true"
-              aria-label="Delete Project"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="ide-rewind-confirm-head">
-                <strong>Delete Project</strong>
-                <button
-                  type="button"
-                  className="ide-rewind-close-btn"
-                  aria-label="Close Delete Project"
-                  disabled={deletingProject}
-                  onClick={() => setDeleteProjectTarget(null)}
-                >
-                  <X size={14} />
-                </button>
-              </div>
-              <div className="nova-project-delete-copy">
-                <p>
-                  Are you sure you want to delete the project{" "}
-                  <strong>{deleteProjectTarget.label}</strong>?
-                </p>
-                <p>
-                  This will remove{" "}
-                  {deleteProjectTarget.activeCount > 0 && (
-                    <>
-                      <strong>
-                        {deleteProjectTarget.activeCount} active conversation
-                        {deleteProjectTarget.activeCount === 1 ? "" : "s"}
-                      </strong>{" "}
-                      and{" "}
-                    </>
-                  )}
-                  history from NOVA&apos;s memory.
-                </p>
-              </div>
-              <div className="ide-rewind-actions">
-                <button
-                  type="button"
-                  className="nova-modal-cancel-pill"
-                  disabled={deletingProject}
-                  onClick={() => setDeleteProjectTarget(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="nova-modal-danger-btn"
-                  disabled={deletingProject}
-                  onClick={() => void confirmDeleteProject()}
-                >
-                  {deletingProject ? "Deleting…" : "Delete"}
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
+      <ProjectDeleteModal
+        target={deleteProjectTarget}
+        bounds={deleteModalBounds}
+        deleting={deletingProject}
+        onCancel={() => setDeleteProjectTarget(null)}
+        onConfirm={() => void confirmDeleteProject()}
+      />
     </div>
   );
 };

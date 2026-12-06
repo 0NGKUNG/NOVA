@@ -1,9 +1,14 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import { NovaSnapshot } from "./types";
 import { connectNovaRealtime, novaApi } from "./lib/novaClient";
 import { resolveNovaSurface } from "./lib/surface";
-import { IslandSurface } from "./surfaces/IslandSurface";
-import { HubSurface } from "./surfaces/HubSurface";
+
+const IslandSurface = React.lazy(() =>
+  import("./surfaces/IslandSurface").then((m) => ({ default: m.IslandSurface }))
+);
+const HubSurface = React.lazy(() =>
+  import("./surfaces/HubSurface").then((m) => ({ default: m.HubSurface }))
+);
 
 export const App: React.FC = () => {
   const [snapshot, setSnapshot] = useState<NovaSnapshot | null>(null);
@@ -121,8 +126,23 @@ export const App: React.FC = () => {
   }
 
   if (surface === "island") {
-    return <IslandSurface snapshot={snapshot} />;
+    return (
+      <Suspense fallback={null}>
+        <IslandSurface snapshot={snapshot} />
+      </Suspense>
+    );
   }
 
-  return <HubSurface snapshot={snapshot} />;
+  return (
+    <Suspense
+      fallback={
+        <div className="nova-boot-screen">
+          <div className="boot-pulse" />
+          <span>Loading Settings...</span>
+        </div>
+      }
+    >
+      <HubSurface snapshot={snapshot} />
+    </Suspense>
+  );
 };
