@@ -51,6 +51,19 @@ test("nova-hook.exe fails open within <300ms when NOVA Core is offline", () => {
   assert.ok(elapsedMs < 1500, `Expected fast fail-open, got ${elapsedMs.toFixed(0)}ms`);
 });
 
+test("Codex notify argv fails open offline and is connected to NOVA APIs", () => {
+  const hookExe = path.resolve("target/release/nova-hook.exe");
+  assert.equal(fs.existsSync(hookExe), true);
+  const stdout = execFileSync(hookExe, ["--source", "codex", JSON.stringify({ type: "agent-turn-complete", "thread-id": "thread-fixture", cwd: os.tmpdir() })], {
+    env: { ...process.env, NOVA_IPC_PORT: "59999" },
+    encoding: "utf8",
+  });
+  assert.equal(stdout.trim(), "{}");
+  const server = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
+  assert.match(server, /\/codex\/hooks/);
+  assert.match(server, /\/agent\/sessions/);
+});
+
 test("Frontend production bundle compiles cleanly into dist/ and standalone Cargo build embeds custom-protocol", () => {
   assert.equal(fs.existsSync(path.resolve("dist/index.html")), true);
   const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
@@ -560,9 +573,63 @@ test("Removed features are completely deleted front-to-back (files, routes, Carg
   assert.equal(fs.existsSync(path.resolve("src/components/AgyWorkspaceAdminSection.tsx")), true, "AGY CLI Workspace Hub admin panel must exist");
   assert.ok(serverRs.includes("/agent/sessions"), "Past CLI sessions endpoint must exist");
   assert.ok(serverRs.includes("/agent/sessions/meta"), "Past CLI session metadata (rename/pin) endpoint must exist");
+  assert.ok(serverRs.includes("/agent/sessions/delete"), "Past CLI session permanent delete endpoint must exist");
+  const novaClientSrc = fs.readFileSync(path.resolve("src/lib/novaClient.ts"), "utf8");
+  assert.ok(novaClientSrc.includes("deletePastCliSessions"), "novaClient must expose deletePastCliSessions");
   assert.ok(serverRs.includes("/workspace/files"), "Workspace file mention search endpoint must exist");
   assert.ok(serverRs.includes("/workspace/exec"), "Inline workspace shell endpoint must exist");
   assert.ok(serverRs.includes("/agy/admin"), "AGY admin overview endpoint must exist");
+  for (const codexAdminRoute of [
+    "/codex/admin",
+    "/codex/admin/customization/read",
+    "/codex/admin/customization/write",
+    "/codex/admin/customization/delete",
+    "/codex/admin/permissions",
+    "/codex/admin/mcp",
+    "/codex/admin/plugin",
+    "/codex/admin/storage/delete",
+  ]) {
+    assert.ok(serverRs.includes(codexAdminRoute), `Codex admin route ${codexAdminRoute} must exist`);
+  }
+  const codexAdminSrc = fs.readFileSync(path.resolve("src/components/CodexWorkspaceAdminSection.tsx"), "utf8");
+  assert.ok(codexAdminSrc.includes("Accounts & Quota") && codexAdminSrc.includes("Desktop App"), "Codex admin must expose grouped Global / CLI / Desktop App navigation");
+  assert.ok(codexAdminSrc.includes("getCodexAdminOverview") && codexAdminSrc.includes("deleteCodexStorageSession"), "Codex admin must load the profile and provide explicit session cleanup");
+  assert.ok(fs.readFileSync(path.resolve("src-tauri/src/codex_admin.rs"), "utf8").includes("path escaped its allowed root"), "Codex customization writes must enforce root containment");
+  for (const claudeAdminRoute of [
+    "/claude/admin",
+    "/claude/admin/customization/read",
+    "/claude/admin/customization/write",
+    "/claude/admin/customization/delete",
+    "/claude/admin/permissions",
+    "/claude/admin/mcp",
+    "/claude/admin/plugin",
+    "/claude/admin/storage/delete",
+  ]) {
+    assert.ok(serverRs.includes(claudeAdminRoute), `Claude admin route ${claudeAdminRoute} must exist`);
+  }
+  for (const multiAcctRoute of [
+    "/agent/accounts/usage",
+    "/agent/accounts/add",
+    "/agent/accounts/select",
+    "/agent/accounts/rename",
+    "/agent/accounts/remove",
+    "/agent/accounts/logout",
+    "/agent/accounts/login/start",
+    "/agent/workspace-skills",
+  ]) {
+    assert.ok(serverRs.includes(multiAcctRoute), `Multi-account / skill route ${multiAcctRoute} must exist`);
+  }
+  const claudeAdminSrc = fs.readFileSync(path.resolve("src/components/ClaudeWorkspaceAdminSection.tsx"), "utf8");
+  assert.ok(claudeAdminSrc.includes("Accounts & Sign-in") && claudeAdminSrc.includes("Desktop App"), "Claude admin must expose grouped Global / CLI / Desktop App navigation");
+  assert.ok(claudeAdminSrc.includes("getClaudeAdmin") && claudeAdminSrc.includes("deleteClaudeStorageSession"), "Claude admin must load profile and provide session cleanup");
+  assert.ok(fs.readFileSync(path.resolve("src-tauri/src/claude_admin.rs"), "utf8").includes("path escaped its allowed root"), "Claude customization writes must enforce root containment");
+  const usagePopoverSrc = fs.readFileSync(path.resolve("src/components/AgentUsagePopover.tsx"), "utf8");
+  assert.ok(usagePopoverSrc.includes("island-account-pills"), "Island popover must provide multi-account quick switcher pills");
+  const historyPopoverSrc = fs.readFileSync(path.resolve("src/components/PastCliHistoryPopover.tsx"), "utf8");
+  assert.ok(historyPopoverSrc.includes("history-provider-pills"), "Past CLI history panel must provide AGY / Codex / Claude switcher pills");
+  assert.ok(historyPopoverSrc.includes("deletePastCliSessions"), "Past CLI history panel must call permanent session deletion");
+  assert.ok(fs.readFileSync(path.resolve("src-tauri/src/state/rewind.rs"), "utf8").includes("is_rewindable_cli_session"), "Rewind must support AGY, Codex, and Claude CLI sessions");
+  assert.ok(fs.readFileSync(path.resolve("src-tauri/src/state/dispatch.rs"), "utf8").includes("queued_messages"), "Dispatch must support live follow-up queueing across CLI providers");
   assert.ok(
     serverRs.includes("/agy/login/start") &&
       serverRs.includes("/agy/login/complete") &&
@@ -572,6 +639,32 @@ test("Removed features are completely deleted front-to-back (files, routes, Carg
   assert.ok(serverRs.includes("/agy/workers/reset"), "AGY warm worker reset endpoint must exist");
   assert.ok(fs.existsSync(path.resolve("src/components/NovaSwitch.tsx")), "Reusable Obsidian NovaSwitch / SettingRow / StatusBanner components must exist");
   assert.ok(fs.existsSync(path.resolve("src/components/NovaSelect.tsx")), "Reusable Obsidian NovaSelect component must exist");
+  assert.ok(fs.existsSync(path.resolve("src/components/NovaIcons.tsx")), "Unified two-stage NovaIcons module must exist");
+  assert.ok(fs.existsSync(path.resolve("src/components/SlidingRailPill.tsx")), "Shared SlidingRailPill component must exist");
+  assert.ok(fs.existsSync(path.resolve("src/components/TabStage.tsx")), "Shared TabStage transition wrapper must exist");
+  assert.ok(fs.existsSync(path.resolve("src/lib/formatBytes.ts")), "Shared formatBytes utility module must exist");
+  const stylesCssSrc = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
+  assert.ok(
+    stylesCssSrc.includes("@keyframes novaContentFadeIn"),
+    "styles.css must define unified @keyframes novaContentFadeIn"
+  );
+  for (const legacyKeyframe of [
+    "novaTabEnterForward",
+    "novaTabEnterBackward",
+    "novaTabEnterDown",
+    "novaTabEnterUp",
+  ]) {
+    assert.equal(
+      stylesCssSrc.includes(legacyKeyframe),
+      false,
+      `styles.css must not use directional ${legacyKeyframe} content animation`
+    );
+  }
+  const calendarPanelSrc = fs.readFileSync(path.resolve("src/components/CalendarPanel.tsx"), "utf8");
+  const chatPanelSrc = fs.readFileSync(path.resolve("src/components/ChatPanel.tsx"), "utf8");
+  assert.equal(/<History[\s>]/.test(historyPopoverSrc), false, "PastCliHistoryPopover must use HistorySubtabIcon instead of legacy <History />");
+  assert.equal(/<History[\s>]/.test(chatPanelSrc), false, "ChatPanel must use HistorySubtabIcon instead of legacy <History />");
+  assert.equal(/<Repeat[\s>]/.test(calendarPanelSrc), false, "CalendarPanel must use RepeatSubtabIcon instead of legacy <Repeat />");
   const uiFiles = [
     ...fs.readdirSync(path.resolve("src/components")).map((f) => path.join("src/components", f)),
     ...fs.readdirSync(path.resolve("src/surfaces")).map((f) => path.join("src/surfaces", f)),
@@ -592,6 +685,7 @@ test("Removed features are completely deleted front-to-back (files, routes, Carg
       hubSurfaceSrc.includes("showAppActivityInPill"),
     "HubSurface must expose Phase 3 companion preset badge and opt-in toggles"
   );
+  assert.equal(/<Cpu[\s>]/.test(hubSurfaceSrc), false, "HubSurface must use AgentModuleIcon instead of legacy <Cpu />");
   assert.equal(
     sysToolsSrc.includes("detect_antigravity_permission_mode"),
     false,

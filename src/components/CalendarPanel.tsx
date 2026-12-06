@@ -9,14 +9,14 @@ import {
   Clock,
   ExternalLink,
   Plus,
-  Repeat,
   X,
 } from "lucide-react";
 import { CalendarItem, CalendarRepeatSlot, CalendarWeekStart, NovaSettings } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { useCloseWhenIslandFolds, useIslandHoverRegion } from "./IslandPopover";
 import { NovaSwitch } from "./NovaSwitch";
-import { RepeatSubtabIcon } from "./SubtabIcons";
+import { RepeatSubtabIcon } from "./NovaIcons";
+import { TabStage } from "./TabStage";
 import {
   buildMonthGridCells,
   CALENDAR_COLORS,
@@ -144,8 +144,6 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
   );
   const items = isControlled ? controlledItems : internalItems;
   const [calView, setCalView] = useState<CalendarView>("month");
-  const [calViewDir, setCalViewDir] = useState<"forward" | "backward">("forward");
-  const [calViewSeq, setCalViewSeq] = useState(0);
   const [focusedDateKey, setFocusedDateKey] = useState<string>(() => formatLocalDateKey(new Date()));
   const [viewYear, setViewYear] = useState<number>(() => new Date().getFullYear());
   const [viewMonth, setViewMonth] = useState<number>(() => new Date().getMonth());
@@ -279,8 +277,6 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
   const switchCalView = useCallback(
     (nextView: CalendarView) => {
       if (nextView === calView) return;
-      setCalViewDir(nextView === "repeat" ? "forward" : "backward");
-      setCalViewSeq((n) => n + 1);
       setCalView(nextView);
     },
     [calView]
@@ -610,7 +606,7 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
           <div className="nova-cal-row-trail">
             {occ.isRep && (
               <span className="nova-cal-repeat-mark" title="Repeating">
-                <Repeat size={12} />
+                <RepeatSubtabIcon active={false} size={12} />
               </span>
             )}
             {noteUrl && (
@@ -1329,10 +1325,7 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
         </div>
       </div>
 
-      <div
-        key={calView}
-        className={`nova-cal-view-stage ${calViewSeq > 0 ? `is-${calViewDir}` : ""}`}
-      >
+      <TabStage stageKey={calView} className="nova-cal-view-stage">
         {/* 1. MONTH GRID + WIDE LIVE DAY AGENDA */}
         {calView === "month" && (
         <div className={`nova-cal-month-wrap ${monthCells.length > 35 ? "is-six-weeks" : ""}`}>
@@ -1468,7 +1461,7 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
             {repeatingItems.length === 0 ? (
               <div className="nova-cal-empty">
                 <span className="nova-cal-empty-ico" aria-hidden="true">
-                  <Repeat size={15} />
+                  <RepeatSubtabIcon active={false} size={15} />
                 </span>
                 <span>
                   No repeating schedules{repFilterTag !== "All" ? ` in "${repFilterTag}"` : ""}
@@ -1622,7 +1615,7 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
           </div>
         </div>
       )}
-      </div>
+      </TabStage>
 
       {renderPortaledModal()}
     </div>

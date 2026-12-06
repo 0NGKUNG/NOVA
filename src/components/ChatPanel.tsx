@@ -12,8 +12,6 @@ import {
   File as FileIcon,
   FileCode2,
   FileText,
-  Ghost,
-  History,
   MessageSquare,
   Paperclip,
   Pin,
@@ -48,7 +46,8 @@ import {
 import { useIslandPopover } from "./IslandPopover";
 import { IdeMarkdown } from "./IdeMarkdown";
 import { ModelEffortPicker } from "./ModelEffortPicker";
-import { HistorySubtabIcon } from "./SubtabIcons";
+import { GhostToggleIcon, HistorySubtabIcon } from "./NovaIcons";
+import { TabStage } from "./TabStage";
 import { getAgentDescriptor } from "../agents/registry";
 import { AttachedImageItem, AttachmentStrip } from "./AgentComposer";
 import {
@@ -99,29 +98,6 @@ function formatRelativeIso(iso: string): string {
   return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-function FilledGhostIcon({ size = 13 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      aria-hidden="true"
-    >
-      <path
-        d="M12 2a8 8 0 0 0-8 8v12l3-3 2.5 2.5L12 19l2.5 2.5L17 19l3 3V10a8 8 0 0 0-8-8z"
-        fill="currentColor"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="9.25" cy="10.25" r="1.45" fill="#0d0d11" />
-      <circle cx="14.75" cy="10.25" r="1.45" fill="#0d0d11" />
-    </svg>
-  );
-}
-
 export const ChatPanel: React.FC<ChatPanelProps> = ({
   snapshot,
   threads,
@@ -154,8 +130,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   // Popovers (portaled via useIslandPopover) + in-Island history subtab
   const [personaMenuOpen, setPersonaMenuOpen] = useState(false);
   const [chatView, setChatView] = useState<"thread" | "history">("thread");
-  const [chatViewDir, setChatViewDir] = useState<"forward" | "backward">("forward");
-  const [chatViewSeq, setChatViewSeq] = useState(0);
   const [historySearch, setHistorySearch] = useState("");
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [providerMenuOpen, setProviderMenuOpen] = useState(false);
@@ -184,8 +158,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   const switchChatView = useCallback(
     (nextView: "thread" | "history") => {
       if (nextView === chatView) return;
-      setChatViewDir(nextView === "history" ? "forward" : "backward");
-      setChatViewSeq((n) => n + 1);
       if (nextView === "history") {
         setHistorySearch("");
       }
@@ -720,7 +692,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                       inputRef.current?.focus({ preventScroll: true });
                     }}
                   >
-                    {activeThread.ephemeral && <Ghost size={11} />}
+                    {activeThread.ephemeral && <GhostToggleIcon active={false} size={11} />}
                     <span className="nova-chat-tab-title">{activeThread.title}</span>
                   </button>
                   <button
@@ -773,7 +745,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                 onCreateThread({ ephemeral: !activeThread.ephemeral });
               }}
             >
-              {activeThread.ephemeral ? <FilledGhostIcon size={13} /> : <Ghost size={13} />}
+              <GhostToggleIcon active={activeThread.ephemeral} size={13} />
             </button>
 
             {hasMessages && (
@@ -826,15 +798,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           </div>
         </div>
 
-        <div
-          key={chatView}
-          className={`nova-cal-view-stage ${chatViewSeq > 0 ? `is-${chatViewDir}` : ""}`}
-        >
+        <TabStage stageKey={chatView} className="nova-cal-view-stage">
           {chatView === "history" ? (
             <div className="nova-inline-history-wrap" role="region" aria-label="Chat history">
               <div className="nova-inline-history-bar">
                 <div className="nova-inline-history-bar-left">
-                  <History size={13} />
+                  <HistorySubtabIcon active={false} size={13} />
                   <span>Chat history</span>
                   {threads.length > 0 && (
                     <span className="history-popover-count">{threads.length}</span>
@@ -1514,7 +1483,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         </div>
             </>
           )}
-        </div>
+        </TabStage>
       </div>
     </div>
   );

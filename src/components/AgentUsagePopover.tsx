@@ -1,11 +1,15 @@
 import React, { useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Gauge, LogIn, RefreshCw } from "lucide-react";
-import { AgentDescriptor, AgentUsageSnapshot } from "../types";
+import { AgentDefaultConfig, AgentDescriptor, AgentUsageSnapshot } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { notifyIslandPopoverSelect } from "../lib/islandHover";
 import { groupUsageWindows } from "../agents/registry";
-import { useAgentUsage, supportsLiveCliUsage } from "../agents/usageCache";
+import {
+  invalidateAndRefreshAgentUsage,
+  supportsLiveCliUsage,
+  useAgentUsage,
+} from "../agents/usageCache";
 import { useIslandPopover } from "./IslandPopover";
 
 export function getUsageTone(remainingPct: number): "ok" | "warn" | "low" {
@@ -168,15 +172,32 @@ export const AgentUsageWindowList: React.FC<{
 
 export const AgentUsagePopover: React.FC<{
   descriptor: AgentDescriptor;
+  agentConfig?: AgentDefaultConfig;
   onOpen?: () => void;
-}> = ({ descriptor, onOpen }) => {
+}> = ({ descriptor, agentConfig, onOpen }) => {
   const [open, setOpen] = useState(false);
+  const [switchingAccountId, setSwitchingAccountId] = useState<string | null>(null);
   const pickerRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const liveUsage = supportsLiveCliUsage(descriptor.id);
   const { usage, fetchedAt, loading, error, refresh } = useAgentUsage(descriptor.id, {
-    autoFetch: descriptor.available && supportsLiveCliUsage(descriptor.id),
+    autoFetch: descriptor.available && liveUsage,
     background: true,
   });
+
+  const supportsProfiles = descriptor.id === "codex_cli" || descriptor.id === "claude_cli";
+  const profileChoices = useMemo(() => {
+    if (!supportsProfiles) return [];
+    const defaultLabel = agentConfig?.defaultAccountLabel?.trim() || "Default";
+    const custom = (agentConfig?.accounts ?? []).map((a) => ({
+      id: a.id,
+      label: a.label,
+      email: a.email ?? null,
+    }));
+    return [{ id: "default", label: defaultLabel, email: null }, ...custom];
+  }, [agentConfig?.accounts, agentConfig?.defaultAccountLabel, supportsProfiles]);
+  const activeProfileId = agentConfig?.activeAccountId?.trim() || "default";
+  const activeProfile = profileChoices.find((p) => p.id === activeProfileId) ?? profileChoices[0];
 
   const lowestRemaining = useMemo(() => {
     if (!usage?.windows?.length) return null;
@@ -194,23 +215,46 @@ export const AgentUsagePopover: React.FC<{
     containerRef: pickerRef,
     menuRef,
     triggerSelector: ".agent-usage-trigger",
-    measureWidth: () => 282,
-    measureHeight: () => Math.min(390, menuRef.current?.scrollHeight ?? 230),
+    measureWidth: () => 288,
+    measureHeight: () => Math.min(430, menuRef.current?.scrollHeight ?? 240),
     minHeight: 100,
     gap: 7,
     margin: 8,
     preferMoreSpace: true,
-    deps: [usage, loading, error],
+    deps: [usage, loading, error, profileChoices.length, switchingAccountId],
   });
 
   const showUsage = () => {
     onOpen?.();
     setOpen(true);
-    void refresh(false);
+    if (liveUsage) void refresh(false);
+  };
+
+  const handleQuickSwitchAccount = async (e: React.MouseEvent, targetId: string) => {
+    notifyIslandPopoverSelect(e);
+    if (switchingAccountId || targetId === activeProfileId) return;
+    setSwitchingAccountId(targetId);
+    try {
+      const res = await novaApi.selectAgentAccount(descriptor.id, targetId);
+      if (res.ok && liveUsage) {
+        invalidateAndRefreshAgentUsage(descriptor.id);
+      }
+    } finally {
+      setSwitchingAccountId(null);
+    }
   };
 
   const label = descriptor.shortName;
   const triggerTone = lowestRemaining !== null ? getUsageTone(lowestRemaining) : null;
+  const hasMultipleProfiles = profileChoices.length > 1;
+  const triggerText =
+    lowestRemaining !== null
+      ? null
+      : hasMultipleProfiles
+        ? activeProfile?.label ?? "Account"
+        : liveUsage
+          ? "Usage"
+          : "Account";
 
   return (
     <div className="agent-usage-picker" ref={pickerRef}>
@@ -220,32 +264,98 @@ export const AgentUsagePopover: React.FC<{
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => (open ? setOpen(false) : showUsage())}
-        title={lowestRemaining !== null ? `View ${label} usage (${lowestRemaining}% left)` : `View ${label} usage`}
+        title={
+          lowestRemaining !== null
+            ? `View ${label} usage (${lowestRemaining}% left${hasMultipleProfiles && activeProfile ? ` · ${activeProfile.label}` : ""})`
+            : `View ${label} account${hasMultipleProfiles && activeProfile ? ` (${activeProfile.label})` : ""}`
+        }
       >
         <Gauge size={12} />
         {lowestRemaining !== null ? (
           <span className={`agent-usage-badge tone-${triggerTone}`}>{lowestRemaining}% left</span>
-        ) : <span>Usage</span>}
+        ) : (
+          <span>{triggerText}</span>
+        )}
         <ChevronDown size={11} className={`agy-trigger-chev ${open ? "is-open" : ""}`} />
       </button>
-      {open && createPortal(
-        <div
-          ref={menuRef}
-          className="agent-usage-menu is-portaled"
-          data-nova-island-hover-region={position ? "true" : undefined}
-          style={{ top: `${position?.top ?? -10000}px`, left: `${position?.left ?? 8}px`, maxHeight: position ? `${position.maxHeight}px` : undefined, visibility: position ? "visible" : "hidden" }}
-          role="dialog"
-          aria-label={`${label} usage`}
-        >
-          <div className="agent-usage-header">
-            <div><Gauge size={12} /><strong>{label} Usage</strong></div>
-            <span className="agent-usage-age">{fetchedAt > 0 && !loading ? formatFetchedAge(fetchedAt) : ""}</span>
-            <button type="button" className="agent-usage-refresh" aria-label="Refresh usage" title="Refresh usage" disabled={loading} onClick={() => void refresh(true)}>
-              <RefreshCw size={11} className={loading ? "spinning" : undefined} />
-            </button>
-          </div>
-          <AgentUsageWindowList usage={usage} loading={loading} error={error} onRetry={() => void refresh(true)} />
-          {descriptor.id === "agy" ? (
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="agent-usage-menu is-portaled"
+            data-nova-island-hover-region={position ? "true" : undefined}
+            style={{
+              top: `${position?.top ?? -10000}px`,
+              left: `${position?.left ?? 8}px`,
+              maxHeight: position ? `${position.maxHeight}px` : undefined,
+              visibility: position ? "visible" : "hidden",
+            }}
+            role="dialog"
+            aria-label={`${label} ${liveUsage ? "usage" : "account"}`}
+          >
+            <div className="agent-usage-header">
+              <div>
+                <Gauge size={12} />
+                <strong>
+                  {supportsProfiles && activeProfile && hasMultipleProfiles
+                    ? `${label} · ${activeProfile.label}`
+                    : liveUsage
+                      ? `${label} Usage`
+                      : `${label} Accounts`}
+                </strong>
+              </div>
+              <span className="agent-usage-age">
+                {liveUsage && fetchedAt > 0 && !loading ? formatFetchedAge(fetchedAt) : ""}
+              </span>
+              {liveUsage && (
+                <button
+                  type="button"
+                  className="agent-usage-refresh"
+                  aria-label="Refresh usage"
+                  title="Refresh usage"
+                  disabled={loading}
+                  onClick={() => void refresh(true)}
+                >
+                  <RefreshCw size={11} className={loading ? "spinning" : undefined} />
+                </button>
+              )}
+            </div>
+            {liveUsage ? (
+              <AgentUsageWindowList
+                usage={usage}
+                loading={loading}
+                error={error}
+                onRetry={() => void refresh(true)}
+              />
+            ) : (
+              <div className="agent-usage-state" style={{ padding: "8px 4px", fontSize: 11.5 }}>
+                <span>
+                  Active profile: <strong>{activeProfile?.label ?? "Default"}</strong>
+                  {activeProfile?.email ? ` (${activeProfile.email})` : ""}
+                </span>
+              </div>
+            )}
+            {supportsProfiles && profileChoices.length > 0 && (
+              <div className="island-account-switcher-block">
+                <div className="island-account-pills" role="group" aria-label={`${label} profiles`}>
+                  {profileChoices.map((prof) => {
+                    const isActive = prof.id === activeProfileId;
+                    return (
+                      <button
+                        key={prof.id}
+                        type="button"
+                        className={`island-account-pill ${isActive ? "is-active" : ""}`}
+                        disabled={Boolean(switchingAccountId)}
+                        title={prof.email ? `${prof.label} (${prof.email})` : prof.label}
+                        onClick={(e) => void handleQuickSwitchAccount(e, prof.id)}
+                      >
+                        {prof.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             <div className="agent-usage-footer">
               {descriptor.accountTier ? (
                 <span className="agent-usage-tier-pill">{descriptor.accountTier}</span>
@@ -255,27 +365,20 @@ export const AgentUsagePopover: React.FC<{
               <button
                 type="button"
                 className="agent-usage-switch-btn"
-                title="Switch Google account in CLI Agents -> Antigravity"
+                title={`Manage ${label} accounts in Settings`}
                 onClick={(e) => {
                   notifyIslandPopoverSelect(e);
                   setOpen(false);
-                  void novaApi.openHubWindow("agy_workspace");
+                  void novaApi.openHubWindow(descriptor.id === "agy" ? "agy_workspace" : "agents");
                 }}
               >
                 <LogIn size={11} />
-                <span>Switch account</span>
+                <span>{descriptor.id === "agy" ? "Switch account" : "Manage accounts"}</span>
               </button>
             </div>
-          ) : (
-            descriptor.accountTier && (
-              <div className="agent-usage-footer">
-                <span className="agent-usage-tier-pill">{descriptor.accountTier}</span>
-              </div>
-            )
-          )}
-        </div>,
-        document.body
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

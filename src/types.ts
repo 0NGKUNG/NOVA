@@ -4,13 +4,14 @@ export interface ProcessAncestor {
 }
 
 export type AgyPermissionPreset = "auto" | "accept-edits" | "default" | "plan" | "full_access";
-export type AgentProvider = "agy" | "codex_cli";
+export type AgentProvider = "agy" | "codex_cli" | "claude_cli";
 export type AgentModelMode = "cli_default" | "last_used" | "pinned";
 
 export interface AgentAccountProfile {
   id: string;
   label: string;
   codexHome?: string | null;
+  claudeConfigDir?: string | null;
   email?: string | null;
   planType?: string | null;
   workspaceName?: string | null;
@@ -34,6 +35,7 @@ export interface AgentDefaultConfig {
   sandboxEnabled?: boolean;
   customAgent?: string | null;
   activeAccountId?: string | null;
+  defaultAccountLabel?: string | null;
   accounts?: AgentAccountProfile[];
 }
 
@@ -109,6 +111,117 @@ export interface PastCliSession {
   alreadyOpen?: boolean;
   pinned?: boolean;
   pinnedAt?: string | null;
+}
+
+export interface CodexHookStatus {
+  configPath: string;
+  hookBinaryPath: string;
+  hookBinaryExists: boolean;
+  installed: boolean;
+  canInstall: boolean;
+  currentNotify: string[];
+  desktopAppDetected: boolean;
+  desktopConfigPaths: string[];
+}
+
+export interface CodexAdminEntry {
+  name: string;
+  path: string;
+  scope: "global" | "workspace" | string;
+  sizeBytes: number;
+  modified?: string | null;
+  enabled?: boolean | null;
+  customizationName?: string | null;
+  sessionId?: string | null;
+}
+
+export interface CodexPermissions {
+  sandboxMode: string;
+  approvalPolicy: string;
+  trustedDirs: string[];
+}
+
+export interface CodexMcpServer {
+  name: string;
+  transport: "stdio" | "http" | string;
+  command?: string | null;
+  url?: string | null;
+  args: string[];
+}
+
+export interface CodexStorage {
+  count: number;
+  totalBytes: number;
+  items: CodexAdminEntry[];
+}
+
+export interface CodexAdminOverview {
+  home: string;
+  configPath: string;
+  workspacePath?: string | null;
+  permissions: CodexPermissions;
+  plugins: CodexAdminEntry[];
+  skills: CodexAdminEntry[];
+  agents: CodexAdminEntry[];
+  rules: CodexAdminEntry[];
+  mcpServers: CodexMcpServer[];
+  storage: CodexStorage;
+  desktopAppDetected: boolean;
+  desktopConfigPaths: string[];
+}
+
+export interface ClaudeAdminEntry {
+  name: string;
+  path: string;
+  scope: "global" | "workspace" | string;
+  sizeBytes: number;
+  modified?: string | null;
+  enabled?: boolean | null;
+  customizationName?: string | null;
+  sessionId?: string | null;
+}
+
+export interface ClaudePermissions {
+  defaultMode: string;
+  allow: string[];
+  ask: string[];
+  deny: string[];
+}
+
+export interface ClaudeMcpServer {
+  name: string;
+  transport: "stdio" | "http" | string;
+  command?: string | null;
+  url?: string | null;
+  args: string[];
+}
+
+export interface ClaudeStorage {
+  count: number;
+  totalBytes: number;
+  items: ClaudeAdminEntry[];
+}
+
+export interface ClaudeAdminOverview {
+  home: string;
+  configDir: string;
+  workspacePath?: string | null;
+  settingsPath: string;
+  settingsExists: boolean;
+  authenticated: boolean | null;
+  desktopAppDetected: boolean;
+  desktopConfigPaths: string[];
+  hookBinaryPath?: string | null;
+  hookBinaryExists: boolean;
+  hooksInstalled: boolean;
+  backupFiles: string[];
+  skills: ClaudeAdminEntry[];
+  agents: ClaudeAdminEntry[];
+  rules: ClaudeAdminEntry[];
+  plugins: ClaudeAdminEntry[];
+  mcpServers: ClaudeMcpServer[];
+  permissions: ClaudePermissions;
+  storage: ClaudeStorage;
 }
 
 export interface AgentDescriptor {
@@ -337,6 +450,7 @@ export interface CalendarItem {
 export type ChatProviderId =
   | "cli_agy"
   | "cli_codex"
+  | "cli_claude"
   | "gemini"
   | "openai"
   | "anthropic"

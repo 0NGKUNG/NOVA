@@ -9,6 +9,12 @@ import {
   NovaSnapshot,
 } from "../types";
 
+export const AGENT_BRAND_LOGO_PATHS: Record<AgentProvider, string> = {
+  agy: "/agent-agy.svg",
+  codex_cli: "/agent-codex.png",
+  claude_cli: "/agent-claude.svg",
+};
+
 export const ORCHESTRATOR_MODEL_ID = "gemini-pro-orchestrator";
 
 export function isOrchestratorModelId(id?: string | null): boolean {
@@ -89,7 +95,7 @@ function fallbackDescriptors(snapshot: NovaSnapshot): AgentDescriptor[] {
       id: "agy",
       displayName: "Antigravity CLI",
       shortName: "AGY",
-      iconPath: "/agent-agy.svg",
+      iconPath: AGENT_BRAND_LOGO_PATHS.agy,
       available: snapshot.agyCliAvailable !== false,
       cliPath: null,
       capabilities: {
@@ -135,7 +141,7 @@ function fallbackDescriptors(snapshot: NovaSnapshot): AgentDescriptor[] {
       id: "codex_cli",
       displayName: "Codex CLI",
       shortName: "Codex",
-      iconPath: "/agent-codex.png",
+      iconPath: AGENT_BRAND_LOGO_PATHS.codex_cli,
       available: snapshot.codexCliAvailable === true,
       cliPath: null,
       capabilities: {
@@ -177,6 +183,17 @@ function fallbackDescriptors(snapshot: NovaSnapshot): AgentDescriptor[] {
         },
       ],
       defaultPermissionPreset: "ask",
+    },
+    {
+      id: "claude_cli", displayName: "Claude Code", shortName: "Claude", iconPath: AGENT_BRAND_LOGO_PATHS.claude_cli,
+      available: false, cliPath: null,
+      capabilities: { persistentStream: false, resume: true, modelSelection: true, effortSelection: true, ideHookObservation: true, imageAttachments: true, usageTracking: false },
+      models: [], permissionPresets: [
+        {id:"default",label:"Default",hint:"Claude Code permission prompts."},
+        {id:"acceptEdits",label:"Accept edits",hint:"Allow file edits automatically."},
+        {id:"plan",label:"Plan",hint:"Plan without applying changes."},
+        {id:"bypassPermissions",label:"Bypass permissions",hint:"Skip permission prompts."},
+      ], defaultPermissionPreset: "default",
     },
   ];
 }

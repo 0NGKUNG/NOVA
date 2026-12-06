@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Archive,
@@ -106,7 +106,8 @@ import {
 } from "../lib/fileAttachments";
 import { NewRunBar, SessionCockpit } from "../components/SessionCockpit";
 import { PastCliHistoryPanel } from "../components/PastCliHistoryPopover";
-import { HistorySubtabIcon } from "../components/SubtabIcons";
+import { HistorySubtabIcon, NovaIcon } from "../components/NovaIcons";
+import { TabStage } from "../components/TabStage";
 import {
   getAgentDescriptor,
   isNovaCliSession,
@@ -152,145 +153,6 @@ const ISLAND_MODULE_TABS: readonly IslandModuleTabDef[] = [
   { id: "calendar", label: "Calendar" },
 ];
 
-const IslandModuleTabIcon: React.FC<{ tab: IslandModuleTabId; active: boolean }> = ({ tab, active }) => {
-  const maskId = useId();
-
-  if (tab === "agents") {
-    return (
-      <svg
-        className="nova-module-tab-icon"
-        width="14"
-        height="14"
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-      >
-        {active ? (
-          <>
-            <defs>
-              <mask id={maskId}>
-                <rect width="24" height="24" fill="white" />
-                <path
-                  fill="none"
-                  stroke="black"
-                  strokeWidth={2.15}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M7.5 9.2l3 2.5-3 2.5"
-                />
-                <path
-                  fill="none"
-                  stroke="black"
-                  strokeWidth={2.15}
-                  strokeLinecap="round"
-                  d="M12.2 14.5h4.3"
-                />
-              </mask>
-            </defs>
-            <rect
-              x="2.5"
-              y="3"
-              width="19"
-              height="18"
-              rx="4.8"
-              fill="currentColor"
-              mask={`url(#${maskId})`}
-            />
-          </>
-        ) : (
-          <g
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.85}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <rect x="3" y="3.5" width="18" height="17" rx="4.5" />
-            <path d="M7.5 9.2l3 2.5-3 2.5" />
-            <path d="M12.2 14.5h4.3" />
-          </g>
-        )}
-      </svg>
-    );
-  }
-
-  if (tab === "chat") {
-    return (
-      <svg
-        className="nova-module-tab-icon"
-        width="14"
-        height="14"
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-      >
-        {active ? (
-          <path
-            fill="currentColor"
-            d="M5 2.5A2.5 2.5 0 0 0 2.5 5v15.4a.85.85 0 0 0 1.45.6l3.35-3.35A.5.5 0 0 1 7.65 17.5H19A2.5 2.5 0 0 0 21.5 15V5A2.5 2.5 0 0 0 19 2.5H5Z"
-          />
-        ) : (
-          <path
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.85}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"
-          />
-        )}
-      </svg>
-    );
-  }
-
-  return (
-    <svg
-      className="nova-module-tab-icon"
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-    >
-      {active ? (
-        <>
-          <path
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2.1}
-            strokeLinecap="round"
-            d="M8 2.25v3M16 2.25v3"
-          />
-          <path
-            fill="currentColor"
-            d="M5.5 4.5H18.5A2.5 2.5 0 0 1 21 7V9.3H3V7A2.5 2.5 0 0 1 5.5 4.5Z"
-          />
-          <path
-            fill="currentColor"
-            fillRule="evenodd"
-            clipRule="evenodd"
-            d="M3 10.8H21V19A2.5 2.5 0 0 1 18.5 21.5H5.5A2.5 2.5 0 0 1 3 19V10.8ZM7 13.2H9.2V15.4H7V13.2ZM10.9 13.2H13.1V15.4H10.9V13.2ZM14.8 13.2H17V15.4H14.8V13.2ZM7 16.9H9.2V19.1H7V16.9ZM10.9 16.9H13.1V19.1H10.9V16.9Z"
-          />
-        </>
-      ) : (
-        <g
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={1.85}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M8 2.5v3.5M16 2.5v3.5" />
-          <rect x="3" y="4.5" width="18" height="17" rx="2.5" />
-          <path d="M3 10h18" />
-          <circle cx="8" cy="14.2" r="0.95" fill="currentColor" stroke="none" />
-          <circle cx="12" cy="14.2" r="0.95" fill="currentColor" stroke="none" />
-          <circle cx="16" cy="14.2" r="0.95" fill="currentColor" stroke="none" />
-          <circle cx="8" cy="18" r="0.95" fill="currentColor" stroke="none" />
-          <circle cx="12" cy="18" r="0.95" fill="currentColor" stroke="none" />
-        </g>
-      )}
-    </svg>
-  );
-};
-
 const PILL_HEIGHT = 34;
 const PILL_RADIUS = 17;
 const ALERT_WIDTH = 760;
@@ -315,10 +177,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const islandModeRef = useRef<IslandSurfaceMode>("workspace");
   const [activeModuleTab, setActiveModuleTab] = useState<IslandModuleTabId>("agents");
   const [agentsView, setAgentsView] = useState<"workspace" | "history">("workspace");
-  const [agentsViewDir, setAgentsViewDir] = useState<"forward" | "backward">("forward");
-  const [agentsViewSeq, setAgentsViewSeq] = useState(0);
-  const [tabTransitionDir, setTabTransitionDir] = useState<"forward" | "backward">("forward");
-  const [tabSwitchSeq, setTabSwitchSeq] = useState(0);
   const tabButtonRefs = useRef<Partial<Record<IslandModuleTabId, HTMLButtonElement | null>>>({});
   const tabInkRef = useRef<HTMLSpanElement | null>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
@@ -2534,8 +2392,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const switchAgentsView = useCallback(
     (nextView: "workspace" | "history") => {
       if (nextView === agentsView) return;
-      setAgentsViewDir(nextView === "history" ? "forward" : "backward");
-      setAgentsViewSeq((n) => n + 1);
       setAgentsView(nextView);
     },
     [agentsView]
@@ -2544,10 +2400,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const switchModuleTab = useCallback(
     (nextTab: IslandModuleTabId) => {
       if (nextTab === activeModuleTab) return;
-      const curIdx = ISLAND_MODULE_TABS.findIndex((t) => t.id === activeModuleTab);
-      const nextIdx = ISLAND_MODULE_TABS.findIndex((t) => t.id === nextTab);
-      setTabTransitionDir(nextIdx >= curIdx ? "forward" : "backward");
-      setTabSwitchSeq((n) => n + 1);
       setAgentsView("workspace");
       setActiveModuleTab(nextTab);
     },
@@ -3692,7 +3544,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                           }
                         }}
                       >
-                        <IslandModuleTabIcon tab={tab.id} active={isActive} />
+                        <NovaIcon name={tab.id} active={isActive} size={14} />
                         <span>{tab.label}</span>
                         {tab.id === "agents" && activeAgentCount > 0 && (
                           <span className="nova-module-tab-badge">{activeAgentCount}</span>
@@ -3807,12 +3659,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
             </div>
 
             <div ref={islandBodyRef} className="nova-island-body">
-              <div
-                key={activeModuleTab}
-                className={`nova-tab-panel-stage ${
-                  tabSwitchSeq > 0 ? `is-${tabTransitionDir}` : ""
-                }`}
-              >
+              <TabStage stageKey={activeModuleTab} className="nova-tab-panel-stage">
               {activeModuleTab === "agents" && (
                 <div
                   className="nova-mission-layout"
@@ -4132,7 +3979,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
 
                         <div className="nova-context-actions">
                           {selectedSession &&
-                            (selectedSession.runtimeProvider ?? "agy") === "agy" &&
                             !selectedSession.conversationId.startsWith("pending-") && (
                               <button
                                 type="button"
@@ -4143,7 +3989,13 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                                   selectedSession.status === "waiting_approval"
                                 }
                                 aria-label="Fork conversation"
-                                title="Fork conversation into a new branch (Antigravity ACP session/fork)"
+                                title={
+                                  (selectedSession.runtimeProvider ?? "agy") === "agy"
+                                    ? "Fork conversation into a new branch (Antigravity ACP session/fork)"
+                                    : (selectedSession.runtimeProvider ?? "agy") === "codex_cli"
+                                      ? "Fork Codex session into a new branch (codex exec fork)"
+                                      : "Fork Claude session into a new branch (claude --fork-session)"
+                                }
                                 onClick={() => void handleForkSession(selectedSession)}
                               >
                                 {forkingSessionId === selectedSession.conversationId ? (
@@ -4185,17 +4037,12 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                         </div>
                       </div>
 
-                      <div
-                        key={agentsView}
-                        className={`nova-cal-view-stage ${
-                          agentsViewSeq > 0 ? `is-${agentsViewDir}` : ""
-                        }`}
-                      >
+                      <TabStage stageKey={agentsView} className="nova-cal-view-stage">
                         {agentsView === "history" ? (
                           <PastCliHistoryPanel
                             workspacePath={activeWorkspacePath}
                             openProjectPaths={projectPaths}
-                            provider={selectedSession?.runtimeProvider ?? "agy"}
+                            provider={selectedSession?.runtimeProvider ?? (snapshot.settings.defaultAgentProvider === "codex_cli" || snapshot.settings.defaultAgentProvider === "claude_cli" ? snapshot.settings.defaultAgentProvider : "agy")}
                             onSelectSession={handleResumePastSession}
                             onClose={() => switchAgentsView("workspace")}
                           />
@@ -4242,7 +4089,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                             />
                           </div>
                         )}
-                      </div>
+                      </TabStage>
                     </div>
                   )}
                 </div>
@@ -4294,7 +4141,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                   focusDateSeq={calendarJumpTarget?.seq}
                 />
               )}
-              </div>
+              </TabStage>
             </div>
               </>
             )}

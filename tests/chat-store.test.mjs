@@ -146,8 +146,8 @@ test("Chat UI strictly follows Obsidian Instrument design system with zero legac
     "nova-agent-composer",
     "nova-composer-add",
     "agent-provider-trigger",
-    'dockRightOfSelector: ".nova-island-shell"',
-    "history-popover-menu is-portaled",
+    "nova-cal-view-stage",
+    "nova-inline-history-wrap",
   ]) {
     assert.ok(
       chatPanelSrc.includes(requiredClass),
