@@ -128,3 +128,128 @@ test("AGY Orchestrator Planner/Executor and Codex Performance tiers are wired fr
   assert.equal(css.includes(".orch-cascade-submenu"), true);
   assert.equal(css.includes(".model-tier-section"), true);
 });
+
+test("Antigravity ACP session/fork is wired across ACP client, dispatch, HTTP route, novaClient, and Island UI", () => {
+  const acpRs = fs.readFileSync(path.resolve("src-tauri/src/agents/acp.rs"), "utf8");
+  const dispatchRs = fs.readFileSync(path.resolve("src-tauri/src/state/acp_dispatch.rs"), "utf8");
+  const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
+  const novaClientTs = fs.readFileSync(path.resolve("src/lib/novaClient.ts"), "utf8");
+  const islandTsx = fs.readFileSync(path.resolve("src/surfaces/IslandSurface.tsx"), "utf8");
+
+  assert.equal(acpRs.includes('"session/fork"'), true);
+  assert.equal(acpRs.includes("parse_fork_session_response"), true);
+  assert.equal(dispatchRs.includes("pub async fn fork_agy_session"), true);
+  assert.equal(serverRs.includes("/agent/sessions/fork"), true);
+  assert.equal(novaClientTs.includes("/api/agent/sessions/fork"), true);
+  assert.equal(islandTsx.includes("handleForkSession"), true);
+  assert.equal(islandTsx.includes("GitFork"), true);
+});
+
+test("AGY shared permissions (config.json) and AGENTS.md frontmatter summaries are wired front-to-back", () => {
+  const agyAdminRs = fs.readFileSync(path.resolve("src-tauri/src/agy_admin.rs"), "utf8");
+  const adminTsx = fs.readFileSync(
+    path.resolve("src/components/AgyWorkspaceAdminSection.tsx"),
+    "utf8"
+  );
+
+  assert.equal(agyAdminRs.includes("globalPermissionGrants"), true);
+  assert.equal(agyAdminRs.includes("mutate_agy_permission_rule"), true);
+  assert.equal(agyAdminRs.includes("parse_rule_md_frontmatter_summary"), true);
+  assert.equal(adminTsx.includes("Shared · CLI + App"), true);
+  assert.equal(adminTsx.includes("rule.description"), true);
+});
+
+test("AGY Phase 1 full CLI & customization control routes, client methods, and UI panels are wired", () => {
+  const agyAdminRs = fs.readFileSync(path.resolve("src-tauri/src/agy_admin.rs"), "utf8");
+  const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
+  const novaClientTs = fs.readFileSync(path.resolve("src/lib/novaClient.ts"), "utf8");
+  const adminTsx = fs.readFileSync(
+    path.resolve("src/components/AgyWorkspaceAdminSection.tsx"),
+    "utf8"
+  );
+  const hubTsx = fs.readFileSync(path.resolve("src/surfaces/HubSurface.tsx"), "utf8");
+
+  for (const sym of [
+    "discover_plugin_auth_providers",
+    "apply_custom_model_to_settings_map",
+    "apply_desktop_policy_patch_to_config_map",
+    "update_agy_desktop_policies",
+    "read_agy_sidecars",
+    "read_agy_hook_groups",
+    "toggle_agy_hook_group",
+    "manage_agy_plugin_with_marketplace",
+    "validate_mic_serve_addr",
+    "start_agy_mic_serve",
+    "stop_agy_mic_serve",
+  ]) {
+    assert.equal(agyAdminRs.includes(sym), true, `agy_admin.rs must define ${sym}`);
+  }
+
+  for (const route of [
+    "/agy/desktop-policies",
+    "/agy/hooks/toggle",
+    "/agy/ops",
+  ]) {
+    assert.equal(serverRs.includes(route), true, `server.rs must expose ${route}`);
+    assert.equal(novaClientTs.includes(`/api${route}`), true, `novaClient.ts must call /api${route}`);
+  }
+
+  assert.equal(adminTsx.includes("customModels"), true);
+  assert.equal(adminTsx.includes("authProviders"), true);
+  assert.equal(adminTsx.includes("sidecars"), true);
+  assert.equal(adminTsx.includes("micServe"), true);
+  assert.equal(hubTsx.includes("hookGroups"), true);
+  assert.equal(hubTsx.includes("onUpdateDesktopPolicies"), true);
+});
+
+test("AGY Phase 2 cloud remote agents, session flags, and dedicated /btw card are wired front-to-back", () => {
+  const agyRs = fs.readFileSync(path.resolve("src-tauri/src/agents/agy.rs"), "utf8");
+  const dispatchRs = fs.readFileSync(path.resolve("src-tauri/src/state/dispatch.rs"), "utf8");
+  const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
+  const novaClientTs = fs.readFileSync(path.resolve("src/lib/novaClient.ts"), "utf8");
+  const composerTsx = fs.readFileSync(path.resolve("src/components/AgentComposer.tsx"), "utf8");
+
+  for (const flag of [
+    '"--remote-agent"',
+    '"--project"',
+    '"--new-project"',
+    '"--disable-slash-commands"',
+    '"--json-schema"',
+    '"--sandbox"',
+    '"--add-dir"',
+    '"--agent"',
+  ]) {
+    assert.equal(agyRs.includes(flag), true, `agy.rs must emit ${flag}`);
+  }
+  assert.equal(dispatchRs.includes("wants_cli_stream_flags"), true);
+  assert.equal(serverRs.includes("/agy/btw"), true);
+  assert.equal(novaClientTs.includes("askAgyBtw"), true);
+  assert.equal(composerTsx.includes("composer-btw-card"), true);
+  assert.equal(composerTsx.includes("remoteAgent"), true);
+  assert.equal(composerTsx.includes("jsonSchema"), true);
+  assert.equal(composerTsx.includes("disableSlashCommands"), true);
+});
+
+test("AGY Turn Checkpoint & Undo to this point rewind flow is wired front-to-back", () => {
+  const rewindRs = fs.readFileSync(path.resolve("src-tauri/src/state/rewind.rs"), "utf8");
+  const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
+  const novaClientTs = fs.readFileSync(path.resolve("src/lib/novaClient.ts"), "utf8");
+  const telemetryTsx = fs.readFileSync(path.resolve("src/components/SessionTelemetryView.tsx"), "utf8");
+  const islandTsx = fs.readFileSync(path.resolve("src/surfaces/IslandSurface.tsx"), "utf8");
+  const css = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
+
+  assert.equal(rewindRs.includes("capture_turn_checkpoint"), true);
+  assert.equal(rewindRs.includes("preview_session_rewind"), true);
+  assert.equal(rewindRs.includes("rewind_session_to_turn"), true);
+  assert.equal(rewindRs.includes("has_newer_session_in_same_workspace"), true);
+
+  assert.equal(serverRs.includes("/session/rewind/preview"), true);
+  assert.equal(serverRs.includes("/session/rewind"), true);
+  assert.equal(novaClientTs.includes("/api/session/rewind/preview"), true);
+  assert.equal(novaClientTs.includes("/api/session/rewind"), true);
+
+  assert.equal(telemetryTsx.includes("Undo to this point"), true);
+  assert.equal(telemetryTsx.includes("ide-rewind-confirm-card"), true);
+  assert.equal(islandTsx.includes("onRewoundPrompt"), true);
+  assert.equal(css.includes(".ide-rewind-confirm-card"), true);
+});

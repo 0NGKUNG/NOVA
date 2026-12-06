@@ -1,10 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowDown,
   Check,
   ChevronDown,
   ChevronRight,
   Circle,
+  Copy,
+  CornerDownLeft,
   ExternalLink,
   FileDiff,
   FileText,
@@ -14,6 +17,7 @@ import {
   Send,
   Terminal,
   Undo2,
+  X,
   XCircle,
 } from "lucide-react";
 import {
@@ -22,6 +26,7 @@ import {
   FocusGroup,
   QuestionExchange,
   SessionArtifact,
+  SessionRewindPreview,
   SessionStep,
   SessionTurn,
 } from "../types";
@@ -93,6 +98,7 @@ function getLiveActivityLabel(session: AgentSession, liveNote: string | null): s
 interface SessionTelemetryViewProps {
   session: AgentSession;
   compact?: boolean;
+  onRewoundPrompt?: (restoredPrompt: string) => void;
 }
 
 export function getPhaseLabel(session: AgentSession): {
@@ -1244,16 +1250,68 @@ export function normalizePromptForDisplay(raw: string): string {
   return cur;
 }
 
+function formatPromptRelativeAge(iso?: string | null): string | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 45) return "just now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
+
 const ExpandablePrompt: React.FC<{
   prompt: string;
-}> = ({ prompt }) => {
+  startedAt?: string | null;
+  canUndo?: boolean;
+  undoDisabled?: boolean;
+  actionsVisible?: boolean;
+  onUndoClick?: () => void;
+}> = ({ prompt, startedAt, canUndo = false, undoDisabled = false, actionsVisible = false, onUndoClick }) => {
   const formattedPrompt = useMemo(() => normalizePromptForDisplay(prompt), [prompt]);
+  const [copied, setCopied] = useState(false);
 
   if (!formattedPrompt) return null;
 
+  const relAge = formatPromptRelativeAge(startedAt);
+
   return (
-    <div className="ide-prompt-wrap">
-      <div className="ide-prompt-body">{formattedPrompt}</div>
+    <div className={`ide-prompt-outer${actionsVisible || copied ? " is-actions-visible" : ""}`}>
+      <div className="ide-prompt-wrap">
+        <div className="ide-prompt-body">{formattedPrompt}</div>
+      </div>
+      <div className="ide-prompt-actions-row">
+        {relAge && <span className="ide-prompt-age">{relAge}</span>}
+        <button
+          type="button"
+          className="ide-prompt-action-btn"
+          title="Copy prompt"
+          aria-label="Copy prompt"
+          onClick={() => {
+            void novaApi.copyToClipboard(formattedPrompt);
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1200);
+          }}
+        >
+          {copied ? <Check size={12} /> : <Copy size={12} />}
+        </button>
+        {canUndo && onUndoClick && (
+          <button
+            type="button"
+            className="ide-prompt-action-btn"
+            title={undoDisabled ? "Wait for current turn to finish before undoing" : "Undo to this point"}
+            aria-label="Undo to this point"
+            disabled={undoDisabled}
+            onClick={onUndoClick}
+          >
+            <Undo2 size={12} />
+          </button>
+        )}
+      </div>
     </div>
   );
 };
@@ -1261,10 +1319,36 @@ const ExpandablePrompt: React.FC<{
 export const SessionTelemetryView: React.FC<SessionTelemetryViewProps> = ({
   session,
   compact = false,
+  onRewoundPrompt,
 }) => {
   // Steps and processes are auto-collapsed on default
   const [planOpen, setPlanOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [rewindTargetIdx, setRewindTargetIdx] = useState<number | null>(null);
+  const [rewindPreview, setRewindPreview] = useState<SessionRewindPreview | null>(null);
+  const [rewindLoading, setRewindLoading] = useState(false);
+  const [rewindExecuting, setRewindExecuting] = useState(false);
+  const [rewindError, setRewindError] = useState<string | null>(null);
+  const [rewindRevertCode, setRewindRevertCode] = useState(true);
+  const [overlayBounds, setOverlayBounds] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    borderRadius: string;
+  } | null>(null);
+  const feedWrapRef = useRef<HTMLDivElement | null>(null);
+
+  const isAgySession =
+    session.runtimeProvider === "agy" ||
+    session.agent === "agy" ||
+    session.agent === "antigravity";
+
+  useEffect(() => {
+    setRewindTargetIdx(null);
+    setRewindPreview(null);
+    setRewindError(null);
+  }, [session.conversationId]);
 
   const isLive = session.status === "active" || session.status === "waiting_approval";
   const prevLiveRef = useRef(isLive);
@@ -1413,11 +1497,138 @@ export const SessionTelemetryView: React.FC<SessionTelemetryViewProps> = ({
     }
   }, [effectiveTurns.length, session.latestOutput, liveNote, userScrolledUp]);
 
+  const closeRewindModal = useCallback(() => {
+    setRewindTargetIdx(null);
+    setRewindPreview(null);
+    setRewindError(null);
+  }, []);
+
+  const openRewindConfirm = async (turnIdx: number) => {
+    if (isLive || rewindExecuting) return;
+    if (rewindTargetIdx === turnIdx && rewindPreview) {
+      closeRewindModal();
+      return;
+    }
+    setRewindTargetIdx(turnIdx);
+    setRewindPreview(null);
+    setRewindError(null);
+    setRewindRevertCode(true);
+    setRewindLoading(true);
+    try {
+      const res = await novaApi.previewSessionRewind(session.conversationId, turnIdx);
+      if (res.ok && res.preview) {
+        setRewindPreview(res.preview);
+        if (!res.preview.canRevertCode && Boolean(res.preview.warning)) {
+          setRewindRevertCode(false);
+        }
+      } else {
+        setRewindError(res.error || "Could not prepare rewind preview.");
+      }
+    } catch (err) {
+      setRewindError(err instanceof Error ? err.message : "Could not prepare rewind preview.");
+    } finally {
+      setRewindLoading(false);
+    }
+  };
+
+  const executeRewind = useCallback(async (turnIdx: number, revertCode: boolean) => {
+    if (rewindExecuting) return;
+    setRewindExecuting(true);
+    setRewindError(null);
+    try {
+      const res = await novaApi.rewindSession(session.conversationId, turnIdx, revertCode);
+      if (res.ok && res.result) {
+        closeRewindModal();
+        onRewoundPrompt?.(res.result.restoredPrompt);
+      } else {
+        setRewindError(res.error || "Failed rewinding conversation.");
+      }
+    } catch (err) {
+      setRewindError(err instanceof Error ? err.message : "Failed rewinding conversation.");
+    } finally {
+      setRewindExecuting(false);
+    }
+  }, [closeRewindModal, onRewoundPrompt, rewindExecuting, session.conversationId]);
+
+  const rewindTotalFiles =
+    (rewindPreview?.filesToRevert.length ?? 0) + (rewindPreview?.filesToDelete.length ?? 0);
+  const rewindPreviewFileLabels = rewindPreview
+    ? [
+        ...rewindPreview.filesToRevert.map((p) => ({ path: p, kind: "revert" as const })),
+        ...rewindPreview.filesToDelete.map((p) => ({ path: p, kind: "delete" as const })),
+      ]
+    : [];
+  const effectiveRevertCode = Boolean(
+    rewindRevertCode && rewindPreview?.canRevertCode && rewindTotalFiles > 0
+  );
+  const revertToggleDisabled = Boolean(
+    rewindLoading ||
+      rewindExecuting ||
+      (rewindPreview && !rewindPreview.canRevertCode && Boolean(rewindPreview.warning))
+  );
+
+  useLayoutEffect(() => {
+    if (rewindTargetIdx === null) {
+      setOverlayBounds(null);
+      return;
+    }
+    const host =
+      (feedWrapRef.current?.closest(
+        ".nova-island-shell, .hub-main-shell, .hub-body"
+      ) as HTMLElement | null) ?? feedWrapRef.current;
+    if (!host) return;
+
+    const updateBounds = () => {
+      const rect = host.getBoundingClientRect();
+      setOverlayBounds({
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+        borderRadius: window.getComputedStyle(host).borderRadius || "16px",
+      });
+    };
+    updateBounds();
+    window.addEventListener("resize", updateBounds);
+    const observer = new ResizeObserver(updateBounds);
+    observer.observe(host);
+    return () => {
+      window.removeEventListener("resize", updateBounds);
+      observer.disconnect();
+    };
+  }, [rewindTargetIdx]);
+
+  useEffect(() => {
+    if (rewindTargetIdx === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !rewindExecuting) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeRewindModal();
+      } else if (e.key === "Enter" && !rewindLoading && !rewindExecuting && rewindPreview) {
+        e.preventDefault();
+        e.stopPropagation();
+        void executeRewind(rewindTargetIdx, effectiveRevertCode);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [
+    closeRewindModal,
+    effectiveRevertCode,
+    executeRewind,
+    rewindExecuting,
+    rewindLoading,
+    rewindPreview,
+    rewindTargetIdx,
+  ]);
+
   return (
-    <div className="ide-conversation-feed-wrap">
+    <div ref={feedWrapRef} className="ide-conversation-feed-wrap">
       <div ref={feedRef} className="ide-conversation-feed" onScroll={handleScroll}>
         {effectiveTurns.map((turn, idx) => {
           const isLatest = idx === effectiveTurns.length - 1;
+          const showingRewind = rewindTargetIdx === idx;
           return (
             <div
               key={turn.id || `turn-${idx}`}
@@ -1440,8 +1651,15 @@ export const SessionTelemetryView: React.FC<SessionTelemetryViewProps> = ({
                 </div>
               )}
 
-              {/* 1. Prompt (always shown in full inside scrollable feed) */}
-              <ExpandablePrompt prompt={turn.userPrompt} />
+              {/* 1. Prompt + relative time / Copy / Undo to this point */}
+              <ExpandablePrompt
+                prompt={turn.userPrompt}
+                startedAt={turn.startedAt}
+                canUndo={isAgySession}
+                undoDisabled={isLive || rewindExecuting}
+                actionsVisible={showingRewind}
+                onUndoClick={() => void openRewindConfirm(idx)}
+              />
 
               {/* Past turn: direct focus-group logs, full assistant response, and file changes card */}
               {!isLatest && (
@@ -1585,6 +1803,125 @@ export const SessionTelemetryView: React.FC<SessionTelemetryViewProps> = ({
           <ArrowDown size={14} strokeWidth={2.2} />
         </button>
       )}
+
+      {rewindTargetIdx !== null &&
+        createPortal(
+          <div
+            className="ide-rewind-overlay"
+            data-nova-island-hover-region="true"
+            style={
+              overlayBounds
+                ? {
+                    left: `${overlayBounds.left}px`,
+                    top: `${overlayBounds.top}px`,
+                    width: `${overlayBounds.width}px`,
+                    height: `${overlayBounds.height}px`,
+                    borderRadius: overlayBounds.borderRadius,
+                  }
+                : { inset: 0 }
+            }
+            onClick={() => {
+              if (!rewindExecuting) closeRewindModal();
+            }}
+          >
+            <div
+              className="ide-rewind-confirm-card"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Confirm Undo"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="ide-rewind-confirm-head">
+                <strong>Confirm Undo</strong>
+                <button
+                  type="button"
+                  className="ide-rewind-close-btn"
+                  aria-label="Close Confirm Undo"
+                  disabled={rewindExecuting}
+                  onClick={closeRewindModal}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+
+              <div className="ide-rewind-confirm-desc">
+                {rewindLoading
+                  ? "Checking file changes…"
+                  : rewindPreview
+                    ? !rewindPreview.canRevertCode || rewindTotalFiles === 0
+                      ? "This undo action will not make any code changes."
+                      : rewindRevertCode
+                        ? `Rewinds ${rewindPreview.droppedTurnsCount} turn${
+                            rewindPreview.droppedTurnsCount === 1 ? "" : "s"
+                          } and reverts ${rewindTotalFiles} file${rewindTotalFiles === 1 ? "" : "s"}.`
+                        : "This undo action will not make any code changes."
+                    : "Rewinds this turn and restores the prompt."}
+              </div>
+
+              {rewindRevertCode &&
+                rewindPreview?.canRevertCode &&
+                rewindPreviewFileLabels.length > 0 && (
+                  <div className="ide-rewind-files">
+                    {rewindPreviewFileLabels.slice(0, 3).map((f) => {
+                      const base = f.path.split(/[\\/]/).pop() || f.path;
+                      return (
+                        <span key={`${f.kind}:${f.path}`} className="workspace-chip" title={f.path}>
+                          {f.kind === "delete" ? "− " : "↺ "}
+                          {base}
+                        </span>
+                      );
+                    })}
+                    {rewindPreviewFileLabels.length > 3 && (
+                      <span className="muted-note" style={{ fontSize: 11 }}>
+                        +{rewindPreviewFileLabels.length - 3} more
+                      </span>
+                    )}
+                  </div>
+                )}
+
+              {rewindPreview?.warning && (
+                <div className="ide-rewind-warning">{rewindPreview.warning}</div>
+              )}
+
+              {rewindError && <div className="ide-rewind-error">{rewindError}</div>}
+
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={rewindRevertCode}
+                className="ide-rewind-checkbox-row"
+                disabled={revertToggleDisabled}
+                onClick={() => setRewindRevertCode((prev) => !prev)}
+              >
+                <span className={`ide-rewind-checkbox-box${rewindRevertCode ? " is-checked" : ""}`}>
+                  {rewindRevertCode && <Check size={11} strokeWidth={2.6} />}
+                </span>
+                <span>Revert file changes</span>
+              </button>
+
+              <div className="ide-rewind-actions">
+                <button
+                  type="button"
+                  className="ide-rewind-cancel-btn"
+                  disabled={rewindExecuting}
+                  onClick={closeRewindModal}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="ide-rewind-confirm-btn"
+                  disabled={rewindLoading || rewindExecuting || Boolean(rewindError)}
+                  onClick={() => void executeRewind(rewindTargetIdx, effectiveRevertCode)}
+                >
+                  <span>{rewindExecuting ? "Working…" : "Confirm"}</span>
+                  <CornerDownLeft size={12} />
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

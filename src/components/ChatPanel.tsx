@@ -48,6 +48,7 @@ import {
 import { useIslandPopover } from "./IslandPopover";
 import { IdeMarkdown } from "./IdeMarkdown";
 import { ModelEffortPicker } from "./ModelEffortPicker";
+import { HistorySubtabIcon } from "./SubtabIcons";
 import { getAgentDescriptor } from "../agents/registry";
 import { AttachedImageItem, AttachmentStrip } from "./AgentComposer";
 import {
@@ -67,6 +68,7 @@ export interface ChatPanelProps {
   secretsStatus: ChatSecretsStatus | null;
   onSelectThread: (threadId: string) => void;
   onCreateThread: (opts?: { ephemeral?: boolean }) => void;
+  onCloseThread: (threadId: string) => void;
   onUpdateThread: (threadId: string, updater: (prev: ChatThread) => ChatThread) => void;
   onSaveEphemeralThread: () => void;
   onDeleteThread: (threadId: string) => void;
@@ -128,6 +130,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   secretsStatus,
   onSelectThread,
   onCreateThread,
+  onCloseThread,
   onUpdateThread,
   onSaveEphemeralThread,
   onDeleteThread,
@@ -148,9 +151,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
   const [customModelDraft, setCustomModelDraft] = useState("");
 
-  // Popovers (all portaled via useIslandPopover)
+  // Popovers (portaled via useIslandPopover) + in-Island history subtab
   const [personaMenuOpen, setPersonaMenuOpen] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [chatView, setChatView] = useState<"thread" | "history">("thread");
+  const [chatViewDir, setChatViewDir] = useState<"forward" | "backward">("forward");
+  const [chatViewSeq, setChatViewSeq] = useState(0);
   const [historySearch, setHistorySearch] = useState("");
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [providerMenuOpen, setProviderMenuOpen] = useState(false);
@@ -158,9 +163,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
   const personaWrapRef = useRef<HTMLDivElement | null>(null);
   const personaMenuRef = useRef<HTMLDivElement | null>(null);
-  const historyWrapRef = useRef<HTMLDivElement | null>(null);
-  const historyMenuRef = useRef<HTMLDivElement | null>(null);
-  const historyListRef = useRef<HTMLDivElement | null>(null);
   const attachWrapRef = useRef<HTMLDivElement | null>(null);
   const attachMenuRef = useRef<HTMLDivElement | null>(null);
   const providerWrapRef = useRef<HTMLDivElement | null>(null);
@@ -168,6 +170,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   const modelWrapRef = useRef<HTMLDivElement | null>(null);
   const modelMenuRef = useRef<HTMLDivElement | null>(null);
 
+  const transcriptContainerRef = useRef<HTMLDivElement | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -178,9 +181,34 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   const isAnyStreaming = Boolean(streamingRun);
   const hasMessages = activeThread.messages.length > 0;
 
+  const switchChatView = useCallback(
+    (nextView: "thread" | "history") => {
+      if (nextView === chatView) return;
+      setChatViewDir(nextView === "history" ? "forward" : "backward");
+      setChatViewSeq((n) => n + 1);
+      if (nextView === "history") {
+        setHistorySearch("");
+      }
+      setChatView(nextView);
+    },
+    [chatView]
+  );
+
+  useEffect(() => {
+    if (chatView !== "history") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        switchChatView("thread");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [chatView, switchChatView]);
+
   const closeAllMenus = useCallback(() => {
     setPersonaMenuOpen(false);
-    setHistoryOpen(false);
     setAttachMenuOpen(false);
     setProviderMenuOpen(false);
     setModelMenuOpen(false);
@@ -199,32 +227,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     margin: 8,
     align: "left",
     deps: [chatSettings.personas.length],
-  });
-
-  const historyPos = useIslandPopover({
-    open: historyOpen,
-    onClose: () => setHistoryOpen(false),
-    containerRef: historyWrapRef,
-    menuRef: historyMenuRef,
-    triggerSelector: ".history-trigger-btn",
-    measureWidth: () => 372,
-    measureHeight: () => {
-      const list = historyListRef.current;
-      const headH = historyMenuRef.current?.querySelector(".history-popover-head")?.clientHeight ?? 40;
-      const ctrlH = historyMenuRef.current?.querySelector(".history-popover-controls")?.clientHeight ?? 48;
-      if (list) return headH + ctrlH + Math.max(list.scrollHeight, 120) + 12;
-      return 320;
-    },
-    minHeight: 160,
-    gap: 7,
-    margin: 8,
-    align: "right",
-    preferMoreSpace: true,
-    dockRightOfSelector: ".nova-island-shell",
-    dockRightPreferredWidth: 372,
-    dockRightMinWidth: 310,
-    dockRightGap: 10,
-    deps: [threads.length, historySearch],
   });
 
   const attachMenuPos = useIslandPopover({
@@ -276,7 +278,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     activeThread.messages[activeThread.messages.length - 1]?.content ?? "";
   useEffect(() => {
     if (hasMessages) {
-      transcriptEndRef.current?.scrollIntoView({ block: "end", behavior: "auto" });
+      const scroller = transcriptContainerRef.current;
+      if (scroller) {
+        scroller.scrollTop = scroller.scrollHeight;
+      }
     }
   }, [activeThread.id, activeThread.messages.length, lastMsgContent, hasMessages]);
 
@@ -441,7 +446,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           },
         ].slice(0, MAX_CHAT_ATTACHMENTS)
       );
-      inputRef.current?.focus();
+      inputRef.current?.focus({ preventScroll: true });
     }
   };
 
@@ -682,38 +687,61 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
             <span className="nova-unified-divider" aria-hidden="true" />
 
-            {/* Active Chat Tab + New Chat (+) */}
+            {/* The New chat tab stays available; conversation tabs can be closed back to it. */}
             <div className="nova-chat-tabs nova-unified-chat-tabs" aria-label="Active everyday chat">
-              <div className="nova-chat-tab selected" title={activeThread.title}>
-                <button
-                  type="button"
-                  className={`nova-chat-tab-main ${!hasMessages ? "is-no-close" : ""}`}
-                  onClick={() => inputRef.current?.focus()}
+              <button
+                type="button"
+                className={`nova-chat-tab nova-chat-new-tab ${
+                  chatView === "thread" && !hasMessages ? "selected" : ""
+                }`}
+                aria-pressed={chatView === "thread" && !hasMessages}
+                onClick={() => {
+                  switchChatView("thread");
+                  if (hasMessages) {
+                    onCreateThread({ ephemeral: chatSettings.defaultTemporaryMode });
+                  } else {
+                    inputRef.current?.focus({ preventScroll: true });
+                  }
+                }}
+              >
+                <Plus size={12} />
+                <span>New chat</span>
+              </button>
+              {hasMessages && (
+                <div
+                  className={`nova-chat-tab ${chatView === "thread" ? "selected" : ""}`}
+                  title={activeThread.title}
                 >
-                  {activeThread.ephemeral && <Ghost size={11} />}
-                  <span className="nova-chat-tab-title">{activeThread.title}</span>
-                </button>
-                {hasMessages && (
+                  <button
+                    type="button"
+                    className="nova-chat-tab-main"
+                    onClick={() => {
+                      switchChatView("thread");
+                      inputRef.current?.focus({ preventScroll: true });
+                    }}
+                  >
+                    {activeThread.ephemeral && <Ghost size={11} />}
+                    <span className="nova-chat-tab-title">{activeThread.title}</span>
+                  </button>
                   <button
                     type="button"
                     className="nova-tab-close"
                     aria-label="Close chat tab"
-                    title="New fresh chat"
-                    onClick={() => onCreateThread({ ephemeral: activeThread.ephemeral })}
+                    title="Close chat tab"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      switchChatView("thread");
+                      setDraft("");
+                      setAttachments([]);
+                      setSendError(null);
+                      closeAllMenus();
+                      onCloseThread(activeThread.id);
+                    }}
                   >
                     <X size={10} />
                   </button>
-                )}
-              </div>
-              <button
-                type="button"
-                className="nova-chat-add nova-chat-add-icon"
-                aria-label="New chat"
-                title="New chat"
-                onClick={() => onCreateThread({ ephemeral: chatSettings.defaultTemporaryMode })}
-              >
-                <Plus size={14} />
-              </button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -740,9 +768,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                   : "Switch to temporary quick-chat (never saved)"
               }
               aria-label="Toggle temporary chat mode"
-              onClick={() =>
-                onCreateThread({ ephemeral: !activeThread.ephemeral })
-              }
+              onClick={() => {
+                switchChatView("thread");
+                onCreateThread({ ephemeral: !activeThread.ephemeral });
+              }}
             >
               {activeThread.ephemeral ? <FilledGhostIcon size={13} /> : <Ghost size={13} />}
             </button>
@@ -769,192 +798,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               </button>
             )}
 
-            {/* Right-Docked Chat History Drawer */}
-            <div className="history-popover-wrap" ref={historyWrapRef}>
-              <button
-                type="button"
-                className={`nova-icon-btn history-trigger-btn ${historyOpen ? "is-open" : ""}`}
-                aria-label="Chat history"
-                aria-haspopup="dialog"
-                aria-expanded={historyOpen}
-                title="Chat history"
-                onClick={() => {
-                  const next = !historyOpen;
-                  closeAllMenus();
-                  setHistoryOpen(next);
-                }}
-              >
-                <History size={13} />
-              </button>
-
-              {historyOpen &&
-                createPortal(
-                  <div
-                    ref={historyMenuRef}
-                    className={`history-popover-menu is-portaled ${
-                      historyPos?.dockedSide === "right" ? "is-docked-right" : ""
-                    }`}
-                    data-nova-island-hover-region={historyPos ? "true" : undefined}
-                    style={{
-                      top: `${historyPos?.top ?? -10000}px`,
-                      left: `${historyPos?.left ?? 8}px`,
-                      width: historyPos?.width ? `${historyPos.width}px` : undefined,
-                      minHeight:
-                        historyPos?.dockedSide === "right" && historyPos.anchorHeight
-                          ? `${historyPos.anchorHeight}px`
-                          : undefined,
-                      maxHeight: historyPos ? `${historyPos.maxHeight}px` : undefined,
-                      visibility: historyPos ? "visible" : "hidden",
-                    }}
-                    role="dialog"
-                    aria-label="Saved chats"
-                  >
-                    <div className="history-popover-head">
-                      <div className="history-popover-title">
-                        <History size={13} />
-                        <span>Chat history</span>
-                        {threads.length > 0 && (
-                          <span className="history-popover-count">{threads.length}</span>
-                        )}
-                      </div>
-                      <div className="history-popover-head-actions">
-                        <button
-                          type="button"
-                          className="history-refresh-btn"
-                          title="New chat"
-                          aria-label="New chat"
-                          onClick={(e) => {
-                            notifyIslandPopoverSelect(e);
-                            onCreateThread({ ephemeral: false });
-                            setHistoryOpen(false);
-                          }}
-                        >
-                          <Plus size={12} />
-                        </button>
-                        {historyPos?.dockedSide === "right" && (
-                          <button
-                            type="button"
-                            className="history-refresh-btn"
-                            title="Close history"
-                            aria-label="Close history"
-                            onClick={(e) => {
-                              notifyIslandPopoverSelect(e);
-                              setHistoryOpen(false);
-                            }}
-                          >
-                            <X size={12} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="history-popover-controls">
-                      <div className="history-search-box">
-                        <Search size={12} />
-                        <input
-                          type="text"
-                          placeholder="Search saved chats…"
-                          value={historySearch}
-                          onChange={(e) => setHistorySearch(e.target.value)}
-                        />
-                        {historySearch && (
-                          <button
-                            type="button"
-                            className="history-search-clear"
-                            aria-label="Clear search"
-                            onClick={() => setHistorySearch("")}
-                          >
-                            <X size={11} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div
-                      ref={historyListRef}
-                      className="history-popover-list"
-                      onScroll={(e) => {
-                        if (e.currentTarget.scrollLeft !== 0) {
-                          e.currentTarget.scrollLeft = 0;
-                        }
-                      }}
-                    >
-                      {sortedThreads.length === 0 ? (
-                        <div className="history-popover-empty">
-                          {threads.length === 0 ? "No saved chats yet" : "No matching chats"}
-                        </div>
-                      ) : (
-                        sortedThreads.map((th) => {
-                          const relTime = formatRelativeIso(th.updatedAt || th.createdAt);
-                          return (
-                            <div
-                              key={th.id}
-                              className={`history-popover-item ${th.pinned ? "is-pinned" : ""}`}
-                            >
-                              <button
-                                type="button"
-                                className="history-popover-item-main"
-                                title={th.title}
-                                onClick={(e) => {
-                                  notifyIslandPopoverSelect(e);
-                                  onSelectThread(th.id);
-                                  setHistoryOpen(false);
-                                }}
-                              >
-                                {th.pinned ? (
-                                  <Pin size={12} className="history-item-icon is-pinned" />
-                                ) : (
-                                  <MessageSquare size={12} className="history-item-icon" />
-                                )}
-                                <span className="history-item-copy">
-                                  <span className="history-item-title">{th.title}</span>
-                                  <span className="history-item-meta">
-                                    {getChatProviderDescriptor(th.provider).shortLabel} ·{" "}
-                                    {th.messages.length} msg
-                                  </span>
-                                </span>
-                              </button>
-                              <div className="history-item-trailing">
-                                {relTime && <span className="history-item-time">{relTime}</span>}
-                                <div className="history-item-actions">
-                                  <button
-                                    type="button"
-                                    className={`history-row-action-btn ${th.pinned ? "is-active" : ""}`}
-                                    title={th.pinned ? "Unpin chat" : "Pin chat"}
-                                    aria-label={th.pinned ? "Unpin chat" : "Pin chat"}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onUpdateThread(th.id, (prev) => ({
-                                        ...prev,
-                                        pinned: !prev.pinned,
-                                      }));
-                                    }}
-                                  >
-                                    <Pin size={11} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="history-row-action-btn"
-                                    title="Delete chat"
-                                    aria-label="Delete chat"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onDeleteThread(th.id);
-                                    }}
-                                  >
-                                    <Trash2 size={11} />
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>,
-                  document.body
-                )}
-            </div>
+            <button
+              type="button"
+              className={`nova-icon-btn history-trigger-btn ${
+                chatView === "history" ? "is-active" : ""
+              }`}
+              aria-label={chatView === "history" ? "Back to chat" : "Chat history"}
+              aria-pressed={chatView === "history"}
+              title={chatView === "history" ? "Back to chat" : "Chat history"}
+              onClick={() => {
+                closeAllMenus();
+                switchChatView(chatView === "history" ? "thread" : "history");
+              }}
+            >
+              <HistorySubtabIcon active={chatView === "history"} size={14} />
+            </button>
 
             <button
               type="button"
@@ -968,9 +826,145 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           </div>
         </div>
 
-        {/* CONVERSATION TRANSCRIPT (Only shown once messages exist — keeps empty state compact like Agents) */}
-        {hasMessages && (
-          <div className="nova-session-detail nova-session-transcript-panel nova-chat-transcript">
+        <div
+          key={chatView}
+          className={`nova-cal-view-stage ${chatViewSeq > 0 ? `is-${chatViewDir}` : ""}`}
+        >
+          {chatView === "history" ? (
+            <div className="nova-inline-history-wrap" role="region" aria-label="Chat history">
+              <div className="nova-inline-history-bar">
+                <div className="nova-inline-history-bar-left">
+                  <History size={13} />
+                  <span>Chat history</span>
+                  {threads.length > 0 && (
+                    <span className="history-popover-count">{threads.length}</span>
+                  )}
+                </div>
+                <div className="nova-inline-history-bar-right">
+                  <div className="history-search-box nova-inline-history-search">
+                    <Search size={12} />
+                    <input
+                      type="text"
+                      placeholder="Search saved chats…"
+                      value={historySearch}
+                      onChange={(e) => setHistorySearch(e.target.value)}
+                    />
+                    {historySearch && (
+                      <button
+                        type="button"
+                        className="history-search-clear"
+                        aria-label="Clear search"
+                        onClick={() => setHistorySearch("")}
+                      >
+                        <X size={11} />
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="history-refresh-btn"
+                    title="New chat"
+                    aria-label="New chat"
+                    onClick={() => {
+                      onCreateThread({ ephemeral: false });
+                      switchChatView("thread");
+                    }}
+                  >
+                    <Plus size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    className="history-refresh-btn"
+                    title="Back to chat"
+                    aria-label="Back to chat"
+                    onClick={() => switchChatView("thread")}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="nova-inline-history-list">
+                {sortedThreads.length === 0 ? (
+                  <div className="history-popover-empty">
+                    {threads.length === 0 ? "No saved chats yet" : "No matching chats"}
+                  </div>
+                ) : (
+                  sortedThreads.map((th) => {
+                    const relTime = formatRelativeIso(th.updatedAt || th.createdAt);
+                    return (
+                      <div
+                        key={th.id}
+                        className={`history-popover-item ${th.pinned ? "is-pinned" : ""}`}
+                      >
+                        <button
+                          type="button"
+                          className="history-popover-item-main"
+                          title={th.title}
+                          onClick={() => {
+                            onSelectThread(th.id);
+                            switchChatView("thread");
+                          }}
+                        >
+                          {th.pinned ? (
+                            <Pin size={12} className="history-item-icon is-pinned" />
+                          ) : (
+                            <MessageSquare size={12} className="history-item-icon" />
+                          )}
+                          <span className="history-item-copy">
+                            <span className="history-item-title">{th.title}</span>
+                            <span className="history-item-meta">
+                              {getChatProviderDescriptor(th.provider).shortLabel} ·{" "}
+                              {th.messages.length} msg
+                            </span>
+                          </span>
+                        </button>
+                        <div className="history-item-trailing">
+                          {relTime && <span className="history-item-time">{relTime}</span>}
+                          <div className="history-item-actions">
+                            <button
+                              type="button"
+                              className={`history-row-action-btn ${th.pinned ? "is-active" : ""}`}
+                              title={th.pinned ? "Unpin chat" : "Pin chat"}
+                              aria-label={th.pinned ? "Unpin chat" : "Pin chat"}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onUpdateThread(th.id, (prev) => ({
+                                  ...prev,
+                                  pinned: !prev.pinned,
+                                }));
+                              }}
+                            >
+                              <Pin size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              className="history-row-action-btn"
+                              title="Delete chat"
+                              aria-label="Delete chat"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDeleteThread(th.id);
+                              }}
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Show the conversation transcript after its first message. */}
+              {hasMessages && (
+          <div
+            ref={transcriptContainerRef}
+            className="nova-session-detail nova-session-transcript-panel nova-chat-transcript"
+          >
             {activeThread.messages.map((msg, idx) => {
               const isUser = msg.role === "user";
               const isStreamingThisMsg = Boolean(
@@ -1517,6 +1511,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               </div>
             )}
           </div>
+        </div>
+            </>
+          )}
         </div>
       </div>
     </div>

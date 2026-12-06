@@ -1,10 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  ArrowRight,
+  Ban,
   Bot,
+  Braces,
   Camera,
   Check,
   ChevronDown,
+  Cloud,
   Copy,
   CornerDownLeft,
   File as FileIcon,
@@ -12,11 +16,14 @@ import {
   FileText,
   FolderOpen,
   FolderPlus,
+  MessageSquare,
   Paperclip,
+  Pencil,
   Plus,
   ShieldCheck,
   Square,
   Terminal,
+  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -31,13 +38,10 @@ import { novaApi } from "../lib/novaClient";
 import { notifyIslandPopoverSelect } from "../lib/islandHover";
 import { openNativeFilePicker, withNativeDialog } from "../lib/nativeDialog";
 import {
-  getRecentProjectPaths,
-  rememberRecentProjectPath,
   workspaceLabelFromPath,
 } from "../lib/projectHistory";
 import {
   encodeModelSelection,
-  getAgentConfig,
   getAgentDescriptor,
   getEnabledAgentDescriptors,
   isOrchestratorModelId,
@@ -508,6 +512,17 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       (!isNewChat ? session?.runtimeCustomAgent : undefined) ??
       (cfgForProvider?.customAgent ?? "")
   );
+  const [remoteAgent, setRemoteAgent] = useState(false);
+  const [remoteProject, setRemoteProject] = useState("");
+  const [newProject, setNewProject] = useState(false);
+  const [disableSlashCommands, setDisableSlashCommands] = useState(false);
+  const [jsonSchema, setJsonSchema] = useState("");
+  const [btwCard, setBtwCard] = useState<{
+    question: string;
+    answer: string | null;
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
   const [text, setText] = useState("");
   const [caretPos, setCaretPos] = useState(0);
   const [autocompleteDismissed, setAutocompleteDismissed] = useState(false);
@@ -571,7 +586,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
     }
     window.requestAnimationFrame(() => {
       autoResizeComposerTextarea(inputRef.current, compact ? 42 : 48);
-      inputRef.current?.focus();
+      inputRef.current?.focus({ preventScroll: true });
     });
   }, [initialPrompt, initialPromptSeq, initialImages, compact]);
   const inputRowRef = useRef<HTMLDivElement | null>(null);
@@ -598,7 +613,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
 
   useEffect(() => {
     if (!isNewChat) return;
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 80);
+    const timer = window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 80);
     return () => window.clearTimeout(timer);
   }, [isNewChat]);
 
@@ -607,7 +622,60 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       session &&
       (session.status === "active" || session.status === "waiting_approval")
   );
-  const queued = !isNewChat ? session?.queuedMessages?.length ?? 0 : 0;
+  const queuedMessages = !isNewChat ? session?.queuedMessages ?? [] : [];
+  const queued = queuedMessages.length;
+  const [queueCollapsed, setQueueCollapsed] = useState(false);
+  const [editingQueueIdx, setEditingQueueIdx] = useState<number | null>(null);
+  const [editingQueueText, setEditingQueueText] = useState("");
+  const [queueBusyIdx, setQueueBusyIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    setQueueCollapsed(false);
+    setEditingQueueIdx(null);
+    setEditingQueueText("");
+    setQueueBusyIdx(null);
+  }, [session?.conversationId]);
+
+  useEffect(() => {
+    if (queued === 0) {
+      setQueueCollapsed(false);
+      setEditingQueueIdx(null);
+      setEditingQueueText("");
+    } else if (editingQueueIdx !== null && editingQueueIdx >= queued) {
+      setEditingQueueIdx(null);
+      setEditingQueueText("");
+    }
+  }, [queued, editingQueueIdx]);
+
+  const handleQueueAction = async (
+    action: "delete" | "update" | "send_now",
+    index: number,
+    prompt?: string
+  ) => {
+    if (!session) return;
+    setQueueBusyIdx(index);
+    setNotice(null);
+    try {
+      const res = await novaApi.manageSessionQueue(
+        session.conversationId,
+        action,
+        index,
+        prompt
+      );
+      if (res.ok) {
+        if (action === "update" || action === "delete") {
+          setEditingQueueIdx(null);
+          setEditingQueueText("");
+        }
+      } else {
+        setNotice(res.error ?? "Failed updating queued message.");
+      }
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Failed updating queued message.");
+    } finally {
+      setQueueBusyIdx(null);
+    }
+  };
   const cliOk = descriptor.available;
   const caps = descriptor.capabilities;
   const effectiveWs = isNewChat ? ws : session?.workspacePath ?? ws;
@@ -752,16 +820,11 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
     window.requestAnimationFrame(() => {
       const el = inputRef.current;
       if (!el) return;
-      el.focus();
+      el.focus({ preventScroll: true });
       el.setSelectionRange(nextCaret, nextCaret);
       autoResizeComposerTextarea(el, minTextareaH);
     });
   };
-  const [recentProjects, setRecentProjects] = useState<string[]>(getRecentProjectPaths);
-  const list = useMemo(
-    () => recentProjects.slice(0, 4).map((p) => ({ path: p, name: workspaceLabelFromPath(p) })),
-    [recentProjects]
-  );
   const minTextareaH = compact || isNewChat ? 24 : 30;
 
   const appendImages = (incoming: AttachedImageItem[]) => {
@@ -878,7 +941,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       setNotice(null);
       setShellRun(null);
       onRequestNewChat?.();
-      inputRef.current?.focus();
+      inputRef.current?.focus({ preventScroll: true });
       return;
     }
     if (lowerCmd === "/settings" || lowerCmd === "/config") {
@@ -895,6 +958,51 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       resetDraft();
       setNotice(null);
       void novaApi.openInEditor(effectiveWs, undefined, "antigravity");
+      return;
+    }
+    if (provider === "agy" && (lowerCmd === "/btw" || lowerCmd.startsWith("/btw "))) {
+      const question = cleaned.slice(4).trim();
+      if (!question) {
+        setNotice("Type a question after /btw (e.g. `/btw what does this module do?`).");
+        return;
+      }
+      resetDraft();
+      setNotice(null);
+      setBtwCard({ question, answer: null, loading: true, error: null });
+      try {
+        const res = await novaApi.askAgyBtw({
+          workspacePath: effectiveWs || undefined,
+          conversationId:
+            !isNewChat && session && !session.conversationId.startsWith("pending-")
+              ? session.cliConversationId || session.conversationId
+              : null,
+          question,
+        });
+        if (res.ok) {
+          setBtwCard({
+            question,
+            answer: res.answer || "(no answer)",
+            loading: false,
+            error: null,
+          });
+        } else {
+          setBtwCard({
+            question,
+            answer: null,
+            loading: false,
+            error: res.error || "`/btw` query failed.",
+          });
+        }
+      } catch (err) {
+        setBtwCard({
+          question,
+          answer: null,
+          loading: false,
+          error: err instanceof Error ? err.message : "`/btw` query failed.",
+        });
+      } finally {
+        inputRef.current?.focus({ preventScroll: true });
+      }
       return;
     }
 
@@ -924,7 +1032,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
         });
       } finally {
         setShellRunning(false);
-        inputRef.current?.focus();
+        inputRef.current?.focus({ preventScroll: true });
       }
       return;
     }
@@ -946,6 +1054,16 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       sandboxEnabled: provider === "agy" ? sandboxEnabled : undefined,
       extraDirs: provider === "agy" && extraDirs.length > 0 ? extraDirs : undefined,
       customAgent: provider === "agy" && customAgent.trim() ? customAgent.trim() : null,
+      remoteAgent: provider === "agy" && remoteAgent ? true : undefined,
+      remoteProject:
+        provider === "agy" && remoteAgent && remoteProject.trim()
+          ? remoteProject.trim()
+          : undefined,
+      newProject: provider === "agy" && remoteAgent && newProject ? true : undefined,
+      disableSlashCommands:
+        provider === "agy" && disableSlashCommands ? true : undefined,
+      jsonSchema:
+        provider === "agy" && jsonSchema.trim() ? jsonSchema.trim() : undefined,
       serviceTier: provider === "codex_cli" ? serviceTier : undefined,
       orchestratorPlanner:
         provider === "agy" && isOrchestratorModelId(modelId)
@@ -971,15 +1089,11 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
 
     if (res.ok) {
       resetDraft();
-      setNotice(
-        res.delivery === "queued_hook" || res.delivery === "queued_acp"
-          ? "Queued into live run"
-          : null
-      );
+      setNotice(null);
       if (isNewChat) {
         onStarted?.();
       } else {
-        inputRef.current?.focus();
+        inputRef.current?.focus({ preventScroll: true });
       }
     } else {
       setNotice(res.error ?? "Failed");
@@ -989,7 +1103,13 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
   const send = () => sendRawPrompt(text, true);
   const isInlineShellDraft = text.trimStart().startsWith("!");
   const hasAgySessionOptions =
-    provider === "agy" && (sandboxEnabled || extraDirs.length > 0 || Boolean(customAgent.trim()));
+    provider === "agy" &&
+    (sandboxEnabled ||
+      extraDirs.length > 0 ||
+      Boolean(customAgent.trim()) ||
+      remoteAgent ||
+      disableSlashCommands ||
+      Boolean(jsonSchema.trim()));
   const shellOutputText = shellRun?.result
     ? [shellRun.result.stdout.trimEnd(), shellRun.result.stderr.trimEnd()]
         .filter(Boolean)
@@ -1024,7 +1144,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
           <div className="project-picker-selection">
             <FolderOpen size={17} />
             <span className={ws ? "has-project" : ""} title={ws || undefined}>
-              {ws ? list.find((w) => w.path === ws)?.name || ws : "No project selected"}
+              {ws ? workspaceLabelFromPath(ws) || ws : "No project selected"}
             </span>
           </div>
           <button
@@ -1040,7 +1160,6 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                 });
                 if (typeof selected === "string") {
                   setWs(selected);
-                  setRecentProjects(rememberRecentProjectPath(selected));
                   setNotice(null);
                 }
               } catch {
@@ -1053,28 +1172,131 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
         </div>
       )}
 
-      {isNewChat && !workspacePath && list.length > 0 && (
-        <div className="project-recent-list" aria-label="Recent projects">
-          <span>Recent</span>
-          {list.map((w) => (
-            <button
-              key={w.path}
-              type="button"
-              className={`project-recent-chip ${ws === w.path ? "selected" : ""}`}
-              title={w.path}
-              onClick={() => {
-                setWs(w.path);
-                setRecentProjects(rememberRecentProjectPath(w.path));
-              }}
-            >
-              <FolderOpen size={12} /> {w.name}
-            </button>
-          ))}
+      {!isNewChat && notice && <div className="ide-note-small">{notice}</div>}
+      {!isNewChat && session && queued > 0 && (
+        <div className="composer-queue-card" role="region" aria-label="Queued Messages">
+          <button
+            type="button"
+            className="composer-queue-head"
+            aria-expanded={!queueCollapsed}
+            onClick={() => setQueueCollapsed((prev) => !prev)}
+          >
+            <div className="composer-queue-head-left">
+              <span className="composer-queue-title">Queued Messages</span>
+              <span className="composer-queue-count">{queued}</span>
+              <span className="composer-queue-sub">Sends after agent finishes working</span>
+            </div>
+            <ChevronDown
+              size={13}
+              className={`composer-queue-chevron${queueCollapsed ? " is-collapsed" : ""}`}
+            />
+          </button>
+
+          {!queueCollapsed && (
+            <div className="composer-queue-list">
+              {queuedMessages.map((msg, idx) => {
+                const isEditing = editingQueueIdx === idx;
+                const isBusy = queueBusyIdx === idx;
+                return (
+                  <div key={`${idx}-${msg.slice(0, 24)}`} className="composer-queue-item">
+                    {isEditing ? (
+                      <>
+                        <input
+                          type="text"
+                          className="composer-queue-edit-input"
+                          value={editingQueueText}
+                          autoFocus
+                          disabled={isBusy}
+                          aria-label="Edit queued message"
+                          onChange={(e) => setEditingQueueText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              if (editingQueueText.trim()) {
+                                void handleQueueAction("update", idx, editingQueueText);
+                              }
+                            } else if (e.key === "Escape") {
+                              e.preventDefault();
+                              setEditingQueueIdx(null);
+                              setEditingQueueText("");
+                            }
+                          }}
+                        />
+                        <div className="composer-queue-actions">
+                          <button
+                            type="button"
+                            className="composer-queue-action-btn"
+                            title="Save message"
+                            aria-label="Save queued message"
+                            disabled={isBusy || !editingQueueText.trim()}
+                            onClick={() => void handleQueueAction("update", idx, editingQueueText)}
+                          >
+                            <Check size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className="composer-queue-action-btn"
+                            title="Cancel edit"
+                            aria-label="Cancel edit"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setEditingQueueIdx(null);
+                              setEditingQueueText("");
+                            }}
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <span className="composer-queue-text" title={msg}>
+                          {msg}
+                        </span>
+                        <div className="composer-queue-actions">
+                          <button
+                            type="button"
+                            className="composer-queue-action-btn"
+                            title="Send now (interrupts current turn)"
+                            aria-label="Send queued message now"
+                            disabled={isBusy}
+                            onClick={() => void handleQueueAction("send_now", idx)}
+                          >
+                            <ArrowRight size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="composer-queue-action-btn"
+                            title="Edit queued message"
+                            aria-label="Edit queued message"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setEditingQueueIdx(idx);
+                              setEditingQueueText(msg);
+                            }}
+                          >
+                            <Pencil size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className="composer-queue-action-btn is-danger"
+                            title="Remove from queue"
+                            aria-label="Delete queued message"
+                            disabled={isBusy}
+                            onClick={() => void handleQueueAction("delete", idx)}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
-
-      {!isNewChat && notice && <div className="ide-note-small">{notice}</div>}
-      {queued > 0 && <div className="ide-note-small">{queued} queued…</div>}
 
       {shellRun && (
         <div className="composer-shell-card" aria-live="polite">
@@ -1129,7 +1351,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                       window.requestAnimationFrame(() => {
                         const el = inputRef.current;
                         if (el) {
-                          el.focus();
+                          el.focus({ preventScroll: true });
                           autoResizeComposerTextarea(el, minTextareaH);
                         }
                       });
@@ -1158,8 +1380,111 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
         </div>
       )}
 
+      {btwCard && (
+        <div className="composer-btw-card" role="region" aria-label="/btw side question">
+          <div className="composer-btw-head">
+            <span className="composer-shell-cmd" title={btwCard.question}>
+              <MessageSquare size={11} />
+              <strong>/btw</strong>
+              <span>{btwCard.question}</span>
+            </span>
+            <div className="composer-shell-actions">
+              {btwCard.loading ? (
+                <span className="composer-shell-exit is-running">asking…</span>
+              ) : (
+                btwCard.answer && (
+                  <button
+                    type="button"
+                    className="composer-shell-btn"
+                    title="Copy answer"
+                    onClick={() => {
+                      void novaApi.copyToClipboard(btwCard.answer || "");
+                    }}
+                  >
+                    <Copy size={10} />
+                    <span>Copy</span>
+                  </button>
+                )
+              )}
+              <button
+                type="button"
+                className="composer-shell-btn"
+                title="Dismiss /btw card"
+                onClick={() => setBtwCard(null)}
+              >
+                <X size={11} />
+              </button>
+            </div>
+          </div>
+          {!btwCard.loading && (
+            <div className="composer-btw-body">
+              {btwCard.error ? (
+                <span style={{ color: "#fca5a5" }}>{btwCard.error}</span>
+              ) : (
+                btwCard.answer
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {hasAgySessionOptions && (
         <div className="composer-option-chips" aria-label="Active AGY CLI options">
+          {remoteAgent && (
+            <span
+              className="composer-option-chip is-remote"
+              title={`AGY --remote-agent${remoteProject.trim() ? ` --project ${remoteProject.trim()}` : ""}${newProject ? " --new-project" : ""}`}
+            >
+              <Cloud size={11} />
+              <span>
+                Remote
+                {remoteProject.trim() ? `: ${remoteProject.trim()}` : ""}
+                {newProject ? " (new)" : ""}
+              </span>
+              <button
+                type="button"
+                aria-label="Disable remote agent"
+                onClick={() => {
+                  setRemoteAgent(false);
+                  setNewProject(false);
+                }}
+              >
+                <X size={10} />
+              </button>
+            </span>
+          )}
+          {disableSlashCommands && (
+            <span
+              className="composer-option-chip"
+              title="AGY --disable-slash-commands enabled"
+            >
+              <Ban size={11} />
+              <span>No slash</span>
+              <button
+                type="button"
+                aria-label="Re-enable slash commands"
+                onClick={() => setDisableSlashCommands(false)}
+              >
+                <X size={10} />
+              </button>
+            </span>
+          )}
+          {jsonSchema.trim() && (
+            <span
+              className="composer-option-chip"
+              title={`AGY --json-schema ${jsonSchema.trim()}`}
+            >
+              <Braces size={11} />
+              <span>JSON Schema</span>
+              <button
+                type="button"
+                aria-label="Clear JSON schema"
+                onClick={() => setJsonSchema("")}
+              >
+                <X size={10} />
+              </button>
+            </span>
+          )}
           {sandboxEnabled && (
             <span className="composer-option-chip is-sandbox" title="AGY --sandbox enabled">
               <ShieldCheck size={11} />
@@ -1517,6 +1842,64 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                             onChange={setCustomAgent}
                           />
                         )}
+                        <div className="nova-composer-menu-sep" />
+                        <button
+                          type="button"
+                          role="menuitemcheckbox"
+                          aria-checked={remoteAgent}
+                          className={`nova-composer-menu-toggle ${remoteAgent ? "is-checked" : ""}`}
+                          onClick={() => {
+                            setRemoteAgent((v) => !v);
+                          }}
+                        >
+                          <Cloud size={15} />
+                          <span>Cloud remote agent</span>
+                          {remoteAgent && <Check size={13} className="nova-composer-menu-check" />}
+                        </button>
+                        {remoteAgent && (
+                          <>
+                            <input
+                              type="text"
+                              className="nova-input composer-menu-subinput"
+                              placeholder="Remote project (--project)"
+                              aria-label="Remote project ID or name"
+                              value={remoteProject}
+                              onChange={(e) => setRemoteProject(e.target.value)}
+                            />
+                            <button
+                              type="button"
+                              role="menuitemcheckbox"
+                              aria-checked={newProject}
+                              className={`nova-composer-menu-toggle ${newProject ? "is-checked" : ""}`}
+                              onClick={() => setNewProject((v) => !v)}
+                            >
+                              <FolderPlus size={15} />
+                              <span>Create new project</span>
+                              {newProject && <Check size={13} className="nova-composer-menu-check" />}
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          role="menuitemcheckbox"
+                          aria-checked={disableSlashCommands}
+                          className={`nova-composer-menu-toggle ${disableSlashCommands ? "is-checked" : ""}`}
+                          onClick={() => setDisableSlashCommands((v) => !v)}
+                        >
+                          <Ban size={15} />
+                          <span>Disable slash commands</span>
+                          {disableSlashCommands && (
+                            <Check size={13} className="nova-composer-menu-check" />
+                          )}
+                        </button>
+                        <input
+                          type="text"
+                          className="nova-input composer-menu-subinput"
+                          placeholder="JSON Schema (--json-schema)"
+                          aria-label="JSON schema string or file path"
+                          value={jsonSchema}
+                          onChange={(e) => setJsonSchema(e.target.value)}
+                        />
                       </>
                     )}
                   </div>,
@@ -1571,7 +1954,6 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
             {showControls && caps.usageTracking && (
               <AgentUsagePopover
                 descriptor={descriptor}
-                agentConfig={getAgentConfig(snapshot, descriptor.id)}
                 onOpen={() => setAttachmentMenuOpen(false)}
               />
             )}
@@ -1662,6 +2044,8 @@ export interface CockpitProps {
   snapshot: NovaSnapshot;
   session: AgentSession | null;
   compact?: boolean;
+  initialPrompt?: string;
+  initialPromptSeq?: number;
   onRequestNewChat?: () => void;
 }
 
@@ -1670,6 +2054,8 @@ export const SessionCockpit: React.FC<CockpitProps> = ({
   snapshot,
   session,
   compact = false,
+  initialPrompt,
+  initialPromptSeq,
   onRequestNewChat,
 }) => (
   <UnifiedAgentComposer
@@ -1677,6 +2063,8 @@ export const SessionCockpit: React.FC<CockpitProps> = ({
     session={session}
     compact={compact}
     isNewChat={false}
+    initialPrompt={initialPrompt}
+    initialPromptSeq={initialPromptSeq}
     onRequestNewChat={onRequestNewChat}
   />
 );
