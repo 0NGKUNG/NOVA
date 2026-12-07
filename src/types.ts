@@ -768,6 +768,40 @@ export interface AgentSession {
   runtimeServiceTier?: string | null;
   runtimeOrchestratorPlanner?: string | null;
   runtimeOrchestratorExecutor?: string | null;
+  worktree?: SessionWorktreeInfo | null;
+}
+
+export interface SessionWorktreeInfo {
+  sourceWorkspacePath: string;
+  repoRoot: string;
+  worktreePath: string;
+  branch: string;
+  baseBranch?: string | null;
+  baseCommit: string;
+  status: "active" | "merged" | "discarded" | string;
+  createdAt: string;
+}
+
+export interface WorktreeChangedFile {
+  path: string;
+  status: "modified" | "added" | "deleted" | "renamed" | string;
+  addedLines: number;
+  removedLines: number;
+}
+
+export interface WorktreeDiffSummary {
+  conversationId: string;
+  branch: string;
+  baseBranch?: string | null;
+  sourceWorkspacePath: string;
+  worktreePath: string;
+  status: string;
+  commitsAhead: number;
+  dirtyFiles: number;
+  files: WorktreeChangedFile[];
+  unifiedDiff: string;
+  truncated: boolean;
+  mainWorkspaceDirty: boolean;
 }
 
 export interface PendingApproval {

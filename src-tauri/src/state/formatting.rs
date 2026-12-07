@@ -554,14 +554,36 @@ pub(super) fn detect_git_branch_for_dir(workspace: &str) -> Option<String> {
     }
     let mut cur = Some(Path::new(workspace));
     while let Some(dir) = cur {
-        let head = dir.join(".git").join("HEAD");
-        if let Ok(contents) = fs::read_to_string(&head) {
-            let trimmed = contents.trim();
-            if let Some(rest) = trimmed.strip_prefix("ref: refs/heads/") {
-                return Some(rest.to_string());
-            }
-            if trimmed.len() >= 7 {
-                return Some(trimmed[..7].to_string());
+        let dot_git = dir.join(".git");
+        let head_path = if dot_git.is_dir() {
+            Some(dot_git.join("HEAD"))
+        } else if dot_git.is_file() {
+            fs::read_to_string(&dot_git).ok().and_then(|gitfile| {
+                gitfile
+                    .lines()
+                    .find_map(|line| line.trim().strip_prefix("gitdir:"))
+                    .map(|raw| {
+                        let p = Path::new(raw.trim());
+                        let gitdir = if p.is_absolute() {
+                            p.to_path_buf()
+                        } else {
+                            dir.join(p)
+                        };
+                        gitdir.join("HEAD")
+                    })
+            })
+        } else {
+            None
+        };
+        if let Some(head) = head_path {
+            if let Ok(contents) = fs::read_to_string(&head) {
+                let trimmed = contents.trim();
+                if let Some(rest) = trimmed.strip_prefix("ref: refs/heads/") {
+                    return Some(rest.to_string());
+                }
+                if trimmed.len() >= 7 {
+                    return Some(trimmed[..7].to_string());
+                }
             }
         }
         cur = dir.parent();

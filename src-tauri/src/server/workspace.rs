@@ -238,3 +238,91 @@ pub(super) async fn api_workspace_exec(Json(req): Json<WorkspaceExecReq>) -> imp
         ),
     }
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct WorktreeDiffReq {
+    conversation_id: String,
+}
+
+pub(super) async fn api_session_worktree_diff(
+    State(core): State<AppCore>,
+    Json(req): Json<WorktreeDiffReq>,
+) -> impl IntoResponse {
+    match tokio::task::spawn_blocking(move || {
+        core.inspect_session_worktree_diff(&req.conversation_id)
+    })
+    .await
+    {
+        Ok(Ok(summary)) => (StatusCode::OK, Json(json!({ "ok": true, "diff": summary }))),
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": format!("Worktree diff task failed: {e}") })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct WorktreeMergeReq {
+    conversation_id: String,
+    mode: String,
+    commit_message: Option<String>,
+    cleanup: Option<bool>,
+}
+
+pub(super) async fn api_session_worktree_merge(
+    State(core): State<AppCore>,
+    Json(req): Json<WorktreeMergeReq>,
+) -> impl IntoResponse {
+    let cleanup = req.cleanup.unwrap_or(true);
+    match tokio::task::spawn_blocking(move || {
+        core.merge_session_worktree(
+            &req.conversation_id,
+            &req.mode,
+            req.commit_message.as_deref(),
+            cleanup,
+        )
+    })
+    .await
+    {
+        Ok(Ok(val)) => (StatusCode::OK, Json(val)),
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": format!("Worktree merge task failed: {e}") })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct WorktreeDiscardReq {
+    conversation_id: String,
+}
+
+pub(super) async fn api_session_worktree_discard(
+    State(core): State<AppCore>,
+    Json(req): Json<WorktreeDiscardReq>,
+) -> impl IntoResponse {
+    match tokio::task::spawn_blocking(move || core.discard_session_worktree(&req.conversation_id))
+        .await
+    {
+        Ok(Ok(val)) => (StatusCode::OK, Json(val)),
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": format!("Worktree discard task failed: {e}") })),
+        ),
+    }
+}

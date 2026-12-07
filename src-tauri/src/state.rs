@@ -4,6 +4,7 @@ pub mod embed;
 mod formatting;
 pub mod rewind;
 mod session_ops;
+pub mod worktree;
 
 pub use acp_dispatch::{AcpSessionWorker, ApprovalWaiter};
 pub use dispatch::{DispatchPromptParams, WarmAgyWorker};
@@ -1399,6 +1400,7 @@ impl AppCore {
                 .iter()
                 .filter(|session| {
                     !crate::chat::is_chat_sandbox_path(&session.workspace_path)
+                        && !worktree::is_nova_worktree_path(&session.workspace_path)
                         && (session.runtime_provider.is_some()
                             || is_nova_cli_session_origin(
                                 session.transcript_path.as_deref(),
@@ -1406,7 +1408,12 @@ impl AppCore {
                                 &session.conversation_id,
                             ))
                 })
-                .map(|s| s.workspace_path.clone())
+                .map(|s| {
+                    s.worktree
+                        .as_ref()
+                        .map(|w| w.source_workspace_path.clone())
+                        .unwrap_or_else(|| s.workspace_path.clone())
+                })
                 .collect();
             let sessions_out: Vec<_> = guard
                 .sessions
@@ -1986,6 +1993,7 @@ impl AppCore {
                         runtime_orchestrator_executor: None,
                         rewind_context_prompt: None,
                         fork_on_next_turn: false,
+                        worktree: None,
                     },
                 );
                 (0, true)
@@ -3541,6 +3549,7 @@ mod tests {
             runtime_orchestrator_executor: None,
             rewind_context_prompt: None,
             fork_on_next_turn: false,
+            worktree: None,
         };
 
         let stale_ins = TranscriptInsights {

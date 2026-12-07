@@ -29,6 +29,7 @@ import {
   SessionRewindPreview,
   SessionRewindResult,
   SlashCommandItem,
+  WorktreeDiffSummary,
 } from "../types";
 import { playNovaCue, SoundCue } from "./soundEngine";
 
@@ -353,6 +354,8 @@ export const novaApi = {
     imageDataUrl?: string | null;
     images?: Array<{ dataUrl: string; name?: string }>;
     files?: FileAttachmentPayload[];
+    useWorktree?: boolean;
+    worktreeBranch?: string;
   }) =>
     postJson<{ ok: boolean; delivery?: string; error?: string }>("/api/session/send", payload),
 
@@ -399,6 +402,33 @@ export const novaApi = {
       turnIndex,
       revertCode,
     }),
+
+  getSessionWorktreeDiff: (conversationId: string) =>
+    postJson<{ ok: boolean; diff?: WorktreeDiffSummary; error?: string }>(
+      "/api/session/worktree/diff",
+      { conversationId }
+    ),
+
+  mergeSessionWorktree: (payload: {
+    conversationId: string;
+    mode: "apply" | "squash_commit";
+    commitMessage?: string;
+    cleanup?: boolean;
+  }) =>
+    postJson<{
+      ok: boolean;
+      mode?: string;
+      branch?: string;
+      cleanedUp?: boolean;
+      message?: string;
+      error?: string;
+    }>("/api/session/worktree/merge", payload),
+
+  discardSessionWorktree: (conversationId: string) =>
+    postJson<{ ok: boolean; branch?: string; message?: string; error?: string }>(
+      "/api/session/worktree/discard",
+      { conversationId }
+    ),
 
   addRule: (rule: Partial<ApprovalRule>) => postJson("/api/rules/add", rule),
   deleteRule: (id: string) => postJson("/api/rules/delete", { id }),

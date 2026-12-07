@@ -58,11 +58,31 @@ fn find_git_repo_root(workspace: &Path) -> Option<PathBuf> {
     pb.is_dir().then_some(pb)
 }
 
+fn resolve_git_index_path(repo_root: &Path) -> Option<PathBuf> {
+    let out = silent_std_command("git")
+        .arg("-C")
+        .arg(repo_root)
+        .args(["rev-parse", "--git-path", "index"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let rel = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if rel.is_empty() {
+        return None;
+    }
+    let pb = PathBuf::from(&rel);
+    Some(if pb.is_absolute() {
+        pb
+    } else {
+        repo_root.join(pb)
+    })
+}
+
 fn write_shadow_tree(repo_root: &Path) -> Result<String, String> {
     let tmp_idx = std::env::temp_dir().join(format!("nova-git-idx-{}", uuid::Uuid::new_v4()));
     let _guard = TempIndexGuard(tmp_idx.clone());
 
-    let real_index = repo_root.join(".git").join("index");
+    let real_index = resolve_git_index_path(repo_root).unwrap_or_else(|| repo_root.join(".git").join("index"));
     if real_index.is_file() {
         let _ = fs::copy(&real_index, &tmp_idx);
     } else {
@@ -997,6 +1017,7 @@ mod tests {
             runtime_orchestrator_executor: None,
             rewind_context_prompt: None,
             fork_on_next_turn: false,
+            worktree: None,
         };
 
         assert!(is_rewindable_cli_session(&base_session(Some(AgentProvider::Agy), "agy")));

@@ -179,6 +179,18 @@ pub async fn start_core_http_server(
         .route("/session/revert-diff", post(api_session_revert_diff))
         .route("/session/rewind/preview", post(api_session_rewind_preview))
         .route("/session/rewind", post(api_session_rewind))
+        .route(
+            "/session/worktree/diff",
+            post(workspace::api_session_worktree_diff),
+        )
+        .route(
+            "/session/worktree/merge",
+            post(workspace::api_session_worktree_merge),
+        )
+        .route(
+            "/session/worktree/discard",
+            post(workspace::api_session_worktree_discard),
+        )
         .route("/rules/add", post(api_add_rule))
         .route("/rules/delete", post(api_delete_rule))
         .route("/settings", post(api_save_settings))
@@ -595,6 +607,8 @@ struct SessionSendReq {
     image_data_url: Option<String>,
     images: Option<Vec<ImageAttachmentReq>>,
     files: Option<Vec<crate::models::FileAttachmentInput>>,
+    use_worktree: Option<bool>,
+    worktree_branch: Option<String>,
 }
 
 async fn api_session_send(
@@ -629,6 +643,8 @@ async fn api_session_send(
         image_data_url: req.image_data_url.as_deref(),
         images: image_pairs.as_deref(),
         files: req.files.as_deref(),
+        use_worktree: req.use_worktree,
+        worktree_branch: req.worktree_branch.as_deref(),
     }) {
         Ok(val) => (StatusCode::OK, Json(val)),
         Err(e) => (

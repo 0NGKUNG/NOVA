@@ -640,6 +640,8 @@ impl AppCore {
                         image_data_url: None,
                         images: None,
                         files: None,
+                        use_worktree: None,
+                        worktree_branch: None,
                     });
                 });
             } else {
@@ -678,6 +680,8 @@ impl AppCore {
                     image_data_url: None,
                     images: None,
                     files: None,
+                    use_worktree: None,
+                    worktree_branch: None,
                 })?;
             }
 
@@ -775,12 +779,19 @@ impl AppCore {
             return Err("Workspace path is required".into());
         }
 
+        let session_matches_workspace = |s: &crate::models::AgentSession| {
+            normalize_workspace_key(&s.workspace_path) == target_key
+                || s.worktree
+                    .as_ref()
+                    .is_some_and(|w| normalize_workspace_key(&w.source_workspace_path) == target_key)
+        };
+
         let (matching_cids, active_cids) = {
             let g = self.inner.lock().unwrap();
             let mut all_ids = Vec::new();
             let mut active_ids = Vec::new();
             for s in &g.sessions {
-                if normalize_workspace_key(&s.workspace_path) == target_key {
+                if session_matches_workspace(s) {
                     all_ids.push(s.conversation_id.clone());
                     if s.status == "active" || s.status == "waiting_approval" {
                         active_ids.push(s.conversation_id.clone());
@@ -799,8 +810,7 @@ impl AppCore {
             let prev_len = g.sessions.len();
             let id_set: std::collections::HashSet<String> = matching_cids.into_iter().collect();
             g.sessions.retain(|s| {
-                normalize_workspace_key(&s.workspace_path) != target_key
-                    && !id_set.contains(&s.conversation_id)
+                !session_matches_workspace(s) && !id_set.contains(&s.conversation_id)
             });
             g.pending_approvals
                 .retain(|a| !id_set.contains(&a.conversation_id));

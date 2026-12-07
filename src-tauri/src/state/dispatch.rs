@@ -100,6 +100,8 @@ fn run_queued_dispatch(core: &AppCore, nq: NextQueuedDispatch) {
         image_data_url: None,
         images: None,
         files: None,
+        use_worktree: None,
+        worktree_branch: None,
     });
 }
 
@@ -159,6 +161,8 @@ pub struct DispatchPromptParams<'a> {
     pub image_data_url: Option<&'a str>,
     pub images: Option<&'a [(String, Option<String>)]>,
     pub files: Option<&'a [crate::models::FileAttachmentInput]>,
+    pub use_worktree: Option<bool>,
+    pub worktree_branch: Option<&'a str>,
 }
 
 fn ensure_stream_focus_group<'a>(sess: &'a mut AgentSession, now: &str) -> &'a mut FocusGroup {
@@ -706,7 +710,7 @@ impl AppCore {
             }
         };
 
-        let dir_buf = if resolved_ws.is_empty() {
+        let mut dir_buf = if resolved_ws.is_empty() {
             std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
         } else {
             PathBuf::from(&resolved_ws)
@@ -717,12 +721,25 @@ impl AppCore {
                 dir_buf.display()
             ));
         }
-        let clean_ws = dir_buf.to_string_lossy().to_string();
+        let mut clean_ws = dir_buf.to_string_lossy().to_string();
         let ws_name = dir_buf
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| clean_ws.clone());
+        let is_new_session_dispatch = params
+            .conversation_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_none();
+        let worktree_info = if is_new_session_dispatch && params.use_worktree == Some(true) {
+            let wt = super::worktree::create_session_worktree(&dir_buf, params.worktree_branch)?;
+            dir_buf = PathBuf::from(&wt.worktree_path);
+            clean_ws = wt.worktree_path.clone();
+            Some(wt)
+        } else {
+            None
+        };
 
         let (resume_cli_cid, ide_handoff_context, should_fork_session) = {
             let mut g = self.inner.lock().unwrap();
@@ -901,6 +918,7 @@ impl AppCore {
                 custom_agent: resolved_custom_agent,
                 orchestrator_planner: resolved_orch_planner,
                 orchestrator_executor: resolved_orch_executor,
+                worktree: worktree_info,
             });
         }
 
@@ -1287,7 +1305,10 @@ impl AppCore {
                         runtime_effort: req_effort.clone(),
                         workspace_path: clean_ws.clone(),
                         workspace_name: ws_name,
-                        git_branch: detect_git_branch_for_dir(&clean_ws),
+                        git_branch: worktree_info
+                            .as_ref()
+                            .map(|w| w.branch.clone())
+                            .or_else(|| detect_git_branch_for_dir(&clean_ws)),
                         model_name: requested_display_model.clone(),
                         custom_title: None,
                         last_user_input: Some(summary_prompt.clone()),
@@ -1345,6 +1366,7 @@ impl AppCore {
                         runtime_orchestrator_executor: None,
                         rewind_context_prompt: None,
                         fork_on_next_turn: false,
+                        worktree: worktree_info,
                     },
                 );
                 pending_id
