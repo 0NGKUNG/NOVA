@@ -650,6 +650,149 @@ pub fn capture_screen_data_url() -> Result<String, String> {
     Ok(format!("data:image/png;base64,{b64}"))
 }
 
+pub fn is_snipping_overlay_class(class_name: &str) -> bool {
+    let lower = class_name.trim().to_ascii_lowercase();
+    lower == "screenclippinghost"
+        || lower.contains("snipping")
+        || lower.contains("screenclip")
+}
+
+#[cfg(windows)]
+pub fn clipboard_sequence_number() -> u32 {
+    unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }
+}
+
+#[cfg(not(windows))]
+pub fn clipboard_sequence_number() -> u32 {
+    0
+}
+
+#[cfg(windows)]
+pub fn set_process_keep_awake(active: bool) {
+    use windows::Win32::System::Power::{
+        SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED,
+    };
+    unsafe {
+        let flags = if active {
+            ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+        } else {
+            ES_CONTINUOUS
+        };
+        let _ = SetThreadExecutionState(flags);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_process_keep_awake(_active: bool) {}
+
+#[cfg(windows)]
+fn foreground_window_class_name() -> String {
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() {
+            return String::new();
+        }
+        let mut buf = [0u16; 128];
+        let len = GetClassNameW(fg, &mut buf) as usize;
+        String::from_utf16_lossy(&buf[..len])
+    }
+}
+
+/// Launches Windows interactive region snipping (`ms-screenclip:`) and waits for the captured
+/// clipboard bitmap (or Escape cancellation). Falls back to full-screen capture if `ms-screenclip:`
+/// cannot be launched. Returns `Ok(None)` when cancelled.
+pub fn capture_vision_snip() -> Result<Option<(String, String, Option<String>)>, String> {
+    #[cfg(windows)]
+    {
+        let before_seq = clipboard_sequence_number();
+        let launch_ok = silent_cmd("explorer.exe").arg("ms-screenclip:").spawn().is_ok();
+        if !launch_ok {
+            let data_url = capture_screen_data_url()?;
+            let saved = save_image_data_url_to_disk(&data_url, Some("vision-snip"))
+                .map(|p| p.to_string_lossy().to_string());
+            let name = format!("snip-{}.png", chrono::Local::now().format("%H%M%S"));
+            return Ok(Some((data_url, name, saved)));
+        }
+
+        let started = std::time::Instant::now();
+        let mut saw_clipper = false;
+        let mut clipper_closed_since: Option<std::time::Instant> = None;
+
+        while started.elapsed() < std::time::Duration::from_secs(35) {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            let cur_seq = clipboard_sequence_number();
+            if cur_seq != before_seq {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                if let Ok(Some((data_url, _))) = read_clipboard_image_data_url() {
+                    let saved = save_image_data_url_to_disk(&data_url, Some("vision-snip"))
+                        .map(|p| p.to_string_lossy().to_string());
+                    let name = format!("snip-{}.png", chrono::Local::now().format("%H%M%S"));
+                    return Ok(Some((data_url, name, saved)));
+                }
+                // Clipboard changed to non-image before or during snip; re-anchor sequence.
+            }
+
+            let cls = foreground_window_class_name();
+            if is_snipping_overlay_class(&cls) {
+                saw_clipper = true;
+                clipper_closed_since = None;
+            } else if saw_clipper {
+                let closed_at = clipper_closed_since.get_or_insert_with(std::time::Instant::now);
+                if closed_at.elapsed() >= std::time::Duration::from_millis(900) {
+                    // Check one last time in case clipboard flushed right as overlay closed.
+                    if clipboard_sequence_number() != before_seq {
+                        if let Ok(Some((data_url, _))) = read_clipboard_image_data_url() {
+                            let saved = save_image_data_url_to_disk(&data_url, Some("vision-snip"))
+                                .map(|p| p.to_string_lossy().to_string());
+                            let name =
+                                format!("snip-{}.png", chrono::Local::now().format("%H%M%S"));
+                            return Ok(Some((data_url, name, saved)));
+                        }
+                    }
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(None)
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(None)
+    }
+}
+
+pub fn open_in_explorer(target_path: &str, select_file: bool) -> Result<(), String> {
+    let trimmed = target_path.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+        return Err("Invalid path".to_string());
+    }
+    let p = Path::new(trimmed);
+    if !p.exists() {
+        return Err("Path does not exist".to_string());
+    }
+    #[cfg(windows)]
+    {
+        if select_file && p.is_file() {
+            silent_cmd("explorer.exe")
+                .arg(format!("/select,{trimmed}"))
+                .spawn()
+                .map_err(|e| format!("Failed opening Explorer: {e}"))?;
+        } else {
+            let dir = if p.is_file() {
+                p.parent().unwrap_or(p)
+            } else {
+                p
+            };
+            silent_cmd("explorer.exe")
+                .arg(dir)
+                .spawn()
+                .map_err(|e| format!("Failed opening Explorer: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
 /// Reads an image from the Windows Clipboard (either raw bitmap pixels or a copied Explorer image file)
 /// and returns `(data_url, filename)` so `Ctrl+V` works even when copying image files from File Explorer.
 pub fn read_clipboard_image_data_url() -> Result<Option<(String, String)>, String> {
@@ -950,5 +1093,13 @@ mod tests {
         assert_eq!(parsed.0, "application/pdf");
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn recognizes_snipping_overlay_classes_and_clipboard_seq_is_safe() {
+        assert!(is_snipping_overlay_class("ScreenClippingHost"));
+        assert!(is_snipping_overlay_class("SnippingToolWindow"));
+        assert!(!is_snipping_overlay_class("Chrome_WidgetWin_1"));
+        let _seq = clipboard_sequence_number();
     }
 }

@@ -14,6 +14,8 @@ export type NovaIconName =
   | "agents"
   | "chat"
   | "calendar"
+  | "shelf"
+  | "dev"
   | "history"
   | "repeat"
   | "ghost";
@@ -349,10 +351,98 @@ export const GhostToggleIcon: React.FC<NovaTwoStageIconProps> = ({
   );
 };
 
+export const ShelfModuleIcon: React.FC<NovaTwoStageIconProps> = ({
+  active,
+  size = 14,
+  className,
+}) => (
+  <svg
+    className={iconSvgClassName(className)}
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    aria-hidden="true"
+  >
+    {active ? (
+      <path
+        fill="currentColor"
+        d="M4.2 4.5h5.2a2.2 2.2 0 0 1 1.75.88l1.2 1.62H19.5A2.5 2.5 0 0 1 22 9.5v8.25A2.5 2.5 0 0 1 19.5 20.25h-15A2.5 2.5 0 0 1 2 17.75V6.7A2.2 2.2 0 0 1 4.2 4.5Z"
+      />
+    ) : (
+      <path
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.85}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M20 20a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 4.9A2 2 0 0 0 7.93 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2Z"
+      />
+    )}
+  </svg>
+);
+
+export const DevModuleIcon: React.FC<NovaTwoStageIconProps> = ({
+  active,
+  size = 14,
+  className,
+}) => {
+  const maskId = useId();
+  return (
+    <svg
+      className={iconSvgClassName(className)}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+    >
+      {active ? (
+        <>
+          <defs>
+            <mask id={maskId}>
+              <rect width="24" height="24" fill="white" />
+              <path
+                fill="none"
+                stroke="black"
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M9.5 9.2 6.8 12l2.7 2.8M14.5 9.2l2.7 2.8-2.7 2.8M12.8 8.6l-1.6 6.8"
+              />
+            </mask>
+          </defs>
+          <rect
+            x="2.8"
+            y="3.4"
+            width="18.4"
+            height="17.2"
+            rx="4.2"
+            fill="currentColor"
+            mask={`url(#${maskId})`}
+          />
+        </>
+      ) : (
+        <g
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.85}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M8.5 8 4.5 12l4 4" />
+          <path d="M15.5 8l4 4-4 4" />
+          <path d="M13.5 6.5 10.5 17.5" />
+        </g>
+      )}
+    </svg>
+  );
+};
+
 const NOVA_ICON_MAP: Record<NovaIconName, React.FC<NovaTwoStageIconProps>> = {
   agents: AgentModuleIcon,
   chat: ChatModuleIcon,
   calendar: CalendarModuleIcon,
+  shelf: ShelfModuleIcon,
+  dev: DevModuleIcon,
   history: HistorySubtabIcon,
   repeat: RepeatSubtabIcon,
   ghost: GhostToggleIcon,

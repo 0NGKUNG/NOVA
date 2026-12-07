@@ -1,8 +1,9 @@
 use crate::state::AppCore;
 use crate::system_tools::{
-    capture_screen_data_url, exec_workspace_shell_command, focus_session_window,
-    launch_workspace_session, open_in_editor, open_url_or_path, read_clipboard_image_data_url,
-    read_clipboard_text, search_workspace_files, write_clipboard_text,
+    capture_screen_data_url, capture_vision_snip, exec_workspace_shell_command,
+    focus_session_window, launch_workspace_session, open_in_editor, open_url_or_path,
+    read_clipboard_image_data_url, read_clipboard_text, search_workspace_files,
+    write_clipboard_text,
 };
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -43,6 +44,33 @@ pub(super) async fn api_screen_snip() -> impl IntoResponse {
         Ok(data_url) => (
             StatusCode::OK,
             Json(json!({ "ok": true, "dataUrl": data_url })),
+        ),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        ),
+    }
+}
+
+pub(super) async fn api_vision_snip() -> impl IntoResponse {
+    match tokio::task::spawn_blocking(capture_vision_snip)
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r)
+    {
+        Ok(Some((data_url, name, saved_path))) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "cancelled": false,
+                "dataUrl": data_url,
+                "name": name,
+                "savedPath": saved_path,
+            })),
+        ),
+        Ok(None) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "cancelled": true })),
         ),
         Err(e) => (
             StatusCode::BAD_REQUEST,

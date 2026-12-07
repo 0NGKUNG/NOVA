@@ -75,6 +75,8 @@ export interface ChatPanelProps {
   onStartStreamingRun: (run: { runId: string; threadId: string; messageId: string }) => void;
   onKeepOpen: () => void;
   onHandoffToAgent: (payload: { prompt: string; images: AttachedImageItem[] }) => void;
+  initialPrompt?: string;
+  initialPromptSeq?: number;
 }
 
 const MAX_CHAT_ATTACHMENTS = 6;
@@ -114,6 +116,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   onStartStreamingRun,
   onKeepOpen,
   onHandoffToAgent,
+  initialPrompt,
+  initialPromptSeq,
 }) => {
   const chatSettings = useMemo(
     () => normalizeChatSettings(snapshot.settings.chat),
@@ -121,6 +125,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   );
 
   const [draft, setDraft] = useState("");
+  const lastChatHandoffSeqRef = useRef<number>(0);
+  useEffect(() => {
+    if (!initialPromptSeq || initialPromptSeq === lastChatHandoffSeqRef.current) return;
+    lastChatHandoffSeqRef.current = initialPromptSeq;
+    if (typeof initialPrompt === "string" && initialPrompt.trim()) {
+      setDraft(initialPrompt);
+      setChatView("thread");
+      window.requestAnimationFrame(() => inputRef.current?.focus());
+    }
+  }, [initialPrompt, initialPromptSeq]);
   const [attachments, setAttachments] = useState<AttachedFileItem[]>([]);
   const [sendError, setSendError] = useState<string | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);

@@ -7906,7 +7906,7 @@ select:focus-visible,
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -8058,6 +8058,24 @@ select:focus-visible,
 .nova-alert-topbar .nova-icon-btn:hover {
   background: rgba(255, 255, 255, 0.045);
   color: #f4f3f0;
+}
+
+.nova-instrument-topbar .nova-pin-btn.is-pinned {
+  color: #f4f3f0;
+  background: rgba(255, 255, 255, 0.11);
+}
+
+.nova-instrument-topbar .nova-pin-btn svg {
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nova-instrument-topbar .nova-pin-btn.is-pinned svg {
+  transform: rotate(-35deg);
+}
+
+.nova-instrument-topbar .nova-snip-btn.is-busy {
+  opacity: 0.55;
+  pointer-events: none;
 }
 
 /* Flush Agents Tab Context Strip (Project + Chat Tabs + Open IDE) */

@@ -21,6 +21,10 @@ import {
   ChatStreamEvent,
   ChatThread,
   CodexLoginStatus,
+  DevGhOverview,
+  DevGitRepoStatus,
+  DevManagedTask,
+  DevRuntimeOverview,
   FileAttachmentPayload,
   InlineShellResult,
   NovaSettings,
@@ -28,6 +32,8 @@ import {
   PastCliSession,
   SessionRewindPreview,
   SessionRewindResult,
+  ShelfItem,
+  ShelfSection,
   SlashCommandItem,
   WorktreeDiffSummary,
 } from "../types";
@@ -35,6 +41,8 @@ import { playNovaCue, SoundCue } from "./soundEngine";
 
 export const NOVA_ISLAND_FOLD_EVENT = "nova-island-fold-request";
 export const NOVA_CHAT_STREAM_EVENT = "nova:chat-stream";
+export const NOVA_SHELF_UPDATED_EVENT = "nova:shelf-updated";
+export const NOVA_DEV_EVENT = "nova:dev-event";
 
 declare global {
   interface Window {
@@ -841,6 +849,15 @@ export const novaApi = {
 
   captureScreenSnip: () =>
     postJson<{ ok: boolean; dataUrl?: string; error?: string }>("/api/context/snip", {}),
+  captureVisionSnip: () =>
+    postJson<{
+      ok: boolean;
+      cancelled?: boolean;
+      dataUrl?: string;
+      name?: string;
+      savedPath?: string | null;
+      error?: string;
+    }>("/api/context/vision-snip", {}),
   readClipboardImage: () =>
     postJson<{ ok: boolean; dataUrl?: string; name?: string; error?: string }>(
       "/api/context/clipboard-image",
@@ -852,6 +869,92 @@ export const novaApi = {
       {}
     ),
   copyToClipboard: (text: string) => postJson("/api/context/clipboard-copy", { text }),
+
+  fetchShelfItems: () =>
+    getJson<{ ok: boolean; items: ShelfItem[] }>("/api/shelf"),
+  shelfAdd: (payload: {
+    section: ShelfSection;
+    kind: "text" | "image" | "file";
+    title?: string;
+    textContent?: string;
+    mimeType?: string;
+    dataUrl?: string;
+    source?: string;
+    pinned?: boolean;
+  }) => postJson<{ ok: boolean; item?: ShelfItem; error?: string }>("/api/shelf/add", payload),
+  shelfPin: (id: string, pinned: boolean) =>
+    postJson<{ ok: boolean; items?: ShelfItem[]; error?: string }>("/api/shelf/pin", {
+      id,
+      pinned,
+    }),
+  shelfDelete: (id: string) =>
+    postJson<{ ok: boolean; items?: ShelfItem[]; error?: string }>("/api/shelf/delete", { id }),
+  shelfClear: (section?: ShelfSection) =>
+    postJson<{ ok: boolean; items?: ShelfItem[]; error?: string }>("/api/shelf/clear", {
+      section,
+    }),
+  shelfCopy: (id: string) =>
+    postJson<{ ok: boolean; error?: string }>("/api/shelf/copy", { id }),
+  shelfCopyMany: (ids: string[]) =>
+    postJson<{ ok: boolean; count?: number; error?: string }>("/api/shelf/copy-many", { ids }),
+  shelfReveal: (id: string) =>
+    postJson<{ ok: boolean; error?: string }>("/api/shelf/reveal", { id }),
+
+  fetchDevRuntime: (workspacePath?: string, workspacePaths: string[] = []) =>
+    postJson<{ ok: boolean; runtime?: DevRuntimeOverview; error?: string }>("/api/dev/runtime", {
+      workspacePath,
+      workspacePaths,
+    }),
+  killDevProcess: (pid: number) =>
+    postJson<{ ok: boolean; error?: string }>("/api/dev/runtime/kill", { pid }),
+  startDevScript: (workspacePath: string, scriptId: string) =>
+    postJson<{ ok: boolean; task?: DevManagedTask; error?: string }>(
+      "/api/dev/runtime/script/start",
+      { workspacePath, scriptId }
+    ),
+  stopDevScript: (taskId: string) =>
+    postJson<{ ok: boolean; error?: string }>("/api/dev/runtime/script/stop", { taskId }),
+  fetchDevScriptLogs: (taskId: string) =>
+    getJson<{ ok: boolean; task?: DevManagedTask; error?: string }>(
+      `/api/dev/runtime/script/logs?taskId=${encodeURIComponent(taskId)}`
+    ),
+  runDockerAction: (containerId: string, action: "start" | "stop" | "restart" | "logs") =>
+    postJson<{ ok: boolean; output?: string; error?: string }>(
+      "/api/dev/runtime/docker/action",
+      { containerId, action }
+    ),
+  fetchDevGitStatus: (workspacePaths: string[] = []) =>
+    postJson<{ ok: boolean; repos?: DevGitRepoStatus[]; error?: string }>("/api/dev/git/status", {
+      workspacePaths,
+    }),
+  fetchDevGitDiff: (workspacePath: string, filePath?: string) =>
+    postJson<{ ok: boolean; diff?: string; error?: string }>("/api/dev/git/diff", {
+      workspacePath,
+      filePath,
+    }),
+  fetchDevGitFetch: (workspacePath: string) =>
+    postJson<{ ok: boolean; message?: string; error?: string }>("/api/dev/git/fetch", {
+      workspacePath,
+    }),
+  pruneDevGitWorktree: (workspacePath: string, worktreePath?: string) =>
+    postJson<{ ok: boolean; message?: string; error?: string }>(
+      "/api/dev/git/worktree/prune",
+      { workspacePath, worktreePath }
+    ),
+  openInExplorer: (path: string, selectFile = false) =>
+    postJson<{ ok: boolean; error?: string }>("/api/dev/git/open-explorer", {
+      path,
+      selectFile,
+    }),
+  fetchDevGhOverview: (workspacePath: string) =>
+    postJson<{ ok: boolean; gh?: DevGhOverview; error?: string }>("/api/dev/gh/overview", {
+      workspacePath,
+    }),
+  fetchDevGhRunLog: (workspacePath: string, runId: number) =>
+    postJson<{ ok: boolean; log?: string; error?: string }>("/api/dev/gh/run-log", {
+      workspacePath,
+      runId,
+    }),
 
   focusSessionWindow: (conversationId: string) =>
     postJson("/api/workspace/focus", { conversationId }),
@@ -1007,6 +1110,12 @@ export function connectNovaRealtime(handlers: {
               new CustomEvent<ChatStreamEvent>(NOVA_CHAT_STREAM_EVENT, {
                 detail: msg as ChatStreamEvent,
               })
+            );
+          } else if (msg.type === "shelf_updated") {
+            window.dispatchEvent(new CustomEvent(NOVA_SHELF_UPDATED_EVENT));
+          } else if (msg.type === "dev_event" && msg.event) {
+            window.dispatchEvent(
+              new CustomEvent(NOVA_DEV_EVENT, { detail: msg.event })
             );
           }
         } catch {
