@@ -11,8 +11,10 @@ import {
   GitBranch,
   GitFork,
   MoreHorizontal,
+  Pin,
   Plus,
   RefreshCw,
+  Scan,
   Settings,
   Trash2,
   Upload,
@@ -29,6 +31,7 @@ import {
 import {
   isTauriRuntime,
   NOVA_CHAT_STREAM_EVENT,
+  NOVA_DEV_EVENT,
   NOVA_ISLAND_FOLD_EVENT,
   novaApi,
 } from "../lib/novaClient";
@@ -60,6 +63,7 @@ import {
   buildNotificationFeed,
   CalendarNotificationItem,
   computeCalendarNotifications,
+  DevEventNotification,
   FocusCompletionNotification,
   MAX_AGENT_COMPLETION_NOTIFICATIONS,
 } from "../lib/notifications";
@@ -126,6 +130,9 @@ import {
 } from "../lib/projectHistory";
 import { CalendarPanel } from "../components/CalendarPanel";
 import { ChatPanel } from "../components/ChatPanel";
+import { ShelfPanel } from "../components/ShelfPanel";
+import { DevPanel } from "../components/DevPanel";
+import { enqueuePendingShelfFiles, SHELF_DROP_FILES_EVENT } from "../lib/shelfStore";
 import { AttachedImageItem } from "../components/AgentComposer";
 import {
   createChatThread,
@@ -283,6 +290,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     seq: number;
     images: AttachedImageItem[];
   } | null>(null);
+  const [chatHandoffDraft, setChatHandoffDraft] = useState<{
+    prompt: string;
+    seq: number;
+  } | null>(null);
   const [sessionRewindDraft, setSessionRewindDraft] = useState<{
     prompt: string;
     seq: number;
@@ -295,6 +306,11 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const [focusCompletionNotis, setFocusCompletionNotis] = useState<FocusCompletionNotification[]>(
     []
   );
+  const [devEventNotis, setDevEventNotis] = useState<DevEventNotification[]>([]);
+  const [islandPinned, setIslandPinned] = useState(false);
+  const islandPinnedRef = useRef(false);
+  islandPinnedRef.current = islandPinned;
+  const [snipBusy, setSnipBusy] = useState(false);
   const [notiPopoverOpen, setNotiPopoverOpen] = useState(false);
   const [focusPopoverOpen, setFocusPopoverOpen] = useState(false);
   const focusPopoverOpenRef = useRef<boolean>(false);
@@ -842,6 +858,21 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     ]
   );
 
+  useEffect(() => {
+    const onDevEvent = (event: Event) => {
+      const detail = (event as CustomEvent<Omit<DevEventNotification, "kind">>).detail;
+      if (!detail || !detail.id || !detail.title) return;
+      const entry: DevEventNotification = {
+        ...detail,
+        kind: "dev_event",
+      };
+      setDevEventNotis((prev) => [entry, ...prev.filter((x) => x.id !== entry.id)].slice(0, 12));
+      playNovaCue(entry.tone === "error" ? "approval_needed" : "ready", soundEnabledRef.current);
+    };
+    window.addEventListener(NOVA_DEV_EVENT, onDevEvent);
+    return () => window.removeEventListener(NOVA_DEV_EVENT, onDevEvent);
+  }, []);
+
   const notificationFeed = useMemo(
     () =>
       buildNotificationFeed({
@@ -850,10 +881,12 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         calendarNotifications,
         agentCompletions: agentCompletionNotis,
         focusCompletions: focusCompletionNotis,
+        devEvents: devEventNotis,
       }),
     [
       agentCompletionNotis,
       calendarNotifications,
+      devEventNotis,
       focusCompletionNotis,
       pendingApprovals,
       pendingQuestions,
@@ -1807,14 +1840,20 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         window.clearTimeout(foldTimerRef.current);
         foldTimerRef.current = null;
       }
-      if (!opts?.force && pendingCountRef.current > 0) {
+      if (!opts?.force && (pendingCountRef.current > 0 || islandPinnedRef.current)) {
         return;
+      }
+      if (opts?.force && islandPinnedRef.current) {
+        islandPinnedRef.current = false;
+        setIslandPinned(false);
       }
 
       const wasOpen = expandedRef.current;
       openedByUrgentRef.current = false;
       openedForAlertOnlyRef.current = false;
       suppressCollapseUntilMainReturnRef.current = false;
+      islandDragDepthRef.current = 0;
+      setIslandDragOver(false);
       setProjectMenuOpen(false);
       setProjectActionMenu(null);
       setDeleteProjectTarget(null);
@@ -1850,6 +1889,22 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     },
     [computeZoneRect, embeddedPreview, pushHitRectIfNeeded, retargetGeometry, syncDomShellFlags]
   );
+
+  useEffect(() => {
+    if (embeddedPreview) return;
+    const clearDragOverlay = () => {
+      islandDragDepthRef.current = 0;
+      setIslandDragOver(false);
+    };
+    window.addEventListener("drop", clearDragOverlay, false);
+    window.addEventListener("dragend", clearDragOverlay, true);
+    window.addEventListener("blur", clearDragOverlay);
+    return () => {
+      window.removeEventListener("drop", clearDragOverlay, false);
+      window.removeEventListener("dragend", clearDragOverlay, true);
+      window.removeEventListener("blur", clearDragOverlay);
+    };
+  }, [embeddedPreview]);
 
   useEffect(() => {
     if (embeddedPreview) return;
@@ -1965,7 +2020,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       return;
     }
 
-    if (pendingCountRef.current > 0) return;
+    if (pendingCountRef.current > 0 || islandPinnedRef.current) return;
     if (foldTimerRef.current) window.clearTimeout(foldTimerRef.current);
     const sendTransitionHoldMs = Math.max(0, keepOpenAfterSendUntilRef.current - Date.now());
     foldTimerRef.current = window.setTimeout(() => {
@@ -2670,8 +2725,12 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     )?.name ||
     activeWorkspacePath.split(/[\\/]/).filter(Boolean).pop() ||
     "Agent";
-  const resolvedDropTarget: "agents" | "chat" =
-    activeModuleTab === "agents" && Boolean(activeWorkspacePath) ? "agents" : "chat";
+  const resolvedDropTarget: "agents" | "chat" | "shelf" =
+    activeModuleTab === "shelf"
+      ? "shelf"
+      : activeModuleTab === "agents" && Boolean(activeWorkspacePath)
+        ? "agents"
+        : "chat";
   const workspaceSessions = visibleCliSessions.filter(
     (session) =>
       getSessionProjectPath(session).toLowerCase() === activeWorkspacePath.toLowerCase()
@@ -3091,7 +3150,146 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     });
     setFocusCompletionNotis([]);
     setAgentCompletionNotis([]);
+    setDevEventNotis([]);
   }, [calendarNotifications]);
+
+  const handleHandoffToAgents = useCallback(
+    (payload: { prompt?: string; workspacePath?: string; files?: File[] }) => {
+      if (payload.workspacePath) {
+        selectWorkspaceForMission(payload.workspacePath);
+      }
+      islandModeRef.current = "workspace";
+      setIslandMode("workspace");
+      setSelectedSessionId(null);
+      setIsNewChatDraft(true);
+      if (payload.prompt) {
+        setAgentHandoffDraft({
+          prompt: payload.prompt,
+          images: [],
+          seq: Date.now(),
+        });
+      }
+      if (payload.files && payload.files.length > 0) {
+        enqueuePendingDroppedFiles("agents", payload.files);
+        if (activeModuleTabRef.current === "agents") {
+          window.dispatchEvent(
+            new CustomEvent<File[]>(AGENT_DROP_FILES_EVENT, { detail: payload.files })
+          );
+        }
+      }
+      switchModuleTab("agents");
+    },
+    [selectWorkspaceForMission, switchModuleTab]
+  );
+
+  const handleHandoffToChat = useCallback(
+    (payload: { prompt?: string; files?: File[] }) => {
+      islandModeRef.current = "workspace";
+      setIslandMode("workspace");
+      if (payload.prompt) {
+        setChatHandoffDraft({
+          prompt: payload.prompt,
+          seq: Date.now(),
+        });
+      }
+      if (payload.files && payload.files.length > 0) {
+        enqueuePendingDroppedFiles("chat", payload.files);
+        if (activeModuleTabRef.current === "chat") {
+          window.dispatchEvent(
+            new CustomEvent<File[]>(CHAT_DROP_FILES_EVENT, { detail: payload.files })
+          );
+        }
+      }
+      switchModuleTab("chat");
+    },
+    [switchModuleTab]
+  );
+
+  const handleVisionSnip = useCallback(async () => {
+    if (snipBusy) return;
+    const prevTab = activeModuleTabRef.current;
+    const wasPinned = islandPinnedRef.current;
+    const wsTarget = activeWorkspacePath;
+    setSnipBusy(true);
+    try {
+      closeIsland({ force: true, silent: true });
+      await new Promise((r) => window.setTimeout(r, 220));
+      const res = await novaApi.captureVisionSnip();
+
+      if (wasPinned) {
+        islandPinnedRef.current = true;
+        setIslandPinned(true);
+      }
+      islandModeRef.current = "workspace";
+      setIslandMode("workspace");
+      openIsland({ silent: !res.dataUrl });
+
+      if (!res.ok || res.cancelled || !res.dataUrl) {
+        return;
+      }
+      const fileName = res.name || `snip-${Date.now()}.png`;
+      void novaApi.shelfAdd({
+        section: "file",
+        kind: "image",
+        title: fileName,
+        dataUrl: res.dataUrl,
+        mimeType: "image/png",
+        source: "snip",
+      });
+
+      const resp = await fetch(res.dataUrl);
+      const blob = await resp.blob();
+      const file = new File([blob], fileName, { type: "image/png" });
+
+      if (prevTab === "agents" && wsTarget) {
+        handleHandoffToAgents({ files: [file], workspacePath: wsTarget });
+      } else if (prevTab === "chat") {
+        handleHandoffToChat({ files: [file] });
+      } else {
+        switchModuleTab("shelf");
+      }
+    } catch {
+      openIsland({ silent: true });
+    } finally {
+      setSnipBusy(false);
+    }
+  }, [
+    activeWorkspacePath,
+    closeIsland,
+    handleHandoffToAgents,
+    handleHandoffToChat,
+    openIsland,
+    snipBusy,
+    switchModuleTab,
+  ]);
+
+  useEffect(() => {
+    if (embeddedPreview) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        expandedRef.current &&
+        !projectMenuOpen &&
+        !projectActionMenu &&
+        !deleteProjectTarget &&
+        !notiPopoverOpen &&
+        !focusPopoverOpen
+      ) {
+        closeIsland({ force: true });
+      }
+    };
+    window.addEventListener("keydown", onEscape);
+    return () => window.removeEventListener("keydown", onEscape);
+  }, [
+    closeIsland,
+    deleteProjectTarget,
+    embeddedPreview,
+    focusPopoverOpen,
+    notiPopoverOpen,
+    projectActionMenu,
+    projectMenuOpen,
+  ]);
 
   return (
     <div
@@ -3337,7 +3535,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
             keepOpenAfterSendUntilRef.current,
             Date.now() + 1200
           );
-          if (resolvedDropTarget === "agents") {
+          if (resolvedDropTarget === "shelf") {
+            enqueuePendingShelfFiles(dropped);
+            window.dispatchEvent(new CustomEvent<File[]>(SHELF_DROP_FILES_EVENT));
+          } else if (resolvedDropTarget === "agents") {
             window.dispatchEvent(
               new CustomEvent<File[]>(AGENT_DROP_FILES_EVENT, { detail: dropped })
             );
@@ -3517,7 +3718,11 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                         onClick={() => switchModuleTab(tab.id)}
                         onDragEnter={(e) => {
                           if (!e.dataTransfer?.types?.includes("Files")) return;
-                          if (tab.id === "chat" || (tab.id === "agents" && activeWorkspacePath)) {
+                          if (
+                            tab.id === "chat" ||
+                            tab.id === "shelf" ||
+                            (tab.id === "agents" && activeWorkspacePath)
+                          ) {
                             switchModuleTab(tab.id);
                           }
                         }}
@@ -3603,8 +3808,38 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                   onDismissAgentCompletion={(id) =>
                     setAgentCompletionNotis((prev) => prev.filter((item) => item.id !== id))
                   }
+                  onOpenDevEvent={(entry) => {
+                    islandModeRef.current = "workspace";
+                    setIslandMode("workspace");
+                    if (entry.actionPrompt) {
+                      handleHandoffToAgents({
+                        prompt: entry.actionPrompt,
+                        workspacePath: entry.workspacePath,
+                      });
+                    } else {
+                      switchModuleTab("dev");
+                    }
+                    setDevEventNotis((prev) => prev.filter((item) => item.id !== entry.id));
+                  }}
+                  onDismissDevEvent={(id) =>
+                    setDevEventNotis((prev) => prev.filter((item) => item.id !== id))
+                  }
                   onClearAll={handleClearAllNotifications}
                 />
+
+                <button
+                  type="button"
+                  className={`nova-icon-btn nova-snip-btn ${snipBusy ? "is-busy" : ""}`}
+                  title="Vision Snip (capture region)"
+                  aria-label="Vision Snip"
+                  disabled={snipBusy}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleVisionSnip();
+                  }}
+                >
+                  <Scan size={14} />
+                </button>
 
                 {!embeddedPreview && (
                   <button
@@ -3623,15 +3858,21 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
 
                 <button
                   type="button"
-                  className="nova-icon-btn"
-                  title="Fold Island"
-                  aria-label="Fold Island"
+                  className={`nova-icon-btn nova-pin-btn ${islandPinned ? "is-pinned" : ""}`}
+                  title={islandPinned ? "Unpin Island (Esc to fold)" : "Pin Island open"}
+                  aria-label={islandPinned ? "Unpin Island" : "Pin Island open"}
+                  aria-pressed={islandPinned}
                   onClick={(e) => {
                     e.stopPropagation();
-                    closeIsland({ force: true });
+                    if (islandPinnedRef.current) {
+                      closeIsland({ force: true });
+                    } else {
+                      islandPinnedRef.current = true;
+                      setIslandPinned(true);
+                    }
                   }}
                 >
-                  <X size={15} />
+                  <Pin size={14} />
                 </button>
               </div>
             </div>
@@ -4087,6 +4328,8 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                   onKeepOpen={() => {
                     keepOpenAfterSendUntilRef.current = Date.now() + 1400;
                   }}
+                  initialPrompt={chatHandoffDraft?.prompt}
+                  initialPromptSeq={chatHandoffDraft?.seq}
                   onHandoffToAgent={(handoff) => {
                     setAgentHandoffDraft({
                       prompt: handoff.prompt,
@@ -4115,21 +4358,47 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                   focusDateSeq={calendarJumpTarget?.seq}
                 />
               )}
+
+              {activeModuleTab === "shelf" && (
+                <ShelfPanel
+                  isActive={activeModuleTab === "shelf" && islandMode === "workspace"}
+                  activeWorkspacePath={activeWorkspacePath}
+                  onSendToAgents={(payload) =>
+                    handleHandoffToAgents({ ...payload, workspacePath: activeWorkspacePath })
+                  }
+                  onSendToChat={handleHandoffToChat}
+                />
+              )}
+
+              {activeModuleTab === "dev" && (
+                <DevPanel
+                  isActive={activeModuleTab === "dev" && islandMode === "workspace"}
+                  isExpanded={islandExpandedVisual}
+                  activeWorkspacePath={activeWorkspacePath}
+                  workspaces={projectPaths.map((p) => ({
+                    name: resolveWorkspaceLabel(p, snapshot.recentWorkspaces, sessions),
+                    path: p,
+                  }))}
+                  onSendToAgents={handleHandoffToAgents}
+                />
+              )}
               </TabStage>
             </div>
               </>
             )}
           </div>
         </div>
-        {islandDragOver && (
+        {islandDragOver && islandExpandedVisual && (
           <div className="nova-island-drop-stage" aria-hidden="true">
             <div className="nova-island-drop-icon">
               <Upload size={17} />
             </div>
             <div className="nova-island-drop-title">
-              {resolvedDropTarget === "agents"
-                ? `Drop to attach to Agent · ${activeWorkspaceName}`
-                : "Drop to attach to Chat"}
+              {resolvedDropTarget === "shelf"
+                ? "Drop to save to Shelf"
+                : resolvedDropTarget === "agents"
+                  ? `Drop to attach to Agent · ${activeWorkspaceName}`
+                  : "Drop to attach to Chat"}
             </div>
             <div className="nova-island-drop-hint">Images · Code · Text · PDF</div>
           </div>

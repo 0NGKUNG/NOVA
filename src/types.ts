@@ -570,6 +570,9 @@ export interface NovaSettings {
   focusShortBreakMinutes?: number;
   focusLongBreakMinutes?: number;
   timeFormat?: TimeFormat;
+  hideInScreenShares?: boolean;
+  autoKeepAwake?: boolean;
+  shelfClipboardMonitor?: boolean;
   chat?: ChatSettings;
 }
 
@@ -909,4 +912,169 @@ export interface NovaSnapshot {
   agyCliAvailable?: boolean;
   codexCliAvailable?: boolean;
   codexModels?: CodexModelOption[];
+}
+
+export type ShelfSection = "file" | "clipboard";
+export type ShelfItemKind = "text" | "image" | "file";
+
+export interface ShelfItem {
+  id: string;
+  section: ShelfSection;
+  kind: ShelfItemKind;
+  title: string;
+  preview: string;
+  textContent?: string | null;
+  mimeType?: string | null;
+  sizeBytes: number;
+  diskPath?: string | null;
+  dataUrl?: string | null;
+  pinned: boolean;
+  source?: string | null;
+  createdAt: string;
+  contentHash: string;
+}
+
+export interface DevProcessMetric {
+  pid: number;
+  name: string;
+  cpuPercent: number;
+  memoryBytes: number;
+  killable: boolean;
+}
+
+export interface DevHardwareSnapshot {
+  cpuPercent: number;
+  memoryUsedBytes: number;
+  memoryTotalBytes: number;
+  gpuPercent?: number | null;
+  topProcesses: DevProcessMetric[];
+}
+
+export interface DevPortEntry {
+  port: number;
+  pid: number;
+  processName: string;
+  bindAddr: string;
+  workspacePath?: string | null;
+  workspaceName?: string | null;
+  memoryBytes: number;
+  url: string;
+  protected: boolean;
+}
+
+export interface DevProjectScript {
+  id: string;
+  label: string;
+  command: string;
+  source: string;
+}
+
+export interface DevManagedTask {
+  id: string;
+  workspacePath: string;
+  label: string;
+  command: string;
+  status: "running" | "exited_ok" | "exited_err";
+  pid?: number | null;
+  exitCode?: number | null;
+  startedAt: string;
+  finishedAt?: string | null;
+  errorDetected: boolean;
+  logCount: number;
+  tailLines: string[];
+}
+
+export interface DevDockerContainer {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  ports: string;
+}
+
+export interface DevDockerOverview {
+  available: boolean;
+  containers: DevDockerContainer[];
+}
+
+export interface DevRuntimeOverview {
+  ports: DevPortEntry[];
+  scripts: DevProjectScript[];
+  tasks: DevManagedTask[];
+  docker: DevDockerOverview;
+  hardware: DevHardwareSnapshot;
+  capturedAt: string;
+}
+
+export interface DevGitWorktree {
+  path: string;
+  branch?: string | null;
+  head?: string | null;
+  isMain: boolean;
+  isNova: boolean;
+  prunable: boolean;
+}
+
+export interface DevGitChangedFile {
+  path: string;
+  status: string;
+}
+
+export interface DevGitRepoStatus {
+  workspacePath: string;
+  workspaceName: string;
+  isGitRepo: boolean;
+  branch?: string | null;
+  ahead: number;
+  behind: number;
+  staged: number;
+  unstaged: number;
+  untracked: number;
+  files: DevGitChangedFile[];
+  worktrees: DevGitWorktree[];
+}
+
+export interface DevGhPr {
+  number: number;
+  title: string;
+  url: string;
+  state: string;
+  isDraft: boolean;
+  headRef: string;
+  reviewDecision?: string | null;
+  checksState: "pass" | "fail" | "pending" | "none" | string;
+  updatedAt?: string | null;
+}
+
+export interface DevGhRun {
+  id: number;
+  name: string;
+  displayTitle: string;
+  status: string;
+  conclusion?: string | null;
+  branch: string;
+  url: string;
+  createdAt?: string | null;
+}
+
+export interface DevGhIssue {
+  number: number;
+  title: string;
+  url: string;
+  labels: string[];
+  assignees: string[];
+  updatedAt?: string | null;
+  body?: string | null;
+}
+
+export interface DevGhOverview {
+  ghInstalled: boolean;
+  ghAuthenticated: boolean;
+  repoName?: string | null;
+  repoUrl?: string | null;
+  error?: string | null;
+  prs: DevGhPr[];
+  runs: DevGhRun[];
+  issues: DevGhIssue[];
 }

@@ -179,7 +179,7 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
       id: "general",
       label: "General",
       keywords:
-        "general island collapse delay hover sound audio fullscreen time format 24h 12h clock am pm",
+        "general island collapse delay hover sound audio fullscreen time format 24h 12h clock am pm screen share privacy capture obs zoom hide keep awake sleep caffeine shelf clipboard",
       icon: <SlidersHorizontal size={15} />,
     },
     {
@@ -951,6 +951,54 @@ export const HubSurface: React.FC<HubSurfaceProps> = ({ snapshot }) => {
                         void novaApi.saveSettings({
                           ...settings,
                           suppressFullscreen: checked,
+                        })
+                      }
+                    />
+                  </SettingRow>
+
+                  <SettingRow
+                    title="Hide in screen shares"
+                    description="Exclude NOVA from Zoom, Discord, OBS, and screen captures."
+                  >
+                    <NovaSwitch
+                      ariaLabel="Hide in screen shares"
+                      checked={Boolean(settings.hideInScreenShares)}
+                      onChange={(checked) =>
+                        void novaApi.saveSettings({
+                          ...settings,
+                          hideInScreenShares: checked,
+                        })
+                      }
+                    />
+                  </SettingRow>
+
+                  <SettingRow
+                    title="Keep awake during runs"
+                    description="Prevent Windows sleep while an Agent or Dev script is running."
+                  >
+                    <NovaSwitch
+                      ariaLabel="Keep awake during runs"
+                      checked={Boolean(settings.autoKeepAwake)}
+                      onChange={(checked) =>
+                        void novaApi.saveSettings({
+                          ...settings,
+                          autoKeepAwake: checked,
+                        })
+                      }
+                    />
+                  </SettingRow>
+
+                  <SettingRow
+                    title="Clipboard history (Shelf)"
+                    description="Automatically capture copied text and images into Shelf."
+                  >
+                    <NovaSwitch
+                      ariaLabel="Clipboard history in Shelf"
+                      checked={settings.shelfClipboardMonitor !== false}
+                      onChange={(checked) =>
+                        void novaApi.saveSettings({
+                          ...settings,
+                          shelfClipboardMonitor: checked,
                         })
                       }
                     />

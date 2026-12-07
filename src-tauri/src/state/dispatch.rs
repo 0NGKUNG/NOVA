@@ -1964,6 +1964,17 @@ impl AppCore {
                 }
             }
         }
+        {
+            let mut tasks = self.dev_tasks.lock().unwrap();
+            for (_, t) in tasks.drain() {
+                if let Some(p) = t.lock().unwrap().info.pid {
+                    if !pids.contains(&p) {
+                        pids.push(p);
+                    }
+                }
+            }
+        }
+        crate::system_tools::set_process_keep_awake(false);
         for pid in pids {
             let _ = kill_owned_child_tree(pid);
         }

@@ -89,6 +89,8 @@ pub struct AppCore {
     pub events_tx: broadcast::Sender<Value>,
     pub ui_liveness: Arc<Mutex<Option<UiLivenessFn>>>,
     snapshot_cache: Arc<Mutex<SnapshotCache>>,
+    pub dev_tasks: Arc<Mutex<HashMap<String, Arc<Mutex<crate::dev_tools::DevTaskLive>>>>>,
+    pub hw_sys: Arc<Mutex<sysinfo::System>>,
 }
 
 fn ensure_token_file(filename: &str) -> String {
@@ -1171,6 +1173,10 @@ impl AppCore {
         let ipc_token = ensure_token_file("ipc.token");
         let (events_tx, _) = broadcast::channel(128);
 
+        let mut hw_sys_init = sysinfo::System::new();
+        hw_sys_init.refresh_cpu_usage();
+        hw_sys_init.refresh_memory();
+
         let core = Self {
             inner: Arc::new(Mutex::new(InnerState {
                 settings: persisted.settings,
@@ -1192,6 +1198,8 @@ impl AppCore {
             events_tx,
             ui_liveness: Arc::new(Mutex::new(None)),
             snapshot_cache: Arc::new(Mutex::new(SnapshotCache::default())),
+            dev_tasks: Arc::new(Mutex::new(HashMap::new())),
+            hw_sys: Arc::new(Mutex::new(hw_sys_init)),
         };
 
         core.persist();
@@ -1700,6 +1708,99 @@ impl AppCore {
 
                 if any_changed {
                     tr_core.broadcast_snapshot(None);
+                }
+            }
+        });
+
+        // Background Clipboard History Watcher for Shelf (zero work when sequence unchanged)
+        let cb_core = self.clone();
+        tokio::spawn(async move {
+            let mut last_seq = crate::system_tools::clipboard_sequence_number();
+            let mut interval = tokio::time::interval(std::time::Duration::from_millis(900));
+            loop {
+                interval.tick().await;
+                let enabled = cb_core
+                    .inner
+                    .lock()
+                    .unwrap()
+                    .settings
+                    .shelf_clipboard_monitor;
+                if !enabled {
+                    last_seq = crate::system_tools::clipboard_sequence_number();
+                    continue;
+                }
+                let seq = crate::system_tools::clipboard_sequence_number();
+                if seq == 0 || seq == last_seq {
+                    continue;
+                }
+                last_seq = seq;
+
+                let added = tokio::task::spawn_blocking(move || {
+                    if let Ok(Some(text)) = crate::system_tools::read_clipboard_text() {
+                        if !text.trim().is_empty() && text.len() <= 256 * 1024 {
+                            return crate::shelf::add_shelf_item(crate::shelf::AddShelfParams {
+                                section: "clipboard".to_string(),
+                                kind: "text".to_string(),
+                                title: None,
+                                text_content: Some(text),
+                                mime_type: Some("text/plain".to_string()),
+                                data_url: None,
+                                source: Some("clipboard".to_string()),
+                                pinned: false,
+                            })
+                            .is_ok();
+                        }
+                    }
+                    if let Ok(Some((data_url, name))) =
+                        crate::system_tools::read_clipboard_image_data_url()
+                    {
+                        return crate::shelf::add_shelf_item(crate::shelf::AddShelfParams {
+                            section: "clipboard".to_string(),
+                            kind: "image".to_string(),
+                            title: Some(name),
+                            text_content: None,
+                            mime_type: Some("image/png".to_string()),
+                            data_url: Some(data_url),
+                            source: Some("clipboard".to_string()),
+                            pinned: false,
+                        })
+                        .is_ok();
+                    }
+                    false
+                })
+                .await
+                .unwrap_or(false);
+
+                if added {
+                    let _ = cb_core.events_tx.send(json!({ "type": "shelf_updated" }));
+                }
+            }
+        });
+
+        // Auto Keep-Awake Loop (prevents sleep while an Agent or Dev script is active)
+        let awake_core = self.clone();
+        tokio::spawn(async move {
+            let mut was_active = false;
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+            loop {
+                interval.tick().await;
+                let (keep_awake_enabled, has_active_session) = {
+                    let g = awake_core.inner.lock().unwrap();
+                    let active_sess = g
+                        .sessions
+                        .iter()
+                        .any(|s| s.status == "active" || s.status == "waiting_approval");
+                    (g.settings.auto_keep_awake, active_sess)
+                };
+                let has_active_task = {
+                    let map = awake_core.dev_tasks.lock().unwrap();
+                    map.values()
+                        .any(|t| t.lock().unwrap().info.status == "running")
+                };
+                let should_keep_awake = keep_awake_enabled && (has_active_session || has_active_task);
+                if should_keep_awake || was_active {
+                    crate::system_tools::set_process_keep_awake(should_keep_awake);
+                    was_active = should_keep_awake;
                 }
             }
         });

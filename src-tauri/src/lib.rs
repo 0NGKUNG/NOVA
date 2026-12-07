@@ -5,9 +5,11 @@ pub mod chat;
 pub mod codex_hooks;
 pub mod codex_admin;
 pub mod claude_admin;
+pub mod dev_tools;
 pub mod models;
 pub mod risk;
 pub mod server;
+pub mod shelf;
 pub mod state;
 pub mod system_tools;
 
@@ -327,6 +329,40 @@ fn reassert_island_topmost(app: &AppHandle) {
 
 #[cfg(not(windows))]
 fn reassert_island_topmost(_app: &AppHandle) {}
+
+pub fn apply_island_capture_exclusion(app: &AppHandle, exclude: bool) {
+    let Some(win) = app.get_webview_window("island") else {
+        return;
+    };
+    #[cfg(windows)]
+    {
+        let _ = app.run_on_main_thread(move || {
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::UI::WindowsAndMessaging::{
+                SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+            };
+            if let Ok(raw_hwnd) = win.hwnd() {
+                let hwnd = HWND(raw_hwnd.0 as *mut core::ffi::c_void);
+                let affinity = if exclude {
+                    WDA_EXCLUDEFROMCAPTURE
+                } else {
+                    WDA_NONE
+                };
+                unsafe {
+                    let _ = SetWindowDisplayAffinity(hwnd, affinity);
+                }
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = (win, exclude);
+}
+
+#[tauri::command]
+fn set_island_capture_exclusion(app: AppHandle, exclude: bool) -> Result<(), String> {
+    apply_island_capture_exclusion(&app, exclude);
+    Ok(())
+}
 
 /// Adaptive zero-overhead Win32 cursor hit-tester:
 /// Keeps the transparent stage window 100% click-through (`WS_EX_TRANSPARENT`) everywhere
@@ -1052,6 +1088,7 @@ pub fn run() {
             set_island_passthrough,
             set_island_rect,
             set_island_expanded,
+            set_island_capture_exclusion,
             get_ipc_token,
             focus_island_window,
             show_hub_window,
@@ -1073,9 +1110,14 @@ pub fn run() {
             let mut wake_rx = core.events_tx.subscribe();
             tauri::async_runtime::spawn(async move {
                 while let Ok(ev) = wake_rx.recv().await {
-                    if ev.get("type").and_then(|v| v.as_str()) == Some("window_wake") {
+                    let ev_type = ev.get("type").and_then(|v| v.as_str());
+                    if ev_type == Some("window_wake") {
                         let _ = place_stage_window(&wake_handle, &wake_stage, true);
                         show_island_no_activate(&wake_handle, &wake_stage);
+                    } else if ev_type == Some("settings_updated") {
+                        if let Some(hide) = ev.get("hideInScreenShares").and_then(|v| v.as_bool()) {
+                            apply_island_capture_exclusion(&wake_handle, hide);
+                        }
                     }
                 }
             });
@@ -1089,6 +1131,8 @@ pub fn run() {
             let handle = app.handle().clone();
             if let Some(win) = handle.get_webview_window("island") {
                 let _ = win.set_ignore_cursor_events(true);
+                let init_hide_shares = core.inner.lock().unwrap().settings.hide_in_screen_shares;
+                apply_island_capture_exclusion(&handle, init_hide_shares);
                 let focus_handle = handle.clone();
                 let focus_stage = stage_state.clone();
                 let focus_core = core.clone();

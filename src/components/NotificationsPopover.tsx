@@ -16,6 +16,7 @@ import { formatTimeSpan } from "../lib/calendarStore";
 import {
   AgentCompletionNotification,
   CalendarNotificationItem,
+  DevEventNotification,
   FocusCompletionNotification,
   formatCalendarCountdown,
   formatRelativeAgo,
@@ -38,6 +39,8 @@ interface NotificationsPopoverProps {
   onDismissFocusCompletion?: (id: string) => void;
   onOpenAgentSession: (entry: AgentCompletionNotification) => void;
   onDismissAgentCompletion: (id: string) => void;
+  onOpenDevEvent?: (entry: DevEventNotification) => void;
+  onDismissDevEvent?: (id: string) => void;
   onClearAll: () => void;
 }
 
@@ -56,6 +59,8 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
   onDismissFocusCompletion,
   onOpenAgentSession,
   onDismissAgentCompletion,
+  onOpenDevEvent,
+  onDismissDevEvent,
   onClearAll,
 }) => {
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -414,6 +419,68 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
                             <span>Novadoro</span>
                             <span aria-hidden="true">·</span>
                             <span>{formatRelativeAgo(f.timestampMs, nowMs)}</span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  if (entry.kind === "dev_event") {
+                    const d: DevEventNotification = entry;
+                    const isErr = d.tone === "error";
+                    return (
+                      <div
+                        key={d.id}
+                        className={`nova-noti-item ${isErr ? "is-urgent" : "is-done"}`}
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => {
+                          notifyIslandPopoverSelect(e);
+                          onOpenChange(false);
+                          onOpenDevEvent?.(d);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            onOpenChange(false);
+                            onOpenDevEvent?.(d);
+                          }
+                        }}
+                      >
+                        <span
+                          className={`nova-noti-dot ${isErr ? "is-urgent" : "is-done"}`}
+                          aria-hidden="true"
+                        />
+                        <div className="nova-noti-item-body">
+                          <div className="nova-noti-item-top">
+                            <span className="nova-noti-item-title">{d.title}</span>
+                            <div className="nova-noti-item-right">
+                              <span
+                                className={`nova-noti-pill ${
+                                  isErr ? "is-urgent" : "is-done"
+                                }`}
+                              >
+                                {d.actionLabel || "Dev"}
+                              </span>
+                              <button
+                                type="button"
+                                className="nova-noti-dismiss-btn"
+                                title="Dismiss"
+                                aria-label={`Dismiss ${d.title}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDismissDevEvent?.(d.id);
+                                }}
+                              >
+                                <X size={11} />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="nova-noti-item-sub">{d.summary}</div>
+                          <div className="nova-noti-item-meta">
+                            <span>Dev</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{formatRelativeAgo(d.timestampMs, nowMs)}</span>
                           </div>
                         </div>
                       </div>

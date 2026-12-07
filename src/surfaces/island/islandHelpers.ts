@@ -1,7 +1,7 @@
 import type { AgentSession, WorkspaceEntry } from "../../types";
 
 export type IslandSurfaceMode = "workspace" | "alert";
-export type IslandModuleTabId = "agents" | "chat" | "calendar";
+export type IslandModuleTabId = "agents" | "chat" | "calendar" | "shelf" | "dev";
 
 export interface IslandModuleTabDef {
   id: IslandModuleTabId;
@@ -12,6 +12,8 @@ export const ISLAND_MODULE_TABS: readonly IslandModuleTabDef[] = [
   { id: "agents", label: "Agents" },
   { id: "chat", label: "Chat" },
   { id: "calendar", label: "Calendar" },
+  { id: "shelf", label: "Shelf" },
+  { id: "dev", label: "Dev" },
 ];
 
 export const PILL_HEIGHT = 34;

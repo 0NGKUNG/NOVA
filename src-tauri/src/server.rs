@@ -3,6 +3,8 @@ mod calendar;
 mod chat;
 mod claude;
 mod codex;
+mod dev;
+mod shelf;
 mod workspace;
 
 use crate::agents::AgentProvider;
@@ -341,6 +343,7 @@ pub async fn start_core_http_server(
             post(codex::api_codex_storage_delete),
         )
         .route("/context/snip", post(workspace::api_screen_snip))
+        .route("/context/vision-snip", post(workspace::api_vision_snip))
         .route(
             "/context/clipboard-image",
             post(workspace::api_clipboard_image),
@@ -368,7 +371,28 @@ pub async fn start_core_http_server(
         .route("/workspace/embed-ticket", post(api_create_embed_ticket))
         .route("/workspace/embed-frame", get(api_render_embed_frame))
         .route("/workspace/launch", post(workspace::api_launch_session))
-        .route("/workspace/open-url", post(workspace::api_open_url));
+        .route("/workspace/open-url", post(workspace::api_open_url))
+        .route("/shelf", get(shelf::api_get_shelf))
+        .route("/shelf/add", post(shelf::api_shelf_add))
+        .route("/shelf/pin", post(shelf::api_shelf_pin))
+        .route("/shelf/delete", post(shelf::api_shelf_delete))
+        .route("/shelf/clear", post(shelf::api_shelf_clear))
+        .route("/shelf/copy", post(shelf::api_shelf_copy))
+        .route("/shelf/copy-many", post(shelf::api_shelf_copy_many))
+        .route("/shelf/reveal", post(shelf::api_shelf_reveal))
+        .route("/dev/runtime", post(dev::api_dev_runtime))
+        .route("/dev/runtime/kill", post(dev::api_dev_runtime_kill))
+        .route("/dev/runtime/script/start", post(dev::api_dev_script_start))
+        .route("/dev/runtime/script/stop", post(dev::api_dev_script_stop))
+        .route("/dev/runtime/script/logs", get(dev::api_dev_script_logs))
+        .route("/dev/runtime/docker/action", post(dev::api_dev_docker_action))
+        .route("/dev/git/status", post(dev::api_dev_git_status))
+        .route("/dev/git/diff", post(dev::api_dev_git_diff))
+        .route("/dev/git/fetch", post(dev::api_dev_git_fetch))
+        .route("/dev/git/worktree/prune", post(dev::api_dev_git_worktree_prune))
+        .route("/dev/git/open-explorer", post(dev::api_dev_open_explorer))
+        .route("/dev/gh/overview", post(dev::api_dev_gh_overview))
+        .route("/dev/gh/run-log", post(dev::api_dev_gh_run_log));
 
     let app = Router::new()
         .nest("/api", api)
@@ -855,9 +879,14 @@ async fn api_save_settings(
     State(core): State<AppCore>,
     Json(settings): Json<NovaSettings>,
 ) -> Json<Value> {
+    let hide_in_screen_shares = settings.hide_in_screen_shares;
     core.inner.lock().unwrap().settings = settings;
     core.invalidate_hooks_cache();
     core.persist();
+    let _ = core.events_tx.send(json!({
+        "type": "settings_updated",
+        "hideInScreenShares": hide_in_screen_shares,
+    }));
     core.broadcast_snapshot(None);
     Json(json!({ "ok": true }))
 }

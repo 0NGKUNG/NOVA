@@ -19,7 +19,20 @@ export type NovaNotificationKind =
   | "question"
   | "calendar"
   | "focus_done"
-  | "agent_done";
+  | "agent_done"
+  | "dev_event";
+
+export interface DevEventNotification {
+  id: string;
+  kind: "dev_event";
+  tone: "ok" | "error" | "info";
+  title: string;
+  summary: string;
+  workspacePath?: string;
+  actionLabel?: string | null;
+  actionPrompt?: string | null;
+  timestampMs: number;
+}
 
 export interface FocusCompletionNotification {
   id: string;
@@ -76,7 +89,8 @@ export type NovaNotificationEntry =
     }
   | CalendarNotificationItem
   | FocusCompletionNotification
-  | AgentCompletionNotification;
+  | AgentCompletionNotification
+  | DevEventNotification;
 
 export interface NotificationFeed {
   items: NovaNotificationEntry[];
@@ -207,6 +221,7 @@ export function buildNotificationFeed(params: {
   calendarNotifications: readonly CalendarNotificationItem[];
   agentCompletions: readonly AgentCompletionNotification[];
   focusCompletions?: readonly FocusCompletionNotification[];
+  devEvents?: readonly DevEventNotification[];
 }): NotificationFeed {
   const {
     pendingQuestions,
@@ -214,9 +229,11 @@ export function buildNotificationFeed(params: {
     calendarNotifications,
     agentCompletions,
     focusCompletions = [],
+    devEvents = [],
   } = params;
 
   const sortedFocus = [...focusCompletions].sort((a, b) => b.timestampMs - a.timestampMs);
+  const sortedDev = [...devEvents].sort((a, b) => b.timestampMs - a.timestampMs).slice(0, 12);
   const sortedCompletions = [...agentCompletions]
     .sort((a, b) => b.timestampMs - a.timestampMs)
     .slice(0, MAX_AGENT_COMPLETION_NOTIFICATIONS);
@@ -234,12 +251,16 @@ export function buildNotificationFeed(params: {
     })),
     ...calendarNotifications,
     ...sortedFocus,
+    ...sortedDev,
     ...sortedCompletions,
   ];
 
   const urgentCount = pendingQuestions.length + pendingApprovals.length;
   const dismissibleCount =
-    calendarNotifications.length + sortedFocus.length + sortedCompletions.length;
+    calendarNotifications.length +
+    sortedFocus.length +
+    sortedDev.length +
+    sortedCompletions.length;
 
   return {
     items,
