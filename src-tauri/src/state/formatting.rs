@@ -548,7 +548,7 @@ pub(super) struct FormattedStepMeta {
     pub(super) start_line: Option<u32>,
 }
 
-pub(super) fn detect_git_branch_for_dir(workspace: &str) -> Option<String> {
+pub fn detect_git_branch_for_dir(workspace: &str) -> Option<String> {
     if workspace.trim().is_empty() {
         return None;
     }

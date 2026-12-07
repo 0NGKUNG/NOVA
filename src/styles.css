@@ -12614,9 +12614,9 @@ select:focus-visible,
 .nova-session-composer-dock.nova-session-composer-dock-empty {
   display: flex;
   align-items: center;
-  height: 88px;
   min-height: 88px;
-  flex: 0 0 88px;
+  height: auto;
+  flex: 0 0 auto;
   padding: 8px 16px;
 }
 

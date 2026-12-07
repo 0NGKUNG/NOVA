@@ -553,6 +553,10 @@ export const novaApi = {
       `/api/workspace/files?${qs.toString()}`
     );
   },
+  getWorkspaceGitBranch: (workspacePath: string) =>
+    getJson<{ ok: boolean; isGitRepo: boolean; branch?: string | null }>(
+      `/api/workspace/git-branch?workspacePath=${encodeURIComponent(workspacePath)}`
+    ),
   execWorkspaceShell: (workspacePath: string, command: string) =>
     postJson<{ ok: boolean; result?: InlineShellResult; error?: string }>("/api/workspace/exec", {
       workspacePath,

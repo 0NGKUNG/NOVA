@@ -224,6 +224,26 @@ pub(super) async fn api_workspace_files(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub(super) struct WorkspaceGitBranchQuery {
+    workspace_path: String,
+}
+
+pub(super) async fn api_workspace_git_branch(
+    Query(q): Query<WorkspaceGitBranchQuery>,
+) -> impl IntoResponse {
+    let branch = crate::state::detect_git_branch_for_dir(&q.workspace_path);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "isGitRepo": branch.is_some(),
+            "branch": branch,
+        })),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct WorkspaceExecReq {
     workspace_path: String,
     command: String,

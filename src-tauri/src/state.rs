@@ -10,15 +10,16 @@ pub use acp_dispatch::{AcpSessionWorker, ApprovalWaiter};
 pub use dispatch::{DispatchPromptParams, WarmAgyWorker};
 pub use embed::{inject_nova_embed_runtime, normalize_embed_file_path, EmbedTicketEntry};
 pub use formatting::{
-    sanitize_custom_chat_title, sort_past_cli_sessions, workspace_display_name,
+    detect_git_branch_for_dir, sanitize_custom_chat_title, sort_past_cli_sessions,
+    workspace_display_name,
 };
 
 use formatting::{
     auto_summarize_group_steps, clean_assistant_output, clean_user_prompt,
-    detect_git_branch_for_dir, extract_artifact_metadata, extract_focus_phrase,
-    extract_latest_thinking_paragraph, extract_plan_steps, extract_question_items,
-    format_tool_step, humanize_model_name, merge_question_exchange,
-    parse_question_result_answers, truncate_chars, upsert_session_artifact, FormattedStepMeta,
+    extract_artifact_metadata, extract_focus_phrase, extract_latest_thinking_paragraph,
+    extract_plan_steps, extract_question_items, format_tool_step, humanize_model_name,
+    merge_question_exchange, parse_question_result_answers, truncate_chars,
+    upsert_session_artifact, FormattedStepMeta,
 };
 
 use crate::agents::{build_agent_descriptors, AgentProvider};

@@ -354,6 +354,10 @@ pub async fn start_core_http_server(
             post(workspace::api_clipboard_copy),
         )
         .route("/workspace/files", get(workspace::api_workspace_files))
+        .route(
+            "/workspace/git-branch",
+            get(workspace::api_workspace_git_branch),
+        )
         .route("/workspace/exec", post(workspace::api_workspace_exec))
         .route("/workspace/focus", post(workspace::api_focus_session))
         .route("/workspace/open-editor", post(workspace::api_open_editor))
