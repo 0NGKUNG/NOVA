@@ -3,12 +3,21 @@ import { NovaSnapshot } from "./types";
 import { connectNovaRealtime, novaApi } from "./lib/novaClient";
 import { resolveNovaSurface } from "./lib/surface";
 
-const IslandSurface = React.lazy(() =>
-  import("./surfaces/IslandSurface").then((m) => ({ default: m.IslandSurface }))
-);
-const HubSurface = React.lazy(() =>
-  import("./surfaces/HubSurface").then((m) => ({ default: m.HubSurface }))
-);
+const loadIslandSurface = () =>
+  import("./surfaces/IslandSurface").then((m) => ({ default: m.IslandSurface }));
+const loadHubSurface = () =>
+  import("./surfaces/HubSurface").then((m) => ({ default: m.HubSurface }));
+
+if (typeof window !== "undefined") {
+  if (resolveNovaSurface() === "island") {
+    void loadIslandSurface();
+  } else {
+    void loadHubSurface();
+  }
+}
+
+const IslandSurface = React.lazy(loadIslandSurface);
+const HubSurface = React.lazy(loadHubSurface);
 
 export const App: React.FC = () => {
   const [snapshot, setSnapshot] = useState<NovaSnapshot | null>(null);

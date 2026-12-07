@@ -1,4 +1,4 @@
-import React, { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Archive,
@@ -124,12 +124,8 @@ import {
   readRecentProjectPaths,
   writeRecentProjectPaths,
 } from "../lib/projectHistory";
-const CalendarPanel = React.lazy(() =>
-  import("../components/CalendarPanel").then((m) => ({ default: m.CalendarPanel }))
-);
-const ChatPanel = React.lazy(() =>
-  import("../components/ChatPanel").then((m) => ({ default: m.ChatPanel }))
-);
+import { CalendarPanel } from "../components/CalendarPanel";
+import { ChatPanel } from "../components/ChatPanel";
 import { AttachedImageItem } from "../components/AgentComposer";
 import {
   createChatThread,
@@ -4074,54 +4070,50 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
               )}
 
               {activeModuleTab === "chat" && (
-                <Suspense fallback={null}>
-                  <ChatPanel
-                    snapshot={snapshot}
-                    threads={chatThreads}
-                    activeThread={activeChatThread}
-                    streamingRun={chatStreamingRun}
-                    secretsStatus={chatSecretsStatus}
-                    onSelectThread={handleSelectChatThread}
-                    onCreateThread={handleCreateChatThread}
-                    onCloseThread={handleCloseChatThread}
-                    onUpdateThread={handleUpdateChatThread}
-                    onSaveEphemeralThread={handleSaveEphemeralChatThread}
-                    onDeleteThread={handleDeleteChatThread}
-                    onRefreshSecrets={refreshChatSecretsStatus}
-                    onStartStreamingRun={(run) => setChatStreamingRun(run)}
-                    onKeepOpen={() => {
-                      keepOpenAfterSendUntilRef.current = Date.now() + 1400;
-                    }}
-                    onHandoffToAgent={(handoff) => {
-                      setAgentHandoffDraft({
-                        prompt: handoff.prompt,
-                        images: handoff.images.map((att) => ({
-                          id: att.id,
-                          name: att.name,
-                          dataUrl: att.dataUrl,
-                        })),
-                        seq: Date.now(),
-                      });
-                      setSelectedSessionId(null);
-                      setIsNewChatDraft(true);
-                      switchModuleTab("agents");
-                    }}
-                  />
-                </Suspense>
+                <ChatPanel
+                  snapshot={snapshot}
+                  threads={chatThreads}
+                  activeThread={activeChatThread}
+                  streamingRun={chatStreamingRun}
+                  secretsStatus={chatSecretsStatus}
+                  onSelectThread={handleSelectChatThread}
+                  onCreateThread={handleCreateChatThread}
+                  onCloseThread={handleCloseChatThread}
+                  onUpdateThread={handleUpdateChatThread}
+                  onSaveEphemeralThread={handleSaveEphemeralChatThread}
+                  onDeleteThread={handleDeleteChatThread}
+                  onRefreshSecrets={refreshChatSecretsStatus}
+                  onStartStreamingRun={(run) => setChatStreamingRun(run)}
+                  onKeepOpen={() => {
+                    keepOpenAfterSendUntilRef.current = Date.now() + 1400;
+                  }}
+                  onHandoffToAgent={(handoff) => {
+                    setAgentHandoffDraft({
+                      prompt: handoff.prompt,
+                      images: handoff.images.map((att) => ({
+                        id: att.id,
+                        name: att.name,
+                        dataUrl: att.dataUrl,
+                      })),
+                      seq: Date.now(),
+                    });
+                    setSelectedSessionId(null);
+                    setIsNewChatDraft(true);
+                    switchModuleTab("agents");
+                  }}
+                />
               )}
 
               {activeModuleTab === "calendar" && (
-                <Suspense fallback={null}>
-                  <CalendarPanel
-                    settings={settings}
-                    isActive={activeModuleTab === "calendar" && islandMode === "workspace"}
-                    isExpanded={islandExpandedVisual}
-                    items={calendarItems}
-                    onCommitItems={commitCalendarItems}
-                    focusDateKey={calendarJumpTarget?.dateKey ?? null}
-                    focusDateSeq={calendarJumpTarget?.seq}
-                  />
-                </Suspense>
+                <CalendarPanel
+                  settings={settings}
+                  isActive={activeModuleTab === "calendar" && islandMode === "workspace"}
+                  isExpanded={islandExpandedVisual}
+                  items={calendarItems}
+                  onCommitItems={commitCalendarItems}
+                  focusDateKey={calendarJumpTarget?.dateKey ?? null}
+                  focusDateSeq={calendarJumpTarget?.seq}
+                />
               )}
               </TabStage>
             </div>
