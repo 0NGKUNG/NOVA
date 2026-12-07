@@ -9,6 +9,7 @@ import "./styles/notifications.css";
 import "./styles/focus.css";
 import "./styles/chat-settings.css";
 import "./styles/codex-claude-admin.css";
+import "./styles/worktree.css";
 
 const bootSurface = resolveNovaSurface();
 document.documentElement.dataset.surface = bootSurface;

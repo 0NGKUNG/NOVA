@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ExternalLink,
   FolderGit2,
+  GitBranch,
   GitFork,
   MoreHorizontal,
   Plus,
@@ -97,6 +98,7 @@ import {
 import { SupernovaIntroOverlay } from "../components/SupernovaIntroOverlay";
 import { AlertNotificationSurface } from "../components/AlertNotificationSurface";
 import { SessionTelemetryView } from "../components/SessionTelemetryView";
+import { WorktreeBanner } from "../components/WorktreeBanner";
 import { AgentBrandIcon } from "../components/AgentComposer";
 import {
   AGENT_DROP_FILES_EVENT,
@@ -141,6 +143,7 @@ import {
   ALERT_WIDTH,
   EXPANDED_RADIUS,
   EXPANDED_WIDTH,
+  getSessionProjectPath,
   ISLAND_MODULE_TABS,
   IslandModuleTabId,
   IslandSurfaceMode,
@@ -428,10 +431,10 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     () =>
       cliSessions.filter(
         (s) =>
-          !isInternalChatSandboxPath(s.workspacePath) &&
+          !isInternalChatSandboxPath(getSessionProjectPath(s)) &&
           !hiddenChatIdSet.has(s.conversationId) &&
           (!s.cliConversationId || !hiddenChatIdSet.has(s.cliConversationId)) &&
-          !hiddenProjectSet.has(s.workspacePath.toLowerCase())
+          !hiddenProjectSet.has(getSessionProjectPath(s).toLowerCase())
       ),
     [cliSessions, hiddenChatIdSet, hiddenProjectSet]
   );
@@ -2645,7 +2648,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
 
   const allProjectPaths = [
     ...(snapshot.recentWorkspaces ?? []).map((workspace) => workspace.path),
-    ...cliSessions.map((session) => session.workspacePath),
+    ...cliSessions.map((session) => getSessionProjectPath(session)),
     ...addedWorkspacePaths,
   ].reduce<string[]>((unique, path) => {
     if (
@@ -2675,7 +2678,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     activeModuleTab === "agents" && Boolean(activeWorkspacePath) ? "agents" : "chat";
   const workspaceSessions = visibleCliSessions.filter(
     (session) =>
-      session.workspacePath.toLowerCase() === activeWorkspacePath.toLowerCase()
+      getSessionProjectPath(session).toLowerCase() === activeWorkspacePath.toLowerCase()
   );
   const selectedSession = isNewChatDraft
     ? null
@@ -2864,7 +2867,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     // Stop any running CLI chats in the closed workspace so they don't keep NOVA active in the background
     for (const s of cliSessions) {
       if (
-        s.workspacePath.toLowerCase() === workspacePath.toLowerCase() &&
+        getSessionProjectPath(s).toLowerCase() === workspacePath.toLowerCase() &&
         (s.status === "active" || s.status === "waiting_approval")
       ) {
         manuallyClosedIdsRef.current.add(s.conversationId);
@@ -3831,7 +3834,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                                       const key = normalizeProjectPathKey(target.path);
                                       const activeCount = cliSessions.filter(
                                         (s) =>
-                                          normalizeProjectPathKey(s.workspacePath) === key &&
+                                          normalizeProjectPathKey(getSessionProjectPath(s)) === key &&
                                           (s.status === "active" ||
                                             s.status === "waiting_approval")
                                       ).length;
@@ -3924,6 +3927,14 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                                     >
                                       <AgentBrandIcon descriptor={agentDesc} />
                                     </span>
+                                    {session.worktree?.status === "active" && (
+                                      <span
+                                        className="nova-chat-wt-icon"
+                                        title={`Isolated worktree: ${session.worktree.branch}`}
+                                      >
+                                        <GitBranch size={11} />
+                                      </span>
+                                    )}
                                     <span className="nova-chat-tab-title">
                                       {tabTitle.slice(0, 28)}
                                     </span>
@@ -4015,6 +4026,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                         ) : selectedSession ? (
                           <>
                             <div className="nova-session-detail nova-session-transcript-panel">
+                              <WorktreeBanner session={selectedSession} />
                               <SessionTelemetryView
                                 session={selectedSession}
                                 compact

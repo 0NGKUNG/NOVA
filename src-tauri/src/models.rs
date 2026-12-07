@@ -858,6 +858,49 @@ pub struct AgentSession {
     pub rewind_context_prompt: Option<String>,
     #[serde(default)]
     pub fork_on_next_turn: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<SessionWorktreeInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionWorktreeInfo {
+    pub source_workspace_path: String,
+    pub repo_root: String,
+    pub worktree_path: String,
+    pub branch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_branch: Option<String>,
+    pub base_commit: String,
+    pub status: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeChangedFile {
+    pub path: String,
+    pub status: String,
+    pub added_lines: usize,
+    pub removed_lines: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeDiffSummary {
+    pub conversation_id: String,
+    pub branch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_branch: Option<String>,
+    pub source_workspace_path: String,
+    pub worktree_path: String,
+    pub status: String,
+    pub commits_ahead: usize,
+    pub dirty_files: usize,
+    pub files: Vec<WorktreeChangedFile>,
+    pub unified_diff: String,
+    pub truncated: bool,
+    pub main_workspace_dirty: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

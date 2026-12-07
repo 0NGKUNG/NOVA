@@ -85,6 +85,7 @@ pub struct AcpTurnDispatch {
     pub custom_agent: Option<String>,
     pub orchestrator_planner: Option<String>,
     pub orchestrator_executor: Option<String>,
+    pub worktree: Option<crate::models::SessionWorktreeInfo>,
 }
 
 fn image_mime_for_path(path: &Path) -> &'static str {
@@ -516,7 +517,7 @@ impl AppCore {
                         runtime_permission_preset: Some(req.permission_preset.clone()),
                         workspace_path: clean_ws.clone(),
                         workspace_name: req.workspace_name.clone(),
-                        git_branch: None,
+                        git_branch: req.worktree.as_ref().map(|w| w.branch.clone()),
                         model_name: requested_display_model.clone(),
                         custom_title: saved_custom_title,
                         last_user_input: Some(req.summary_prompt.clone()),
@@ -574,6 +575,7 @@ impl AppCore {
                         runtime_orchestrator_executor: req.orchestrator_executor.clone(),
                         rewind_context_prompt: None,
                         fork_on_next_turn: false,
+                        worktree: req.worktree.clone(),
                     },
                 );
             }
@@ -1003,6 +1005,7 @@ impl AppCore {
                 custom_agent: req.custom_agent,
                 orchestrator_planner: req.orchestrator_planner,
                 orchestrator_executor: req.orchestrator_executor,
+                worktree: None,
             });
         }
     }
@@ -1944,6 +1947,7 @@ impl AppCore {
                 runtime_orchestrator_executor: None,
                 rewind_context_prompt: None,
                 fork_on_next_turn: false,
+                worktree: None,
             };
             if let Some(ins) = insights {
                 apply_insights_to_session(&mut sess, ins, true);
@@ -2267,6 +2271,7 @@ impl AppCore {
                     .and_then(|s| s.runtime_orchestrator_executor.clone()),
                 rewind_context_prompt: None,
                 fork_on_next_turn: false,
+                worktree: None,
             };
             if let Some(ins) = insights {
                 apply_insights_to_session(&mut sess, ins, true);
@@ -2408,6 +2413,7 @@ impl AppCore {
             runtime_orchestrator_executor: None,
             rewind_context_prompt: None,
             fork_on_next_turn: false,
+            worktree: None,
         };
         g.sessions.insert(0, session.clone());
         drop(g);
@@ -2556,6 +2562,7 @@ impl AppCore {
                     runtime_orchestrator_executor: None,
                     rewind_context_prompt: None,
                     fork_on_next_turn: true,
+                    worktree: None,
                 }
             };
             let ret = cloned.clone();

@@ -1,4 +1,4 @@
-import { AgentSession, WorkspaceEntry } from "../../types";
+import type { AgentSession, WorkspaceEntry } from "../../types";
 
 export type IslandSurfaceMode = "workspace" | "alert";
 export type IslandModuleTabId = "agents" | "chat" | "calendar";
@@ -39,6 +39,12 @@ export function writeStoredStringList(key: string, values: string[]): void {
   try {
     localStorage.setItem(key, JSON.stringify(values));
   } catch {}
+}
+
+export function getSessionProjectPath(
+  session: Pick<AgentSession, "workspacePath" | "worktree">
+): string {
+  return session.worktree?.sourceWorkspacePath || session.workspacePath;
 }
 
 export function resolveWorkspaceLabel(

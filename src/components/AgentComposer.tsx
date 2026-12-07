@@ -16,6 +16,7 @@ import {
   FileText,
   FolderOpen,
   FolderPlus,
+  GitBranch,
   MessageSquare,
   Paperclip,
   Pencil,
@@ -509,6 +510,8 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
   const [newProject, setNewProject] = useState(false);
   const [disableSlashCommands, setDisableSlashCommands] = useState(false);
   const [jsonSchema, setJsonSchema] = useState("");
+  const [useWorktree, setUseWorktree] = useState(false);
+  const [worktreeBranch, setWorktreeBranch] = useState("");
   const [btwCard, setBtwCard] = useState<{
     question: string;
     answer: string | null;
@@ -931,6 +934,8 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       setAutocompleteDismissed(false);
       setImages([]);
       setFiles([]);
+      setUseWorktree(false);
+      setWorktreeBranch("");
       if (inputRef.current) inputRef.current.style.height = `${minTextareaH}px`;
     };
 
@@ -1085,6 +1090,9 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
             textContent: f.textContent,
           }))
         : [],
+      useWorktree: isNewChat && useWorktree ? true : undefined,
+      worktreeBranch:
+        isNewChat && useWorktree && worktreeBranch.trim() ? worktreeBranch.trim() : undefined,
     });
 
     if (res.ok) {
@@ -1428,8 +1436,35 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
         </div>
       )}
 
-      {hasAgySessionOptions && (
-        <div className="composer-option-chips" aria-label="Active AGY CLI options">
+      {(hasAgySessionOptions || (isNewChat && useWorktree)) && (
+        <div className="composer-option-chips" aria-label="Active session options">
+          {isNewChat && useWorktree && (
+            <span
+              className="composer-option-chip is-worktree"
+              title="Run this session in an isolated Git worktree branch"
+            >
+              <GitBranch size={11} />
+              <span>Isolated worktree</span>
+              <input
+                type="text"
+                className="composer-wt-branch-input"
+                placeholder="auto branch (nova/wt-…)"
+                aria-label="Worktree branch name"
+                value={worktreeBranch}
+                onChange={(e) => setWorktreeBranch(e.target.value)}
+              />
+              <button
+                type="button"
+                aria-label="Disable isolated worktree"
+                onClick={() => {
+                  setUseWorktree(false);
+                  setWorktreeBranch("");
+                }}
+              >
+                <X size={10} />
+              </button>
+            </span>
+          )}
           {remoteAgent && (
             <span
               className="composer-option-chip is-remote"
@@ -1961,6 +1996,22 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                 agentConfig={cfgForProvider}
                 onOpen={() => setAttachmentMenuOpen(false)}
               />
+            )}
+
+            {isNewChat && showControls && (
+              <button
+                type="button"
+                className={`composer-wt-toggle ${useWorktree ? "is-active" : ""}`}
+                aria-pressed={useWorktree}
+                title="Isolate edits in a dedicated Git worktree branch for parallel sessions"
+                onClick={() => {
+                  setAttachmentMenuOpen(false);
+                  setUseWorktree((prev) => !prev);
+                }}
+              >
+                <GitBranch size={12} />
+                <span>Worktree</span>
+              </button>
             )}
 
             {!isNewChat &&
