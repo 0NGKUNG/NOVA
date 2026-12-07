@@ -38,6 +38,7 @@ test("Isolated Git Worktree Mode is wired front-to-back across server, state, cl
     "/session/worktree/diff",
     "/session/worktree/merge",
     "/session/worktree/discard",
+    "/workspace/git-branch",
   ]) {
     assert.equal(serverRs.includes(route), true, `Missing route ${route} in server.rs`);
   }
@@ -55,13 +56,26 @@ test("Isolated Git Worktree Mode is wired front-to-back across server, state, cl
     "getSessionWorktreeDiff",
     "mergeSessionWorktree",
     "discardSessionWorktree",
+    "getWorkspaceGitBranch",
   ]) {
     assert.equal(clientTs.includes(fnName), true, `novaClient.ts missing ${fnName}`);
   }
 
   const composerTsx = fs.readFileSync(path.resolve("src/components/AgentComposer.tsx"), "utf8");
+  assert.equal(composerTsx.includes("WorktreePicker"), true, "AgentComposer missing WorktreePicker");
   assert.equal(composerTsx.includes("composer-wt-toggle"), true, "AgentComposer missing Worktree toggle");
   assert.equal(composerTsx.includes("worktreeBranch"), true, "AgentComposer missing worktreeBranch input");
+  assert.equal(composerTsx.includes("composer-wt-menu"), true, "WorktreePicker must use portaled Island popover");
+  assert.equal(composerTsx.includes("Work in a New Worktree"), true, "WorktreePicker must match reference phrasing");
+
+  const worktreeCss = fs.readFileSync(path.resolve("src/styles/worktree.css"), "utf8");
+  for (const forbidden of ["167, 139, 250", "var(--accent)", "#ddd6fe", "#e9d5ff"]) {
+    assert.equal(
+      worktreeCss.includes(forbidden),
+      false,
+      `worktree.css must follow monochrome Obsidian Instrument theme (found ${forbidden})`
+    );
+  }
 
   const bannerTsx = fs.readFileSync(path.resolve("src/components/WorktreeBanner.tsx"), "utf8");
   assert.equal(bannerTsx.includes("Review Diff"), true, "WorktreeBanner missing Review Diff");
