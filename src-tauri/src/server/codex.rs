@@ -1,3 +1,4 @@
+use super::http::err_response;
 use crate::state::AppCore;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -11,10 +12,7 @@ pub(super) async fn api_codex_hooks(State(core): State<AppCore>) -> impl IntoRes
     let home = crate::agents::codex_cli::resolve_active_codex_home(&settings);
     match crate::codex_hooks::inspect(home.as_deref()) {
         Ok(status) => (StatusCode::OK, Json(json!({"ok": true, "status": status}))),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": e})),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -32,10 +30,7 @@ pub(super) async fn api_set_codex_hooks(
     let home = crate::agents::codex_cli::resolve_active_codex_home(&settings);
     match crate::codex_hooks::set_installed(home.as_deref(), req.enabled) {
         Ok(status) => (StatusCode::OK, Json(json!({"ok": true, "status": status}))),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": e})),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -66,10 +61,7 @@ pub(super) async fn api_codex_admin_overview(
             StatusCode::OK,
             Json(json!({"ok": true, "overview": overview})),
         ),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": e})),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -105,10 +97,7 @@ pub(super) async fn api_codex_customization_read(
             StatusCode::OK,
             Json(json!({"ok": true, "content": content})),
         ),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": e})),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -135,10 +124,7 @@ pub(super) async fn api_codex_customization_write(
             core.broadcast_snapshot(None);
             (StatusCode::OK, Json(json!({"ok": true})))
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": e})),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -164,10 +150,7 @@ pub(super) async fn api_codex_customization_delete(
             core.broadcast_snapshot(None);
             (StatusCode::OK, Json(json!({"ok": true})))
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": e})),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -187,10 +170,7 @@ pub(super) async fn api_codex_permissions(
             core.broadcast_snapshot(None);
             (StatusCode::OK, Json(json!({"ok": true})))
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": e})),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -217,10 +197,7 @@ pub(super) async fn api_codex_mcp(
             core.broadcast_snapshot(None);
             (StatusCode::OK, Json(json!({"ok": true})))
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": e})),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -247,10 +224,7 @@ pub(super) async fn api_codex_plugin(
             core.broadcast_snapshot(None);
             (StatusCode::OK, Json(json!({"ok": true})))
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": e})),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -276,9 +250,6 @@ pub(super) async fn api_codex_storage_delete(
             core.broadcast_snapshot(None);
             (StatusCode::OK, Json(json!({"ok": true})))
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": e})),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }

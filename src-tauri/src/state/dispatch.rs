@@ -3,14 +3,14 @@
 
 use super::{
     apply_insights_to_session, clean_user_prompt, detect_git_branch_for_dir,
-    discover_transcript_path, humanize_model_name, normalize_path_key, read_transcript_insights,
+    discover_transcript_path, humanize_model_name, read_transcript_insights,
     snapshot_logs_into_latest_turn, truncate_chars, AppCore,
 };
 use crate::agents::{
     adapter_for, agy, codex_cli, AgentProvider, AgentStreamEvent, AgentTurnRequest,
 };
 use crate::models::{
-    AgentDefaultConfig, AgentSession, FileDiffPreview, FocusGroup, SessionStep, SessionTurn,
+    AgentSession, SessionTurn,
 };
 use crate::system_tools::{
     kill_owned_child_tree, save_file_attachment_to_disk, save_image_data_url_to_disk,
@@ -20,19 +20,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-pub struct WarmAgyWorker {
-    pub pid: u32,
-    pub stdin: Arc<Mutex<std::process::ChildStdin>>,
-    pub provider: AgentProvider,
-    pub account_home: Option<PathBuf>,
-    pub permission_preset: String,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    pub workspace_path: String,
-    pub turn_active: bool,
-    pub last_used_at: std::time::Instant,
-}
-
+pub use super::warm_pool::WarmAgyWorker;
+use super::warm_pool::is_warm_worker_compatible;
+use super::cli_stream::{apply_stream_file_edit, apply_stream_tool_complete, apply_stream_tool_start, ToolCompleteEvent, ToolStartEvent};
 struct NextQueuedDispatch {
     cid: String,
     ws: String,
@@ -105,38 +95,6 @@ fn run_queued_dispatch(core: &AppCore, nq: NextQueuedDispatch) {
     });
 }
 
-pub(crate) fn is_warm_worker_compatible(
-    w: &WarmAgyWorker,
-    provider: AgentProvider,
-    account_home: Option<&std::path::Path>,
-    workspace_path: &str,
-    effective_preset: &str,
-    req_model: Option<&str>,
-    req_effort: Option<&str>,
-) -> bool {
-    let same_ws = normalize_path_key(&w.workspace_path) == normalize_path_key(workspace_path);
-    let model_ok = match req_model {
-        None => true,
-        Some(rm) => w.model.as_deref() == Some(rm),
-    };
-    let effort_ok = match req_effort {
-        None => true,
-        Some(re) => {
-            w.model
-                .as_deref()
-                .is_some_and(agy::model_slug_has_effort_suffix)
-                || w.effort.as_deref() == Some(re)
-        }
-    };
-    !w.turn_active
-        && w.provider == provider
-        && w.account_home.as_deref() == account_home
-        && same_ws
-        && w.permission_preset == effective_preset
-        && model_ok
-        && effort_ok
-}
-
 pub struct DispatchPromptParams<'a> {
     pub workspace_path: &'a str,
     pub conversation_id: Option<&'a str>,
@@ -163,228 +121,6 @@ pub struct DispatchPromptParams<'a> {
     pub files: Option<&'a [crate::models::FileAttachmentInput]>,
     pub use_worktree: Option<bool>,
     pub worktree_branch: Option<&'a str>,
-}
-
-fn ensure_stream_focus_group<'a>(sess: &'a mut AgentSession, now: &str) -> &'a mut FocusGroup {
-    if sess.focus_groups.is_empty()
-        || sess
-            .focus_groups
-            .last()
-            .is_some_and(|fg| fg.ended_at.is_some())
-    {
-        sess.focus_groups.push(FocusGroup {
-            id: format!("fg-stream-{}", uuid::Uuid::new_v4().simple()),
-            title: "Working on task".into(),
-            explicit_focus: false,
-            pre_text: None,
-            started_at: now.to_string(),
-            ended_at: None,
-            steps: Vec::new(),
-        });
-    }
-    sess.focus_groups.last_mut().unwrap()
-}
-
-fn apply_stream_tool_start(
-    sess: &mut AgentSession,
-    call_id: Option<String>,
-    tool_name: String,
-    summary: String,
-    detail: Option<String>,
-    verb: String,
-    file_path: Option<String>,
-    record_step: bool,
-    now: &str,
-) {
-    sess.phase = "working".into();
-    sess.active_tool = Some(truncate_chars(&summary, 120));
-    sess.mid_process_note = Some(format!("Running {}…", truncate_chars(&summary, 100)));
-    sess.updated_at = now.to_string();
-
-    if !record_step {
-        return;
-    }
-
-    let step = SessionStep {
-        id: call_id
-            .clone()
-            .unwrap_or_else(|| format!("step-{}", uuid::Uuid::new_v4().simple())),
-        call_id: call_id.clone(),
-        step_idx: None,
-        event: "StreamToolStart".into(),
-        tool_name: Some(tool_name.clone()),
-        summary: truncate_chars(&summary, 180),
-        detail,
-        verb,
-        file_path,
-        line_range: None,
-        start_line: None,
-        added_lines: None,
-        removed_lines: None,
-        unified_diff: None,
-        status: "running".into(),
-        timestamp: now.to_string(),
-    };
-
-    let fg = ensure_stream_focus_group(sess, now);
-    if let Some(cid) = call_id.as_deref() {
-        if let Some(existing) = fg
-            .steps
-            .iter_mut()
-            .find(|s| s.call_id.as_deref() == Some(cid))
-        {
-            existing.summary = step.summary.clone();
-            existing.status = "running".into();
-            return;
-        }
-    }
-    fg.steps.push(step.clone());
-    sess.steps.insert(0, step);
-    if sess.steps.len() > 80 {
-        sess.steps.truncate(80);
-    }
-    if tool_name == "run_command" {
-        sess.commands_count = sess.commands_count.saturating_add(1);
-    }
-}
-
-fn apply_stream_tool_complete(
-    sess: &mut AgentSession,
-    call_id: Option<String>,
-    tool_name: String,
-    summary: String,
-    detail: Option<String>,
-    status: String,
-    file_path: Option<String>,
-    record_step: bool,
-    now: &str,
-) {
-    sess.active_tool = None;
-    sess.phase = "working".into();
-    sess.mid_process_note = Some(format!("Finished: {}", truncate_chars(&summary, 120)));
-    sess.updated_at = now.to_string();
-
-    if !record_step {
-        return;
-    }
-
-    let mut updated = false;
-    if let Some(cid) = call_id.as_deref() {
-        for fg in sess.focus_groups.iter_mut().rev() {
-            if let Some(st) = fg
-                .steps
-                .iter_mut()
-                .find(|s| s.call_id.as_deref() == Some(cid))
-            {
-                st.status = status.clone();
-                if detail.is_some() {
-                    st.detail = detail.clone();
-                }
-                if file_path.is_some() {
-                    st.file_path = file_path.clone();
-                }
-                updated = true;
-                break;
-            }
-        }
-        if let Some(st) = sess
-            .steps
-            .iter_mut()
-            .find(|s| s.call_id.as_deref() == Some(cid))
-        {
-            st.status = status.clone();
-            if detail.is_some() {
-                st.detail = detail.clone();
-            }
-        }
-    }
-
-    if !updated {
-        let step = SessionStep {
-            id: call_id
-                .clone()
-                .unwrap_or_else(|| format!("step-{}", uuid::Uuid::new_v4().simple())),
-            call_id,
-            step_idx: None,
-            event: "StreamToolComplete".into(),
-            tool_name: Some(tool_name.clone()),
-            summary: truncate_chars(&summary, 180),
-            detail,
-            verb: if tool_name == "edit_file" {
-                "Edited".into()
-            } else {
-                "Ran".into()
-            },
-            file_path,
-            line_range: None,
-            start_line: None,
-            added_lines: None,
-            removed_lines: None,
-            unified_diff: None,
-            status,
-            timestamp: now.to_string(),
-        };
-        let fg = ensure_stream_focus_group(sess, now);
-        fg.steps.push(step.clone());
-        sess.steps.insert(0, step);
-        if sess.steps.len() > 80 {
-            sess.steps.truncate(80);
-        }
-        if tool_name == "edit_file" {
-            sess.files_touched_count = sess.files_touched_count.saturating_add(1);
-        }
-    }
-}
-
-fn apply_stream_file_edit(
-    sess: &mut AgentSession,
-    file_path: String,
-    added_lines: usize,
-    removed_lines: usize,
-    unified_diff: String,
-    now: &str,
-) {
-    let label = std::path::Path::new(&file_path)
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| file_path.clone());
-    sess.diffs.insert(
-        0,
-        FileDiffPreview {
-            file_path: file_path.clone(),
-            added_lines,
-            removed_lines,
-            unified_diff: unified_diff.clone(),
-            timestamp: now.to_string(),
-            start_line: None,
-            undo_target: None,
-            undo_replacement: None,
-            reverted: false,
-        },
-    );
-    sess.files_touched_count = sess.files_touched_count.saturating_add(1);
-    let step = SessionStep {
-        id: format!("edit-{}", uuid::Uuid::new_v4().simple()),
-        call_id: None,
-        step_idx: None,
-        event: "StreamFileEdit".into(),
-        tool_name: Some("edit_file".into()),
-        summary: label,
-        detail: None,
-        verb: "Edited".into(),
-        file_path: Some(file_path),
-        line_range: None,
-        start_line: None,
-        added_lines: Some(added_lines),
-        removed_lines: Some(removed_lines),
-        unified_diff: Some(unified_diff),
-        status: "done".into(),
-        timestamp: now.to_string(),
-    };
-    let fg = ensure_stream_focus_group(sess, now);
-    fg.steps.push(step.clone());
-    sess.steps.insert(0, step);
-    sess.updated_at = now.to_string();
 }
 
 impl AppCore {
@@ -933,7 +669,7 @@ impl AppCore {
                 .settings
                 .agent_configs
                 .entry(provider_key)
-                .or_insert_with(AgentDefaultConfig::default);
+                .or_default();
             cfg.last_used_model = Some(req_model.clone().unwrap_or_default());
             cfg.last_used_effort = Some(req_effort.clone().unwrap_or_default());
             cfg.last_used_permission = Some(effective_preset.clone());
@@ -1608,12 +1344,14 @@ impl AppCore {
                             {
                                 apply_stream_tool_start(
                                     sess,
-                                    call_id,
-                                    tool_name,
-                                    summary,
-                                    detail,
-                                    verb,
-                                    file_path,
+                                    ToolStartEvent {
+                                        call_id,
+                                        tool_name,
+                                        summary,
+                                        detail,
+                                        verb,
+                                        file_path,
+                                    },
                                     record_stream_steps,
                                     &ev_now,
                                 );
@@ -1636,12 +1374,14 @@ impl AppCore {
                             {
                                 apply_stream_tool_complete(
                                     sess,
-                                    call_id,
-                                    tool_name,
-                                    summary,
-                                    detail,
-                                    status,
-                                    file_path,
+                                    ToolCompleteEvent {
+                                        call_id,
+                                        tool_name,
+                                        summary,
+                                        detail,
+                                        status,
+                                        file_path,
+                                    },
                                     record_stream_steps,
                                     &ev_now,
                                 );
@@ -1942,44 +1682,6 @@ impl AppCore {
         }))
     }
 
-    /// Gracefully terminates all warm persistent worker processes, ACP workers, and background PIDs.
-    pub fn shutdown_warm_workers(&self) {
-        let mut pids: Vec<u32> = Vec::new();
-        {
-            let mut g = self.inner.lock().unwrap();
-            for (_, w) in g.warm_workers.drain() {
-                if !pids.contains(&w.pid) {
-                    pids.push(w.pid);
-                }
-            }
-            for (_, w) in g.acp_workers.drain() {
-                let p = w.client.pid();
-                if !pids.contains(&p) {
-                    pids.push(p);
-                }
-            }
-            for (_, p) in g.bg_pids.drain() {
-                if !pids.contains(&p) {
-                    pids.push(p);
-                }
-            }
-        }
-        {
-            let mut tasks = self.dev_tasks.lock().unwrap();
-            for (_, t) in tasks.drain() {
-                if let Some(p) = t.lock().unwrap().info.pid {
-                    if !pids.contains(&p) {
-                        pids.push(p);
-                    }
-                }
-            }
-        }
-        crate::system_tools::set_process_keep_awake(false);
-        for pid in pids {
-            let _ = kill_owned_child_tree(pid);
-        }
-        let _ = crate::agy_admin::stop_agy_mic_serve();
-    }
 }
 
 pub(crate) fn compute_hooks_active_for_provider(

@@ -4,14 +4,13 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
+use crate::admin_common::{AdminEntry, AdminMcpServer, AdminStorage};
+use crate::fs_utils::{installed_hook_exe_path, path_inside, user_home_dir};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 fn home() -> Result<PathBuf, String> {
-    std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
-        .ok_or_else(|| "USERPROFILE is unavailable".into())
+    user_home_dir().ok_or_else(|| "USERPROFILE is unavailable".into())
 }
 
 fn resolve_config_dir(config_dir: Option<&Path>) -> Result<PathBuf, String> {
@@ -20,7 +19,7 @@ fn resolve_config_dir(config_dir: Option<&Path>) -> Result<PathBuf, String> {
         .ok_or_else(|| "Could not determine the active NOVA Claude profile directory".to_string())
 }
 
-fn config_path(config_dir: Option<&Path>) -> Result<PathBuf, String> {
+pub(crate) fn config_path(config_dir: Option<&Path>) -> Result<PathBuf, String> {
     Ok(resolve_config_dir(config_dir)?.join("settings.json"))
 }
 
@@ -28,12 +27,11 @@ fn claude_json_path(config_dir: Option<&Path>) -> Result<PathBuf, String> {
     Ok(resolve_config_dir(config_dir)?.join(".claude.json"))
 }
 
-fn hook_binary() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .map(|p| p.join("NOVA/bin/nova-hook.exe"))
-        .filter(|p| p.is_file())
+pub(crate) fn hook_binary() -> Option<PathBuf> {
+    Some(installed_hook_exe_path()).filter(|p| p.is_file())
 }
+
+pub use crate::claude_hooks::{are_hooks_installed, preview_hooks, set_hooks};
 
 pub fn desktop_paths() -> Vec<PathBuf> {
     let mut v = Vec::new();
@@ -48,22 +46,9 @@ pub fn desktop_paths() -> Vec<PathBuf> {
     v
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ClaudeAdminEntry {
-    pub name: String,
-    pub path: String,
-    pub scope: String,
-    pub size_bytes: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub modified: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub enabled: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub customization_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
-}
+pub type ClaudeAdminEntry = AdminEntry;
+pub type ClaudeMcpServer = AdminMcpServer;
+pub type ClaudeStorage = AdminStorage;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -75,28 +60,6 @@ pub struct ClaudePermissions {
     pub ask: Vec<String>,
     #[serde(default)]
     pub deny: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ClaudeMcpServer {
-    pub name: String,
-    pub transport: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub command: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-    #[serde(default)]
-    pub args: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct ClaudeStorage {
-    pub count: usize,
-    pub total_bytes: u64,
-    #[serde(default)]
-    pub items: Vec<ClaudeAdminEntry>,
 }
 
 #[derive(Serialize)]
@@ -122,31 +85,6 @@ pub struct Overview {
     pub mcp_servers: Vec<ClaudeMcpServer>,
     pub permissions: ClaudePermissions,
     pub storage: ClaudeStorage,
-}
-
-fn path_inside(path: &Path, root: &Path) -> bool {
-    let normalize = |target: &Path| -> Option<PathBuf> {
-        let mut prefix = Vec::new();
-        let mut tail = Vec::new();
-        let mut cur = target;
-        while !cur.exists() {
-            let name = cur.file_name()?.to_os_string();
-            tail.push(name);
-            cur = cur.parent()?;
-        }
-        let mut base = fs::canonicalize(cur).ok()?;
-        for part in tail.into_iter().rev() {
-            base.push(part);
-        }
-        for comp in base.components() {
-            prefix.push(comp);
-        }
-        Some(prefix.into_iter().collect())
-    };
-    let (Some(p), Some(r)) = (normalize(path), normalize(root)) else {
-        return false;
-    };
-    p.starts_with(r)
 }
 
 fn safe_relative_name(raw: &str) -> Result<String, String> {
@@ -182,38 +120,6 @@ fn safe_identifier(raw: &str, kind: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
-fn backup_file(path: &Path) -> Result<(), String> {
-    if !path.is_file() {
-        return Ok(());
-    }
-    let Some(parent) = path.parent() else {
-        return Ok(());
-    };
-    let fname = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("file");
-    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S-%3f");
-    let backup = parent.join(format!("{fname}.nova-backup-{stamp}"));
-    fs::copy(path, &backup).map_err(|e| format!("Could not back up {fname}: {e}"))?;
-    let mut old: Vec<_> = fs::read_dir(parent)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| {
-            e.file_name()
-                .to_string_lossy()
-                .starts_with(&format!("{fname}.nova-backup-"))
-        })
-        .collect();
-    old.sort_by_key(|e| e.metadata().and_then(|m| m.modified()).ok());
-    while old.len() > 12 {
-        let e = old.remove(0);
-        let _ = fs::remove_file(e.path());
-    }
-    Ok(())
-}
-
 fn read_json_object(path: &Path) -> Result<Value, String> {
     if !path.exists() {
         return Ok(json!({}));
@@ -231,7 +137,7 @@ fn write_json_object(path: &Path, val: &Value) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Could not create directory: {e}"))?;
     }
-    backup_file(path)?;
+    crate::fs_utils::backup_and_prune(path, 12)?;
     let bytes = serde_json::to_vec_pretty(val).map_err(|e| e.to_string())?;
     fs::write(path, bytes).map_err(|e| format!("Could not write {}: {e}", path.display()))
 }
@@ -411,27 +317,6 @@ fn collect_storage_jsonl(dir: &Path, out: &mut Vec<ClaudeAdminEntry>) {
             }
         }
     }
-}
-
-/// Fast non-blocking check for whether NOVA's Claude hooks are configured in `config_dir/settings.json`.
-pub fn are_hooks_installed(config_dir: Option<&Path>) -> bool {
-    let Ok(p) = config_path(config_dir) else {
-        return false;
-    };
-    let Ok(bytes) = fs::read(&p) else {
-        return false;
-    };
-    let Ok(settings) = serde_json::from_slice::<Value>(&bytes) else {
-        return false;
-    };
-    settings
-        .pointer("/hooks")
-        .and_then(Value::as_object)
-        .map(|o| {
-            o.values()
-                .any(|x| x.to_string().contains("--source claude"))
-        })
-        .unwrap_or(false)
 }
 
 pub fn inspect_with_workspace(
@@ -618,10 +503,6 @@ pub fn inspect_with_workspace(
     })
 }
 
-pub fn inspect(config_dir: Option<&Path>) -> Result<Overview, String> {
-    inspect_with_workspace(config_dir, None)
-}
-
 pub fn collect_workspace_skills(
     config_dir: Option<&Path>,
     workspace: Option<&str>,
@@ -756,7 +637,7 @@ pub fn write_customization(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    backup_file(&path)?;
+    crate::fs_utils::backup_and_prune(&path, 12)?;
     fs::write(path, content).map_err(|e| format!("Could not save customization: {e}"))
 }
 
@@ -770,7 +651,7 @@ pub fn delete_customization(
     let cfg_root = resolve_config_dir(config_dir)?;
     let (path, _) = customization_target(&cfg_root, workspace, kind, scope, name)?;
     if path.is_file() {
-        backup_file(&path)?;
+        crate::fs_utils::backup_and_prune(&path, 12)?;
         fs::remove_file(path).map_err(|e| format!("Could not delete customization: {e}"))?;
     }
     Ok(())
@@ -928,162 +809,6 @@ pub fn remove_storage_session(config_dir: Option<&Path>, session_id: &str) -> Re
         let _ = fs::remove_dir_all(&companion_dir);
     }
     Ok(())
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HookReq {
-    pub install: bool,
-}
-
-pub fn preview_hooks(install: bool, config_dir: Option<&Path>) -> Result<String, String> {
-    let p = config_path(config_dir)?;
-    let mut root = if p.exists() {
-        serde_json::from_slice::<Value>(&fs::read(&p).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?
-    } else {
-        json!({})
-    };
-    if !root.is_object() {
-        return Err("Claude settings root must be a JSON object".into());
-    }
-    let binary = hook_binary().ok_or("NOVA hook binary is missing; build and sync it first")?;
-    let cmd = format!(
-        "\"{}\" --source claude",
-        binary.display().to_string().replace('\\', "/")
-    );
-    let events = [
-        "PreToolUse",
-        "PostToolUse",
-        "Notification",
-        "Stop",
-        "SubagentStop",
-    ];
-    if install {
-        let hooks = root
-            .as_object_mut()
-            .unwrap()
-            .entry("hooks")
-            .or_insert_with(|| json!({}));
-        if !hooks.is_object() {
-            return Err("Claude hooks must be an object".into());
-        }
-        for event in events {
-            let list = hooks
-                .as_object_mut()
-                .unwrap()
-                .entry(event)
-                .or_insert_with(|| json!([]));
-            if !list.is_array() {
-                return Err(format!("Claude hooks.{event} must be an array"));
-            }
-            if !list
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|x| x.to_string().contains("--source claude"))
-            {
-                list.as_array_mut()
-                    .unwrap()
-                    .push(json!({"matcher":"*","hooks":[{"type":"command","command":cmd}]}));
-            }
-        }
-    } else if let Some(h) = root.get_mut("hooks").and_then(Value::as_object_mut) {
-        for e in events {
-            if let Some(a) = h.get_mut(e).and_then(Value::as_array_mut) {
-                a.retain(|x| !x.to_string().contains("--source claude"));
-            }
-        }
-    }
-    let before = fs::read_to_string(&p).unwrap_or_else(|_| "{}".into());
-    let after = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
-    let a = before.lines().collect::<Vec<_>>();
-    let b = after.lines().collect::<Vec<_>>();
-    let mut out = format!(
-        "--- a/settings.json\n+++ b/settings.json\n@@ -1,{} +1,{} @@\n",
-        a.len(),
-        b.len()
-    );
-    for l in a {
-        out.push('-');
-        out.push_str(l);
-        out.push('\n')
-    }
-    for l in b {
-        out.push('+');
-        out.push_str(l);
-        out.push('\n')
-    }
-    Ok(out)
-}
-
-pub fn set_hooks(install: bool, config_dir: Option<&Path>) -> Result<Value, String> {
-    let p = config_path(config_dir)?;
-    let mut root = if p.exists() {
-        serde_json::from_slice::<Value>(&fs::read(&p).map_err(|e| e.to_string())?)
-            .map_err(|e| format!("Invalid Claude settings JSON: {e}"))?
-    } else {
-        json!({})
-    };
-    if !root.is_object() {
-        return Err("Claude settings root must be a JSON object".into());
-    }
-    let binary = hook_binary().ok_or("NOVA hook binary is missing; build and sync it first")?;
-    let cmd = format!(
-        "\"{}\" --source claude",
-        binary.display().to_string().replace('\\', "/")
-    );
-    let events = [
-        "PreToolUse",
-        "PostToolUse",
-        "Notification",
-        "Stop",
-        "SubagentStop",
-    ];
-    if install {
-        let hooks = root
-            .as_object_mut()
-            .unwrap()
-            .entry("hooks")
-            .or_insert_with(|| json!({}));
-        if !hooks.is_object() {
-            return Err("Claude hooks setting must be an object".into());
-        }
-        for event in events {
-            let arr = hooks
-                .as_object_mut()
-                .unwrap()
-                .entry(event)
-                .or_insert_with(|| json!([]));
-            if !arr.is_array() {
-                return Err(format!("Claude hooks.{event} must be an array"));
-            }
-            let list = arr.as_array_mut().unwrap();
-            if !list
-                .iter()
-                .any(|x| x.to_string().contains("--source claude"))
-            {
-                list.push(json!({"matcher":"*","hooks":[{"type":"command","command":cmd}]}));
-            }
-        }
-    } else if let Some(hooks) = root.get_mut("hooks").and_then(Value::as_object_mut) {
-        for event in events {
-            if let Some(arr) = hooks.get_mut(event).and_then(Value::as_array_mut) {
-                arr.retain(|x| !x.to_string().contains("--source claude"));
-            }
-        }
-    }
-    let parent = p.parent().unwrap();
-    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    backup_file(&p)?;
-    fs::write(
-        &p,
-        serde_json::to_vec_pretty(&root).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| format!("Could not replace Claude settings: {e}"))?;
-    Ok(
-        json!({"ok":true,"installed":install,"path":p,"preview":"NOVA Claude Code hook entries updated; existing settings and unrelated hooks preserved."}),
-    )
 }
 
 #[cfg(test)]

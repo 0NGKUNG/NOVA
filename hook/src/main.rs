@@ -243,7 +243,7 @@ fn normalize_payload(
             "session-id",
         ],
     )
-    .unwrap_or_else(|| format!("session-{}", &workspace_path));
+    .unwrap_or_else(|| format!("session-{}", workspace_path));
 
     let tool_obj = payload
         .get("toolCall")

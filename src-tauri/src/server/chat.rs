@@ -1,3 +1,4 @@
+use super::http::err_response;
 use crate::chat::{
     get_chat_secrets_status, list_local_models, load_chat_threads, save_chat_threads,
     set_chat_secret, start_chat_turn, stop_chat_run, test_chat_provider, ChatSendRequest,
@@ -26,10 +27,7 @@ pub(super) async fn api_save_chat_threads(
 ) -> impl IntoResponse {
     match save_chat_threads(&req.threads) {
         Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
 
@@ -42,10 +40,7 @@ pub(super) async fn api_chat_send(
             StatusCode::OK,
             Json(serde_json::to_value(started).unwrap_or_else(|_| json!({ "ok": true }))),
         ),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -78,10 +73,7 @@ pub(super) async fn api_chat_set_secret(Json(req): Json<ChatSecretSetReq>) -> im
             StatusCode::OK,
             Json(json!({ "ok": true, "status": status })),
         ),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -112,10 +104,7 @@ pub(super) async fn api_chat_test(
             StatusCode::OK,
             Json(json!({ "ok": true, "latencyMs": latency_ms, "message": message })),
         ),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -136,9 +125,6 @@ pub(super) async fn api_chat_local_models(
             StatusCode::OK,
             Json(json!({ "ok": true, "models": models })),
         ),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }

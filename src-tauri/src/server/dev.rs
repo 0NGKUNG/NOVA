@@ -1,3 +1,4 @@
+use super::http::err_response;
 use crate::dev_tools::{
     discover_project_scripts, fetch_gh_failed_run_log, fetch_gh_overview, fetch_git_workspace,
     get_dev_task_logs, inspect_git_workspaces, kill_dev_process, list_dev_tasks,
@@ -84,10 +85,7 @@ pub(super) async fn api_dev_runtime(
 
     match res {
         Ok(overview) => (StatusCode::OK, Json(json!({ "ok": true, "runtime": overview }))),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": format!("Runtime scan failed: {e}") })),
-        ),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, format!("Runtime scan failed: {e}")),
     }
 }
 
@@ -99,14 +97,8 @@ pub(super) struct KillPidReq {
 pub(super) async fn api_dev_runtime_kill(Json(req): Json<KillPidReq>) -> impl IntoResponse {
     match tokio::task::spawn_blocking(move || kill_dev_process(req.pid)).await {
         Ok(Ok(())) => (StatusCode::OK, Json(json!({ "ok": true }))),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
@@ -129,14 +121,8 @@ pub(super) async fn api_dev_script_start(
     .await
     {
         Ok(Ok(task)) => (StatusCode::OK, Json(json!({ "ok": true, "task": task }))),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
@@ -153,14 +139,8 @@ pub(super) async fn api_dev_script_stop(
     let tasks_map = core.dev_tasks.clone();
     match tokio::task::spawn_blocking(move || stop_dev_script(&tasks_map, &req.task_id)).await {
         Ok(Ok(())) => (StatusCode::OK, Json(json!({ "ok": true }))),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
@@ -176,10 +156,7 @@ pub(super) async fn api_dev_script_logs(
 ) -> impl IntoResponse {
     match get_dev_task_logs(&core.dev_tasks, &q.task_id) {
         Ok(task) => (StatusCode::OK, Json(json!({ "ok": true, "task": task }))),
-        Err(e) => (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::NOT_FOUND, e),
     }
 }
 
@@ -195,14 +172,8 @@ pub(super) async fn api_dev_docker_action(Json(req): Json<DockerActionReq>) -> i
         .await
     {
         Ok(Ok(output)) => (StatusCode::OK, Json(json!({ "ok": true, "output": output }))),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
@@ -234,10 +205,7 @@ pub(super) async fn api_dev_git_status(
     }
     match tokio::task::spawn_blocking(move || inspect_git_workspaces(&paths)).await {
         Ok(repos) => (StatusCode::OK, Json(json!({ "ok": true, "repos": repos }))),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        ),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
@@ -255,14 +223,8 @@ pub(super) async fn api_dev_git_diff(Json(req): Json<GitDiffReq>) -> impl IntoRe
     .await
     {
         Ok(Ok(diff)) => (StatusCode::OK, Json(json!({ "ok": true, "diff": diff }))),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
@@ -275,14 +237,8 @@ pub(super) struct WorkspacePathReq {
 pub(super) async fn api_dev_git_fetch(Json(req): Json<WorkspacePathReq>) -> impl IntoResponse {
     match tokio::task::spawn_blocking(move || fetch_git_workspace(&req.workspace_path)).await {
         Ok(Ok(msg)) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
@@ -302,14 +258,8 @@ pub(super) async fn api_dev_git_worktree_prune(
     .await
     {
         Ok(Ok(msg)) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
@@ -324,20 +274,14 @@ pub(super) struct OpenExplorerReq {
 pub(super) async fn api_dev_open_explorer(Json(req): Json<OpenExplorerReq>) -> impl IntoResponse {
     match open_in_explorer(&req.path, req.select_file) {
         Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
 pub(super) async fn api_dev_gh_overview(Json(req): Json<WorkspacePathReq>) -> impl IntoResponse {
     match tokio::task::spawn_blocking(move || fetch_gh_overview(&req.workspace_path)).await {
         Ok(overview) => (StatusCode::OK, Json(json!({ "ok": true, "gh": overview }))),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        ),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
@@ -353,13 +297,7 @@ pub(super) async fn api_dev_gh_run_log(Json(req): Json<GhRunLogReq>) -> impl Int
         .await
     {
         Ok(Ok(log)) => (StatusCode::OK, Json(json!({ "ok": true, "log": log }))),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
