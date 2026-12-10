@@ -13,14 +13,7 @@ import {
   parseDateKey,
   stepDateKey,
 } from "./calendarStore";
-
-export type NovaNotificationKind =
-  | "approval"
-  | "question"
-  | "calendar"
-  | "focus_done"
-  | "agent_done"
-  | "dev_event";
+import { formatRelativeTime } from "./timeFormat";
 
 export interface DevEventNotification {
   id: string;
@@ -281,13 +274,5 @@ export function formatCalendarCountdown(
 }
 
 export function formatRelativeAgo(timestampMs: number, nowMs: number = Date.now()): string {
-  if (!Number.isFinite(timestampMs)) return "";
-  const diffSec = Math.max(0, Math.floor((nowMs - timestampMs) / 1000));
-  if (diffSec < 60) return "Just now";
-  const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
+  return formatRelativeTime(timestampMs, { style: "ago", nowMs });
 }

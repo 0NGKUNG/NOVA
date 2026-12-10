@@ -1,4 +1,5 @@
 import { PastCliSession } from "../types";
+import { normalizePathKey, pathBasename } from "./pathUtils";
 
 /** Visible recent project chips shown before clicking "+N more". */
 export const HISTORY_VISIBLE_PROJECTS_DEFAULT = 4;
@@ -29,18 +30,13 @@ export interface HistoryProjectChip {
 }
 
 export function normalizeHistoryProjectKey(cwd?: string | null): string {
-  const trimmed = (cwd || "").trim().replace(/[\\/]+$/, "");
-  if (!trimmed) return "";
-  return trimmed.replace(/\\/g, "/").toLowerCase();
+  return normalizePathKey(cwd);
 }
 
 export function getHistoryProjectName(cwd?: string, explicitName?: string): string {
   const cleanExplicit = explicitName?.trim();
   if (cleanExplicit) return cleanExplicit;
-  const trimmed = (cwd || "").trim().replace(/[\\/]+$/, "");
-  if (!trimmed) return "";
-  const parts = trimmed.split(/[\\/]/);
-  return parts[parts.length - 1] || trimmed;
+  return pathBasename(cwd);
 }
 
 /**

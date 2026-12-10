@@ -5,6 +5,7 @@ import type {
   DevHardwareSnapshot,
   DevRuntimeOverview,
 } from "../types";
+import { BYTES_PER_GIB } from "./formatBytes";
 
 let cachedDevRuntime: DevRuntimeOverview | null = null;
 let cachedDevGit: DevGitRepoStatus[] = [];
@@ -41,8 +42,8 @@ export function setCachedDevGh(workspacePath: string, overview: DevGhOverview): 
 export function formatHardwareCompact(hw?: DevHardwareSnapshot | null): string {
   if (!hw || hw.memoryTotalBytes <= 0) return "CPU — · RAM —";
   const cpu = Math.round(Math.max(0, Math.min(100, hw.cpuPercent || 0)));
-  const usedGb = hw.memoryUsedBytes / (1024 * 1024 * 1024);
-  const totalGb = hw.memoryTotalBytes / (1024 * 1024 * 1024);
+  const usedGb = hw.memoryUsedBytes / BYTES_PER_GIB;
+  const totalGb = hw.memoryTotalBytes / BYTES_PER_GIB;
   const ramStr = `${usedGb.toFixed(usedGb >= 10 ? 0 : 1)}/${totalGb.toFixed(0)}G`;
   if (hw.gpuPercent != null && Number.isFinite(hw.gpuPercent)) {
     return `CPU ${cpu}% · RAM ${ramStr} · GPU ${Math.round(hw.gpuPercent)}%`;

@@ -392,7 +392,6 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
           {!compact && (
             <span className="nova-qcard-icon-wrap" aria-hidden="true">
               <HelpCircle size={15} />
-              <span className="nova-qcard-unread-dot" />
             </span>
           )}
           <span className="nova-qcard-question">{currentQ.question}</span>

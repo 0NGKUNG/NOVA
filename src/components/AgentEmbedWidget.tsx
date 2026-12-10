@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ExternalLink, Loader2, Maximize2, Minimize2, RotateCw } from "lucide-react";
 import { getApiBase, novaApi } from "../lib/novaClient";
+import { pathBasename } from "../lib/pathUtils";
 
 export function normalizeEmbedSrcPath(rawSrc: string): string {
   const trimmed = rawSrc.trim();
@@ -40,7 +41,7 @@ export const AgentEmbedWidget: React.FC<AgentEmbedWidgetProps> = ({
   );
   const resolvedPath = useMemo(() => normalizeEmbedSrcPath(srcPath), [srcPath]);
   const fileLabel = useMemo(
-    () => title || resolvedPath.split(/[/\\]/).pop() || "widget.html",
+    () => title || pathBasename(resolvedPath, "widget.html"),
     [title, resolvedPath]
   );
 

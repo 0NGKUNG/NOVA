@@ -118,7 +118,6 @@ export const AlertNotificationSurface: React.FC<AlertNotificationSurfaceProps> =
           <div className="nova-alert-orb-slot" aria-hidden="true" />
           <div ref={identityMetaRef} className="nova-alert-meta">
             <span className={`nova-alert-source ${isCliOrigin ? "is-nova" : "is-app"}`}>
-              <span className="nova-alert-source-dot" aria-hidden="true" />
               {sourceLabel}
             </span>
             <span className="nova-alert-kind">{kindLabel}</span>

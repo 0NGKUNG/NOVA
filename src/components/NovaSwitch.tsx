@@ -57,7 +57,6 @@ export const SettingRow: React.FC<SettingRowProps> = ({
 interface StatusBannerProps {
   tone?: "info" | "success" | "error";
   message: string;
-  durationMs?: number;
   onDismiss?: () => void;
 }
 
@@ -82,7 +81,6 @@ function getToastPortalHost(): HTMLElement | null {
 export const StatusBanner: React.FC<StatusBannerProps> = ({
   tone = "info",
   message,
-  durationMs,
   onDismiss,
 }) => {
   const [exiting, setExiting] = useState(false);
@@ -93,8 +91,7 @@ export const StatusBanner: React.FC<StatusBannerProps> = ({
   onDismissRef.current = onDismiss;
   const exitTimerRef = useRef<number | null>(null);
 
-  const effectiveDurationMs =
-    durationMs ?? (tone === "error" ? 5500 : 3600);
+  const effectiveDurationMs = tone === "error" ? 5500 : 3600;
 
   const triggerDismiss = useCallback(() => {
     if (exitTimerRef.current !== null) return;
@@ -159,9 +156,3 @@ export const StatusBanner: React.FC<StatusBannerProps> = ({
   const portalHost = getToastPortalHost();
   return portalHost ? createPortal(content, portalHost) : content;
 };
-
-export {
-  NovaSelect,
-  type NovaSelectOption,
-  type NovaSelectProps,
-} from "./NovaSelect";

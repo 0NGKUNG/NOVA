@@ -169,25 +169,6 @@ export const DEFAULT_CHAT_PERSONAS: ChatPersonaPreset[] = [
   },
 ];
 
-export const PERSONA_STARTER_PROMPTS: Record<string, string[]> = {
-  general: [
-    "Summarize the trade-offs between REST and GraphQL",
-    "Help me brainstorm a clean architecture for a side project",
-  ],
-  study: [
-    "Explain Dijkstra vs Bellman-Ford with intuition & Big-O",
-    "Walk me through database normalization (1NF → 3NF) with an example",
-  ],
-  bilingual: [
-    "ช่วยสรุปและแปลข้อความนี้เป็นภาษาไทยแบบอ่านง่าย",
-    "Proofread this English email/message and make it sound natural",
-  ],
-  code: [
-    "Explain why this async function has a race condition",
-    "Review this SQL query and suggest how to index it",
-  ],
-};
-
 export function getChatProviderDescriptor(id: string): ChatProviderDescriptor {
   return (
     CHAT_PROVIDER_CATALOG.find((p) => p.id === id) ?? CHAT_PROVIDER_CATALOG[0]

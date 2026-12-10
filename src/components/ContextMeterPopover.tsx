@@ -151,7 +151,7 @@ export const ContextMeterPopover: React.FC<ContextMeterPopoverProps> = ({
               }}
             >
               <Minimize2 size={12} />
-              <span>Compact context (/compact)</span>
+              <span>Compact context</span>
             </button>
           </div>,
           document.body

@@ -1,85 +1,36 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import {
-  CalendarCheck2,
-  CalendarDays,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  ExternalLink,
-  Plus,
-  X,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { CalendarItem, CalendarRepeatSlot, CalendarWeekStart, NovaSettings } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { useCloseWhenIslandFolds, useIslandHoverRegion } from "./IslandPopover";
-import { NovaSwitch } from "./NovaSwitch";
 import { RepeatSubtabIcon } from "./NovaIcons";
 import { TabStage } from "./TabStage";
 import {
   buildMonthGridCells,
   CALENDAR_COLORS,
-  CalendarOccurrence,
-  describeTimeMode,
-  extractNoteUrl,
   formatLocalDateKey,
-  formatRepeatBadge,
-  formatTimeSpan,
-  FULL_DAYS,
-  getCalendarDotsForDate,
   getDayOrder,
   getOccurrencesForDate,
-  getTimeSortMinutes,
   isRepeatingCalendarItem,
   loadCachedCalendarItems,
   normalizeCalendarDotTags,
   normalizeCalendarTags,
   parseDateKey,
   saveCachedCalendarItems,
-  SHORT_DAY_2,
-  SHORT_DAYS,
   SHORT_MONTHS,
   stepDateKey,
 } from "../lib/calendarStore";
+import { CalendarMonthGrid } from "./calendar/CalendarMonthGrid";
+import {
+  CalendarRepeatManager,
+  type RepeatGroupMode,
+} from "./calendar/CalendarRepeatManager";
+import {
+  CalendarEventModal,
+  type CalendarModalState,
+} from "./calendar/CalendarEventModal";
 
 type CalendarView = "month" | "repeat";
-type RepeatGroupMode = "tag" | "day";
-
-interface RepeatSlotDraft {
-  days: number[];
-  start: string;
-  end: string;
-  note: string;
-}
-
-type CalendarModalState =
-  | {
-      mode: "view";
-      itemId: string;
-      slotIdx: number;
-      dateKey: string;
-    }
-  | {
-      mode: "normal";
-      itemId: string | null;
-      dateKey: string;
-      title: string;
-      start: string;
-      end: string;
-      note: string;
-      color: string;
-      gcal: boolean;
-    }
-  | {
-      mode: "repeat";
-      itemId: string | null;
-      title: string;
-      tag: string;
-      color: string;
-      gcal: boolean;
-      slots: RepeatSlotDraft[];
-    };
 
 export interface CalendarPanelProps {
   settings: NovaSettings;
@@ -513,120 +464,6 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
     setFormError(null);
   }, [commitItems, items, modalState]);
 
-  const renderAgendaRows = (occurrences: CalendarOccurrence[], compact: boolean) => {
-    if (occurrences.length === 0) {
-      return (
-        <div className="nova-cal-empty">
-          <span className="nova-cal-empty-ico" aria-hidden="true">
-            <CalendarCheck2 size={16} />
-          </span>
-          <span>Nothing scheduled for {SHORT_DAYS[focusedDateObj.getDay()]}</span>
-        </div>
-      );
-    }
-    return occurrences.map((occ) => {
-      const it = occ.item;
-      const isDone = Boolean(it.doneDates?.[occ.doneKey]);
-      const timeStr = formatTimeSpan(occ.start, occ.end, use12Hour);
-      const noteUrl = extractNoteUrl(occ.note);
-      const chkColor = it.color || CALENDAR_COLORS[0];
-      return (
-        <div
-          key={`${it.id}:${occ.slotIdx}`}
-          className="nova-cal-row"
-          role="button"
-          tabIndex={0}
-          onClick={() =>
-            setModalState({
-              mode: "view",
-              itemId: it.id,
-              slotIdx: occ.slotIdx,
-              dateKey: focusedDateKey,
-            })
-          }
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              setModalState({
-                mode: "view",
-                itemId: it.id,
-                slotIdx: occ.slotIdx,
-                dateKey: focusedDateKey,
-              });
-            }
-          }}
-        >
-          <div className="nova-cal-row-main">
-            <button
-              type="button"
-              className={`nova-cal-check ${isDone ? "is-checked" : ""}`}
-              style={
-                {
-                  "--chk": chkColor,
-                  "--chk-border": `${chkColor}99`,
-                  "--chk-hover": `${chkColor}26`,
-                } as React.CSSProperties
-              }
-              aria-label={isDone ? `Mark ${it.title} not done` : `Mark ${it.title} done`}
-              onClick={(e) => {
-                e.stopPropagation();
-                handleToggleDone(it.id, occ.doneKey);
-              }}
-            >
-              <span className="nova-cal-check-box">
-                <svg
-                  className="nova-cal-check-svg"
-                  width="10"
-                  height="10"
-                  viewBox="0 0 12 12"
-                  fill="none"
-                  stroke="#08080b"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M2.2 6.3 4.8 8.9 9.8 3.5" />
-                </svg>
-              </span>
-            </button>
-
-            {timeStr && (
-              <span className={`nova-cal-row-time ${compact ? "is-compact" : ""}`}>
-                {compact ? occ.start : timeStr}
-              </span>
-            )}
-
-            <span className={`nova-cal-row-title ${isDone ? "is-done" : ""}`}>{it.title}</span>
-
-            {!compact && occ.note && !noteUrl && (
-              <span className="nova-cal-row-note">· {occ.note}</span>
-            )}
-          </div>
-
-          <div className="nova-cal-row-trail">
-            {occ.isRep && (
-              <span className="nova-cal-repeat-mark" title="Repeating">
-                <RepeatSubtabIcon active={false} size={12} />
-              </span>
-            )}
-            {noteUrl && (
-              <button
-                type="button"
-                className="nova-cal-row-link"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void novaApi.openExternalUrl(noteUrl);
-                }}
-              >
-                Open <ExternalLink size={10} />
-              </button>
-            )}
-          </div>
-        </div>
-      );
-    });
-  };
-
   const repeatingItems = useMemo(
     () =>
       items
@@ -639,594 +476,6 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
         }),
     [calendarTags, items, repFilterTag]
   );
-
-  // Build portaled floating modal (floats cleanly above & taller than NOVA Island!)
-  const renderPortaledModal = () => {
-    if (!modalState || typeof document === "undefined") return null;
-
-    let body: React.ReactNode = null;
-    const isWide = modalState.mode === "repeat";
-
-    if (modalState.mode === "view") {
-      const it = items.find((x) => x.id === modalState.itemId);
-      if (!it) return null;
-      const rep = isRepeatingCalendarItem(it);
-      const slot = rep ? it.slots?.[modalState.slotIdx] ?? it.slots?.[0] : null;
-      const dt = parseDateKey(modalState.dateKey);
-      const dateLabel = `${SHORT_DAYS[dt.getDay()]}, ${SHORT_MONTHS[dt.getMonth()]} ${dt.getDate()}`;
-      const timeStr =
-        formatTimeSpan(rep ? slot?.start : it.start, rep ? slot?.end : it.end, use12Hour) ||
-        "All day";
-      const noteText = rep ? slot?.note || "" : it.note || "";
-      const noteUrl = extractNoteUrl(noteText);
-
-      body = (
-        <div className="nova-cal-modal-stack">
-          <div className="nova-cal-modal-head">
-            <div className="nova-cal-modal-title-row">
-              <span className="nova-cal-dot" style={{ background: it.color || CALENDAR_COLORS[0] }} />
-              <div className="nova-cal-modal-title">{it.title}</div>
-              {rep && it.tag && <span className="nova-cal-tag-pill">{it.tag}</span>}
-            </div>
-            <button
-              type="button"
-              className="nova-cal-icon-btn"
-              aria-label="Close"
-              onClick={() => setModalState(null)}
-            >
-              <X size={14} />
-            </button>
-          </div>
-
-          <div className="nova-cal-event-details">
-            <div className="nova-cal-event-when">
-              <span className="nova-cal-event-icon" aria-hidden="true">
-                <CalendarDays size={16} />
-              </span>
-              <div className="nova-cal-event-when-copy">
-                <span className="nova-cal-event-date">{dateLabel}</span>
-                <span className="nova-cal-event-time">{timeStr}</span>
-              </div>
-            </div>
-            {noteText && (
-              <div className="nova-cal-event-note">
-                <span className="nova-cal-event-note-label">Note</span>
-                <div className="nova-cal-info-note-val">
-                  <span>{noteText}</span>
-                  {noteUrl && (
-                    <button
-                      type="button"
-                      className="nova-cal-row-link"
-                      onClick={() => void novaApi.openExternalUrl(noteUrl)}
-                    >
-                      Open <ExternalLink size={10} />
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-            <div className="nova-cal-event-sync">
-              <span className={`nova-cal-event-sync-dot ${it.gcal ? "is-synced" : ""}`} />
-              <span>{it.gcal ? "Synced with Google Calendar" : "Only on this device"}</span>
-            </div>
-          </div>
-
-          <div className="nova-cal-modal-foot">
-            <button
-              type="button"
-              className="nova-btn nova-btn-deny nova-btn-xs"
-              onClick={() => handleDeleteItem(it.id)}
-            >
-              Delete
-            </button>
-            <button
-              type="button"
-              className="nova-btn nova-btn-primary nova-btn-xs"
-              onClick={() => {
-                if (rep) openRepeatModal(it);
-                else openNormalModal(it);
-              }}
-            >
-              Edit
-            </button>
-          </div>
-        </div>
-      );
-    } else if (modalState.mode === "repeat") {
-      body = (
-        <div className="nova-cal-modal-stack">
-          <div className="nova-cal-modal-head">
-            <span className="nova-cal-modal-title">
-              {modalState.itemId ? "Edit Repeat" : "New Repeat"}
-            </span>
-            <div className="nova-cal-modal-head-right">
-              <div className="nova-cal-swatches">
-                {CALENDAR_COLORS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    className={`nova-cal-swatch ${modalState.color === c ? "is-active" : ""}`}
-                    style={{ background: c, color: c }}
-                    aria-label={`Select color ${c}`}
-                    onClick={() => setModalState({ ...modalState, color: c })}
-                  />
-                ))}
-              </div>
-              <button
-                type="button"
-                className="nova-cal-icon-btn"
-                aria-label="Close"
-                onClick={() => setModalState(null)}
-              >
-                <X size={14} />
-              </button>
-            </div>
-          </div>
-
-          <input
-            ref={modalTitleInputRef}
-            type="text"
-            className="nova-cal-input is-lg"
-            value={modalState.title}
-            placeholder="Title"
-            onChange={(e) => {
-              setFormError(null);
-              setModalState({ ...modalState, title: e.target.value });
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") handleSaveRepeat();
-            }}
-          />
-
-          <div className="nova-cal-field-group">
-            <span className="nova-cal-section-lbl">Tag</span>
-            <div className="nova-cal-tag-picker-wrap">
-              {calendarTags.map((tg) => (
-                <button
-                  key={tg}
-                  type="button"
-                  className={`nova-cal-tag-choice ${modalState.tag === tg ? "is-active" : ""}`}
-                  onClick={() => setModalState({ ...modalState, tag: tg })}
-                >
-                  {tg}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="nova-cal-slots-section">
-            <div className="nova-cal-slots-head">
-              <span className="nova-cal-section-lbl">Schedule</span>
-              <button
-                type="button"
-                className="nova-cal-add-slot-btn"
-                onClick={() =>
-                  setModalState({
-                    ...modalState,
-                    slots: [...modalState.slots, { days: [], start: "", end: "", note: "" }],
-                  })
-                }
-              >
-                <Plus size={11} /> Add time slot
-              </button>
-            </div>
-
-            <div className="nova-cal-slots-scroll">
-              {modalState.slots.map((slot, sIdx) => {
-                const daySet = new Set(slot.days);
-                const isWeekdays =
-                  daySet.size === 5 && [1, 2, 3, 4, 5].every((d) => daySet.has(d));
-                const isDaily = daySet.size === 7;
-                const slotSummary =
-                  slot.days.length > 0 ? formatRepeatBadge(slot.days, weekStart) : "Select days";
-
-                const updateSlot = (patch: Partial<RepeatSlotDraft>) => {
-                  setFormError(null);
-                  const nextSlots = modalState.slots.map((item, idx) =>
-                    idx === sIdx ? { ...item, ...patch } : item
-                  );
-                  setModalState({ ...modalState, slots: nextSlots });
-                };
-
-                return (
-                  <div key={sIdx} className="nova-cal-slot-box">
-                    <div className="nova-cal-slot-top">
-                      <span
-                        className={`nova-cal-slot-summary ${
-                          slot.days.length === 0 ? "is-empty" : ""
-                        }`}
-                      >
-                        {slotSummary}
-                      </span>
-                      <div className="nova-cal-preset-row">
-                        <button
-                          type="button"
-                          className={`nova-cal-preset-btn ${isWeekdays ? "is-active" : ""}`}
-                          onClick={() => updateSlot({ days: [1, 2, 3, 4, 5] })}
-                        >
-                          Weekdays
-                        </button>
-                        <button
-                          type="button"
-                          className={`nova-cal-preset-btn ${isDaily ? "is-active" : ""}`}
-                          onClick={() => updateSlot({ days: [0, 1, 2, 3, 4, 5, 6] })}
-                        >
-                          Daily
-                        </button>
-                        <button
-                          type="button"
-                          className="nova-cal-preset-btn is-reset"
-                          disabled={slot.days.length === 0}
-                          onClick={() => updateSlot({ days: [] })}
-                        >
-                          Reset
-                        </button>
-                        {modalState.slots.length > 1 && (
-                          <button
-                            type="button"
-                            className="nova-cal-slot-remove"
-                            aria-label="Remove time slot"
-                            title="Remove slot"
-                            onClick={() =>
-                              setModalState({
-                                ...modalState,
-                                slots: modalState.slots.filter((_, idx) => idx !== sIdx),
-                              })
-                            }
-                          >
-                            <X size={13} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="nova-cal-dow-grid">
-                      {dayOrder.map((d) => (
-                        <button
-                          key={d}
-                          type="button"
-                          className={`nova-cal-dow-btn ${daySet.has(d) ? "is-active" : ""}`}
-                          onClick={() => {
-                            const next = new Set(slot.days);
-                            if (next.has(d)) next.delete(d);
-                            else next.add(d);
-                            updateSlot({ days: Array.from(next) });
-                          }}
-                        >
-                          {SHORT_DAYS[d]}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="nova-cal-slot-bottom-grid">
-                      <div className="nova-cal-time-pill">
-                        <Clock size={12} className="nova-cal-time-ico" />
-                        <input
-                          type="text"
-                          className="nova-cal-time-cell"
-                          value={slot.start}
-                          placeholder="Start"
-                          onChange={(e) => updateSlot({ start: e.target.value })}
-                        />
-                        <span className="nova-cal-dash">–</span>
-                        <input
-                          type="text"
-                          className="nova-cal-time-cell"
-                          value={slot.end}
-                          placeholder="End"
-                          onChange={(e) => updateSlot({ end: e.target.value })}
-                        />
-                      </div>
-                      <input
-                        type="text"
-                        className="nova-cal-input"
-                        value={slot.note}
-                        placeholder="Note"
-                        onChange={(e) => updateSlot({ note: e.target.value })}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {formError && <div className="nova-cal-form-err">{formError}</div>}
-
-          <div className="nova-cal-modal-foot is-bordered">
-            <label className="nova-cal-switch-label">
-              <NovaSwitch
-                ariaLabel="Sync repeat schedule to Google Calendar"
-                checked={modalState.gcal}
-                onChange={(checked) => setModalState({ ...modalState, gcal: checked })}
-              />
-              <span>Sync to Google Calendar</span>
-            </label>
-            <div className="nova-cal-foot-btns">
-              {modalState.itemId && (
-                <button
-                  type="button"
-                  className="nova-btn nova-btn-deny nova-btn-xs"
-                  onClick={() => handleDeleteItem(modalState.itemId!)}
-                >
-                  Delete
-                </button>
-              )}
-              <button
-                type="button"
-                className="nova-cal-cancel-btn"
-                onClick={() => setModalState(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="nova-btn nova-btn-primary nova-btn-xs nova-cal-save-btn"
-                onClick={handleSaveRepeat}
-              >
-                Save
-              </button>
-            </div>
-          </div>
-        </div>
-      );
-    } else {
-      const dt = parseDateKey(modalState.dateKey);
-      const dateLabel = `${SHORT_DAYS[dt.getDay()]}, ${SHORT_MONTHS[dt.getMonth()]} ${dt.getDate()}`;
-      const timeMode = describeTimeMode(modalState.start, modalState.end);
-      const tomorrowKey = stepDateKey(todayKey, 1);
-      const pickerCells = datePickerOpen
-        ? buildMonthGridCells(pickerYear, pickerMonth, weekStart)
-        : [];
-      const setModalDate = (nextKey: string) => {
-        setModalState({ ...modalState, dateKey: nextKey });
-        const nextDt = parseDateKey(nextKey);
-        setPickerYear(nextDt.getFullYear());
-        setPickerMonth(nextDt.getMonth());
-        setDatePickerOpen(false);
-      };
-      body = (
-        <div className="nova-cal-modal-stack">
-          <div className="nova-cal-modal-head">
-            <div className="nova-cal-modal-title-row">
-              <span className="nova-cal-modal-title">{modalState.itemId ? "Edit" : "New"}</span>
-              <button
-                type="button"
-                className={`nova-cal-date-trigger ${datePickerOpen ? "is-open" : ""}`}
-                title="Change date"
-                onClick={() => {
-                  if (!datePickerOpen) {
-                    setPickerYear(dt.getFullYear());
-                    setPickerMonth(dt.getMonth());
-                  }
-                  setDatePickerOpen((open) => !open);
-                }}
-              >
-                <CalendarDays size={12} />
-                <span>{dateLabel}</span>
-                <ChevronDown size={11} />
-              </button>
-            </div>
-            <div className="nova-cal-modal-head-right">
-              <div className="nova-cal-swatches">
-                {CALENDAR_COLORS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    className={`nova-cal-swatch ${modalState.color === c ? "is-active" : ""}`}
-                    style={{ background: c, color: c }}
-                    aria-label={`Select color ${c}`}
-                    onClick={() => setModalState({ ...modalState, color: c })}
-                  />
-                ))}
-              </div>
-              <button
-                type="button"
-                className="nova-cal-icon-btn"
-                aria-label="Close"
-                onClick={() => setModalState(null)}
-              >
-                <X size={14} />
-              </button>
-            </div>
-          </div>
-
-          {datePickerOpen && (
-            <div className="nova-cal-mini-picker">
-              <div className="nova-cal-mini-picker-head">
-                <div className="nova-cal-title-nav">
-                  <button
-                    type="button"
-                    className="nova-cal-icon-btn"
-                    aria-label="Previous month"
-                    onClick={() => {
-                      if (pickerMonth === 0) {
-                        setPickerMonth(11);
-                        setPickerYear((y) => y - 1);
-                      } else {
-                        setPickerMonth((m) => m - 1);
-                      }
-                    }}
-                  >
-                    <ChevronLeft size={13} />
-                  </button>
-                  <span className="nova-cal-mini-picker-month">
-                    {SHORT_MONTHS[pickerMonth]} {pickerYear}
-                  </span>
-                  <button
-                    type="button"
-                    className="nova-cal-icon-btn"
-                    aria-label="Next month"
-                    onClick={() => {
-                      if (pickerMonth === 11) {
-                        setPickerMonth(0);
-                        setPickerYear((y) => y + 1);
-                      } else {
-                        setPickerMonth((m) => m + 1);
-                      }
-                    }}
-                  >
-                    <ChevronRight size={13} />
-                  </button>
-                </div>
-                <div className="nova-cal-mini-picker-quick">
-                  <button
-                    type="button"
-                    className={`nova-cal-preset-btn ${modalState.dateKey === todayKey ? "is-active" : ""}`}
-                    onClick={() => setModalDate(todayKey)}
-                  >
-                    Today
-                  </button>
-                  <button
-                    type="button"
-                    className={`nova-cal-preset-btn ${modalState.dateKey === tomorrowKey ? "is-active" : ""}`}
-                    onClick={() => setModalDate(tomorrowKey)}
-                  >
-                    Tomorrow
-                  </button>
-                </div>
-              </div>
-
-              <div className="nova-cal-mini-head">
-                {dayOrder.map((dow) => (
-                  <span key={dow}>{SHORT_DAY_2[dow]}</span>
-                ))}
-              </div>
-              <div className="nova-cal-mini-grid">
-                {pickerCells.map((cell) => {
-                  const isToday = cell.key === todayKey;
-                  const isSelected = cell.key === modalState.dateKey;
-                  return (
-                    <button
-                      key={cell.key}
-                      type="button"
-                      className={`nova-cal-mini-day ${cell.muted ? "is-muted" : ""} ${
-                        isToday ? "is-today" : ""
-                      } ${isSelected ? "is-selected" : ""}`}
-                      onClick={() => setModalDate(cell.key)}
-                    >
-                      {cell.day}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          <input
-            ref={modalTitleInputRef}
-            type="text"
-            className="nova-cal-input is-lg"
-            value={modalState.title}
-            placeholder="Title"
-            onChange={(e) => {
-              setFormError(null);
-              setModalState({ ...modalState, title: e.target.value });
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") handleSaveNormal();
-            }}
-          />
-
-          <div className="nova-cal-field-group">
-            <div className="nova-cal-field-head">
-              <span className="nova-cal-section-lbl">
-                Time <span className="is-opt">(optional)</span>
-              </span>
-              <span className="nova-cal-time-mode">{timeMode}</span>
-            </div>
-            <div className="nova-cal-time-pill is-wide">
-              <Clock size={12} className="nova-cal-time-ico" />
-              <input
-                type="text"
-                className="nova-cal-time-cell"
-                value={modalState.start}
-                placeholder="Start"
-                onChange={(e) => setModalState({ ...modalState, start: e.target.value })}
-              />
-              <span className="nova-cal-dash">–</span>
-              <input
-                type="text"
-                className="nova-cal-time-cell"
-                value={modalState.end}
-                placeholder="End"
-                onChange={(e) => setModalState({ ...modalState, end: e.target.value })}
-              />
-            </div>
-          </div>
-
-          <input
-            type="text"
-            className="nova-cal-input"
-            value={modalState.note}
-            placeholder="Note"
-            onChange={(e) => setModalState({ ...modalState, note: e.target.value })}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") handleSaveNormal();
-            }}
-          />
-
-          {formError && <div className="nova-cal-form-err">{formError}</div>}
-
-          <div className="nova-cal-modal-foot is-bordered">
-            <label className="nova-cal-switch-label">
-              <NovaSwitch
-                ariaLabel="Sync item to Google Calendar"
-                checked={modalState.gcal}
-                onChange={(checked) => setModalState({ ...modalState, gcal: checked })}
-              />
-              <span>Sync to Google Calendar</span>
-            </label>
-            <div className="nova-cal-foot-btns">
-              {modalState.itemId && (
-                <button
-                  type="button"
-                  className="nova-btn nova-btn-deny nova-btn-xs"
-                  onClick={() => handleDeleteItem(modalState.itemId!)}
-                >
-                  Delete
-                </button>
-              )}
-              <button
-                type="button"
-                className="nova-cal-cancel-btn"
-                onClick={() => setModalState(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="nova-btn nova-btn-primary nova-btn-xs nova-cal-save-btn"
-                onClick={handleSaveNormal}
-              >
-                Save
-              </button>
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    return createPortal(
-      <div
-        ref={modalCardRef}
-        className={`nova-cal-modal-card ${isWide ? "is-wide" : ""}`}
-        style={overlayCenter ? { left: `${overlayCenter.x}px`, top: `${overlayCenter.y}px` } : undefined}
-        data-nova-island-hover-region="true"
-        role="dialog"
-        aria-modal="true"
-        onMouseDownCapture={(e) => {
-          const el = e.target as HTMLElement | null;
-          if (el?.closest("input, textarea, [contenteditable='true']")) {
-            void novaApi.focusIslandWindow();
-          }
-        }}
-      >
-        {body}
-      </div>,
-      document.body
-    );
-  };
 
   return (
     <div
@@ -1328,296 +577,76 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
       <TabStage stageKey={calView} className="nova-cal-view-stage">
         {/* 1. MONTH GRID + WIDE LIVE DAY AGENDA */}
         {calView === "month" && (
-        <div className={`nova-cal-month-wrap ${monthCells.length > 35 ? "is-six-weeks" : ""}`}>
-          <div className="nova-cal-month-grid-pane">
-            <div className="nova-cal-month-head">
-              {dayOrder.map((dow) => (
-                <span key={dow}>{SHORT_DAY_2[dow]}</span>
-              ))}
-            </div>
-            <div className="nova-cal-month-grid">
-              {monthCells.map((cell) => {
-                const isToday = cell.key === todayKey;
-                const isSelected = cell.key === focusedDateKey;
-                const dots = getCalendarDotsForDate(items, cell.key, countedDotTags, calendarTags);
-                return (
-                  <button
-                    key={cell.key}
-                    type="button"
-                    className={`nova-cal-month-day ${cell.muted ? "is-muted" : ""} ${
-                      isToday ? "is-today" : ""
-                    } ${isSelected ? "is-selected" : ""}`}
-                    onClick={() => focusDate(cell.key)}
-                  >
-                    <span>{cell.day}</span>
-                    {dots.length > 0 && (
-                      <span className="nova-cal-month-dots" aria-hidden="true">
-                        {dots.map((dot, idx) => (
-                          <span
-                            key={idx}
-                            className={`nova-cal-month-dot ${dot.done ? "is-done" : ""}`}
-                            style={{ background: dot.color }}
-                          />
-                        ))}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="nova-cal-month-day-pane">
-            <div className="nova-cal-month-day-head">
-              <span className="nova-cal-month-day-title">
-                {SHORT_DAYS[focusedDateObj.getDay()]}, {SHORT_MONTHS[focusedDateObj.getMonth()]}{" "}
-                {focusedDateObj.getDate()}
-              </span>
-              <span className="nova-cal-relative-day">{relativeDayLabel}</span>
-            </div>
-            <div key={focusedDateKey} className="nova-cal-day-stage-inner">
-              <div className="nova-cal-day-scroll">
-                {renderAgendaRows(focusedOccurrences, false)}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 3. REPEAT SCHEDULE MANAGER */}
-      {calView === "repeat" && (
-        <div className="nova-cal-repeat-wrap">
-          <div className="nova-cal-repeat-bar">
-            <div className="nova-cal-tag-filters">
-              <button
-                type="button"
-                className={`nova-cal-tag-filter ${repFilterTag === "All" ? "is-active" : ""}`}
-                onClick={() => setRepFilterTag("All")}
-              >
-                All
-              </button>
-              {calendarTags.map((tg) => {
-                const isCounted = countedDotTags.some(
-                  (t) => t.toLowerCase() === tg.toLowerCase()
-                );
-                return (
-                  <button
-                    key={tg}
-                    type="button"
-                    className={`nova-cal-tag-filter ${repFilterTag === tg ? "is-active" : ""}`}
-                    onClick={() => setRepFilterTag(tg)}
-                  >
-                    {isCounted && <span className="nova-cal-tag-filter-dot" aria-hidden="true" />}
-                    <span>{tg}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="nova-cal-seg-group">
-              <button
-                type="button"
-                className={`nova-cal-seg-btn ${repGroupMode === "tag" ? "is-active" : ""}`}
-                onClick={() => setRepGroupMode("tag")}
-              >
-                By Tag
-              </button>
-              <button
-                type="button"
-                className={`nova-cal-seg-btn ${repGroupMode === "day" ? "is-active" : ""}`}
-                onClick={() => setRepGroupMode("day")}
-              >
-                By Day
-              </button>
-            </div>
-          </div>
-
-          <div className="nova-cal-day-scroll nova-cal-repeat-scroll">
-            {repFilterTag !== "All" && (repeatingItems.length === 0 || repGroupMode === "day") && (() => {
-              const isCounted = countedDotTags.some(
-                (t) => t.toLowerCase() === repFilterTag.toLowerCase()
-              );
-              return (
-                <div className="nova-cal-repeat-group-hdr-row is-standalone">
-                  <span className="nova-cal-repeat-group-title">
-                    {repFilterTag} · {repeatingItems.length}
-                  </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={isCounted}
-                    className={`nova-cal-dot-toggle ${isCounted ? "is-on" : ""}`}
-                    title="Count this tag's tasks as dots on the Calendar month view"
-                    onClick={() => toggleTagDotCount(repFilterTag)}
-                  >
-                    <span>Count on calendar</span>
-                    <span className="nova-cal-mini-switch" aria-hidden="true">
-                      <span className="nova-cal-mini-switch-thumb" />
-                    </span>
-                  </button>
-                </div>
-              );
-            })()}
-            {repeatingItems.length === 0 ? (
-              <div className="nova-cal-empty">
-                <span className="nova-cal-empty-ico" aria-hidden="true">
-                  <RepeatSubtabIcon active={false} size={15} />
-                </span>
-                <span>
-                  No repeating schedules{repFilterTag !== "All" ? ` in "${repFilterTag}"` : ""}
-                </span>
-              </div>
-            ) : repGroupMode === "tag" ? (
-              (repFilterTag === "All" ? calendarTags : [repFilterTag]).map((tg) => {
-                const group = repeatingItems.filter((it) => {
-                  const resolvedTag =
-                    it.tag && calendarTags.includes(it.tag) ? it.tag : calendarTags[0];
-                  return resolvedTag === tg;
-                });
-                if (group.length === 0) return null;
-                const isCounted = countedDotTags.some(
-                  (t) => t.toLowerCase() === tg.toLowerCase()
-                );
-                return (
-                  <React.Fragment key={tg}>
-                    <div className="nova-cal-repeat-group-hdr-row">
-                      <span className="nova-cal-repeat-group-title">
-                        {tg} · {group.length}
-                      </span>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={isCounted}
-                        className={`nova-cal-dot-toggle ${isCounted ? "is-on" : ""}`}
-                        title="Count this tag's tasks as dots on the Calendar month view"
-                        onClick={() => toggleTagDotCount(tg)}
-                      >
-                        <span>Count on calendar</span>
-                        <span className="nova-cal-mini-switch" aria-hidden="true">
-                          <span className="nova-cal-mini-switch-thumb" />
-                        </span>
-                      </button>
-                    </div>
-                    {group.map((it) => (
-                      <div
-                        key={it.id}
-                        className="nova-cal-repeat-row"
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => openRepeatModal(it)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            openRepeatModal(it);
-                          }
-                        }}
-                      >
-                        <div className="nova-cal-repeat-row-left">
-                          <span
-                            className="nova-cal-repeat-dot"
-                            style={{ background: it.color || CALENDAR_COLORS[1] }}
-                          />
-                          <div className="nova-cal-repeat-copy">
-                            <div className="nova-cal-repeat-title">{it.title}</div>
-                            <div className="nova-cal-repeat-slots">
-                              {(it.slots ?? []).map((slot, idx) => (
-                                <div key={idx} className="nova-cal-slot-line">
-                                  <span className="nova-cal-slot-days">
-                                    {formatRepeatBadge(slot.days, weekStart)}
-                                  </span>
-                                  <span className="nova-cal-slot-time">
-                                    {formatTimeSpan(slot.start, slot.end, use12Hour) || "All day"}
-                                  </span>
-                                  {slot.note && (
-                                    <span className="nova-cal-slot-note">{slot.note}</span>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-                        <span className={`nova-cal-repeat-sync ${it.gcal ? "is-gcal" : ""}`}>
-                          {it.gcal ? "GCal" : "Local"}
-                        </span>
-                      </div>
-                    ))}
-                  </React.Fragment>
-                );
+          <CalendarMonthGrid
+            monthCells={monthCells}
+            dayOrder={dayOrder}
+            todayKey={todayKey}
+            focusedDateKey={focusedDateKey}
+            focusedDateObj={focusedDateObj}
+            relativeDayLabel={relativeDayLabel}
+            items={items}
+            countedDotTags={countedDotTags}
+            calendarTags={calendarTags}
+            focusedOccurrences={focusedOccurrences}
+            use12Hour={use12Hour}
+            onFocusDate={focusDate}
+            onSelectOccurrence={(occ, dateKey) =>
+              setModalState({
+                mode: "view",
+                itemId: occ.item.id,
+                slotIdx: occ.slotIdx,
+                dateKey,
               })
-            ) : (
-              dayOrder.map((dow) => {
-                const entries: Array<{ item: CalendarItem; slot: CalendarRepeatSlot; idx: number }> = [];
-                repeatingItems.forEach((it) => {
-                  (it.slots ?? []).forEach((slot, idx) => {
-                    if (slot.days.includes(dow)) entries.push({ item: it, slot, idx });
-                  });
-                });
-                if (entries.length === 0) return null;
-                entries.sort(
-                  (a, b) => getTimeSortMinutes(a.slot.start) - getTimeSortMinutes(b.slot.start)
-                );
-                return (
-                  <React.Fragment key={dow}>
-                    <div className="nova-cal-repeat-group-hdr-row">
-                      <span className="nova-cal-repeat-group-title">
-                        {FULL_DAYS[dow]} · {entries.length}
-                      </span>
-                    </div>
-                    {entries.map(({ item: it, slot, idx }) => {
-                      const resolvedTag =
-                        it.tag && calendarTags.includes(it.tag) ? it.tag : calendarTags[0];
-                      return (
-                        <div
-                          key={`${it.id}:${idx}:${dow}`}
-                          className="nova-cal-repeat-row"
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => openRepeatModal(it)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              openRepeatModal(it);
-                            }
-                          }}
-                        >
-                          <div className="nova-cal-repeat-row-left">
-                            <span
-                              className="nova-cal-repeat-dot"
-                              style={{ background: it.color || CALENDAR_COLORS[1] }}
-                            />
-                            <div className="nova-cal-repeat-copy">
-                              <div className="nova-cal-repeat-title">{it.title}</div>
-                              <div className="nova-cal-repeat-slots">
-                                <div className="nova-cal-slot-line">
-                                  {resolvedTag && (
-                                    <span className="nova-cal-slot-days">{resolvedTag}</span>
-                                  )}
-                                  <span className="nova-cal-slot-time">
-                                    {formatTimeSpan(slot.start, slot.end, use12Hour) || "All day"}
-                                  </span>
-                                  {slot.note && (
-                                    <span className="nova-cal-slot-note">{slot.note}</span>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                          <span className={`nova-cal-repeat-sync ${it.gcal ? "is-gcal" : ""}`}>
-                            {it.gcal ? "GCal" : "Local"}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </React.Fragment>
-                );
-              })
-            )}
-          </div>
-        </div>
-      )}
+            }
+            onToggleDone={handleToggleDone}
+          />
+        )}
+
+        {/* 3. REPEAT SCHEDULE MANAGER */}
+        {calView === "repeat" && (
+          <CalendarRepeatManager
+            repeatingItems={repeatingItems}
+            repFilterTag={repFilterTag}
+            repGroupMode={repGroupMode}
+            calendarTags={calendarTags}
+            countedDotTags={countedDotTags}
+            dayOrder={dayOrder}
+            weekStart={weekStart}
+            use12Hour={use12Hour}
+            onSetRepFilterTag={setRepFilterTag}
+            onSetRepGroupMode={setRepGroupMode}
+            onToggleTagDotCount={toggleTagDotCount}
+            onOpenRepeatModal={openRepeatModal}
+          />
+        )}
       </TabStage>
 
-      {renderPortaledModal()}
+      <CalendarEventModal
+        modalState={modalState}
+        items={items}
+        calendarTags={calendarTags}
+        dayOrder={dayOrder}
+        weekStart={weekStart}
+        use12Hour={use12Hour}
+        todayKey={todayKey}
+        datePickerOpen={datePickerOpen}
+        pickerYear={pickerYear}
+        pickerMonth={pickerMonth}
+        formError={formError}
+        overlayCenter={overlayCenter}
+        modalCardRef={modalCardRef}
+        modalTitleInputRef={modalTitleInputRef}
+        onSetModalState={setModalState}
+        onSetFormError={setFormError}
+        onSetDatePickerOpen={setDatePickerOpen}
+        onSetPickerYear={setPickerYear}
+        onSetPickerMonth={setPickerMonth}
+        onDeleteItem={handleDeleteItem}
+        onOpenRepeatModal={openRepeatModal}
+        onOpenNormalModal={openNormalModal}
+        onSaveRepeat={handleSaveRepeat}
+        onSaveNormal={handleSaveNormal}
+      />
     </div>
   );
 };

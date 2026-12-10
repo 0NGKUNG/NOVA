@@ -1,12 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  AlertCircle,
   Check,
   ClipboardCheck,
   Copy,
   ExternalLink,
-  KeyRound,
   RefreshCw,
   X,
 } from "lucide-react";
@@ -86,22 +84,9 @@ export const AgySwitchAccountModal: React.FC<AgySwitchAccountModalProps> = ({
       >
         <div className="agy-switch-modal-header">
           <div className="agy-switch-modal-title-group">
-            <span
-              className={`agy-switch-modal-icon ${phase === "error" ? "is-error" : ""}`}
-              aria-hidden="true"
-            >
-              {phase === "error" ? <AlertCircle size={15} /> : <KeyRound size={15} />}
-            </span>
-            <div>
-              <h4 id="agy-switch-modal-title">
-                {phase === "error" ? "Sign-in didn’t complete" : "Switch Google account"}
-              </h4>
-              {phase !== "error" && (
-                <p className="agy-switch-modal-subtitle">
-                  Sign in with Google and copy the code — NOVA finishes automatically.
-                </p>
-              )}
-            </div>
+            <h4 id="agy-switch-modal-title">
+              {phase === "error" ? "Sign-in didn’t complete" : "Switch Google account"}
+            </h4>
           </div>
 
           <button

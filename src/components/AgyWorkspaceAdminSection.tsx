@@ -1,37 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowUpCircle,
-  Bot,
-  ChevronDown,
-  ChevronRight,
-  Download,
-  ExternalLink,
   FileCode2,
-  FolderOpen,
-  FolderPlus,
   Gauge,
   HardDrive,
-  KeyRound,
-  Link2,
-  LogIn,
-  Mic,
   Monitor,
   Package,
-  Pencil,
-  Plus,
-  Radio,
-  RefreshCw,
-  RotateCcw,
-  Save,
-  Search,
   Server,
   Shield,
   SlidersHorizontal,
   Sparkles,
-  Terminal,
-  Trash2,
-  Wrench,
-  X,
 } from "lucide-react";
 import {
   AgyAdminOverview,
@@ -42,8 +19,7 @@ import {
 } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { pickDirectoryDialog } from "../lib/nativeDialog";
-import { useRailIndicator } from "../lib/useRailIndicator";
-import { SlidingRailPill } from "./SlidingRailPill";
+import { normalizePathKey, pathBasename } from "../lib/pathUtils";
 import { TabStage } from "./TabStage";
 import {
   fetchAgentUsage,
@@ -51,7 +27,17 @@ import {
   primeAgentUsage,
 } from "../agents/usageCache";
 import { AgySwitchAccountModal, AgySwitchModalPhase } from "./AgySwitchAccountModal";
-import { NovaSelect, NovaSwitch, StatusBanner } from "./NovaSwitch";
+import { StatusBanner } from "./NovaSwitch";
+import { AgyInlineEditorCard, type InlineEditorState } from "./agy/AgyInlineEditorCard";
+import { AgyPluginsPanel } from "./agy/AgyPluginsPanel";
+import {
+  AgySkillsAgentsPanel,
+  type SkillScopeFilter,
+} from "./agy/AgySkillsAgentsPanel";
+import { AgyRulesPanel } from "./agy/AgyRulesPanel";
+import { AgyMcpPanel } from "./agy/AgyMcpPanel";
+import { AgyPermissionsPanel } from "./agy/AgyPermissionsPanel";
+import { AgyStoragePanel, CLEAN_PRESETS } from "./agy/AgyStoragePanel";
 
 function isLikelyGoogleAuthPayload(raw: string): boolean {
   const s = raw.trim();
@@ -59,10 +45,6 @@ function isLikelyGoogleAuthPayload(raw: string): boolean {
   if (/^https?:\/\/\S+[?&]code=[^&]+/i.test(s)) return true;
   if (/^4\/[A-Za-z0-9_/-]{20,}$/.test(s)) return true;
   return false;
-}
-
-function normalizePathCompare(p: string): string {
-  return p.trim().replace(/[\\/]+$/, "").toLowerCase();
 }
 
 export interface AgyAdminHeaderActions {
@@ -123,7 +105,6 @@ export interface AgyDefaultsCliExtras {
 
 interface AgyWorkspaceAdminSectionProps {
   snapshot: NovaSnapshot;
-  embedded?: boolean;
   renderRailHeader?: (admin: AgyAdminHeaderActions) => React.ReactNode;
   quotaBadge?: React.ReactNode;
   renderDefaultsTab?: (cliExtras?: AgyDefaultsCliExtras) => React.ReactNode;
@@ -133,36 +114,9 @@ interface AgyWorkspaceAdminSectionProps {
 }
 
 type AdminSubTab = AgyEmbeddedSubTab;
-type SkillScopeFilter = "all" | "workspace" | "global" | "plugin";
-
-interface InlineEditorState {
-  title: string;
-  subtitle: string;
-  filePath: string;
-  content: string;
-  originalContent: string;
-  editable: boolean;
-  loading: boolean;
-  saving: boolean;
-  confirmDelete: boolean;
-}
-
-const RULE_QUICK_PRESETS = [
-  "command(git status)",
-  "command(npm test)",
-  "command(cargo test)",
-  "write_file(src/)",
-];
-
-const CLEAN_PRESETS = [
-  { value: "30d:10", label: "Older than 30 days (keep 10 newest)", olderThan: "30d", keepRecent: 10 },
-  { value: "14d:10", label: "Older than 14 days (keep 10 newest)", olderThan: "14d", keepRecent: 10 },
-  { value: "7d:5", label: "Older than 7 days (keep 5 newest)", olderThan: "7d", keepRecent: 5 },
-];
 
 export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> = ({
   snapshot,
-  embedded = false,
   renderRailHeader,
   quotaBadge,
   renderDefaultsTab,
@@ -177,15 +131,13 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
     text: string;
   } | null>(null);
   const [activeSubTab, setActiveSubTab] = useState<AdminSubTab>(
-    embedded ? (focusRequest?.tab ?? (renderQuotaTab ? "quota" : "defaults")) : "plugins"
+    focusRequest?.tab ?? (renderQuotaTab ? "quota" : "defaults")
   );
   const activeSubTabRef = useRef(activeSubTab);
   activeSubTabRef.current = activeSubTab;
   const lastHandledFocusTokenRef = useRef<number | null>(
-    embedded && focusRequest?.token ? focusRequest.token : null
+    focusRequest?.token ? focusRequest.token : null
   );
-  const railNavRef = useRef<HTMLElement | null>(null);
-  const railIndicator = useRailIndicator(railNavRef, activeSubTab);
 
   const switchSubTab = useCallback(
     (next: AdminSubTab) => {
@@ -204,7 +156,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
   const [customWorkspaces, setCustomWorkspaces] = useState<string[]>([]);
 
   useEffect(() => {
-    if (!embedded || !focusRequest?.token) return;
+    if (!focusRequest?.token) return;
     if (lastHandledFocusTokenRef.current === focusRequest.token) return;
     lastHandledFocusTokenRef.current = focusRequest.token;
     const prev = activeSubTabRef.current;
@@ -212,7 +164,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
       setActiveSubTab(focusRequest.tab);
       setEditor(null);
     }
-  }, [embedded, focusRequest?.tab, focusRequest?.token]);
+  }, [focusRequest?.tab, focusRequest?.token]);
 
   // Update CLI / Login / Workers state
   const [updatingCli, setUpdatingCli] = useState(false);
@@ -339,10 +291,10 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
     const pushWs = (path: string, name?: string) => {
       const clean = path.trim();
       if (!clean) return;
-      const key = normalizePathCompare(clean);
+      const key = normalizePathKey(clean);
       if (seen.has(key)) return;
       seen.add(key);
-      const short = name || clean.split(/[\\/]/).filter(Boolean).pop() || clean;
+      const short = name || pathBasename(clean, clean);
       opts.push({ value: clean, label: short, hint: clean });
     };
     for (const w of snapshot.recentWorkspaces ?? []) {
@@ -361,7 +313,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
       const picked = await pickDirectoryDialog("Select Antigravity workspace folder");
       if (picked) {
         setCustomWorkspaces((prev) =>
-          prev.some((p) => normalizePathCompare(p) === normalizePathCompare(picked))
+          prev.some((p) => normalizePathKey(p) === normalizePathKey(picked))
             ? prev
             : [...prev, picked]
         );
@@ -1062,8 +1014,6 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
     }
   };
 
-  const displayVersion = overview?.cliVersion || agyDesc?.cliVersion || null;
-  const displayTier = overview?.accountTier || agyDesc?.accountTier || null;
   const enabledPluginsCount = (overview?.plugins ?? []).filter((p) => p.enabled).length;
   const totalPluginsCount = overview?.plugins.length ?? 0;
   const totalMcpCount = overview?.mcpServers.length ?? 0;
@@ -1078,7 +1028,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
   const totalRulesCount = sharedRulesCount + cliRulesCount;
   const trustedWorkspaces = overview?.permissions.trustedWorkspaces ?? [];
   const untrackedRecentWorkspaces = (snapshot.recentWorkspaces ?? []).filter(
-    (rw) => !trustedWorkspaces.some((tw) => normalizePathCompare(tw) === normalizePathCompare(rw.path))
+    (rw) => !trustedWorkspaces.some((tw) => normalizePathKey(tw) === normalizePathKey(rw.path))
   );
   const skillsList = overview?.skills ?? [];
   const agentsList = overview?.customAgentEntries ?? [];
@@ -1113,1785 +1063,42 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
     },
   };
 
-  const renderInlineEditorCard = () => {
-    if (!editor) return null;
-    const isDirty = editor.content !== editor.originalContent;
-    return (
-      <div className="agy-md-editor-card">
-        <div className="agy-md-editor-head">
-          <div className="agy-md-editor-title">
-            <FileCode2 size={14} />
-            <div>
-              <strong>{editor.title}</strong>
-              <span className="agy-md-editor-path" title={editor.filePath}>
-                {editor.subtitle} · <code>{editor.filePath}</code>
-              </span>
-            </div>
-          </div>
-          <div className="nova-btn-group">
-            <button
-              type="button"
-              className="nova-btn nova-btn-ghost nova-btn-xs"
-              title="Open file in IDE"
-              onClick={() =>
-                void novaApi.openInEditor(
-                  editor.filePath,
-                  1,
-                  undefined,
-                  selectedWorkspace || undefined
-                )
-              }
-            >
-              <ExternalLink size={11} />
-              <span>IDE</span>
-            </button>
-            {editor.editable && editor.originalContent !== "" && (
-              editor.confirmDelete ? (
-                <button
-                  type="button"
-                  className="nova-btn nova-btn-deny nova-btn-xs"
-                  disabled={editor.saving}
-                  onClick={() => void handleDeleteEditorFile()}
-                >
-                  Confirm Delete
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="nova-btn nova-btn-ghost nova-btn-xs"
-                  disabled={editor.saving}
-                  onClick={() =>
-                    setEditor((prev) => (prev ? { ...prev, confirmDelete: true } : prev))
-                  }
-                >
-                  <Trash2 size={11} />
-                </button>
-              )
-            )}
-            {editor.editable && (
-              <button
-                type="button"
-                className="nova-btn nova-btn-primary nova-btn-xs"
-                disabled={editor.loading || editor.saving || (!isDirty && editor.originalContent !== "")}
-                onClick={() => void handleSaveEditor()}
-              >
-                <Save size={11} />
-                <span>{editor.saving ? "Saving…" : "Save"}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className="nova-btn nova-btn-ghost nova-btn-xs"
-              aria-label="Close editor"
-              onClick={() => setEditor(null)}
-            >
-              <X size={12} />
-            </button>
-          </div>
-        </div>
-        {editor.loading ? (
-          <div className="settings-empty-note">Loading file…</div>
-        ) : (
-          <textarea
-            className="nova-input agy-md-textarea"
-            rows={10}
-            readOnly={!editor.editable}
-            value={editor.content}
-            onChange={(e) =>
-              setEditor((prev) =>
-                prev ? { ...prev, content: e.target.value, confirmDelete: false } : prev
-              )
-            }
-          />
-        )}
-      </div>
-    );
-  };
-
-  const renderPluginsPanel = (inRail: boolean) => (
-    <section
-      className={inRail ? "agent-rail-panel agent-panel-enter" : "hub-card settings-group-card"}
-      role="tabpanel"
-    >
-      {inRail && (
-        <div className="agent-rail-panel-head">
-          <div>
-            <h3>Plugins</h3>
-            <p className="agent-rail-panel-desc">
-              {enabledPluginsCount} of {totalPluginsCount} enabled in Antigravity
-            </p>
-          </div>
-          <div className="agent-rail-panel-head-actions">
-            <button
-              type="button"
-              className="nova-btn nova-btn-ghost nova-btn-xs"
-              disabled={loading}
-              title="Reload installed plugins"
-              onClick={() => void loadOverview(selectedWorkspace)}
-            >
-              <RefreshCw size={12} className={loading ? "spinning" : undefined} />
-              <span>Refresh</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      <div className="agy-custom-toolbar">
-        <div className="history-search-box" style={{ flex: 1, minWidth: 180 }}>
-          <Search size={12} />
-          <input
-            type="text"
-            placeholder="Search plugins and bundled skills…"
-            value={pluginQuery}
-            onChange={(e) => setPluginQuery(e.target.value)}
-          />
-        </div>
-        <button
-          type="button"
-          className={`nova-btn nova-btn-xs ${installOpen ? "nova-btn-primary" : "nova-btn-ghost"}`}
-          onClick={() => setInstallOpen((v) => !v)}
-        >
-          <Download size={12} />
-          <span>Install / Import</span>
-        </button>
-      </div>
-
-      {installOpen && (
-        <div className="agy-install-drawer">
-          <div className="agy-install-row">
-            <input
-              type="text"
-              className="nova-input"
-              placeholder="Plugin folder path or marketplace slug (e.g. plugin@marketplace)"
-              value={installTarget}
-              onChange={(e) => setInstallTarget(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && installTarget.trim()) {
-                  void handlePluginManage("install", installTarget);
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="nova-btn nova-btn-ghost nova-btn-xs"
-              title="Browse local plugin directory"
-              onClick={async () => {
-                const picked = await pickDirectoryDialog("Select AGY plugin folder");
-                if (picked) setInstallTarget(picked);
-              }}
-            >
-              <FolderOpen size={12} />
-              <span>Browse</span>
-            </button>
-            <button
-              type="button"
-              className="nova-btn nova-btn-primary nova-btn-xs"
-              disabled={!installTarget.trim() || managingPlugin}
-              onClick={() => void handlePluginManage("install", installTarget)}
-            >
-              <span>{managingPlugin ? "Working…" : "Install"}</span>
-            </button>
-          </div>
-          <div className="agy-install-import-row">
-            <span className="muted-note" style={{ fontSize: 11.5 }}>
-              Or import existing plugins:
-            </span>
-            <button
-              type="button"
-              className="nova-btn nova-btn-ghost nova-btn-xs"
-              disabled={managingPlugin}
-              onClick={() => void handlePluginManage("import", "claude")}
-            >
-              Import from Claude
-            </button>
-            <button
-              type="button"
-              className="nova-btn nova-btn-ghost nova-btn-xs"
-              disabled={managingPlugin}
-              onClick={() => void handlePluginManage("import", "gemini")}
-            >
-              Import from Gemini
-            </button>
-          </div>
-          <div className="agy-install-row">
-            <input
-              type="text"
-              className="nova-input"
-              placeholder="Marketplace name (for link)"
-              value={linkMarketplace}
-              onChange={(e) => setLinkMarketplace(e.target.value)}
-            />
-            <input
-              type="text"
-              className="nova-input"
-              placeholder="Target plugin path or URL"
-              value={linkTarget}
-              onChange={(e) => setLinkTarget(e.target.value)}
-            />
-            <button
-              type="button"
-              className="nova-btn nova-btn-ghost nova-btn-xs"
-              disabled={!linkMarketplace.trim() || !linkTarget.trim() || managingPlugin}
-              onClick={() => void handlePluginManage("link", linkTarget, linkMarketplace)}
-            >
-              <Link2 size={11} />
-              <span>Link</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      <div className="agy-plugin-list">
-        {loading && !overview && (
-          <div className="settings-empty-note">Loading installed plugins…</div>
-        )}
-        {!loading && filteredPlugins.length === 0 && (
-          <div className="settings-empty-note">No plugins match your filter.</div>
-        )}
-        {filteredPlugins.map((plugin) => {
-          const isExpanded = expandedPlugin === plugin.name;
-          const rulesCount = plugin.rules?.length ?? 0;
-          return (
-            <div key={plugin.name} className="agy-plugin-card">
-              <div className="agy-plugin-row">
-                <button
-                  type="button"
-                  className="agy-plugin-expand-btn"
-                  aria-expanded={isExpanded}
-                  onClick={() =>
-                    setExpandedPlugin((prev) => (prev === plugin.name ? null : plugin.name))
-                  }
-                >
-                  {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                  <div className="agy-plugin-info">
-                    <div className="agy-plugin-title-row">
-                      <strong>{plugin.name}</strong>
-                      {plugin.version && <span className="muted-note">v{plugin.version}</span>}
-                      {plugin.isBuiltin && <span className="workspace-chip">Built-in</span>}
-                    </div>
-                    <div className="agy-plugin-meta">
-                      {plugin.skills.length > 0 && (
-                        <span>
-                          {plugin.skills.length} skill{plugin.skills.length === 1 ? "" : "s"}
-                        </span>
-                      )}
-                      {plugin.mcpServers.length > 0 && (
-                        <span>
-                          {plugin.mcpServers.length} MCP server
-                          {plugin.mcpServers.length === 1 ? "" : "s"}
-                        </span>
-                      )}
-                      {plugin.agents.length > 0 && (
-                        <span>
-                          {plugin.agents.length} agent{plugin.agents.length === 1 ? "" : "s"}
-                        </span>
-                      )}
-                      {rulesCount > 0 && (
-                        <span>
-                          {rulesCount} rule{rulesCount === 1 ? "" : "s"}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </button>
-
-                <NovaSwitch
-                  ariaLabel={`${plugin.enabled ? "Disable" : "Enable"} ${plugin.name}`}
-                  checked={plugin.enabled}
-                  disabled={togglingPlugin === plugin.name}
-                  onChange={(checked) => void handleTogglePlugin(plugin.name, checked)}
-                />
-              </div>
-
-              {isExpanded && (
-                <div className="agy-plugin-detail">
-                  {plugin.source && (
-                    <div className="agy-plugin-detail-line">
-                      <span className="muted-note">Source:</span>
-                      <code>{plugin.source}</code>
-                    </div>
-                  )}
-                  {plugin.skills.length > 0 && (
-                    <div className="agy-plugin-detail-chips">
-                      <span className="muted-note">Skills:</span>
-                      {plugin.skills.map((s) => (
-                        <span key={s} className="workspace-chip">
-                          /{s}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  {plugin.mcpServers.length > 0 && (
-                    <div className="agy-plugin-detail-chips">
-                      <span className="muted-note">MCP:</span>
-                      {plugin.mcpServers.map((m) => (
-                        <span key={m} className="workspace-chip">
-                          {m}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  {plugin.agents.length > 0 && (
-                    <div className="agy-plugin-detail-chips">
-                      <span className="muted-note">Agents:</span>
-                      {plugin.agents.map((a) => (
-                        <span key={a} className="workspace-chip">
-                          {a}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  {rulesCount > 0 && (
-                    <div className="agy-plugin-detail-chips">
-                      <span className="muted-note">Rules:</span>
-                      {plugin.rules!.map((r) => (
-                        <span key={r} className="workspace-chip">
-                          {r}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  {plugin.authProviders && plugin.authProviders.length > 0 && (
-                    <div className="agy-plugin-detail-chips">
-                      <span className="muted-note">Auth:</span>
-                      {plugin.authProviders.map((ap) => (
-                        <span
-                          key={ap.provider}
-                          className="workspace-chip"
-                          title={ap.domains.join(", ")}
-                        >
-                          <KeyRound size={10} />{" "}
-                          {ap.provider} ({ap.authType})
-                          {ap.clis.length > 0 ? ` · ${ap.clis.join(",")}` : ""}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  <div className="agy-plugin-detail-actions">
-                    {plugin.authProviders && plugin.authProviders.length > 0 && (
-                      <button
-                        type="button"
-                        className="nova-btn nova-btn-ghost nova-btn-xs"
-                        title="Open Antigravity CLI in terminal to run plugin sign-in"
-                        onClick={() =>
-                          void novaApi.launchSession(
-                            selectedWorkspace || "",
-                            "antigravity"
-                          )
-                        }
-                      >
-                        <Terminal size={11} />
-                        <span>Auth in Terminal</span>
-                      </button>
-                    )}
-                    {plugin.path && (
-                      <button
-                        type="button"
-                        className="nova-btn nova-btn-ghost nova-btn-xs"
-                        onClick={() => void novaApi.openExternalUrl(plugin.path!)}
-                      >
-                        <FolderOpen size={11} />
-                        <span>Open folder</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="nova-btn nova-btn-ghost nova-btn-xs"
-                      disabled={managingPlugin}
-                      onClick={() =>
-                        void handlePluginManage("validate", plugin.path || plugin.name)
-                      }
-                    >
-                      <span>Validate</span>
-                    </button>
-                    {!plugin.isBuiltin &&
-                      (confirmUninstallPlugin === plugin.name ? (
-                        <button
-                          type="button"
-                          className="nova-btn nova-btn-deny nova-btn-xs"
-                          disabled={managingPlugin}
-                          onClick={() => void handlePluginManage("uninstall", plugin.name)}
-                        >
-                          Confirm Uninstall
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="nova-btn nova-btn-ghost nova-btn-xs"
-                          disabled={managingPlugin}
-                          onClick={() => setConfirmUninstallPlugin(plugin.name)}
-                        >
-                          <Trash2 size={11} />
-                          <span>Uninstall</span>
-                        </button>
-                      ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </section>
+  const renderInlineEditor = () => (
+    <AgyInlineEditorCard
+      editor={editor}
+      selectedWorkspace={selectedWorkspace}
+      onChangeContent={(content) =>
+        setEditor((prev) =>
+          prev ? { ...prev, content, confirmDelete: false } : prev
+        )
+      }
+      onRequestConfirmDelete={() =>
+        setEditor((prev) => (prev ? { ...prev, confirmDelete: true } : prev))
+      }
+      onSave={() => void handleSaveEditor()}
+      onDelete={() => void handleDeleteEditorFile()}
+      onClose={() => setEditor(null)}
+    />
   );
-
-  const renderSkillsPanel = (inRail: boolean) => (
-    <section
-      className={inRail ? "agent-rail-panel agent-panel-enter" : "hub-card settings-group-card"}
-      role="tabpanel"
-    >
-      {inRail && (
-        <div className="agent-rail-panel-head">
-          <div>
-            <h3>Skills &amp; Agents</h3>
-            <p className="agent-rail-panel-desc">
-              {skillsList.length} slash skill{skillsList.length === 1 ? "" : "s"} ·{" "}
-              {agentsList.length} custom agent{agentsList.length === 1 ? "" : "s"}
-            </p>
-          </div>
-          <div className="agent-rail-panel-head-actions">
-            <NovaSelect
-              className="agy-ws-scope-select"
-              ariaLabel="Workspace scope"
-              value={selectedWorkspace}
-              options={workspaceOptions}
-              onChange={(val) => void handleWorkspaceScopeChange(val)}
-            />
-            <button
-              type="button"
-              className="nova-btn nova-btn-ghost nova-btn-xs"
-              disabled={loading}
-              title="Reload skills and custom agents"
-              onClick={() => void loadOverview(selectedWorkspace)}
-            >
-              <RefreshCw size={12} className={loading ? "spinning" : undefined} />
-              <span>Refresh</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      <div className="agy-custom-toolbar">
-        <div className="history-search-box" style={{ flex: 1, minWidth: 160 }}>
-          <Search size={12} />
-          <input
-            type="text"
-            placeholder="Filter skills & custom agents…"
-            value={skillQuery}
-            onChange={(e) => setSkillQuery(e.target.value)}
-          />
-        </div>
-        <div className="nova-btn-group">
-          <button
-            type="button"
-            className={`nova-btn nova-btn-xs ${createKind === "skill" ? "nova-btn-primary" : "nova-btn-ghost"}`}
-            onClick={() => {
-              setCreateKind((k) => (k === "skill" ? null : "skill"));
-              setCreateScope(selectedWorkspace ? "workspace" : "global");
-            }}
-          >
-            <Plus size={12} />
-            <span>New Skill</span>
-          </button>
-          <button
-            type="button"
-            className={`nova-btn nova-btn-xs ${createKind === "agent" ? "nova-btn-primary" : "nova-btn-ghost"}`}
-            onClick={() => {
-              setCreateKind((k) => (k === "agent" ? null : "agent"));
-              setCreateScope(selectedWorkspace ? "workspace" : "global");
-            }}
-          >
-            <Bot size={12} />
-            <span>New Agent</span>
-          </button>
-        </div>
-      </div>
-
-      <div className="agy-filter-chips">
-        {(
-          [
-            { id: "all", label: "All" },
-            { id: "workspace", label: "Workspace" },
-            { id: "global", label: "Global" },
-            { id: "plugin", label: "Plugins & Built-in" },
-          ] as Array<{ id: SkillScopeFilter; label: string }>
-        ).map((chip) => (
-          <button
-            key={chip.id}
-            type="button"
-            className={`agy-filter-chip ${skillFilter === chip.id ? "is-active" : ""}`}
-            onClick={() => setSkillFilter(chip.id)}
-          >
-            {chip.label}
-          </button>
-        ))}
-      </div>
-
-      {createKind && (
-        <div className="agy-create-card">
-          <div className="agy-create-card-head">
-            <strong>Create {createKind === "skill" ? "Skill (SKILL.md)" : "Custom Agent (.md)"}</strong>
-            <div className="nova-btn-group">
-              <NovaSelect
-                ariaLabel="Target scope"
-                value={createScope}
-                options={[
-                  { value: "global", label: "Global (~/.gemini/config)" },
-                  ...(selectedWorkspace
-                    ? [{ value: "workspace", label: "Workspace (.agents)" }]
-                    : []),
-                ]}
-                onChange={(v) => setCreateScope(v as "global" | "workspace")}
-              />
-              <button
-                type="button"
-                className="nova-btn nova-btn-ghost nova-btn-xs"
-                onClick={() => setCreateKind(null)}
-              >
-                <X size={12} />
-              </button>
-            </div>
-          </div>
-          <div className="agy-create-grid">
-            <input
-              type="text"
-              className="nova-input"
-              placeholder={
-                createKind === "skill"
-                  ? "Skill name (e.g. deploy-check)"
-                  : "Agent name (e.g. rust-reviewer)"
-              }
-              value={createName}
-              onChange={(e) => setCreateName(e.target.value)}
-            />
-            <input
-              type="text"
-              className="nova-input"
-              placeholder="When should Antigravity activate this?"
-              value={createDesc}
-              onChange={(e) => setCreateDesc(e.target.value)}
-            />
-          </div>
-          <textarea
-            className="nova-input agy-md-textarea"
-            rows={4}
-            placeholder="Markdown instructions…"
-            value={createBody}
-            onChange={(e) => setCreateBody(e.target.value)}
-          />
-          <div className="agy-create-actions">
-            <button
-              type="button"
-              className="nova-btn nova-btn-primary nova-btn-xs"
-              disabled={
-                !createName.trim() ||
-                (createKind === "skill" && !createDesc.trim()) ||
-                creatingItem
-              }
-              onClick={() => void handleCreateSkillOrAgent()}
-            >
-              <Plus size={12} />
-              <span>{creatingItem ? "Creating…" : `Create ${createKind}`}</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {renderInlineEditorCard()}
-
-      <div className="agy-plugin-list">
-        {filteredCustomAgents.map((ag) => (
-          <div key={`ag:${ag.scope}:${ag.name}`} className="agy-plugin-row">
-            <div className="agy-plugin-info">
-              <div className="agy-plugin-title-row">
-                <Bot size={13} />
-                <strong>{ag.name}</strong>
-                <span className="workspace-chip">agent · {ag.scope}</span>
-              </div>
-              {ag.description && <div className="agy-plugin-meta">{ag.description}</div>}
-            </div>
-            {ag.filePath && (
-              <button
-                type="button"
-                className="nova-btn nova-btn-ghost nova-btn-xs"
-                onClick={() =>
-                  void openInlineEditor({
-                    title: ag.name,
-                    subtitle: `Custom Agent (${ag.scope})`,
-                    filePath: ag.filePath,
-                    editable: ag.editable,
-                  })
-                }
-              >
-                {ag.editable ? <Pencil size={11} /> : <FileCode2 size={11} />}
-                <span>{ag.editable ? "Edit" : "View"}</span>
-              </button>
-            )}
-          </div>
-        ))}
-
-        {filteredSkills.map((sk) => (
-          <div key={`sk:${sk.scope}:${sk.filePath}`} className="agy-plugin-row">
-            <div className="agy-plugin-info">
-              <div className="agy-plugin-title-row">
-                <strong>/{sk.name}</strong>
-                <span className="workspace-chip">{sk.sourceLabel}</span>
-              </div>
-              {sk.description && <div className="agy-plugin-meta">{sk.description}</div>}
-            </div>
-            <button
-              type="button"
-              className="nova-btn nova-btn-ghost nova-btn-xs"
-              onClick={() =>
-                void openInlineEditor({
-                  title: `/${sk.name}`,
-                  subtitle: sk.sourceLabel,
-                  filePath: sk.filePath,
-                  editable: sk.editable,
-                })
-              }
-            >
-              {sk.editable ? <Pencil size={11} /> : <FileCode2 size={11} />}
-              <span>{sk.editable ? "Edit" : "View"}</span>
-            </button>
-          </div>
-        ))}
-
-        {filteredSkills.length === 0 && filteredCustomAgents.length === 0 && (
-          <div className="settings-empty-note">No skills or custom agents match your filter.</div>
-        )}
-      </div>
-    </section>
-  );
-
-  const renderRulesPanel = (inRail: boolean) => (
-    <section
-      className={inRail ? "agent-rail-panel agent-panel-enter" : "hub-card settings-group-card"}
-      role="tabpanel"
-    >
-      {inRail && (
-        <div className="agent-rail-panel-head">
-          <div>
-            <h3>Rules</h3>
-            <p className="agent-rail-panel-desc">Global and workspace instruction files.</p>
-          </div>
-          <div className="agent-rail-panel-head-actions">
-            <NovaSelect
-              className="agy-ws-scope-select"
-              ariaLabel="Workspace scope"
-              value={selectedWorkspace}
-              options={workspaceOptions}
-              onChange={(val) => void handleWorkspaceScopeChange(val)}
-            />
-            <button
-              type="button"
-              className="nova-btn nova-btn-ghost nova-btn-xs"
-              disabled={loading}
-              title="Reload rule files"
-              onClick={() => void loadOverview(selectedWorkspace)}
-            >
-              <RefreshCw size={12} className={loading ? "spinning" : undefined} />
-              <span>Refresh</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {renderInlineEditorCard()}
-
-      <div className="agy-section-card">
-        <div className="agy-section-card-head">
-          <div>
-            <h4>Global Rules</h4>
-            <p className="agent-rail-panel-desc">
-              Applies to every project (<code>~/.gemini/config</code>)
-            </p>
-          </div>
-        </div>
-        <div className="agy-plugin-list">
-          {ruleFilesList
-            .filter((r) => r.scope === "global")
-            .map((rule) => (
-              <div key={rule.id} className="agy-plugin-row">
-                <div className="agy-plugin-info">
-                  <div className="agy-plugin-title-row">
-                    <strong>{rule.label}</strong>
-                    <span className={rule.exists ? "badge-ok" : "workspace-chip"}>
-                      {rule.exists ? `${rule.lineCount} lines` : "Not created"}
-                    </span>
-                  </div>
-                  <div className="agy-plugin-meta">
-                    <code>{rule.filePath}</code>
-                  </div>
-                  {rule.exists && (rule.description || rule.preview) && (
-                    <div className="agy-plugin-meta">
-                      {rule.description ? (
-                        <span title="Parsed from YAML frontmatter">
-                          {rule.description}
-                        </span>
-                      ) : (
-                        <span>{rule.preview}</span>
-                      )}
-                    </div>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  className="nova-btn nova-btn-ghost nova-btn-xs"
-                  onClick={() =>
-                    void openInlineEditor({
-                      title: rule.label,
-                      subtitle: "Global Rule",
-                      filePath: rule.filePath,
-                      editable: true,
-                      templateContent: `---\ndescription: Global instructions for Antigravity\n---\n# ${rule.label}\n\n- Add always-on instructions for Antigravity here.\n`,
-                    })
-                  }
-                >
-                  <Pencil size={11} />
-                  <span>{rule.exists ? "Edit" : "Create"}</span>
-                </button>
-              </div>
-            ))}
-        </div>
-      </div>
-
-      <div className="agy-section-card">
-        <div className="agy-section-card-head">
-          <div>
-            <h4>Workspace Rules</h4>
-            <p className="agent-rail-panel-desc">
-              {selectedWorkspace
-                ? selectedWorkspace
-                : "Choose a workspace above to view or create project rules."}
-            </p>
-          </div>
-        </div>
-        {!selectedWorkspace ? (
-          <div className="settings-empty-note">
-            Select a workspace folder above to edit <code>AGENTS.md</code>, <code>GEMINI.md</code>,
-            or <code>.agents/rules/*.md</code>.
-          </div>
-        ) : (
-          <div className="agy-plugin-list">
-            {ruleFilesList
-              .filter((r) => r.scope === "workspace")
-              .map((rule) => (
-                <div key={rule.id} className="agy-plugin-row">
-                  <div className="agy-plugin-info">
-                    <div className="agy-plugin-title-row">
-                      <strong>{rule.label}</strong>
-                      <span className={rule.exists ? "badge-ok" : "workspace-chip"}>
-                        {rule.exists ? `${rule.lineCount} lines` : "Not created"}
-                      </span>
-                    </div>
-                    <div className="agy-plugin-meta">
-                      <code>{rule.filePath}</code>
-                    </div>
-                    {rule.exists && (rule.description || rule.preview) && (
-                      <div className="agy-plugin-meta">
-                        {rule.description ? (
-                          <span title="Parsed from YAML frontmatter">
-                            {rule.description}
-                          </span>
-                        ) : (
-                          <span>{rule.preview}</span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    className="nova-btn nova-btn-ghost nova-btn-xs"
-                    onClick={() =>
-                      void openInlineEditor({
-                        title: rule.label,
-                        subtitle: "Workspace Rule",
-                        filePath: rule.filePath,
-                        editable: true,
-                        templateContent: `---\ndescription: Project build, test, and style instructions\n---\n# Project Instructions\n\n- Document build, test, and style conventions for this repository.\n`,
-                      })
-                    }
-                  >
-                    <Pencil size={11} />
-                    <span>{rule.exists ? "Edit" : "Create"}</span>
-                  </button>
-                </div>
-              ))}
-          </div>
-        )}
-      </div>
-    </section>
-  );
-
-  const renderMcpPanel = (inRail: boolean) => (
-    <section
-      className={inRail ? "agent-rail-panel agent-panel-enter" : "hub-card settings-group-card"}
-      role="tabpanel"
-    >
-      {inRail && (
-        <div className="agent-rail-panel-head">
-          <div>
-            <h3>MCP Servers</h3>
-            <p className="agent-rail-panel-desc">
-              {totalMcpCount} configured server{totalMcpCount === 1 ? "" : "s"} synced with AGY CLI
-            </p>
-          </div>
-          <button
-            type="button"
-            className="nova-btn nova-btn-ghost nova-btn-xs"
-            disabled={loading}
-            title="Reload MCP servers"
-            onClick={() => void loadOverview(selectedWorkspace)}
-          >
-            <RefreshCw size={12} className={loading ? "spinning" : undefined} />
-            <span>Refresh</span>
-          </button>
-        </div>
-      )}
-
-      <div className="agy-mcp-form">
-        <input
-          type="text"
-          className="nova-input"
-          placeholder="Server name"
-          value={mcpName}
-          onChange={(e) => setMcpName(e.target.value)}
-        />
-        <input
-          type="text"
-          className="nova-input"
-          placeholder="Command or https:// URL"
-          value={mcpTarget}
-          onChange={(e) => setMcpTarget(e.target.value)}
-        />
-        <input
-          type="text"
-          className="nova-input"
-          placeholder="Arguments (optional)"
-          value={mcpArgs}
-          onChange={(e) => setMcpArgs(e.target.value)}
-        />
-        <button
-          type="button"
-          className="nova-btn nova-btn-primary nova-btn-xs"
-          disabled={!mcpName.trim() || !mcpTarget.trim() || mutatingMcp}
-          onClick={() => void handleAddMcp()}
-        >
-          <Plus size={13} />
-          <span>Add MCP</span>
-        </button>
-      </div>
-
-      <div className="settings-disclosure" style={{ marginTop: 2 }}>
-        <button
-          type="button"
-          className="settings-disclosure-trigger"
-          aria-expanded={mcpAdvancedOpen}
-          onClick={() => setMcpAdvancedOpen((v) => !v)}
-        >
-          <ChevronRight
-            size={13}
-            className={`settings-disclosure-chev ${mcpAdvancedOpen ? "is-open" : ""}`}
-          />
-          <span>Environment variables &amp; HTTP headers (optional)</span>
-        </button>
-        {mcpAdvancedOpen && (
-          <div className="agy-mcp-advanced-grid">
-            <div className="agy-mcp-advanced-field">
-              <label>Env vars (KEY=VALUE, one per line)</label>
-              <textarea
-                className="nova-input agy-md-textarea"
-                rows={3}
-                placeholder={"GITHUB_TOKEN=ghp_...\nNODE_ENV=production"}
-                value={mcpEnvText}
-                onChange={(e) => setMcpEnvText(e.target.value)}
-              />
-            </div>
-            <div className="agy-mcp-advanced-field">
-              <label>HTTP headers (Key: Value, one per line)</label>
-              <textarea
-                className="nova-input agy-md-textarea"
-                rows={3}
-                placeholder="Authorization: Bearer ..."
-                value={mcpHeadersText}
-                onChange={(e) => setMcpHeadersText(e.target.value)}
-              />
-            </div>
-          </div>
-        )}
-      </div>
-
-      <div className="agy-plugin-list">
-        {(overview?.mcpServers ?? []).length === 0 ? (
-          <div className="settings-empty-note">No MCP servers configured.</div>
-        ) : (
-          (overview?.mcpServers ?? []).map((srv) => (
-            <div key={`${srv.source}:${srv.name}`} className="agy-plugin-row">
-              <div className="agy-plugin-info">
-                <div className="agy-plugin-title-row">
-                  <strong>{srv.name}</strong>
-                  <span className={srv.enabled ? "badge-ok" : "badge-warn"}>
-                    {srv.enabled ? "Active" : "Disabled"}
-                  </span>
-                  <span className="workspace-chip">{srv.source}</span>
-                </div>
-                {(srv.command || srv.url || (srv.envKeys?.length ?? 0) > 0 || (srv.headerKeys?.length ?? 0) > 0) && (
-                  <div className="agy-plugin-meta">
-                    {(srv.url || srv.command) && (
-                      <code>
-                        {srv.url ||
-                          [srv.command, ...(srv.args ?? [])].filter(Boolean).join(" ")}
-                      </code>
-                    )}
-                    {(srv.envKeys ?? []).map((k) => (
-                      <span key={`env:${k}`} className="workspace-chip">
-                        env:{k}
-                      </span>
-                    ))}
-                    {(srv.headerKeys ?? []).map((k) => (
-                      <span key={`hdr:${k}`} className="workspace-chip">
-                        hdr:{k}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-              {!srv.managedByPlugin && (
-                <div className="nova-btn-group">
-                  <button
-                    type="button"
-                    className="nova-btn nova-btn-ghost nova-btn-xs"
-                    disabled={mutatingMcp}
-                    onClick={() =>
-                      void handleMcpAction(srv.enabled ? "disable" : "enable", srv.name)
-                    }
-                  >
-                    {srv.enabled ? "Disable" : "Enable"}
-                  </button>
-                  <button
-                    type="button"
-                    className="nova-btn nova-btn-deny nova-btn-xs"
-                    title="Remove MCP server"
-                    aria-label={`Remove ${srv.name}`}
-                    disabled={mutatingMcp}
-                    onClick={() => void handleMcpAction("remove", srv.name)}
-                  >
-                    <Trash2 size={11} />
-                  </button>
-                </div>
-              )}
-            </div>
-          ))
-        )}
-      </div>
-    </section>
-  );
-
-  const renderPermissionsPanel = (inRail: boolean) => (
-    <section
-      className={inRail ? "agent-rail-panel agent-panel-enter" : "hub-card settings-group-card"}
-      role="tabpanel"
-    >
-      {inRail && (
-        <div className="agent-rail-panel-head">
-          <div>
-            <h3>Permissions</h3>
-            <p className="agent-rail-panel-desc">
-              {ruleScope === "shared"
-                ? "Shared rules synced across Antigravity CLI & Desktop App (config.json)."
-                : "CLI-only rules and trusted workspaces synced with settings.json."}
-            </p>
-          </div>
-          <button
-            type="button"
-            className="nova-btn nova-btn-ghost nova-btn-xs"
-            disabled={loading}
-            title="Reload permissions & trusted workspaces"
-            onClick={() => void loadOverview(selectedWorkspace)}
-          >
-            <RefreshCw size={12} className={loading ? "spinning" : undefined} />
-            <span>Refresh</span>
-          </button>
-        </div>
-      )}
-
-      <div className="agy-section-card">
-        <div className="agy-section-card-head">
-          <div>
-            <h4>{ruleScope === "shared" ? "Shared Permission Rules" : "CLI Permission Rules"}</h4>
-            <p className="agent-rail-panel-desc">
-              Priority order: <strong>Deny</strong> → <strong>Ask</strong> → <strong>Allow</strong>
-              {" · "}
-              <code>
-                {ruleScope === "shared"
-                  ? overview?.permissions.sharedConfigPath || "~/.gemini/config/config.json"
-                  : overview?.permissions.settingsPath || "~/.gemini/antigravity-cli/settings.json"}
-              </code>
-            </p>
-          </div>
-          <div className="agy-filter-chips" role="group" aria-label="Permission rule scope">
-            <button
-              type="button"
-              className={`agy-filter-chip ${ruleScope === "shared" ? "is-active" : ""}`}
-              onClick={() => setRuleScope("shared")}
-            >
-              Shared · CLI + App ({sharedRulesCount})
-            </button>
-            <button
-              type="button"
-              className={`agy-filter-chip ${ruleScope === "cli" ? "is-active" : ""}`}
-              onClick={() => setRuleScope("cli")}
-            >
-              CLI only ({cliRulesCount})
-            </button>
-          </div>
-        </div>
-
-        <div className="agy-rule-form">
-          <NovaSelect
-            ariaLabel="Rule list"
-            value={ruleList}
-            options={[
-              { value: "allow", label: "Allow" },
-              { value: "ask", label: "Ask" },
-              { value: "deny", label: "Deny" },
-            ]}
-            onChange={(next) => setRuleList(next as "allow" | "ask" | "deny")}
-          />
-          <input
-            type="text"
-            className="nova-input"
-            placeholder="command(npm test) or write_file(src/)"
-            value={ruleInput}
-            onChange={(e) => setRuleInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void handleAddRule();
-            }}
-          />
-          <button
-            type="button"
-            className="nova-btn nova-btn-primary nova-btn-xs"
-            disabled={!ruleInput.trim() || mutatingRule}
-            onClick={() => void handleAddRule()}
-          >
-            <Plus size={13} />
-            <span>Add</span>
-          </button>
-        </div>
-
-        <div className="agy-preset-chips">
-          <span className="muted-note" style={{ fontSize: 11.5 }}>
-            Quick add to {ruleList}:
-          </span>
-          {RULE_QUICK_PRESETS.map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              className="agy-filter-chip"
-              disabled={mutatingRule}
-              onClick={() => void handleAddRule(preset)}
-            >
-              + {preset}
-            </button>
-          ))}
-        </div>
-
-        <div className="agy-rules-columns">
-          {(["allow", "ask", "deny"] as const).map((bucket) => {
-            const entries =
-              ruleScope === "shared"
-                ? bucket === "allow"
-                  ? overview?.permissions?.sharedAllow ?? []
-                  : bucket === "ask"
-                    ? overview?.permissions?.sharedAsk ?? []
-                    : overview?.permissions?.sharedDeny ?? []
-                : overview?.permissions?.[bucket] ?? [];
-            return (
-              <div key={bucket} className="agy-rule-bucket">
-                <div className="agy-rule-bucket-head">
-                  <div className={`agy-rule-bucket-title is-${bucket}`}>
-                    <span className={`agy-rule-bucket-dot is-${bucket}`} aria-hidden="true" />
-                    <span>{bucket.toUpperCase()}</span>
-                  </div>
-                  <span className={`agent-rail-count ${entries.length === 0 ? "is-zero" : ""}`}>
-                    {entries.length}
-                  </span>
-                </div>
-                {entries.length === 0 ? (
-                  <div className="muted-note" style={{ fontSize: 11.5 }}>
-                    No rules configured
-                  </div>
-                ) : (
-                  <div className="agy-rule-chips">
-                    {entries.map((r) => (
-                      <span key={r} className="agy-rule-chip">
-                        <code>{r}</code>
-                        <button
-                          type="button"
-                          title="Remove rule"
-                          aria-label={`Remove rule ${r}`}
-                          disabled={mutatingRule}
-                          onClick={() => void handleRemoveRule(bucket, r)}
-                        >
-                          <Trash2 size={11} />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="agy-section-card">
-        <div className="agy-section-card-head">
-          <div>
-            <h4>Trusted Workspaces</h4>
-            <p className="agent-rail-panel-desc">
-              Directories pre-authorized for Antigravity CLI sessions
-            </p>
-          </div>
-          <button
-            type="button"
-            className="nova-btn nova-btn-ghost nova-btn-xs"
-            disabled={mutatingCliSettings}
-            onClick={async () => {
-              const picked = await pickDirectoryDialog("Select trusted workspace folder");
-              if (picked) {
-                await handleCliSettingAction({ action: "add_trusted", path: picked });
-              }
-            }}
-          >
-            <FolderPlus size={12} />
-            <span>Trust folder</span>
-          </button>
-        </div>
-
-        {trustedWorkspaces.length === 0 ? (
-          <div className="settings-empty-note">No trusted workspaces configured yet.</div>
-        ) : (
-          <div className="agy-trusted-list">
-            {trustedWorkspaces.map((tw) => (
-              <span key={tw} className="agy-rule-chip">
-                <code>{tw}</code>
-                <button
-                  type="button"
-                  title="Remove trusted workspace"
-                  aria-label={`Remove ${tw}`}
-                  disabled={mutatingCliSettings}
-                  onClick={() =>
-                    void handleCliSettingAction({ action: "remove_trusted", path: tw })
-                  }
-                >
-                  <X size={11} />
-                </button>
-              </span>
-            ))}
-          </div>
-        )}
-
-        {untrackedRecentWorkspaces.length > 0 && (
-          <div className="agy-preset-chips">
-            <span className="muted-note" style={{ fontSize: 11.5 }}>
-              Quick trust recent:
-            </span>
-            {untrackedRecentWorkspaces.slice(0, 4).map((rw) => (
-              <button
-                key={rw.path}
-                type="button"
-                className="agy-filter-chip"
-                disabled={mutatingCliSettings}
-                title={rw.path}
-                onClick={() =>
-                  void handleCliSettingAction({ action: "add_trusted", path: rw.path })
-                }
-              >
-                + {rw.name}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="agy-section-card">
-        <div className="agy-section-card-head">
-          <div>
-            <h4>Custom Models (<code>customModels</code>)</h4>
-            <p className="agent-rail-panel-desc">
-              BYOK <code>gemini-api://</code> or custom OpenAI-compatible endpoints in{" "}
-              <code>settings.json</code>
-            </p>
-          </div>
-          <button
-            type="button"
-            className={`nova-btn nova-btn-xs ${customModelOpen ? "nova-btn-primary" : "nova-btn-ghost"}`}
-            onClick={() => setCustomModelOpen((v) => !v)}
-          >
-            <Plus size={12} />
-            <span>Add Model</span>
-          </button>
-        </div>
-
-        {customModelOpen && (
-          <div className="agy-install-drawer">
-            <div className="agy-custom-model-grid">
-              <input
-                type="text"
-                className="nova-input"
-                placeholder="Model ID (e.g. gemini-api://gemini-2.5-pro)"
-                value={cmId}
-                onChange={(e) => setCmId(e.target.value)}
-              />
-              <input
-                type="text"
-                className="nova-input"
-                placeholder="Display name (optional)"
-                value={cmName}
-                onChange={(e) => setCmName(e.target.value)}
-              />
-              <input
-                type="text"
-                className="nova-input"
-                placeholder="Endpoint URL (optional, e.g. gemini-api://...)"
-                value={cmUrl}
-                onChange={(e) => setCmUrl(e.target.value)}
-              />
-              <input
-                type="text"
-                className="nova-input"
-                placeholder="API Key Env (optional, e.g. GEMINI_API_KEY)"
-                value={cmApiKeyEnv}
-                onChange={(e) => setCmApiKeyEnv(e.target.value)}
-              />
-              <NovaSelect
-                ariaLabel="Custom model thinking level"
-                value={cmThinking}
-                options={[
-                  { value: "", label: "Thinking: Default" },
-                  { value: "low", label: "low" },
-                  { value: "medium", label: "medium" },
-                  { value: "high", label: "high" },
-                  { value: "xhigh", label: "xhigh" },
-                  { value: "max", label: "max" },
-                ]}
-                onChange={setCmThinking}
-              />
-              <button
-                type="button"
-                className="nova-btn nova-btn-primary nova-btn-xs"
-                disabled={!cmId.trim() || mutatingCliSettings}
-                onClick={() =>
-                  void handleCliSettingAction({
-                    action: "upsert_custom_model",
-                    customModel: {
-                      id: cmId.trim(),
-                      name: cmName.trim() || null,
-                      url: cmUrl.trim() || null,
-                      apiKeyEnv: cmApiKeyEnv.trim() || null,
-                      thinkingLevel: cmThinking || null,
-                    },
-                  })
-                }
-              >
-                <Save size={12} />
-                <span>Save Model</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {(overview?.permissions.customModels?.length ?? 0) === 0 ? (
-          <div className="settings-empty-note">No custom models configured in settings.json.</div>
-        ) : (
-          <div className="agy-conv-list">
-            {overview!.permissions.customModels!.map((cm) => (
-              <div key={cm.id} className="agy-conv-row">
-                <div style={{ minWidth: 0, flex: "1 1 auto" }}>
-                  <strong style={{ fontSize: 12.5, color: "#f4f3f0" }}>
-                    {cm.name || cm.id}
-                  </strong>
-                  <div className="muted-note" style={{ fontSize: 11 }}>
-                    <code>{cm.id}</code>
-                    {cm.url && cm.url !== cm.id ? ` · ${cm.url}` : ""}
-                    {cm.apiKeyEnv ? ` · $${cm.apiKeyEnv}` : ""}
-                    {cm.thinkingLevel ? ` · ${cm.thinkingLevel}` : ""}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="nova-btn nova-btn-ghost nova-btn-xs"
-                  title="Remove custom model"
-                  disabled={mutatingCliSettings}
-                  onClick={() =>
-                    void handleCliSettingAction({
-                      action: "remove_custom_model",
-                      modelId: cm.id,
-                    })
-                  }
-                >
-                  <Trash2 size={11} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="agy-section-card">
-        <div className="agy-section-card-head">
-          <div>
-            <h4>CLI Preferences &amp; Raw Config Files</h4>
-            <p className="agent-rail-panel-desc">
-              CLI TUI settings (<code>settings.json</code>) and direct JSON inspection
-            </p>
-          </div>
-        </div>
-
-        <div className="agy-custom-model-grid">
-          <div className="agy-policy-cell">
-            <span className="agy-policy-key">Default CLI Model</span>
-            <div className="agy-install-row" style={{ marginTop: 4 }}>
-              <input
-                type="text"
-                className="nova-input"
-                placeholder="CLI default model slug"
-                value={cliModelDraft}
-                onChange={(e) => setCliModelDraft(e.target.value)}
-              />
-              <button
-                type="button"
-                className="nova-btn nova-btn-ghost nova-btn-xs"
-                disabled={mutatingCliSettings}
-                onClick={() =>
-                  void handleCliSettingAction({
-                    action: "set_cli_model",
-                    cliModel: cliModelDraft.trim() || null,
-                  })
-                }
-              >
-                Save
-              </button>
-            </div>
-          </div>
-
-          <div className="agy-policy-cell">
-            <span className="agy-policy-key">Color Scheme</span>
-            <div className="agy-policy-control">
-              <NovaSelect
-                ariaLabel="CLI Color Scheme"
-                value={overview?.permissions.colorScheme || ""}
-                disabled={mutatingCliSettings}
-                options={[
-                  { value: "", label: "Default" },
-                  { value: "auto", label: "Auto" },
-                  { value: "adaptive", label: "Adaptive (Light/Dark)" },
-                  { value: "dark", label: "Dark" },
-                  { value: "light", label: "Light" },
-                ]}
-                onChange={(val) =>
-                  void handleCliSettingAction({ action: "set_tui_prefs", colorScheme: val })
-                }
-              />
-            </div>
-          </div>
-
-          <div className="agy-policy-cell">
-            <span className="agy-policy-key">Editor Mode</span>
-            <div className="agy-policy-control">
-              <NovaSelect
-                ariaLabel="CLI Editor Mode"
-                value={overview?.permissions.editorMode || ""}
-                disabled={mutatingCliSettings}
-                options={[
-                  { value: "", label: "Default" },
-                  { value: "default", label: "Standard" },
-                  { value: "vim", label: "Vim" },
-                ]}
-                onChange={(val) =>
-                  void handleCliSettingAction({ action: "set_tui_prefs", editorMode: val })
-                }
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="agy-config-file-row">
-          <span className="muted-note" style={{ fontSize: 11.5 }}>
-            Raw JSON configs:
-          </span>
-          {[
-            {
-              label: "settings.json",
-              path: overview?.permissions.settingsPath || "",
-              title: "CLI settings.json",
-            },
-            {
-              label: "config.json",
-              path: overview?.permissions.sharedConfigPath || "",
-              title: "Shared config.json",
-            },
-            {
-              label: "hooks.json",
-              path: overview?.hooksJsonPath || "",
-              title: "AGY hooks.json",
-            },
-            {
-              label: "mcp_config.json",
-              path: overview?.mcpConfigPath || "",
-              title: "AGY mcp_config.json",
-            },
-          ]
-            .filter((item) => Boolean(item.path))
-            .map((item) => (
-              <button
-                key={item.label}
-                type="button"
-                className="nova-btn nova-btn-ghost nova-btn-xs"
-                title={item.path}
-                onClick={() =>
-                  void openInlineEditor({
-                    title: item.title,
-                    subtitle: item.path,
-                    filePath: item.path,
-                    editable: true,
-                    templateContent: "{\n}\n",
-                  })
-                }
-              >
-                <FileCode2 size={11} />
-                <span>{item.label}</span>
-              </button>
-            ))}
-        </div>
-      </div>
-
-      {renderInlineEditorCard()}
-    </section>
-  );
-
-  const renderStoragePanel = (inRail: boolean) => {
-    const conv = overview?.conversations;
-    const rc = overview?.remoteControl;
-    return (
-      <section
-        className={inRail ? "agent-rail-panel agent-panel-enter" : "hub-card settings-group-card"}
-        role="tabpanel"
-      >
-        {inRail && (
-          <div className="agent-rail-panel-head">
-            <div>
-              <h3>Storage &amp; Remote</h3>
-              <p className="agent-rail-panel-desc">Conversation cleanup and Remote Control daemon.</p>
-            </div>
-            <button
-              type="button"
-              className="nova-btn nova-btn-ghost nova-btn-xs"
-              disabled={loading}
-              title="Refresh storage and daemon status"
-              onClick={() => void loadOverview(selectedWorkspace)}
-            >
-              <RefreshCw size={12} className={loading ? "spinning" : undefined} />
-              <span>Refresh</span>
-            </button>
-          </div>
-        )}
-
-        <div className="agy-section-card">
-          <div className="agy-section-card-head">
-            <div>
-              <h4>Conversations Storage</h4>
-              <p className="agent-rail-panel-desc">
-                {conv
-                  ? `${conv.count} saved conversation${conv.count === 1 ? "" : "s"}${conv.totalSize ? ` · ${conv.totalSize}` : ""}`
-                  : "Manage saved Antigravity CLI conversation logs"}
-              </p>
-            </div>
-            <div className="nova-btn-group">
-              <button
-                type="button"
-                className="nova-btn nova-btn-ghost nova-btn-xs"
-                disabled={convBusy || !overview?.cliAvailable}
-                title="Shrink idle conversations while keeping originals as backups"
-                onClick={() => void handleConversationsAction("compact", false)}
-              >
-                <HardDrive size={12} />
-                <span>{convBusy ? "Working…" : "Compact idle"}</span>
-              </button>
-              <button
-                type="button"
-                className={`nova-btn nova-btn-xs ${cleanOpen ? "nova-btn-primary" : "nova-btn-ghost"}`}
-                disabled={convBusy || !overview?.cliAvailable}
-                onClick={() => {
-                  setCleanOpen((v) => !v);
-                  setCleanPreviewOutput(null);
-                }}
-              >
-                <Trash2 size={12} />
-                <span>Clean old…</span>
-              </button>
-              {confirmDeleteBackups ? (
-                <button
-                  type="button"
-                  className="nova-btn nova-btn-deny nova-btn-xs"
-                  disabled={convBusy}
-                  onClick={() => void handleConversationsAction("delete_backups", false)}
-                >
-                  Confirm delete backups
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="nova-btn nova-btn-ghost nova-btn-xs"
-                  disabled={convBusy || !overview?.cliAvailable}
-                  title="Delete pre-compact backup files"
-                  onClick={() => setConfirmDeleteBackups(true)}
-                >
-                  <span>Drop backups</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {cleanOpen && (
-            <div className="agy-install-drawer">
-              <div className="agy-install-row">
-                <NovaSelect
-                  ariaLabel="Clean retention policy"
-                  value={cleanPresetKey}
-                  options={CLEAN_PRESETS.map((p) => ({ value: p.value, label: p.label }))}
-                  onChange={(val) => {
-                    setCleanPresetKey(val);
-                    setCleanPreviewOutput(null);
-                  }}
-                />
-                <button
-                  type="button"
-                  className="nova-btn nova-btn-ghost nova-btn-xs"
-                  disabled={convBusy}
-                  onClick={() => void handleConversationsAction("clean", true)}
-                >
-                  Preview (dry run)
-                </button>
-                {cleanPreviewOutput !== null && (
-                  <button
-                    type="button"
-                    className="nova-btn nova-btn-deny nova-btn-xs"
-                    disabled={convBusy}
-                    onClick={() => void handleConversationsAction("clean", false)}
-                  >
-                    Confirm Clean
-                  </button>
-                )}
-              </div>
-              {cleanPreviewOutput !== null && (
-                <pre className="nova-diff-pre">{cleanPreviewOutput}</pre>
-              )}
-            </div>
-          )}
-
-          {conv && conv.items.length > 0 && (
-            <div className="agy-conv-list">
-              {conv.items.slice(0, 5).map((item) => (
-                <div key={item.id} className="agy-conv-row">
-                  <span className="agy-conv-title" title={item.id}>
-                    {item.title || "(untitled)"}
-                  </span>
-                  <span className="agy-conv-meta">
-                    <code>{item.size}</code> · {item.modified}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="agy-section-card">
-          <div className="agy-section-card-head">
-            <div>
-              <h4>Remote Control Daemon</h4>
-              <p className="agent-rail-panel-desc">
-                <span
-                  className={`agent-rail-mini-dot ${rc?.running ? "is-ok" : "is-muted"}`}
-                  aria-hidden="true"
-                />{" "}
-                <strong>{rc?.statusText || "Unknown"}</strong>
-                {rc?.instanceName ? ` · Instance: ${rc.instanceName}` : ""}
-              </p>
-            </div>
-            <div className="nova-btn-group">
-              {!rc?.running && (
-                <input
-                  type="text"
-                  className="nova-input agy-rc-name-input"
-                  placeholder="Machine name (optional)"
-                  value={rcInstanceInput}
-                  onChange={(e) => setRcInstanceInput(e.target.value)}
-                />
-              )}
-              <button
-                type="button"
-                className={`nova-btn nova-btn-xs ${rc?.running ? "nova-btn-deny" : "nova-btn-primary"}`}
-                disabled={rcBusy || !overview?.cliAvailable}
-                onClick={() =>
-                  void handleRemoteControlAction(rc?.running ? "stop" : "start")
-                }
-              >
-                <Radio size={12} />
-                <span>
-                  {rcBusy ? "Working…" : rc?.running ? "Stop daemon" : "Start daemon"}
-                </span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div className="agy-section-card">
-          <div className="agy-section-card-head">
-            <div>
-              <h4>Sidecars ({overview?.sidecars?.length ?? 0})</h4>
-              <p className="agent-rail-panel-desc">
-                Plugin sidecar panes registered in shared <code>config.json</code>
-              </p>
-            </div>
-            {overview?.permissions.sharedConfigPath && (
-              <button
-                type="button"
-                className="nova-btn nova-btn-ghost nova-btn-xs"
-                onClick={() =>
-                  void openInlineEditor({
-                    title: "Shared config.json",
-                    subtitle: overview.permissions.sharedConfigPath!,
-                    filePath: overview.permissions.sharedConfigPath!,
-                    editable: true,
-                    templateContent: "{\n}\n",
-                  })
-                }
-              >
-                <FileCode2 size={11} />
-                <span>Edit config.json</span>
-              </button>
-            )}
-          </div>
-          {(overview?.sidecars?.length ?? 0) === 0 ? (
-            <div className="settings-empty-note">No sidecars registered in config.json.</div>
-          ) : (
-            <div className="agy-conv-list">
-              {overview!.sidecars!.map((sc) => (
-                <div key={sc.id} className="agy-conv-row">
-                  <span className="agy-conv-title">
-                    <code>{sc.id}</code>
-                  </span>
-                  <span className="agy-conv-meta">
-                    {sc.projectId ? <code>{sc.projectId.slice(0, 8)}</code> : "unassigned"}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="agy-section-card">
-          <div className="agy-section-card-head">
-            <div>
-              <h4>CLI Maintenance &amp; Extras</h4>
-              <p className="agent-rail-panel-desc">
-                Remote mic streaming (<code>agy mic-serve</code>), PATH repair, and CLI changelog
-              </p>
-            </div>
-            <div className="nova-btn-group">
-              <button
-                type="button"
-                className="nova-btn nova-btn-ghost nova-btn-xs"
-                disabled={opsBusy !== null || !overview?.cliAvailable}
-                onClick={() => void handleAgyOps("install")}
-              >
-                <Wrench size={11} />
-                <span>{opsBusy === "install" ? "Installing…" : "Repair PATH (install)"}</span>
-              </button>
-              <button
-                type="button"
-                className="nova-btn nova-btn-ghost nova-btn-xs"
-                disabled={opsBusy !== null || !overview?.cliAvailable}
-                onClick={() => void handleAgyOps("changelog")}
-              >
-                <span>{opsBusy === "changelog" ? "Loading…" : "View Changelog"}</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="agy-conv-row">
-            <div style={{ minWidth: 0, flex: "1 1 auto" }}>
-              <span
-                className={`agent-rail-mini-dot ${overview?.micServe?.running ? "is-ok" : "is-muted"}`}
-                aria-hidden="true"
-              />{" "}
-              <strong style={{ fontSize: 12.5, color: "#f4f3f0" }}>
-                Mic Serve ({overview?.micServe?.running ? "Running" : "Stopped"})
-              </strong>
-              <span className="muted-note" style={{ fontSize: 11.5, marginLeft: 8 }}>
-                Loopback audio bridge
-              </span>
-            </div>
-            <div className="nova-btn-group">
-              {!overview?.micServe?.running && (
-                <input
-                  type="text"
-                  className="nova-input agy-rc-name-input"
-                  value={micAddrInput}
-                  onChange={(e) => setMicAddrInput(e.target.value)}
-                  placeholder="127.0.0.1:4713"
-                />
-              )}
-              <button
-                type="button"
-                className={`nova-btn nova-btn-xs ${overview?.micServe?.running ? "nova-btn-deny" : "nova-btn-ghost"}`}
-                disabled={opsBusy !== null || !overview?.cliAvailable}
-                onClick={() =>
-                  void handleAgyOps(
-                    overview?.micServe?.running ? "mic_serve_stop" : "mic_serve_start"
-                  )
-                }
-              >
-                <Mic size={11} />
-                <span>{overview?.micServe?.running ? "Stop Mic Serve" : "Start Mic Serve"}</span>
-              </button>
-            </div>
-          </div>
-
-          {changelogText !== null && (
-            <pre className="nova-diff-pre agy-changelog-pre">{changelogText}</pre>
-          )}
-        </div>
-
-        {renderInlineEditorCard()}
-      </section>
-    );
-  };
 
   // Embedded Option 09 + Grouped CLI / Desktop App Left Category Rail
-  if (embedded) {
-    return (
-      <div
-        className="agent-rail-layout agent-panel-enter"
-        role="tabpanel"
-        id="agent-panel-agy"
-        aria-labelledby="agent-tab-agy"
-      >
-        <aside className="agent-rail-sidebar">
-          {renderRailHeader?.(adminActions)}
+  return (
+    <div
+      className="agent-rail-layout agent-panel-enter"
+      role="tabpanel"
+      id="agent-panel-agy"
+      aria-labelledby="agent-tab-agy"
+    >
+      <aside className="agent-rail-sidebar">
+        {renderRailHeader?.(adminActions)}
 
-          <nav
-            ref={railNavRef}
-            className="agent-rail-nav has-sliding-pill"
-            role="tablist"
-            aria-orientation="vertical"
-            aria-label="Antigravity sections"
-          >
-            <SlidingRailPill indicator={railIndicator} />
-            <div className="agent-rail-group-label">Global</div>
+        <nav
+          className="agent-rail-nav has-sliding-pill"
+          role="tablist"
+          aria-orientation="vertical"
+          aria-label="Antigravity sections"
+        >
+          <div className="agent-rail-group-label">Global</div>
 
             {renderQuotaTab && (
               <button
@@ -3077,12 +1284,182 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
                   void handleCliSettingAction({ action: "set_telemetry", enabled: checked }),
               })}
             {activeSubTab === "quota" && renderQuotaTab && renderQuotaTab(adminActions)}
-            {activeSubTab === "plugins" && renderPluginsPanel(true)}
-            {activeSubTab === "skills" && renderSkillsPanel(true)}
-            {activeSubTab === "rules" && renderRulesPanel(true)}
-            {activeSubTab === "mcp" && renderMcpPanel(true)}
-            {activeSubTab === "permissions" && renderPermissionsPanel(true)}
-            {activeSubTab === "storage" && renderStoragePanel(true)}
+            {activeSubTab === "plugins" && (
+              <AgyPluginsPanel
+                loading={loading}
+                hasOverview={Boolean(overview)}
+                selectedWorkspace={selectedWorkspace}
+                enabledPluginsCount={enabledPluginsCount}
+                totalPluginsCount={totalPluginsCount}
+                filteredPlugins={filteredPlugins}
+                pluginQuery={pluginQuery}
+                togglingPlugin={togglingPlugin}
+                expandedPlugin={expandedPlugin}
+                installOpen={installOpen}
+                installTarget={installTarget}
+                linkMarketplace={linkMarketplace}
+                linkTarget={linkTarget}
+                managingPlugin={managingPlugin}
+                confirmUninstallPlugin={confirmUninstallPlugin}
+                onRefresh={() => void loadOverview(selectedWorkspace)}
+                onPluginQueryChange={setPluginQuery}
+                onToggleInstallOpen={() => setInstallOpen((v) => !v)}
+                onInstallTargetChange={setInstallTarget}
+                onLinkMarketplaceChange={setLinkMarketplace}
+                onLinkTargetChange={setLinkTarget}
+                onToggleExpandPlugin={(name) =>
+                  setExpandedPlugin((prev) => (prev === name ? null : name))
+                }
+                onTogglePlugin={(name, nextEnable) => void handleTogglePlugin(name, nextEnable)}
+                onConfirmUninstallPlugin={setConfirmUninstallPlugin}
+                onPluginManage={(action, target, marketplace) =>
+                  void handlePluginManage(action, target, marketplace)
+                }
+              />
+            )}
+            {activeSubTab === "skills" && (
+              <AgySkillsAgentsPanel
+                loading={loading}
+                skillsCount={skillsList.length}
+                agentsCount={agentsList.length}
+                selectedWorkspace={selectedWorkspace}
+                workspaceOptions={workspaceOptions}
+                skillQuery={skillQuery}
+                skillFilter={skillFilter}
+                createKind={createKind}
+                createScope={createScope}
+                createName={createName}
+                createDesc={createDesc}
+                createBody={createBody}
+                creatingItem={creatingItem}
+                filteredCustomAgents={filteredCustomAgents ?? []}
+                filteredSkills={filteredSkills ?? []}
+                inlineEditor={renderInlineEditor()}
+                onWorkspaceScopeChange={(val) => void handleWorkspaceScopeChange(val)}
+                onRefresh={() => void loadOverview(selectedWorkspace)}
+                onSkillQueryChange={setSkillQuery}
+                onToggleCreateKind={(kind) => {
+                  setCreateKind((k) => (k === kind ? null : kind));
+                  setCreateScope(selectedWorkspace ? "workspace" : "global");
+                }}
+                onCloseCreate={() => setCreateKind(null)}
+                onSkillFilterChange={setSkillFilter}
+                onCreateScopeChange={setCreateScope}
+                onCreateNameChange={setCreateName}
+                onCreateDescChange={setCreateDesc}
+                onCreateBodyChange={setCreateBody}
+                onCreateSkillOrAgent={() => void handleCreateSkillOrAgent()}
+                onOpenInlineEditor={(opts) => void openInlineEditor(opts)}
+              />
+            )}
+            {activeSubTab === "rules" && (
+              <AgyRulesPanel
+                loading={loading}
+                selectedWorkspace={selectedWorkspace}
+                workspaceOptions={workspaceOptions}
+                ruleFilesList={ruleFilesList}
+                inlineEditor={renderInlineEditor()}
+                onWorkspaceScopeChange={(val) => void handleWorkspaceScopeChange(val)}
+                onRefresh={() => void loadOverview(selectedWorkspace)}
+                onOpenInlineEditor={(opts) => void openInlineEditor(opts)}
+              />
+            )}
+            {activeSubTab === "mcp" && (
+              <AgyMcpPanel
+                loading={loading}
+                totalMcpCount={totalMcpCount}
+                mcpServers={overview?.mcpServers ?? []}
+                mcpName={mcpName}
+                mcpTarget={mcpTarget}
+                mcpArgs={mcpArgs}
+                mcpEnvText={mcpEnvText}
+                mcpHeadersText={mcpHeadersText}
+                mcpAdvancedOpen={mcpAdvancedOpen}
+                mutatingMcp={mutatingMcp}
+                onRefresh={() => void loadOverview(selectedWorkspace)}
+                onMcpNameChange={setMcpName}
+                onMcpTargetChange={setMcpTarget}
+                onMcpArgsChange={setMcpArgs}
+                onMcpEnvTextChange={setMcpEnvText}
+                onMcpHeadersTextChange={setMcpHeadersText}
+                onToggleMcpAdvanced={() => setMcpAdvancedOpen((v) => !v)}
+                onAddMcp={() => void handleAddMcp()}
+                onMcpAction={(action, name) => void handleMcpAction(action, name)}
+              />
+            )}
+            {activeSubTab === "permissions" && (
+              <AgyPermissionsPanel
+                loading={loading}
+                overview={overview}
+                ruleScope={ruleScope}
+                sharedRulesCount={sharedRulesCount}
+                cliRulesCount={cliRulesCount}
+                ruleList={ruleList}
+                ruleInput={ruleInput}
+                mutatingRule={mutatingRule}
+                mutatingCliSettings={mutatingCliSettings}
+                trustedWorkspaces={trustedWorkspaces}
+                untrackedRecentWorkspaces={untrackedRecentWorkspaces}
+                customModelOpen={customModelOpen}
+                cmId={cmId}
+                cmName={cmName}
+                cmUrl={cmUrl}
+                cmApiKeyEnv={cmApiKeyEnv}
+                cmThinking={cmThinking}
+                cliModelDraft={cliModelDraft}
+                inlineEditor={renderInlineEditor()}
+                onRefresh={() => void loadOverview(selectedWorkspace)}
+                onRuleScopeChange={setRuleScope}
+                onRuleListChange={setRuleList}
+                onRuleInputChange={setRuleInput}
+                onAddRule={(overrideRule) => void handleAddRule(overrideRule)}
+                onRemoveRule={(bucket, rule) => void handleRemoveRule(bucket, rule)}
+                onCliSettingAction={handleCliSettingAction}
+                onToggleCustomModelOpen={() => setCustomModelOpen((v) => !v)}
+                onCmIdChange={setCmId}
+                onCmNameChange={setCmName}
+                onCmUrlChange={setCmUrl}
+                onCmApiKeyEnvChange={setCmApiKeyEnv}
+                onCmThinkingChange={setCmThinking}
+                onCliModelDraftChange={setCliModelDraft}
+                onOpenInlineEditor={(opts) => void openInlineEditor(opts)}
+              />
+            )}
+            {activeSubTab === "storage" && (
+              <AgyStoragePanel
+                loading={loading}
+                overview={overview}
+                convBusy={convBusy}
+                cleanOpen={cleanOpen}
+                cleanPresetKey={cleanPresetKey}
+                cleanPreviewOutput={cleanPreviewOutput}
+                confirmDeleteBackups={confirmDeleteBackups}
+                rcInstanceInput={rcInstanceInput}
+                rcBusy={rcBusy}
+                opsBusy={opsBusy}
+                micAddrInput={micAddrInput}
+                changelogText={changelogText}
+                inlineEditor={renderInlineEditor()}
+                onRefresh={() => void loadOverview(selectedWorkspace)}
+                onConversationsAction={(action, dryRun) =>
+                  void handleConversationsAction(action, dryRun)
+                }
+                onToggleCleanOpen={() => {
+                  setCleanOpen((v) => !v);
+                  setCleanPreviewOutput(null);
+                }}
+                onCleanPresetKeyChange={(val) => {
+                  setCleanPresetKey(val);
+                  setCleanPreviewOutput(null);
+                }}
+                onConfirmDeleteBackups={() => setConfirmDeleteBackups(true)}
+                onRcInstanceInputChange={setRcInstanceInput}
+                onRemoteControlAction={(action) => void handleRemoteControlAction(action)}
+                onMicAddrInputChange={setMicAddrInput}
+                onAgyOps={(op) => void handleAgyOps(op)}
+                onOpenInlineEditor={(opts) => void openInlineEditor(opts)}
+              />
+            )}
             {activeSubTab === "app_hooks" && (
               <>
                 {desktopApp?.renderAppHooksPanel(overview?.desktopPolicies, {
@@ -3099,7 +1476,7 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
                       templateContent: "{\n}\n",
                     }),
                 })}
-                {renderInlineEditorCard()}
+                {renderInlineEditor()}
               </>
             )}
             {activeSubTab === "app_rules" && desktopApp?.renderAppRulesPanel()}
@@ -3108,176 +1485,4 @@ export const AgyWorkspaceAdminSection: React.FC<AgyWorkspaceAdminSectionProps> =
         {switchModal}
       </div>
     );
-  }
-
-  // Standalone fallback layout
-  return (
-    <div className="hub-section">
-      <header className="hub-page-header-row">
-        <div>
-          <h2>AGY CLI Workspace</h2>
-        </div>
-        <button
-          type="button"
-          className="nova-btn nova-btn-ghost nova-btn-xs"
-          disabled={loading}
-          onClick={() => void loadOverview(selectedWorkspace)}
-        >
-          <RefreshCw size={12} className={loading ? "spinning" : undefined} />
-          <span>Refresh</span>
-        </button>
-      </header>
-
-      {banner && (
-        <StatusBanner
-          tone={banner.tone}
-          message={banner.text}
-          onDismiss={() => setBanner(null)}
-        />
-      )}
-
-      <section className="hub-card settings-group-card">
-        <div className="settings-card-header-row">
-          <div className="agy-admin-status-cluster">
-            <Sparkles size={15} />
-            <strong>Antigravity CLI</strong>
-            {displayVersion && <span className="workspace-chip">v{displayVersion}</span>}
-            {displayTier ? (
-              <span className="badge-ok">{displayTier}</span>
-            ) : loading ? (
-              <span className="workspace-chip">Checking plan…</span>
-            ) : null}
-          </div>
-
-          <div className="nova-btn-group">
-            <button
-              type="button"
-              className="nova-btn nova-btn-ghost nova-btn-xs"
-              disabled={loginPhase !== "idle" || !overview?.cliAvailable}
-              title="Sign in or switch Google account via official `agy acp --login`"
-              onClick={() => void handleStartSwitchAccount()}
-            >
-              <LogIn size={12} />
-              <span>{loginPhase === "starting" ? "Opening browser…" : "Switch account"}</span>
-            </button>
-            <button
-              type="button"
-              className="nova-btn nova-btn-ghost nova-btn-xs"
-              disabled={resettingWorkers || !overview?.cliAvailable}
-              title="Recycle idle warm `agy acp` workers so account or MCP changes apply immediately"
-              onClick={() => void handleResetWorkers()}
-            >
-              <RotateCcw size={12} className={resettingWorkers ? "spinning" : undefined} />
-              <span>Reload workers</span>
-            </button>
-            <button
-              type="button"
-              className="nova-btn nova-btn-ghost nova-btn-xs"
-              disabled={updatingCli || !overview?.cliAvailable}
-              onClick={() => void handleRunUpdate()}
-            >
-              <ArrowUpCircle size={12} />
-              <span>{updatingCli ? "Checking…" : "Check update"}</span>
-            </button>
-          </div>
-        </div>
-
-        {switchModal}
-
-        {(overview?.customAgents?.length ?? 0) > 0 && (
-          <div className="agy-admin-subline">
-            <span className="muted-note" style={{ fontSize: 12 }}>
-              Custom agents
-            </span>
-            <div className="agy-admin-chip-row">
-              {overview!.customAgents.map((ag) => (
-                <span key={ag} className="workspace-chip">
-                  {ag}
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
-      </section>
-
-      <div className="agy-subtab-toolbar">
-        <div className="settings-segmented-bar" role="tablist" aria-label="Antigravity CLI sections">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSubTab === "plugins"}
-            className={`settings-seg-btn ${activeSubTab === "plugins" ? "is-active" : ""}`}
-            onClick={() => switchSubTab("plugins")}
-          >
-            <Package size={13} />
-            <span>Plugins</span>
-            <span className="settings-seg-count">
-              {enabledPluginsCount}/{totalPluginsCount}
-            </span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSubTab === "skills"}
-            className={`settings-seg-btn ${activeSubTab === "skills" ? "is-active" : ""}`}
-            onClick={() => switchSubTab("skills")}
-          >
-            <Sparkles size={13} />
-            <span>Skills &amp; Agents</span>
-            <span className="settings-seg-count">{skillsList.length + agentsList.length}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSubTab === "rules"}
-            className={`settings-seg-btn ${activeSubTab === "rules" ? "is-active" : ""}`}
-            onClick={() => switchSubTab("rules")}
-          >
-            <FileCode2 size={13} />
-            <span>Rules</span>
-            <span className="settings-seg-count">{activeRulesCount}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSubTab === "mcp"}
-            className={`settings-seg-btn ${activeSubTab === "mcp" ? "is-active" : ""}`}
-            onClick={() => switchSubTab("mcp")}
-          >
-            <Server size={13} />
-            <span>MCP Servers</span>
-            <span className="settings-seg-count">{totalMcpCount}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSubTab === "permissions"}
-            className={`settings-seg-btn ${activeSubTab === "permissions" ? "is-active" : ""}`}
-            onClick={() => switchSubTab("permissions")}
-          >
-            <Shield size={13} />
-            <span>Permissions</span>
-            <span className="settings-seg-count">{totalRulesCount}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSubTab === "storage"}
-            className={`settings-seg-btn ${activeSubTab === "storage" ? "is-active" : ""}`}
-            onClick={() => switchSubTab("storage")}
-          >
-            <HardDrive size={13} />
-            <span>Storage</span>
-          </button>
-        </div>
-      </div>
-
-      {activeSubTab === "plugins" && renderPluginsPanel(false)}
-      {activeSubTab === "skills" && renderSkillsPanel(false)}
-      {activeSubTab === "rules" && renderRulesPanel(false)}
-      {activeSubTab === "mcp" && renderMcpPanel(false)}
-      {activeSubTab === "permissions" && renderPermissionsPanel(false)}
-      {activeSubTab === "storage" && renderStoragePanel(false)}
-    </div>
-  );
 };

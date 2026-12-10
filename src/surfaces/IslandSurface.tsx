@@ -1,85 +1,49 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import {
-  Archive,
-  Bell,
-  BellRing,
-  Check,
-  ChevronDown,
-  ExternalLink,
-  FolderGit2,
-  GitBranch,
-  GitFork,
-  MoreHorizontal,
-  Pin,
-  Plus,
-  RefreshCw,
-  Scan,
-  Settings,
-  Trash2,
-  Upload,
-  X,
-} from "lucide-react";
-import {
-  AgentSession,
-  CalendarItem,
-  ChatSecretsStatus,
-  ChatStreamEvent,
-  ChatThread,
-  NovaSnapshot,
-} from "../types";
+import React, {
+  startTransition,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Upload } from "lucide-react";
+import { NovaSnapshot } from "../types";
 import {
   isTauriRuntime,
-  NOVA_CHAT_STREAM_EVENT,
-  NOVA_DEV_EVENT,
   NOVA_ISLAND_FOLD_EVENT,
   novaApi,
 } from "../lib/novaClient";
-import { listenForNativeDialogState, withNativeDialog } from "../lib/nativeDialog";
-import {
-  loadCachedCalendarItems,
-  saveCachedCalendarItems,
-} from "../lib/calendarStore";
+import { listenForNativeDialogState } from "../lib/nativeDialog";
 import {
   completeFocusBlock,
   computeFocusProgress,
   FocusPhase,
-  FocusTimerState,
   formatFocusClock,
   formatLocalDayKey,
   getFocusPhaseTitle,
-  getPhaseDurationSec,
-  loadFocusState,
-  normalizeFocusDurations,
   pauseFocusTimer,
   resetFocusTimer,
   resolveFocusRemainingSec,
-  saveFocusState,
   selectFocusPhase,
   startFocusTimer,
 } from "../lib/focusStore";
 import {
   AgentCompletionNotification,
-  buildNotificationFeed,
   CalendarNotificationItem,
-  computeCalendarNotifications,
-  DevEventNotification,
   FocusCompletionNotification,
   MAX_AGENT_COMPLETION_NOTIFICATIONS,
 } from "../lib/notifications";
 import {
   buildPopoverExtraRects,
-  computePopoverPlacement,
   hitTestIslandRegions,
   HoverRect,
   ISLAND_HOVER_REGION_EVENT,
   ISLAND_POPOVER_SELECT_EVENT,
   IslandPopoverSelectDetail,
-  notifyIslandPopoverSelect,
   resolveModalCloseCollapseLock,
   stepIslandPointerHoverState,
 } from "../lib/islandHover";
-import { useIslandHoverRegion } from "../components/IslandPopover";
 import { playNovaCue, warmNovaAudio } from "../lib/soundEngine";
 import {
   clamp,
@@ -93,41 +57,25 @@ import {
   TrackedValue,
 } from "../lib/islandSpring";
 import { Nova, NovaIntroPose, NovaMotionBridge, NovaState } from "../components/Nova";
-import { NovaPillIndicator } from "../components/NovaPillIndicator";
 import {
   formatElapsedTimer,
-  formatIdleDateTime,
   PillIndicatorMode,
 } from "../lib/pillIndicator";
 import { SupernovaIntroOverlay } from "../components/SupernovaIntroOverlay";
 import { AlertNotificationSurface } from "../components/AlertNotificationSurface";
-import { SessionTelemetryView } from "../components/SessionTelemetryView";
-import { WorktreeBanner } from "../components/WorktreeBanner";
-import { AgentBrandIcon } from "../components/AgentComposer";
 import {
   AGENT_DROP_FILES_EVENT,
   CHAT_DROP_FILES_EVENT,
   enqueuePendingDroppedFiles,
   extractFilesFromDataTransfer,
 } from "../lib/fileAttachments";
-import { NewRunBar, SessionCockpit } from "../components/SessionCockpit";
-import { PastCliHistoryPanel } from "../components/PastCliHistoryPopover";
-import { HistorySubtabIcon, NovaIcon } from "../components/NovaIcons";
 import { TabStage } from "../components/TabStage";
 import {
   getAgentDescriptor,
   isNovaCliSession,
-  resolveDefaultAgentProvider,
 } from "../agents/registry";
-import { refreshAgentUsageIfStale, supportsLiveCliUsage } from "../agents/usageCache";
-import { ProjectSelectHero } from "../components/ProjectSelectHero";
-import {
-  isInternalChatSandboxPath,
-  markProjectDeletedFromMemory,
-  normalizeProjectPathKey,
-  readRecentProjectPaths,
-  writeRecentProjectPaths,
-} from "../lib/projectHistory";
+import { refreshAgentUsageIfStale } from "../agents/usageCache";
+import { pathBasename } from "../lib/pathUtils";
 import { CalendarPanel } from "../components/CalendarPanel";
 import { ChatPanel } from "../components/ChatPanel";
 import { ShelfPanel } from "../components/ShelfPanel";
@@ -135,19 +83,9 @@ import { DevPanel } from "../components/DevPanel";
 import { enqueuePendingShelfFiles, SHELF_DROP_FILES_EVENT } from "../lib/shelfStore";
 import { AttachedImageItem } from "../components/AgentComposer";
 import {
-  createChatThread,
-  loadCachedChatThreads,
-  normalizeChatSettings,
-  saveCachedChatThreads,
-} from "../lib/chatStore";
-import { FocusPopover } from "../components/FocusPopover";
-import { NotificationsPopover } from "../components/NotificationsPopover";
-import {
   ALERT_WIDTH,
   EXPANDED_RADIUS,
   EXPANDED_WIDTH,
-  getSessionProjectPath,
-  ISLAND_MODULE_TABS,
   IslandModuleTabId,
   IslandSurfaceMode,
   MAX_EXPANDED_HEIGHT,
@@ -156,27 +94,24 @@ import {
   PILL_BREATHING_EXTRA_PX,
   PILL_HEIGHT,
   PILL_RADIUS,
-  readStoredStringList,
   resolveWorkspaceLabel,
   SHADOW_BASE_H,
   SHADOW_BASE_W,
-  writeStoredStringList,
 } from "./island/islandHelpers";
-import {
-  DeleteModalBounds,
-  ProjectDeleteModal,
-  ProjectDeleteTarget,
-} from "./island/ProjectDeleteModal";
+import { ProjectDeleteModal } from "./island/ProjectDeleteModal";
+import { useIslandChatState } from "./island/useIslandChatState";
+import { useIslandCalendarAndFocus } from "./island/useIslandCalendarAndFocus";
+import { useIslandNotifications } from "./island/useIslandNotifications";
+import { useIslandProjectTabs } from "./island/useIslandProjectTabs";
+import { IslandFoldedPill } from "./island/IslandFoldedPill";
+import { IslandTopBar } from "./island/IslandTopBar";
+import { IslandAgentsWorkspaceView } from "./island/IslandAgentsWorkspaceView";
 
 interface IslandSurfaceProps {
   snapshot: NovaSnapshot;
-  embeddedPreview?: boolean;
 }
 
-export const IslandSurface: React.FC<IslandSurfaceProps> = ({
-  snapshot,
-  embeddedPreview = false,
-}) => {
+export const IslandSurface: React.FC<IslandSurfaceProps> = ({ snapshot }) => {
   const { settings, sessions, pendingApprovals } = snapshot;
   const pendingQuestions = snapshot.pendingQuestions ?? [];
   const totalUrgentCount = pendingApprovals.length + pendingQuestions.length;
@@ -187,37 +122,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const [agentsView, setAgentsView] = useState<"workspace" | "history">("workspace");
   const tabButtonRefs = useRef<Partial<Record<IslandModuleTabId, HTMLButtonElement | null>>>({});
   const tabInkRef = useRef<HTMLSpanElement | null>(null);
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
-  const [isNewChatDraft, setIsNewChatDraft] = useState(true);
-  const [forkingSessionId, setForkingSessionId] = useState<string | null>(null);
-  const [selectedWorkspacePath, setSelectedWorkspacePath] = useState(
-    () => readRecentProjectPaths()[0] ?? ""
-  );
-  const [addedWorkspacePaths, setAddedWorkspacePaths] = useState<string[]>(readRecentProjectPaths);
-  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
-  const [projectMenuPosition, setProjectMenuPosition] = useState<{
-    top: number;
-    left: number;
-    maxHeight: number;
-  } | null>(null);
-  const projectSwitcherRef = useRef<HTMLDivElement | null>(null);
-  const projectMenuRef = useRef<HTMLDivElement | null>(null);
-  const [hiddenProjectPaths, setHiddenProjectPaths] = useState<string[]>(() =>
-    readStoredStringList("nova_hidden_project_tabs")
-  );
-  const [hiddenChatIds, setHiddenChatIds] = useState<string[]>(() =>
-    readStoredStringList("nova_hidden_chat_tabs")
-  );
-  const [projectActionMenu, setProjectActionMenu] = useState<{
-    path: string;
-    label: string;
-    top: number;
-    left: number;
-  } | null>(null);
-  const projectSubmenuRef = useRef<HTMLDivElement | null>(null);
-  const [deleteProjectTarget, setDeleteProjectTarget] = useState<ProjectDeleteTarget | null>(null);
-  const [deletingProject, setDeletingProject] = useState(false);
-  const [deleteModalBounds, setDeleteModalBounds] = useState<DeleteModalBounds | null>(null);
 
   const [supernovaIntro, setSupernovaIntro] = useState<{ active: boolean; key: number }>({
     active: false,
@@ -248,43 +152,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const novaFxRef = useRef<NovaMotionBridge | null>(null);
   const pillInnerWidthRef = useRef<number>(MIN_PILL_WIDTH - 2);
   const isMorphingRef = useRef<boolean>(false);
-  const [islandExpandedVisual, setIslandExpandedVisual] = useState<boolean>(embeddedPreview);
-  const use12HourTime = settings.timeFormat === "12h";
-  const [idleClockText, setIdleClockText] = useState<string>(() =>
-    formatIdleDateTime(new Date(), use12HourTime)
-  );
-  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
-  const [calendarItems, setCalendarItems] = useState<CalendarItem[]>(() =>
-    loadCachedCalendarItems()
-  );
-  const [calendarHydrated, setCalendarHydrated] = useState(false);
-
-  const normalizedChatSettings = useMemo(
-    () => normalizeChatSettings(settings.chat),
-    [settings.chat]
-  );
-  const [chatThreads, setChatThreads] = useState<ChatThread[]>(() => loadCachedChatThreads());
-  const [ephemeralChatThread, setEphemeralChatThread] = useState<ChatThread | null>(() =>
-    normalizedChatSettings.defaultTemporaryMode
-      ? createChatThread({
-          provider: normalizedChatSettings.defaultProvider,
-          model: normalizedChatSettings.defaultModel ?? null,
-          personaId: normalizedChatSettings.activePersonaId,
-          ephemeral: true,
-        })
-      : null
-  );
-  const [unsavedChatThread, setUnsavedChatThread] = useState<ChatThread | null>(null);
-  const [activeChatId, setActiveChatId] = useState<string>(() => {
-    const cached = loadCachedChatThreads();
-    return cached[0]?.id ?? "";
-  });
-  const [chatStreamingRun, setChatStreamingRun] = useState<{
-    runId: string;
-    threadId: string;
-    messageId: string;
-  } | null>(null);
-  const [chatSecretsStatus, setChatSecretsStatus] = useState<ChatSecretsStatus | null>(null);
+  const [islandExpandedVisual, setIslandExpandedVisual] = useState<boolean>(false);
   const [agentHandoffDraft, setAgentHandoffDraft] = useState<{
     prompt: string;
     seq: number;
@@ -298,15 +166,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     prompt: string;
     seq: number;
   } | null>(null);
-  const [dismissedCalNotiIds, setDismissedCalNotiIds] = useState<string[]>([]);
-  const [snoozedCalNotiUntil, setSnoozedCalNotiUntil] = useState<Record<string, number>>({});
-  const [agentCompletionNotis, setAgentCompletionNotis] = useState<AgentCompletionNotification[]>(
-    []
-  );
-  const [focusCompletionNotis, setFocusCompletionNotis] = useState<FocusCompletionNotification[]>(
-    []
-  );
-  const [devEventNotis, setDevEventNotis] = useState<DevEventNotification[]>([]);
   const [islandPinned, setIslandPinned] = useState(false);
   const islandPinnedRef = useRef(false);
   islandPinnedRef.current = islandPinned;
@@ -315,29 +174,12 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const [focusPopoverOpen, setFocusPopoverOpen] = useState(false);
   const focusPopoverOpenRef = useRef<boolean>(false);
   focusPopoverOpenRef.current = focusPopoverOpen;
-  const focusDurations = useMemo(
-    () =>
-      normalizeFocusDurations({
-        focusMinutes: settings.focusMinutes,
-        shortBreakMinutes: settings.focusShortBreakMinutes,
-        longBreakMinutes: settings.focusLongBreakMinutes,
-      }),
-    [settings.focusMinutes, settings.focusShortBreakMinutes, settings.focusLongBreakMinutes]
-  );
-  const [focusState, setFocusState] = useState<FocusTimerState>(() =>
-    loadFocusState(focusDurations)
-  );
-  const [focusTickMs, setFocusTickMs] = useState<number>(() => Date.now());
   const [calendarJumpTarget, setCalendarJumpTarget] = useState<{
     dateKey: string;
     seq: number;
   } | null>(null);
   const activeModuleTabRef = useRef<IslandModuleTabId>(activeModuleTab);
   activeModuleTabRef.current = activeModuleTab;
-  const selectedSessionIdRef = useRef<string | null>(selectedSessionId);
-  selectedSessionIdRef.current = selectedSessionId;
-  const seenCalNotiIdsRef = useRef<Set<string>>(new Set());
-  const postHydrationSeededRef = useRef<boolean>(false);
   const [workingElapsedSec, setWorkingElapsedSec] = useState<number>(0);
   const workingStartedAtRef = useRef<number | null>(null);
   const [recentCompletion, setRecentCompletion] = useState<{
@@ -358,8 +200,8 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
 
   const pillWidthRef = useRef<number>(MIN_PILL_WIDTH);
   const expandedHeightRef = useRef<number>(240);
-  const expandedRef = useRef<boolean>(embeddedPreview);
-  const isSettledExpandedRef = useRef<boolean>(embeddedPreview);
+  const expandedRef = useRef<boolean>(false);
+  const isSettledExpandedRef = useRef<boolean>(false);
   const isClosingFromExpandedRef = useRef<boolean>(false);
   const startupIntroPlayedRef = useRef(false);
   const pillHoveredRef = useRef<boolean>(false);
@@ -380,50 +222,95 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const liveFullscreenRef = useRef<boolean>(false);
   const suppressFullscreenRef = useRef<boolean>(false);
   const [islandDragOver, setIslandDragOver] = useState(false);
+  const islandDragOverRef = useRef<boolean>(false);
+  const shelfDragOutRef = useRef<boolean>(false);
+  const internalDragActiveRef = useRef<boolean>(false);
+  const shelfDragOutCooldownUntilRef = useRef<number>(0);
   const islandDragDepthRef = useRef(0);
+  const dropStageRef = useRef<HTMLDivElement | null>(null);
+  const dropOverlayActive = islandDragOver && islandExpandedVisual;
+  const [dropStageMounted, setDropStageMounted] = useState(false);
+  const [dropOverlayVisible, setDropOverlayVisible] = useState(false);
 
   soundEnabledRef.current = settings.soundEnabled;
   pendingCountRef.current = totalUrgentCount;
 
-  // Prevent WebView2 from accidentally navigating to a dropped file:// URL anywhere on the window
   useEffect(() => {
+    if (!islandExpandedVisual) {
+      setDropOverlayVisible(false);
+      setDropStageMounted(false);
+      return;
+    }
+    if (dropOverlayActive) {
+      setDropStageMounted(true);
+      const raf = window.requestAnimationFrame(() => {
+        setDropOverlayVisible(true);
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+    setDropOverlayVisible(false);
+    const timer = window.setTimeout(() => {
+      setDropStageMounted(false);
+    }, 160);
+    return () => window.clearTimeout(timer);
+  }, [dropOverlayActive, islandExpandedVisual]);
+
+  const isSelfDragSuppressed = () =>
+    shelfDragOutRef.current ||
+    internalDragActiveRef.current ||
+    Date.now() < shelfDragOutCooldownUntilRef.current;
+
+  // Prevent WebView2 from accidentally navigating to a dropped file:// URL anywhere on the window
+  // and block any drag originating inside the Island (DOM image drags or Shelf drag-out) from dropping back in.
+  useEffect(() => {
+    const clearDrag = () => {
+      internalDragActiveRef.current = false;
+      islandDragDepthRef.current = 0;
+      islandDragOverRef.current = false;
+      setIslandDragOver(false);
+    };
+    const onWinDragStart = () => {
+      internalDragActiveRef.current = true;
+      islandDragDepthRef.current = 0;
+      islandDragOverRef.current = false;
+      setIslandDragOver(false);
+    };
     const onWinDragOver = (e: DragEvent) => {
+      if (isSelfDragSuppressed()) {
+        e.preventDefault();
+        if (e.dataTransfer) {
+          e.dataTransfer.dropEffect = "none";
+        }
+        return;
+      }
       if (e.dataTransfer?.types?.includes("Files")) {
         e.preventDefault();
       }
     };
-    const clearDrag = () => {
-      islandDragDepthRef.current = 0;
-      setIslandDragOver(false);
-    };
     const onWinDrop = (e: DragEvent) => {
-      if (e.dataTransfer?.types?.includes("Files")) {
+      if (isSelfDragSuppressed() || e.dataTransfer?.types?.includes("Files")) {
         e.preventDefault();
       }
       clearDrag();
     };
+    window.addEventListener("dragstart", onWinDragStart, true);
     window.addEventListener("dragover", onWinDragOver);
     window.addEventListener("drop", onWinDrop);
-    window.addEventListener("dragend", clearDrag);
+    window.addEventListener("dragend", clearDrag, true);
     return () => {
+      window.removeEventListener("dragstart", onWinDragStart, true);
       window.removeEventListener("dragover", onWinDragOver);
       window.removeEventListener("drop", onWinDrop);
-      window.removeEventListener("dragend", clearDrag);
+      window.removeEventListener("dragend", clearDrag, true);
     };
   }, []);
   collapseDelayMsRef.current = Math.max(0, Math.min(60_000, settings.islandCollapseDelayMs ?? 0));
   suppressFullscreenSettingRef.current = Boolean(settings.suppressFullscreen);
   suppressFullscreenRef.current = Boolean(settings.suppressFullscreen && liveFullscreenRef.current);
 
-  const widthTrackRef = useRef<TrackedValue>(
-    new TrackedValue(embeddedPreview ? EXPANDED_WIDTH : MIN_PILL_WIDTH)
-  );
-  const heightTrackRef = useRef<TrackedValue>(
-    new TrackedValue(embeddedPreview ? 240 : PILL_HEIGHT)
-  );
-  const radiusTrackRef = useRef<TrackedValue>(
-    new TrackedValue(embeddedPreview ? EXPANDED_RADIUS : PILL_RADIUS)
-  );
+  const widthTrackRef = useRef<TrackedValue>(new TrackedValue(MIN_PILL_WIDTH));
+  const heightTrackRef = useRef<TrackedValue>(new TrackedValue(PILL_HEIGHT));
+  const radiusTrackRef = useRef<TrackedValue>(new TrackedValue(PILL_RADIUS));
   const rafIdRef = useRef<number>(0);
   const lastFrameMsRef = useRef<number>(0);
   const pushedRectRef = useRef<{ x: number; y: number; w: number; h: number }>({
@@ -433,46 +320,139 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     h: -1,
   });
 
-  const hiddenChatIdSet = useMemo(() => new Set(hiddenChatIds), [hiddenChatIds]);
-  const hiddenProjectSet = useMemo(
-    () => new Set(hiddenProjectPaths.map((p) => p.toLowerCase())),
-    [hiddenProjectPaths]
-  );
-  const cliSessions = useMemo(() => sessions.filter(isNovaCliSession), [sessions]);
-  const visibleCliSessions = useMemo(
-    () =>
-      cliSessions.filter(
-        (s) =>
-          !isInternalChatSandboxPath(getSessionProjectPath(s)) &&
-          !hiddenChatIdSet.has(s.conversationId) &&
-          (!s.cliConversationId || !hiddenChatIdSet.has(s.cliConversationId)) &&
-          !hiddenProjectSet.has(getSessionProjectPath(s).toLowerCase())
-      ),
-    [cliSessions, hiddenChatIdSet, hiddenProjectSet]
-  );
-  const activeAgentCount = useMemo(
-    () =>
-      visibleCliSessions.filter(
-        (s) => s.status === "active" || s.status === "waiting_approval"
-      ).length,
-    [visibleCliSessions]
+  const switchAgentsView = useCallback(
+    (nextView: "workspace" | "history") => {
+      if (nextView === agentsView) return;
+      setAgentsView(nextView);
+    },
+    [agentsView]
   );
 
-  // Optional read-only Desktop App activity indicator (#15) — never enters NOVA CLI tabs
-  const activeAppSession = useMemo(() => {
-    if (!settings.showAppActivityInPill) return null;
-    const now = Date.now();
-    return (
-      sessions.find((s) => {
-        if (isNovaCliSession(s)) return false;
-        if (s.status !== "active" && s.status !== "waiting_approval") return false;
-        const ts = Date.parse(s.updatedAt);
-        return Number.isNaN(ts) || now - ts < 5 * 60_000;
-      }) ?? null
-    );
-  }, [sessions, settings.showAppActivityInPill]);
+  const switchModuleTab = useCallback(
+    (nextTab: IslandModuleTabId) => {
+      if (nextTab === activeModuleTab) return;
+      setAgentsView("workspace");
+      setActiveModuleTab(nextTab);
+    },
+    [activeModuleTab]
+  );
 
-  const isAnyAgentWorking = activeAgentCount > 0 || Boolean(activeAppSession);
+  const {
+    cliSessions,
+    visibleCliSessions,
+    activeAgentCount,
+    activeAppSession,
+    isAnyAgentWorking,
+    selectedSessionId,
+    setSelectedSessionId,
+    isNewChatDraft,
+    setIsNewChatDraft,
+    forkingSessionId,
+    projectMenuOpen,
+    setProjectMenuOpen,
+    projectMenuPosition,
+    projectActionMenu,
+    setProjectActionMenu,
+    deleteProjectTarget,
+    setDeleteProjectTarget,
+    deletingProject,
+    deleteModalBounds,
+    projectSwitcherRef,
+    projectMenuRef,
+    projectSubmenuRef,
+    projectPaths,
+    activeWorkspacePath,
+    activeWorkspaceName,
+    workspaceSessions,
+    selectedSession,
+    selectWorkspaceForMission,
+    closeProjectTab,
+    confirmDeleteProject,
+    closeChatTab,
+    handleResumePastSession,
+    handleForkSession,
+    addProjectFromFolder,
+  } = useIslandProjectTabs({
+    snapshot,
+    sessions,
+    showAppActivityInPill: Boolean(settings.showAppActivityInPill),
+    islandExpandedVisual,
+    islandMode,
+    activeModuleTab,
+    switchAgentsView,
+    shellRef,
+    manuallyClosedIdsRef,
+    pendingQuestionsCount: pendingQuestions.length,
+  });
+  const selectedSessionIdRef = useRef<string | null>(selectedSessionId);
+  selectedSessionIdRef.current = selectedSessionId;
+
+  const {
+    chatThreads,
+    activeChatThread,
+    chatStreamingRun,
+    setChatStreamingRun,
+    chatSecretsStatus,
+    refreshChatSecretsStatus,
+    handleSelectChatThread,
+    handleCreateChatThread,
+    handleCloseChatThread,
+    handleUpdateChatThread,
+    handleSaveEphemeralChatThread,
+    handleDeleteChatThread,
+  } = useIslandChatState(settings.chat);
+
+  const focusCompletionSetterRef = useRef<
+    React.Dispatch<React.SetStateAction<FocusCompletionNotification[]>> | null
+  >(null);
+
+  const {
+    calendarItems,
+    calendarHydrated,
+    commitCalendarItems,
+    focusDurations,
+    focusState,
+    setFocusState,
+    focusTickMs,
+    setFocusTickMs,
+  } = useIslandCalendarAndFocus({
+    settings,
+    expandedRef,
+    islandModeRef,
+    focusPopoverOpenRef,
+    suppressFullscreenRef,
+    supernovaActiveRef,
+    soundEnabledRef,
+    onFocusCompleted: (noti) => {
+      focusCompletionSetterRef.current?.((prev) => [noti, ...prev.slice(0, 5)]);
+    },
+  });
+
+  const {
+    use12HourTime,
+    idleClockText,
+    nowTickMs,
+    notificationFeed,
+    setAgentCompletionNotis,
+    focusCompletionNotis,
+    setFocusCompletionNotis,
+    setDevEventNotis,
+    handleMarkCalendarNotiDone,
+    handleSnoozeCalendarNoti,
+    handleDismissCalendarNoti,
+    handleClearAllNotifications,
+  } = useIslandNotifications({
+    settings,
+    calendarItems,
+    calendarHydrated,
+    commitCalendarItems,
+    pendingQuestions,
+    pendingApprovals,
+    suppressFullscreenRef,
+    supernovaActiveRef,
+    soundEnabledRef,
+  });
+  focusCompletionSetterRef.current = setFocusCompletionNotis;
 
   const agyDesc = getAgentDescriptor(snapshot, "agy");
   const codexDesc = getAgentDescriptor(snapshot, "codex_cli");
@@ -526,7 +506,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     ] as const;
 
     for (const [provider, wasBusy, nowBusy, available] of transitions) {
-      if (embeddedPreview || !available || !wasBusy || nowBusy) continue;
+      if (!available || !wasBusy || nowBusy) continue;
       const existingTimer = pendingUsageTimersRef.current[provider];
       if (existingTimer !== undefined) {
         window.clearTimeout(existingTimer);
@@ -539,426 +519,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         void refreshAgentUsageIfStale(provider, 60_000, { background: true }).catch(() => {});
       }, 1500);
     }
-  }, [agyBusy, codexBusy, embeddedPreview, agyDesc?.available, codexDesc?.available]);
-
-  // Hydrate persisted Calendar items from NOVA Core once on mount
-  useEffect(() => {
-    let cancelled = false;
-    void novaApi
-      .getCalendarItems()
-      .then((res) => {
-        if (cancelled || !res || !Array.isArray(res.items)) return;
-        setCalendarItems((current) => {
-          if (res.items.length === 0 && current.length > 0) {
-            void novaApi.saveCalendarItems(current).catch(() => {});
-            return current;
-          }
-          saveCachedCalendarItems(res.items);
-          return res.items;
-        });
-      })
-      .catch(() => {
-        // Fallback to cached localStorage items when core is offline
-      })
-      .finally(() => {
-        if (!cancelled) setCalendarHydrated(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const commitCalendarItems = useCallback((updater: (prev: CalendarItem[]) => CalendarItem[]) => {
-    setCalendarItems((prev) => {
-      const next = updater(prev);
-      saveCachedCalendarItems(next);
-      void novaApi.saveCalendarItems(next).catch(() => {});
-      return next;
-    });
-  }, []);
-
-  const refreshChatSecretsStatus = useCallback(() => {
-    void novaApi
-      .getChatSecretsStatus()
-      .then((res) => {
-        if (res?.ok && res.status) setChatSecretsStatus(res.status);
-      })
-      .catch(() => {});
-  }, []);
-
-  // Hydrate persisted Chat threads and secrets status from NOVA Core on mount
-  useEffect(() => {
-    let cancelled = false;
-    void novaApi
-      .getChatThreads()
-      .then((res) => {
-        if (cancelled || !res || !Array.isArray(res.threads)) return;
-        setChatThreads((current) => {
-          if (res.threads.length === 0 && current.length > 0) {
-            void novaApi.saveChatThreads(current).catch(() => {});
-            return current;
-          }
-          saveCachedChatThreads(res.threads);
-          return res.threads;
-        });
-      })
-      .catch(() => {});
-    refreshChatSecretsStatus();
-    return () => {
-      cancelled = true;
-    };
-  }, [refreshChatSecretsStatus]);
-
-  // Keep at least one active thread available for ChatPanel
-  const activeChatThread = useMemo<ChatThread>(() => {
-    if (unsavedChatThread && activeChatId === unsavedChatThread.id) {
-      return unsavedChatThread;
-    }
-    if (ephemeralChatThread && (activeChatId === ephemeralChatThread.id || !activeChatId)) {
-      return ephemeralChatThread;
-    }
-    const found = chatThreads.find((t) => t.id === activeChatId);
-    if (found) return found;
-    if (chatThreads.length > 0) return chatThreads[0];
-    if (ephemeralChatThread) return ephemeralChatThread;
-    return createChatThread({
-      provider: normalizedChatSettings.defaultProvider,
-      model: normalizedChatSettings.defaultModel ?? null,
-      personaId: normalizedChatSettings.activePersonaId,
-      ephemeral: normalizedChatSettings.defaultTemporaryMode,
-    });
-  }, [activeChatId, chatThreads, ephemeralChatThread, normalizedChatSettings, unsavedChatThread]);
-
-  const commitChatThreads = useCallback((updater: (prev: ChatThread[]) => ChatThread[]) => {
-    setChatThreads((prev) => {
-      const next = updater(prev);
-      saveCachedChatThreads(next);
-      void novaApi.saveChatThreads(next).catch(() => {});
-      return next;
-    });
-  }, []);
-
-  const handleSelectChatThread = useCallback((threadId: string) => {
-    setActiveChatId(threadId);
-  }, []);
-
-  const handleCreateChatThread = useCallback(
-    (opts?: { ephemeral?: boolean }) => {
-      const isEph = Boolean(opts?.ephemeral);
-      const fresh = createChatThread({
-        provider: normalizedChatSettings.defaultProvider,
-        model: normalizedChatSettings.defaultModel ?? null,
-        personaId: normalizedChatSettings.activePersonaId,
-        ephemeral: isEph,
-      });
-      if (isEph) {
-        setEphemeralChatThread(fresh);
-        setUnsavedChatThread(null);
-        setActiveChatId(fresh.id);
-      } else {
-        setEphemeralChatThread(null);
-        setUnsavedChatThread(fresh);
-        setActiveChatId(fresh.id);
-      }
-    },
-    [normalizedChatSettings]
-  );
-
-  const handleCloseChatThread = useCallback(
-    (threadId: string) => {
-      if (activeChatThread.id !== threadId) return;
-      handleCreateChatThread({ ephemeral: normalizedChatSettings.defaultTemporaryMode });
-    },
-    [activeChatThread.id, handleCreateChatThread, normalizedChatSettings.defaultTemporaryMode]
-  );
-
-  const handleUpdateChatThread = useCallback(
-    (threadId: string, updater: (prev: ChatThread) => ChatThread) => {
-      if (ephemeralChatThread && ephemeralChatThread.id === threadId) {
-        setEphemeralChatThread((prev) => (prev && prev.id === threadId ? updater(prev) : prev));
-        return;
-      }
-      if (unsavedChatThread && unsavedChatThread.id === threadId) {
-        const updated = updater(unsavedChatThread);
-        if (updated.messages.length > 0) {
-          setUnsavedChatThread(null);
-          commitChatThreads((prev) => [updated, ...prev.filter((thread) => thread.id !== threadId)]);
-        } else {
-          setUnsavedChatThread(updated);
-        }
-        setActiveChatId(threadId);
-        return;
-      }
-      commitChatThreads((prev) => {
-        const exists = prev.some((t) => t.id === threadId);
-        if (exists) {
-          return prev.map((t) => (t.id === threadId ? updater(t) : t));
-        }
-        const created = updater(activeChatThread);
-        return created.ephemeral ? prev : [created, ...prev];
-      });
-      setActiveChatId(threadId);
-    },
-    [activeChatThread, commitChatThreads, ephemeralChatThread, unsavedChatThread]
-  );
-
-  const handleSaveEphemeralChatThread = useCallback(() => {
-    if (!ephemeralChatThread) return;
-    const saved: ChatThread = {
-      ...ephemeralChatThread,
-      ephemeral: false,
-      title:
-        ephemeralChatThread.title === "Temporary chat"
-          ? "Saved chat"
-          : ephemeralChatThread.title,
-      updatedAt: new Date().toISOString(),
-    };
-    setEphemeralChatThread(null);
-    commitChatThreads((prev) => [saved, ...prev.filter((t) => t.id !== saved.id)]);
-    setActiveChatId(saved.id);
-  }, [commitChatThreads, ephemeralChatThread]);
-
-  const handleDeleteChatThread = useCallback(
-    (threadId: string) => {
-      if (ephemeralChatThread && ephemeralChatThread.id === threadId) {
-        setEphemeralChatThread(null);
-        const fallback = chatThreads[0];
-        if (fallback) {
-          setActiveChatId(fallback.id);
-        } else {
-          handleCreateChatThread({ ephemeral: normalizedChatSettings.defaultTemporaryMode });
-        }
-        return;
-      }
-      const fallback = chatThreads.find((thread) => thread.id !== threadId);
-      commitChatThreads((prev) => {
-        return prev.filter((t) => t.id !== threadId);
-      });
-      if (activeChatId === threadId) {
-        if (fallback) {
-          setActiveChatId(fallback.id);
-        } else {
-          handleCreateChatThread({ ephemeral: normalizedChatSettings.defaultTemporaryMode });
-        }
-      }
-    },
-    [
-      activeChatId,
-      chatThreads,
-      commitChatThreads,
-      ephemeralChatThread,
-      handleCreateChatThread,
-      normalizedChatSettings.defaultTemporaryMode,
-    ]
-  );
-
-  // Listen for real-time Chat SSE/CLI deltas regardless of which Island tab is currently active
-  useEffect(() => {
-    const onChatStream = (ev: Event) => {
-      const detail = (ev as CustomEvent<ChatStreamEvent>).detail;
-      if (!detail || !detail.threadId || !detail.messageId) return;
-
-      const applyEventToThread = (thread: ChatThread): ChatThread => {
-        if (thread.id !== detail.threadId) return thread;
-        const nextMsgs = thread.messages.map((m) => {
-          if (m.id !== detail.messageId) return m;
-          if (detail.event === "delta") {
-            return { ...m, content: `${m.content}${detail.delta ?? ""}` };
-          }
-          if (detail.event === "reasoning") {
-            return {
-              ...m,
-              reasoning: `${m.reasoning ?? ""}${detail.text ?? ""}`,
-            };
-          }
-          if (detail.event === "done") {
-            return {
-              ...m,
-              content:
-                detail.content && detail.content.length >= m.content.length
-                  ? detail.content
-                  : m.content,
-              reasoning: detail.reasoning ?? m.reasoning ?? null,
-              model: detail.model ?? m.model ?? null,
-              error: null,
-            };
-          }
-          if (detail.event === "error") {
-            return {
-              ...m,
-              error: detail.error || "Chat request failed.",
-            };
-          }
-          return m;
-        });
-
-        return {
-          ...thread,
-          updatedAt: new Date().toISOString(),
-          cliConversationId: detail.cliConversationId ?? thread.cliConversationId ?? null,
-          cliProvider: detail.cliConversationId
-            ? detail.provider ?? thread.provider
-            : thread.cliProvider ?? null,
-          messages: nextMsgs,
-        };
-      };
-
-      const isFinal = detail.event === "done" || detail.event === "error";
-      setEphemeralChatThread((prev) => {
-        if (!prev || prev.id !== detail.threadId) return prev;
-        return applyEventToThread(prev);
-      });
-
-      setChatThreads((prev) => {
-        if (!prev.some((t) => t.id === detail.threadId)) return prev;
-        const next = prev.map(applyEventToThread);
-        if (isFinal) {
-          saveCachedChatThreads(next);
-          void novaApi.saveChatThreads(next).catch(() => {});
-        }
-        return next;
-      });
-
-      if (isFinal) {
-        setChatStreamingRun((cur) => (cur && cur.runId === detail.runId ? null : cur));
-      }
-    };
-
-    window.addEventListener(NOVA_CHAT_STREAM_EVENT, onChatStream);
-    return () => {
-      window.removeEventListener(NOVA_CHAT_STREAM_EVENT, onChatStream);
-    };
-  }, []);
-
-  const dismissedCalNotiSet = useMemo(
-    () => new Set(dismissedCalNotiIds),
-    [dismissedCalNotiIds]
-  );
-
-  const calendarReminderMinutes = settings.calendarReminderMinutes ?? 15;
-  const calendarWeekStart = settings.calendarWeekStart === "sunday" ? "sunday" : "monday";
-
-  const calendarNotifications = useMemo(
-    () =>
-      computeCalendarNotifications({
-        items: calendarItems,
-        now: new Date(nowTickMs),
-        leadMinutes: calendarReminderMinutes,
-        weekStart: calendarWeekStart,
-        dismissedIds: dismissedCalNotiSet,
-        snoozedUntilMs: snoozedCalNotiUntil,
-      }),
-    [
-      calendarItems,
-      calendarReminderMinutes,
-      calendarWeekStart,
-      dismissedCalNotiSet,
-      nowTickMs,
-      snoozedCalNotiUntil,
-    ]
-  );
-
-  useEffect(() => {
-    const onDevEvent = (event: Event) => {
-      const detail = (event as CustomEvent<Omit<DevEventNotification, "kind">>).detail;
-      if (!detail || !detail.id || !detail.title) return;
-      const entry: DevEventNotification = {
-        ...detail,
-        kind: "dev_event",
-      };
-      setDevEventNotis((prev) => [entry, ...prev.filter((x) => x.id !== entry.id)].slice(0, 12));
-      playNovaCue(entry.tone === "error" ? "approval_needed" : "ready", soundEnabledRef.current);
-    };
-    window.addEventListener(NOVA_DEV_EVENT, onDevEvent);
-    return () => window.removeEventListener(NOVA_DEV_EVENT, onDevEvent);
-  }, []);
-
-  const notificationFeed = useMemo(
-    () =>
-      buildNotificationFeed({
-        pendingQuestions,
-        pendingApprovals,
-        calendarNotifications,
-        agentCompletions: agentCompletionNotis,
-        focusCompletions: focusCompletionNotis,
-        devEvents: devEventNotis,
-      }),
-    [
-      agentCompletionNotis,
-      calendarNotifications,
-      devEventNotis,
-      focusCompletionNotis,
-      pendingApprovals,
-      pendingQuestions,
-    ]
-  );
-
-  // Persist Focus timer state & keep idle duration aligned with Hub Settings
-  useEffect(() => {
-    saveFocusState(focusState);
-  }, [focusState]);
-
-  useEffect(() => {
-    setFocusState((prev) => {
-      if (prev.status !== "idle") return prev;
-      const targetSec = getPhaseDurationSec(prev.phase, focusDurations);
-      if (prev.totalSec === targetSec && prev.remainingSec === targetSec) return prev;
-      return {
-        ...prev,
-        totalSec: targetSec,
-        remainingSec: targetSec,
-      };
-    });
-  }, [focusDurations]);
-
-  useEffect(() => {
-    if (focusState.status !== "running") return;
-    setFocusTickMs(Date.now());
-    const id = window.setInterval(() => setFocusTickMs(Date.now()), 500);
-    return () => window.clearInterval(id);
-  }, [focusState.status]);
-
-  useEffect(() => {
-    if (focusState.status !== "running") return;
-    const rem = resolveFocusRemainingSec(focusState, focusTickMs);
-    if (rem > 0) return;
-
-    const { nextState, completedPhase } = completeFocusBlock(
-      focusState,
-      focusDurations,
-      formatLocalDayKey(new Date(focusTickMs))
-    );
-    setFocusState(nextState);
-    if (!suppressFullscreenRef.current && !supernovaActiveRef.current) {
-      playNovaCue("ready", soundEnabledRef.current);
-    }
-
-    const isViewingFocus =
-      expandedRef.current &&
-      islandModeRef.current === "workspace" &&
-      focusPopoverOpenRef.current;
-    if (!isViewingFocus) {
-      const doneTitle =
-        completedPhase === "focus"
-          ? focusState.label.trim() || "Focus block complete"
-          : `${getFocusPhaseTitle(completedPhase)} complete`;
-      const summary =
-        completedPhase === "focus"
-          ? `Up next: ${getFocusPhaseTitle(nextState.phase)}`
-          : "Ready for your next Focus block";
-      setFocusCompletionNotis((prev) => [
-        {
-          id: `focus_done:${focusTickMs}`,
-          kind: "focus_done",
-          phase: completedPhase,
-          title: doneTitle,
-          summary,
-          timestampMs: focusTickMs,
-        },
-        ...prev.slice(0, 5),
-      ]);
-    }
-  }, [focusDurations, focusState, focusTickMs]);
+  }, [agyBusy, codexBusy, agyDesc?.available, codexDesc?.available]);
 
   useEffect(() => {
     if (
@@ -970,54 +531,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       return;
     }
     setFocusCompletionNotis([]);
-  }, [focusCompletionNotis.length, focusPopoverOpen, islandExpandedVisual, islandMode]);
-
-  // Softly chime once when a newly due Calendar reminder enters the feed after initial hydration
-  useEffect(() => {
-    const nextIds = new Set(calendarNotifications.map((entry) => entry.id));
-    if (!calendarHydrated) {
-      seenCalNotiIdsRef.current = nextIds;
-      return;
-    }
-    if (!postHydrationSeededRef.current) {
-      postHydrationSeededRef.current = true;
-      seenCalNotiIdsRef.current = nextIds;
-      return;
-    }
-    let hasNewReminder = false;
-    for (const id of nextIds) {
-      if (!seenCalNotiIdsRef.current.has(id)) {
-        hasNewReminder = true;
-        break;
-      }
-    }
-    seenCalNotiIdsRef.current = nextIds;
-    if (hasNewReminder && !suppressFullscreenRef.current && !supernovaActiveRef.current) {
-      playNovaCue("calendar_reminder", soundEnabledRef.current);
-    }
-  }, [calendarHydrated, calendarNotifications]);
-
-  // Minute-aligned clock + 15s live notification ticker
-  useEffect(() => {
-    const syncClock = () => {
-      const now = new Date();
-      const formatted = formatIdleDateTime(now, use12HourTime);
-      setIdleClockText((prev) => (prev === formatted ? prev : formatted));
-      setNowTickMs(now.getTime());
-    };
-    syncClock();
-    const now = new Date();
-    const msToNextMinute = (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 40;
-    let intervalId: number | null = null;
-    const alignTimer = window.setTimeout(() => {
-      syncClock();
-      intervalId = window.setInterval(syncClock, 15_000);
-    }, Math.max(250, msToNextMinute));
-    return () => {
-      window.clearTimeout(alignTimer);
-      if (intervalId !== null) window.clearInterval(intervalId);
-    };
-  }, [use12HourTime]);
+  }, [focusCompletionNotis.length, focusPopoverOpen, islandExpandedVisual, islandMode, setFocusCompletionNotis]);
 
   // Auto-clear unread agent completion notifications when user actively views that session
   useEffect(() => {
@@ -1114,8 +628,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
             workspacePath: s.workspacePath,
             workspaceName:
               s.workspaceName ||
-              s.workspacePath.split(/[\\/]/).filter(Boolean).pop() ||
-              "Workspace",
+              pathBasename(s.workspacePath, "Workspace"),
             title:
               s.customTitle ||
               s.lastUserInput ||
@@ -1305,19 +818,55 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     expandedLayerRef.current?.setAttribute("aria-hidden", String(!expandedRef.current));
   }, []);
 
-  const getMaxExpandedWidth = useCallback(() => {
-    const vw = vpSizeRef.current.w;
-    const baseWidth = islandModeRef.current === "alert" ? ALERT_WIDTH : EXPANDED_WIDTH;
-    if (embeddedPreview) {
-      return Math.min(baseWidth, Math.max(320, vw - 32));
+  const readLiveViewportSize = useCallback(() => {
+    const winW = typeof window !== "undefined" ? window.innerWidth : 0;
+    const winH = typeof window !== "undefined" ? window.innerHeight : 0;
+    const nextW = Math.round(winW > 0 ? winW : vpSizeRef.current.w || 900);
+    const nextH = Math.round(winH > 0 ? winH : vpSizeRef.current.h || 690);
+    if (vpSizeRef.current.w !== nextW || vpSizeRef.current.h !== nextH) {
+      vpSizeRef.current = { w: nextW, h: nextH };
     }
-    return vw > 420 ? Math.min(baseWidth, vw - 24) : baseWidth;
-  }, [embeddedPreview]);
-
-  const computeZoneRect = useCallback((boxW: number) => {
-    const vpW = vpSizeRef.current.w || 900;
-    return { rx: (vpW - boxW) * 0.5, ry: 8 };
+    return vpSizeRef.current;
   }, []);
+
+  const measurePillSizerWidth = useCallback((el: HTMLElement) => {
+    const rectW = el.getBoundingClientRect().width;
+    return Math.ceil(rectW > 0 ? rectW : el.offsetWidth);
+  }, []);
+
+  const getMaxExpandedWidth = useCallback(() => {
+    const vw = readLiveViewportSize().w;
+    const baseWidth = islandModeRef.current === "alert" ? ALERT_WIDTH : EXPANDED_WIDTH;
+    let w = vw > 420 ? Math.min(baseWidth, vw - 24) : baseWidth;
+    if ((vw - w) % 2 !== 0) {
+      w = w > 320 ? w - 1 : w + 1;
+    }
+    return w;
+  }, [readLiveViewportSize]);
+
+  const computeZoneRect = useCallback(
+    (boxW: number) => {
+      const vpW = readLiveViewportSize().w;
+      return { rx: (vpW - boxW) * 0.5, ry: 8 };
+    },
+    [readLiveViewportSize]
+  );
+
+  const computePillTargetWidth = useCallback(
+    (rawContentW: number) => {
+      const vpW = readLiveViewportSize().w;
+      let w = clamp(
+        Math.ceil(rawContentW) + PILL_BREATHING_EXTRA_PX,
+        MIN_PILL_WIDTH,
+        MAX_PILL_WIDTH
+      );
+      if ((vpW - w) % 2 !== 0) {
+        w = w < MAX_PILL_WIDTH ? w + 1 : w - 1;
+      }
+      return w;
+    },
+    [readLiveViewportSize]
+  );
 
   const getSettledMainIslandRect = useCallback((): HoverRect => {
     const isExp = expandedRef.current;
@@ -1343,7 +892,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
 
   const pushHitRectIfNeeded = useCallback(
     (rx: number, ry: number, hitW: number, hitH: number, force = false) => {
-      if (embeddedPreview) return;
       const now = performance.now();
       if (!force && now - lastRectPushMsRef.current < 48) return;
       const mainRect: HoverRect = { x: rx, y: ry, w: hitW, h: hitH };
@@ -1367,7 +915,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         novaApi.setIslandRect(mainRect.x, mainRect.y, mainRect.w, mainRect.h, extraRects, isExpNow);
       }
     },
-    [collectPopoverExtraRects, embeddedPreview]
+    [collectPopoverExtraRects]
   );
 
   useEffect(() => {
@@ -1382,7 +930,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   const applyProximityBorder = useCallback(() => {
     const shell = shellRef.current;
     if (!shell || supernovaActiveRef.current) return;
-    if (expandedRef.current || embeddedPreview) {
+    if (expandedRef.current) {
       if (shell.style.borderColor) shell.style.borderColor = "";
       return;
     }
@@ -1393,11 +941,9 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     }
     // Smoothstep ramp: zero-slope onset at the outer edge, luminous finish approaching touch.
     const eased = prox * prox * (3 - 2 * prox);
-    const rCh = Math.round(255 - eased * 32);
-    const gCh = Math.round(255 - eased * 42);
     const alpha = 0.13 + eased * 0.23;
-    shell.style.borderColor = `rgba(${rCh}, ${gCh}, 255, ${alpha.toFixed(3)})`;
-  }, [embeddedPreview]);
+    shell.style.borderColor = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+  }, []);
 
   const applyFrameStyles = useCallback(
     (stillMoving = false) => {
@@ -1447,13 +993,12 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       const p = isOpening ? pw : Math.min(pw, ph);
       const smoothW = pw * pw * (3 - 2 * pw);
       const smoothH = ph * ph * (3 - 2 * ph);
-      const { rx: shellX, ry: shellY } = computeZoneRect(w);
-      const wakeScale = 1;
-      const shellPosMoving = stillMoving && (!isExpandedResize || widthTrackRef.current.animating);
-
       const renderedW = stillMoving ? w : Math.round(w);
       const renderedH = stillMoving ? h : Math.round(h);
       const renderedR = stillMoving ? r : Math.round(r);
+      const { rx: shellX, ry: shellY } = computeZoneRect(renderedW);
+      const wakeScale = 1;
+      const shellPosMoving = stillMoving && (!isExpandedResize || widthTrackRef.current.animating);
       shell.style.width = `${stillMoving ? w.toFixed(2) : renderedW}px`;
       shell.style.height = `${stillMoving ? h.toFixed(2) : renderedH}px`;
       shell.style.borderRadius = `${stillMoving ? r.toFixed(2) : renderedR}px`;
@@ -1465,21 +1010,19 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       if (shell.style.opacity) shell.style.opacity = "";
       if (shell.style.pointerEvents) shell.style.pointerEvents = "";
       applyProximityBorder();
-      if (!embeddedPreview) {
-        if (shellPosMoving || wakeScale > 1.0005) {
-          shell.style.left = "0px";
-          shell.style.top = "0px";
-          shell.style.transform =
-            wakeScale > 1.0005
-              ? `translate3d(${shellX.toFixed(2)}px, ${shellY.toFixed(2)}px, 0) scale3d(${wakeScale.toFixed(4)}, ${wakeScale.toFixed(4)}, 1)`
-              : `translate3d(${shellX.toFixed(2)}px, ${shellY.toFixed(2)}px, 0)`;
-        } else {
-          // Snap settled Island to integer CSS pixels with transform cleared so WebView2
-          // de-promotes the GPU bitmap and paints razor-sharp native text & 1px hairlines.
-          shell.style.left = `${Math.round(shellX)}px`;
-          shell.style.top = `${Math.round(shellY)}px`;
-          shell.style.transform = "";
-        }
+      if (shellPosMoving || wakeScale > 1.0005) {
+        shell.style.left = "0px";
+        shell.style.top = "0px";
+        shell.style.transform =
+          wakeScale > 1.0005
+            ? `translate3d(${shellX.toFixed(2)}px, ${shellY.toFixed(2)}px, 0) scale3d(${wakeScale.toFixed(4)}, ${wakeScale.toFixed(4)}, 1)`
+            : `translate3d(${shellX.toFixed(2)}px, ${shellY.toFixed(2)}px, 0)`;
+      } else {
+        // Snap settled Island to integer CSS pixels with transform cleared so WebView2
+        // de-promotes the GPU bitmap and paints razor-sharp native text & 1px hairlines.
+        shell.style.left = `${Math.round(shellX)}px`;
+        shell.style.top = `${Math.round(shellY)}px`;
+        shell.style.transform = "";
       }
 
       if (
@@ -1493,7 +1036,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         closedStatusRef.current.style.visibility = "";
       }
 
-      if (!embeddedPreview && shadowRef.current) {
+      if (shadowRef.current) {
         const sx = (w + 36) / SHADOW_BASE_W;
         const sy = (h + 36) / SHADOW_BASE_H;
         const shX = (shellPosMoving ? shellX : Math.round(shellX)) - 18;
@@ -1533,7 +1076,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
 
       // Layer A: Folded pill text & waveform (stays centered at its exact final screen coordinates
       // so text & waveform never stretch, rattle, or drift horizontally during expand/collapse)
-      const pillFadeWindow = isOpening ? 0.18 : 0.14;
+      const pillFadeWindow = isOpening ? 0.24 : 0.28;
       const rawPillAlpha = isFoldedWidthMorph ? 1 : clamp(1 - pw / pillFadeWindow, 0, 1);
       const pillAlpha = rawPillAlpha * rawPillAlpha * (3 - 2 * rawPillAlpha);
       if (pillAlpha <= 0.002) {
@@ -1594,97 +1137,86 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
             islandBodyRef.current.style.opacity = "1";
             islandBodyRef.current.style.transform = "";
           }
+          if (dropStageRef.current) {
+            dropStageRef.current.style.opacity = "";
+            dropStageRef.current.style.transform = "";
+          }
         } else if (isOpening) {
-          // Nova Feathered Unzip: tabs stay stationary at final coords and emerge through a soft
-          // gradient fade mask behind Nova's wake (never a hard vertical clip-path cut!)
-          const topBgAlpha = revealCurve(clamp((pw - 0.10) / 0.35, 0, 1));
-          const tabsAlpha = revealCurve(clamp((pw - 0.24) / 0.44, 0, 1));
-          const rightAlpha = revealCurve(clamp((pw - 0.58) / 0.38, 0, 1));
+          // Pure GPU opacity crossfade with stationary coordinates (zero mask rasterization or vertical drift)
+          const topBgAlpha = revealCurve(clamp((pw - 0.14) / 0.34, 0, 1));
+          const tabsAlpha = revealCurve(clamp((pw - 0.18) / 0.38, 0, 1));
+          const rightAlpha = revealCurve(clamp((pw - 0.36) / 0.38, 0, 1));
           const bodyAlpha =
-            revealCurve(clamp((ph - 0.22) / 0.62, 0, 1)) *
-            revealCurve(clamp((pw - 0.42) / 0.44, 0, 1));
-
-          const novaRightLocal = nx + 12 + 12 * nScale;
-          const tabsOffsetInExp = islandModeRef.current === "alert" ? 47 : 52;
-          const wakeEdge = novaRightLocal + 4 - (expX + tabsOffsetInExp);
-          const featherPx = 44 * (1 - revealCurve(clamp((pw - 0.80) / 0.20, 0, 1)));
-          const fadeEnd = wakeEdge + featherPx;
+            revealCurve(clamp((ph - 0.18) / 0.48, 0, 1)) *
+            revealCurve(clamp((pw - 0.22) / 0.42, 0, 1));
+          const dropAlpha =
+            revealCurve(clamp((ph - 0.16) / 0.48, 0, 1)) *
+            revealCurve(clamp((pw - 0.20) / 0.42, 0, 1));
 
           if (topbarRef.current) {
             topbarRef.current.style.opacity = topBgAlpha.toFixed(4);
-            topbarRef.current.style.transform = stillMoving ? "translate3d(0, 0, 0)" : "";
-          }
-          if (topbarTabsRef.current) {
-            topbarTabsRef.current.style.clipPath = "";
-            if (stillMoving && fadeEnd > 0.5) {
-              const fadeStart = wakeEdge;
-              const fadeMid = fadeStart + featherPx * 0.52;
-              const grad = `linear-gradient(to right, transparent ${fadeStart.toFixed(1)}px, rgba(0, 0, 0, 0.42) ${fadeMid.toFixed(1)}px, #000 ${fadeEnd.toFixed(1)}px)`;
-              topbarTabsRef.current.style.maskImage = grad;
-              topbarTabsRef.current.style.webkitMaskImage = grad;
-            } else {
-              topbarTabsRef.current.style.maskImage = "";
-              topbarTabsRef.current.style.webkitMaskImage = "";
-            }
-            topbarTabsRef.current.style.opacity = tabsAlpha.toFixed(4);
-            topbarTabsRef.current.style.transform = stillMoving ? "translate3d(0, 0, 0)" : "";
-          }
-          if (topbarControlsRef.current) {
-            topbarControlsRef.current.style.opacity = rightAlpha.toFixed(4);
-            topbarControlsRef.current.style.transform = stillMoving ? "translate3d(0, 0, 0)" : "";
-          }
-          if (islandBodyRef.current) {
-            islandBodyRef.current.style.opacity = bodyAlpha.toFixed(4);
-            islandBodyRef.current.style.transform = stillMoving
-              ? `translate3d(0, ${((1 - bodyAlpha) * 4).toFixed(2)}px, 0)`
-              : "";
-          }
-        } else {
-          // Collapse A (Clean Fade + Height-First Mirror Tuck):
-          // Workspace & tabs fade cleanly out BEFORE shell edges can clip letters, while Nova glides smoothly home
-          const s = (v: number) => v * v * (3 - 2 * v);
-          const tabsAlpha = s(clamp((pw - 0.64) / 0.34, 0, 1));
-          const rightAlpha = s(clamp((pw - 0.68) / 0.30, 0, 1));
-          const bodyAlpha = s(clamp((ph - 0.54) / 0.42, 0, 1));
-          const topAlpha = Math.max(tabsAlpha, s(clamp((ph - 0.35) / 0.45, 0, 1)));
-          const liftY = (1 - tabsAlpha) * -3;
-
-          if (topbarRef.current) {
-            topbarRef.current.style.opacity = topAlpha.toFixed(4);
-            topbarRef.current.style.transform = stillMoving ? "translate3d(0, 0, 0)" : "";
+            topbarRef.current.style.transform = "";
           }
           if (topbarTabsRef.current) {
             topbarTabsRef.current.style.clipPath = "";
             topbarTabsRef.current.style.maskImage = "";
             topbarTabsRef.current.style.webkitMaskImage = "";
             topbarTabsRef.current.style.opacity = tabsAlpha.toFixed(4);
-            topbarTabsRef.current.style.transform = stillMoving
-              ? `translate3d(0, ${liftY.toFixed(2)}px, 0)`
-              : "";
+            topbarTabsRef.current.style.transform = "";
           }
           if (topbarControlsRef.current) {
             topbarControlsRef.current.style.opacity = rightAlpha.toFixed(4);
-            topbarControlsRef.current.style.transform = stillMoving
-              ? `translate3d(0, ${liftY.toFixed(2)}px, 0)`
-              : "";
+            topbarControlsRef.current.style.transform = "";
           }
           if (islandBodyRef.current) {
             islandBodyRef.current.style.opacity = bodyAlpha.toFixed(4);
-            islandBodyRef.current.style.transform = stillMoving
-              ? `translate3d(0, ${((1 - bodyAlpha) * -4).toFixed(2)}px, 0)`
-              : "";
+            islandBodyRef.current.style.transform = "";
+          }
+          if (dropStageRef.current) {
+            dropStageRef.current.style.opacity = stillMoving ? dropAlpha.toFixed(4) : "";
+            dropStageRef.current.style.transform = "";
+          }
+        } else {
+          // Collapse: smooth stationary opacity fade-out timed so content clears before edges close in
+          const s = (v: number) => v * v * (3 - 2 * v);
+          const tabsAlpha = s(clamp((pw - 0.44) / 0.44, 0, 1));
+          const rightAlpha = s(clamp((pw - 0.52) / 0.38, 0, 1));
+          const bodyAlpha = s(clamp((ph - 0.42) / 0.48, 0, 1));
+          const topAlpha = Math.max(tabsAlpha, s(clamp((ph - 0.28) / 0.46, 0, 1)));
+
+          if (topbarRef.current) {
+            topbarRef.current.style.opacity = topAlpha.toFixed(4);
+            topbarRef.current.style.transform = "";
+          }
+          if (topbarTabsRef.current) {
+            topbarTabsRef.current.style.clipPath = "";
+            topbarTabsRef.current.style.maskImage = "";
+            topbarTabsRef.current.style.webkitMaskImage = "";
+            topbarTabsRef.current.style.opacity = tabsAlpha.toFixed(4);
+            topbarTabsRef.current.style.transform = "";
+          }
+          if (topbarControlsRef.current) {
+            topbarControlsRef.current.style.opacity = rightAlpha.toFixed(4);
+            topbarControlsRef.current.style.transform = "";
+          }
+          if (islandBodyRef.current) {
+            islandBodyRef.current.style.opacity = bodyAlpha.toFixed(4);
+            islandBodyRef.current.style.transform = "";
+          }
+          if (dropStageRef.current) {
+            dropStageRef.current.style.opacity = "0";
           }
         }
       }
 
-      if (!embeddedPreview && !stillMoving) {
+      if (!stillMoving) {
         const settleW = Math.round(isOpening ? targetExpW : basePillW);
         const settleH = Math.round(isOpening ? targetExpH : PILL_HEIGHT);
         const { rx: sRx, ry: sRy } = computeZoneRect(settleW);
         pushHitRectIfNeeded(Math.round(sRx), Math.round(sRy), settleW, settleH, true);
       }
     },
-    [applyProximityBorder, computeZoneRect, embeddedPreview, getMaxExpandedWidth, pushHitRectIfNeeded]
+    [applyProximityBorder, computeZoneRect, getMaxExpandedWidth, pushHitRectIfNeeded]
   );
 
   const ensurePhysicsLoop = useCallback(() => {
@@ -1692,9 +1224,12 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     lastFrameMsRef.current = performance.now();
     isMorphingRef.current = true;
     shellRef.current?.classList.add("is-morphing");
+    let isFirstFrame = true;
 
     const stepFrame = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameMsRef.current) / 1000));
+      const rawDt = Math.max(0.001, (now - lastFrameMsRef.current) / 1000);
+      const dt = isFirstFrame ? Math.min(rawDt, 1 / 60) : Math.min(0.032, rawDt);
+      isFirstFrame = false;
       lastFrameMsRef.current = now;
 
       widthTrackRef.current.step(dt, now);
@@ -1758,13 +1293,13 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         return;
       }
 
-      // Expand: width leads (0.24s) then height follows (0.30s)
-      // Already-expanded tab/content resize: crisp critically-damped 0.24s height glide (synced with 250ms tab reveal)
-      // Collapse A (Mirror Tuck): height tucks up first (0.23s), width cinches smoothly (0.32s)
+      // Expand: width subtly leads (0.215s) while height follows tightly (0.25s) for a unified organic bloom
+      // Already-expanded tab/content resize: crisp 0.22s height glide
+      // Collapse: height subtly leads (0.215s) while width cinches smoothly (0.24s) without an L-shaped flat-bar stall
       const isExpResize = isExp && isSettledExpandedRef.current;
-      const wResponse = isExp ? 0.24 : ISLAND_CLOSE_RESPONSE;
-      const hResponse = isExpResize ? 0.24 : isExp ? ISLAND_OPEN_RESPONSE : 0.23;
-      const rResponse = isExp ? 0.27 : 0.28;
+      const wResponse = isExp ? 0.215 : ISLAND_CLOSE_RESPONSE;
+      const hResponse = isExpResize ? 0.22 : isExp ? ISLAND_OPEN_RESPONSE : 0.215;
+      const rResponse = isExp ? 0.23 : 0.22;
       const damping = isExp ? ISLAND_OPEN_DAMPING : ISLAND_CLOSE_DAMPING;
 
       widthTrackRef.current.springTo(targetW, wResponse, damping);
@@ -1800,7 +1335,9 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       if (!alreadyOpen) {
         isSettledExpandedRef.current = false;
       }
-      setIslandExpandedVisual(true);
+      startTransition(() => {
+        setIslandExpandedVisual(true);
+      });
       isClosingFromExpandedRef.current = false;
       pillHoveredRef.current = false;
       proximityRef.current = 1;
@@ -1808,14 +1345,12 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       persistentNovaWakeRef.current?.();
       syncDomShellFlags();
 
-      if (!embeddedPreview) {
-        const targetExpW = getMaxExpandedWidth();
-        const targetExpH = expandedHeightRef.current;
-        const { rx, ry } = computeZoneRect(targetExpW);
-        pushHitRectIfNeeded(rx, ry, targetExpW, targetExpH, true);
-        if (!alreadyOpen) {
-          void novaApi.setIslandExpanded(true);
-        }
+      const targetExpW = getMaxExpandedWidth();
+      const targetExpH = expandedHeightRef.current;
+      const { rx, ry } = computeZoneRect(targetExpW);
+      pushHitRectIfNeeded(rx, ry, targetExpW, targetExpH, true);
+      if (!alreadyOpen) {
+        void novaApi.setIslandExpanded(true);
       }
 
       if (!alreadyOpen && !opts?.silent) {
@@ -1826,7 +1361,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     },
     [
       computeZoneRect,
-      embeddedPreview,
       getMaxExpandedWidth,
       pushHitRectIfNeeded,
       retargetGeometry,
@@ -1853,16 +1387,19 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       openedForAlertOnlyRef.current = false;
       suppressCollapseUntilMainReturnRef.current = false;
       islandDragDepthRef.current = 0;
-      setIslandDragOver(false);
-      setProjectMenuOpen(false);
-      setProjectActionMenu(null);
-      setDeleteProjectTarget(null);
-      setNotiPopoverOpen(false);
-      setFocusPopoverOpen(false);
-      setAgentsView("workspace");
+      islandDragOverRef.current = false;
       expandedRef.current = false;
       isSettledExpandedRef.current = false;
-      setIslandExpandedVisual(false);
+      startTransition(() => {
+        setIslandDragOver(false);
+        setProjectMenuOpen(false);
+        setProjectActionMenu(null);
+        setDeleteProjectTarget(null);
+        setNotiPopoverOpen(false);
+        setFocusPopoverOpen(false);
+        setAgentsView("workspace");
+        setIslandExpandedVisual(false);
+      });
       if (wasOpen) {
         isClosingFromExpandedRef.current = true;
       }
@@ -1872,13 +1409,11 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       persistentNovaWakeRef.current?.();
       syncDomShellFlags();
 
-      if (!embeddedPreview) {
-        const pillW = pillWidthRef.current;
-        const { rx, ry } = computeZoneRect(pillW);
-        pushHitRectIfNeeded(rx, ry, pillW, PILL_HEIGHT, true);
-        if (wasOpen) {
-          void novaApi.setIslandExpanded(false);
-        }
+      const pillW = pillWidthRef.current;
+      const { rx, ry } = computeZoneRect(pillW);
+      pushHitRectIfNeeded(rx, ry, pillW, PILL_HEIGHT, true);
+      if (wasOpen) {
+        void novaApi.setIslandExpanded(false);
       }
 
       if (wasOpen && !opts?.silent) {
@@ -1887,13 +1422,13 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
 
       retargetGeometry();
     },
-    [computeZoneRect, embeddedPreview, pushHitRectIfNeeded, retargetGeometry, syncDomShellFlags]
+    [computeZoneRect, pushHitRectIfNeeded, retargetGeometry, syncDomShellFlags]
   );
 
   useEffect(() => {
-    if (embeddedPreview) return;
     const clearDragOverlay = () => {
       islandDragDepthRef.current = 0;
+      islandDragOverRef.current = false;
       setIslandDragOver(false);
     };
     window.addEventListener("drop", clearDragOverlay, false);
@@ -1904,10 +1439,9 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       window.removeEventListener("dragend", clearDragOverlay, true);
       window.removeEventListener("blur", clearDragOverlay);
     };
-  }, [embeddedPreview]);
+  }, []);
 
   useEffect(() => {
-    if (embeddedPreview) return;
     const onFoldRequest = () => {
       if (expandedRef.current) {
         closeIsland({ force: true });
@@ -1915,7 +1449,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     };
     window.addEventListener(NOVA_ISLAND_FOLD_EVENT, onFoldRequest);
     return () => window.removeEventListener(NOVA_ISLAND_FOLD_EVENT, onFoldRequest);
-  }, [closeIsland, embeddedPreview]);
+  }, [closeIsland]);
 
   const enterHover = useCallback(() => {
     if (supernovaActiveRef.current) return;
@@ -2051,9 +1585,8 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   );
 
   useEffect(() => {
-    if (embeddedPreview) return;
     warmNovaAudio(settings.soundEnabled);
-  }, [embeddedPreview, settings.soundEnabled]);
+  }, [settings.soundEnabled]);
 
   const enterSupernovaSingularity = useCallback(() => {
     supernovaActiveRef.current = true;
@@ -2128,31 +1661,28 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   }, [applyFrameStyles, supernovaIntro.active, syncDomShellFlags]);
 
   useLayoutEffect(() => {
+    const viewportEl = viewportRef.current;
     const sizerEl = pillSizerRef.current ?? pillMeasureRef.current;
     const expEl = expandedMeasureRef.current;
-    vpSizeRef.current = {
-      w: window.innerWidth || 900,
-      h: window.innerHeight || 690,
-    };
+    readLiveViewportSize();
 
     const measureTargetPillWidth = () => {
       if (!sizerEl) return pillWidthRef.current;
-      return clamp(
-        Math.ceil(sizerEl.offsetWidth) + PILL_BREATHING_EXTRA_PX,
-        MIN_PILL_WIDTH,
-        MAX_PILL_WIDTH
-      );
+      return computePillTargetWidth(measurePillSizerWidth(sizerEl));
     };
 
-    const syncPillWidth = () => {
+    const syncPillWidth = (opts?: { forceImmediateIfIdle?: boolean }) => {
       if (!sizerEl) return;
       const measured = measureTargetPillWidth();
       if (Math.abs(measured - pillWidthRef.current) >= 1) {
         const firstMeasure =
           pillWidthRef.current === MIN_PILL_WIDTH && !widthTrackRef.current.animating;
+        const immediate =
+          firstMeasure ||
+          Boolean(opts?.forceImmediateIfIdle && !widthTrackRef.current.animating);
         pillWidthRef.current = measured;
         if (!expandedRef.current && !supernovaActiveRef.current) {
-          retargetGeometry({ immediate: firstMeasure });
+          retargetGeometry({ immediate });
         }
       }
     };
@@ -2164,11 +1694,9 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       if (Math.abs(clampedH - expandedHeightRef.current) >= 1) {
         expandedHeightRef.current = clampedH;
         if (expandedRef.current) {
-          if (!embeddedPreview) {
-            const targetExpW = getMaxExpandedWidth();
-            const { rx, ry } = computeZoneRect(targetExpW);
-            pushHitRectIfNeeded(rx, ry, targetExpW, clampedH, true);
-          }
+          const targetExpW = getMaxExpandedWidth();
+          const { rx, ry } = computeZoneRect(targetExpW);
+          pushHitRectIfNeeded(rx, ry, targetExpW, clampedH, true);
           retargetGeometry();
         }
       }
@@ -2184,7 +1712,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     syncExpandedHeight();
     applyFrameStyles(false);
 
-    if (!startupIntroPlayedRef.current && !embeddedPreview) {
+    if (!startupIntroPlayedRef.current) {
       startupIntroPlayedRef.current = true;
       if (isTauriRuntime()) {
         const shell = shellRef.current;
@@ -2221,21 +1749,48 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       }
     }
 
-    const ro = new ResizeObserver(() => {
-      syncPillWidth();
+    const handleViewportResize = (observedW?: number, observedH?: number) => {
+      if (observedW && observedW > 0 && observedH && observedH > 0) {
+        vpSizeRef.current = { w: Math.round(observedW), h: Math.round(observedH) };
+      } else {
+        readLiveViewportSize();
+      }
+      if (expandedRef.current) {
+        retargetGeometry();
+      } else if (!supernovaActiveRef.current) {
+        syncPillWidth({ forceImmediateIfIdle: true });
+        applyFrameStyles(widthTrackRef.current.animating || heightTrackRef.current.animating);
+        if (!widthTrackRef.current.animating) {
+          const settledW = pillWidthRef.current;
+          const { rx, ry } = computeZoneRect(settledW);
+          pushHitRectIfNeeded(Math.round(rx), Math.round(ry), settledW, PILL_HEIGHT, true);
+        }
+      }
+    };
+
+    const ro = new ResizeObserver((entries) => {
+      let viewportResized = false;
+      let observedVpW = 0;
+      let observedVpH = 0;
+      for (const entry of entries) {
+        if (viewportEl && entry.target === viewportEl) {
+          viewportResized = true;
+          observedVpW = entry.contentRect.width;
+          observedVpH = entry.contentRect.height;
+        }
+      }
+      if (viewportResized) {
+        handleViewportResize(observedVpW, observedVpH);
+      } else {
+        syncPillWidth();
+      }
       syncExpandedHeight();
     });
+    if (viewportEl) ro.observe(viewportEl);
     if (sizerEl) ro.observe(sizerEl);
     if (expEl) ro.observe(expEl);
 
-    const onWinResize = () => {
-      vpSizeRef.current = {
-        w: window.innerWidth || 900,
-        h: window.innerHeight || 690,
-      };
-      if (expandedRef.current) retargetGeometry();
-      else applyFrameStyles(false);
-    };
+    const onWinResize = () => handleViewportResize();
     window.addEventListener("resize", onWinResize);
 
     return () => {
@@ -2244,11 +1799,13 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     };
   }, [
     applyFrameStyles,
+    computePillTargetWidth,
     computeZoneRect,
-    embeddedPreview,
     enterSupernovaSingularity,
     getMaxExpandedWidth,
+    measurePillSizerWidth,
     pushHitRectIfNeeded,
+    readLiveViewportSize,
     retargetGeometry,
     syncDomShellFlags,
   ]);
@@ -2262,11 +1819,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     pendingClosedStatusRef.current = liveClosedStatus;
     const sizerEl = pillSizerRef.current;
     const nextW = sizerEl
-      ? clamp(
-          Math.ceil(sizerEl.offsetWidth) + PILL_BREATHING_EXTRA_PX,
-          MIN_PILL_WIDTH,
-          MAX_PILL_WIDTH
-        )
+      ? computePillTargetWidth(measurePillSizerWidth(sizerEl))
       : pillWidthRef.current;
     const curW = widthTrackRef.current.value;
     const modeChanged = liveClosedStatus.mode !== displayedClosedStatus.mode;
@@ -2302,11 +1855,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         setDisplayedClosedStatus(pendingClosedStatusRef.current);
         setPillTextAnimSeq((seq) => seq + 1);
         const measuredW = pillSizerRef.current
-          ? clamp(
-              Math.ceil(pillSizerRef.current.offsetWidth) + PILL_BREATHING_EXTRA_PX,
-              MIN_PILL_WIDTH,
-              MAX_PILL_WIDTH
-            )
+          ? computePillTargetWidth(measurePillSizerWidth(pillSizerRef.current))
           : nextW;
         if (Math.abs(measuredW - pillWidthRef.current) >= 1) {
           pillWidthRef.current = measuredW;
@@ -2332,10 +1881,8 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       pillWidthRef.current = nextW;
       isExpandingPillContentRef.current = true;
       setPillAwaitingExpand(true);
-      if (!embeddedPreview) {
-        const { rx, ry } = computeZoneRect(nextW);
-        pushHitRectIfNeeded(rx, ry, nextW, PILL_HEIGHT, true);
-      }
+      const { rx, ry } = computeZoneRect(nextW);
+      pushHitRectIfNeeded(rx, ry, nextW, PILL_HEIGHT, true);
       widthTrackRef.current.springTo(nextW, 0.2, ISLAND_OPEN_DAMPING);
       ensurePhysicsLoop();
       return;
@@ -2363,16 +1910,19 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       }
     }
   }, [
+    computePillTargetWidth,
     computeZoneRect,
     displayedClosedStatus.cls,
     displayedClosedStatus.mode,
     displayedClosedStatus.sub,
     displayedClosedStatus.text,
-    embeddedPreview,
     ensurePhysicsLoop,
+    idleNotiCountLabel,
     liveClosedStatus,
+    measurePillSizerWidth,
     pushHitRectIfNeeded,
     retargetGeometry,
+    showIdleNotiBadge,
   ]);
 
   useEffect(() => {
@@ -2411,38 +1961,25 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         islandBodyRef.current.style.opacity = "1";
         islandBodyRef.current.style.transform = "";
       }
-      if (!embeddedPreview) {
-        const { rx, ry } = computeZoneRect(targetExpW);
-        pushHitRectIfNeeded(rx, ry, targetExpW, expandedHeightRef.current, true);
-      }
+      const { rx, ry } = computeZoneRect(targetExpW);
+      pushHitRectIfNeeded(rx, ry, targetExpW, expandedHeightRef.current, true);
       retargetGeometry();
     }
   }, [
     activeModuleTab,
     computeZoneRect,
-    embeddedPreview,
     getMaxExpandedWidth,
     islandMode,
     pushHitRectIfNeeded,
     retargetGeometry,
   ]);
 
-  const switchAgentsView = useCallback(
-    (nextView: "workspace" | "history") => {
-      if (nextView === agentsView) return;
-      setAgentsView(nextView);
-    },
-    [agentsView]
-  );
-
-  const switchModuleTab = useCallback(
-    (nextTab: IslandModuleTabId) => {
-      if (nextTab === activeModuleTab) return;
-      setAgentsView("workspace");
-      setActiveModuleTab(nextTab);
-    },
-    [activeModuleTab]
-  );
+  const resolvedDropTarget: "agents" | "chat" | "shelf" =
+    activeModuleTab === "shelf"
+      ? "shelf"
+      : activeModuleTab === "agents" && Boolean(activeWorkspacePath)
+        ? "agents"
+        : "chat";
 
   // Glide active tab underline smoothly via layout-space offsetLeft/offsetWidth (zero rAF reflows)
   useLayoutEffect(() => {
@@ -2477,7 +2014,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         setIslandMode("alert");
         if (!suppressFullscreenRef.current) {
           openIsland({ silent: true });
-          if (pendingQuestions.length > 0 && !embeddedPreview) {
+          if (pendingQuestions.length > 0) {
             void novaApi.focusIslandWindow();
           }
         }
@@ -2497,7 +2034,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         closeIsland({ force: true, silent: true });
       }
     }
-  }, [closeIsland, embeddedPreview, openIsland, pendingQuestions.length, totalUrgentCount]);
+  }, [closeIsland, openIsland, pendingQuestions.length, totalUrgentCount]);
 
   const islandPointerHandlerRef = useRef<
     (payload: {
@@ -2593,7 +2130,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   };
 
   useEffect(() => {
-    if (embeddedPreview) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void novaApi
@@ -2610,12 +2146,12 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       disposed = true;
       unlisten?.();
     };
-  }, [embeddedPreview]);
+  }, []);
 
-  const useNativePointerPoll = !embeddedPreview && isTauriRuntime();
+  const useNativePointerPoll = isTauriRuntime();
 
   useEffect(() => {
-    if (embeddedPreview || useNativePointerPoll) return;
+    if (useNativePointerPoll) return;
     const onPointerMove = (e: PointerEvent) => {
       lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
       if (!expandedRef.current) return;
@@ -2647,7 +2183,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     return () => window.removeEventListener("pointermove", onPointerMove);
   }, [
     collectPopoverExtraRects,
-    embeddedPreview,
     enterHover,
     getSettledMainIslandRect,
     leaveHover,
@@ -2655,7 +2190,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   ]);
 
   const handleShellPointerEnter = (e: React.MouseEvent) => {
-    if (embeddedPreview) return;
     lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
     if (useNativePointerPoll) {
       if (!expandedRef.current) {
@@ -2668,7 +2202,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   };
 
   const handleShellPointerLeave = (e: React.MouseEvent) => {
-    if (useNativePointerPoll || embeddedPreview) return;
+    if (useNativePointerPoll) return;
     lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
     const shellRect = shellRef.current?.getBoundingClientRect();
     const mainRect: HoverRect = shellRect
@@ -2696,406 +2230,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       leaveHover();
     }
   };
-
-  const allProjectPaths = [
-    ...(snapshot.recentWorkspaces ?? []).map((workspace) => workspace.path),
-    ...cliSessions.map((session) => getSessionProjectPath(session)),
-    ...addedWorkspacePaths,
-  ].reduce<string[]>((unique, path) => {
-    if (
-      path &&
-      !isInternalChatSandboxPath(path) &&
-      !unique.some((existing) => existing.toLowerCase() === path.toLowerCase())
-    ) {
-      unique.push(path);
-    }
-    return unique;
-  }, []);
-  const projectPaths = allProjectPaths.filter(
-    (path) => !hiddenProjectPaths.some((hidden) => hidden.toLowerCase() === path.toLowerCase())
-  );
-  const activeWorkspacePath =
-    (selectedWorkspacePath &&
-    projectPaths.some((path) => path.toLowerCase() === selectedWorkspacePath.toLowerCase())
-      ? selectedWorkspacePath
-      : projectPaths[0]) ?? "";
-  const activeWorkspaceName =
-    snapshot.recentWorkspaces?.find(
-      (workspace) => workspace.path.toLowerCase() === activeWorkspacePath.toLowerCase()
-    )?.name ||
-    activeWorkspacePath.split(/[\\/]/).filter(Boolean).pop() ||
-    "Agent";
-  const resolvedDropTarget: "agents" | "chat" | "shelf" =
-    activeModuleTab === "shelf"
-      ? "shelf"
-      : activeModuleTab === "agents" && Boolean(activeWorkspacePath)
-        ? "agents"
-        : "chat";
-  const workspaceSessions = visibleCliSessions.filter(
-    (session) =>
-      getSessionProjectPath(session).toLowerCase() === activeWorkspacePath.toLowerCase()
-  );
-  const selectedSession = isNewChatDraft
-    ? null
-    : selectedSessionId
-      ? workspaceSessions.find((session) => session.conversationId === selectedSessionId) || null
-      : workspaceSessions[0] || null;
-
-  useEffect(() => {
-    if (activeWorkspacePath && !isNewChatDraft && selectedSessionId && !selectedSession) {
-      setSelectedSessionId(null);
-      setIsNewChatDraft(true);
-    }
-  }, [activeWorkspacePath, isNewChatDraft, selectedSessionId, selectedSession?.conversationId]);
-
-  // Refresh live usage when the user opens the Island on the Agents tab and cache is >= 5m stale or reset passed
-  useEffect(() => {
-    if (
-      embeddedPreview ||
-      !islandExpandedVisual ||
-      islandMode !== "workspace" ||
-      activeModuleTab !== "agents"
-    ) {
-      return;
-    }
-    const provider = selectedSession?.runtimeProvider ?? resolveDefaultAgentProvider(snapshot);
-    if (!supportsLiveCliUsage(provider)) return;
-    if (!getAgentDescriptor(snapshot, provider)?.available) return;
-    void refreshAgentUsageIfStale(provider, 5 * 60_000, { background: true }).catch(() => {});
-  }, [
-    embeddedPreview,
-    islandExpandedVisual,
-    islandMode,
-    activeModuleTab,
-    selectedSession?.runtimeProvider,
-    snapshot,
-  ]);
-
-  useLayoutEffect(() => {
-    if (!projectMenuOpen) {
-      setProjectMenuPosition(null);
-      setProjectActionMenu(null);
-      return;
-    }
-    const rect = projectSwitcherRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const rawHeight = projectMenuRef.current?.scrollHeight ?? 180;
-    const desiredHeight = Math.min(280, rawHeight);
-    const menuWidth = projectMenuRef.current?.offsetWidth || 260;
-    const placement = computePopoverPlacement({
-      triggerRect: rect,
-      desiredHeight,
-      menuWidth,
-      viewportW: window.innerWidth,
-      viewportH: window.innerHeight,
-      gap: 8,
-      margin: 8,
-    });
-    setProjectMenuPosition({
-      top: placement.top,
-      left: placement.left,
-      maxHeight: Math.max(72, Math.min(280, placement.availableHeight)),
-    });
-  }, [projectMenuOpen, projectPaths.length]);
-
-  useLayoutEffect(() => {
-    if (!deleteProjectTarget) {
-      setDeleteModalBounds(null);
-      return;
-    }
-    const host = shellRef.current;
-    if (!host) return;
-    const updateBounds = () => {
-      const rect = host.getBoundingClientRect();
-      setDeleteModalBounds({
-        left: rect.left,
-        top: rect.top,
-        width: rect.width,
-        height: rect.height,
-        borderRadius: window.getComputedStyle(host).borderRadius || "24px",
-      });
-    };
-    updateBounds();
-    window.addEventListener("resize", updateBounds);
-    const observer = new ResizeObserver(updateBounds);
-    observer.observe(host);
-    return () => {
-      window.removeEventListener("resize", updateBounds);
-      observer.disconnect();
-    };
-  }, [deleteProjectTarget]);
-
-  useEffect(() => {
-    if (!deleteProjectTarget) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !deletingProject) {
-        event.preventDefault();
-        event.stopPropagation();
-        setDeleteProjectTarget(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [deleteProjectTarget, deletingProject]);
-
-  useIslandHoverRegion(projectMenuOpen, projectMenuRef, projectMenuPosition);
-  useIslandHoverRegion(Boolean(projectActionMenu), projectSubmenuRef, projectActionMenu);
-
-  useEffect(() => {
-    if (!projectMenuOpen) return;
-    const closeOnOutsidePointer = (event: PointerEvent) => {
-      if (
-        !projectSwitcherRef.current?.contains(event.target as Node) &&
-        !projectMenuRef.current?.contains(event.target as Node) &&
-        !projectSubmenuRef.current?.contains(event.target as Node)
-      ) {
-        setProjectActionMenu(null);
-        setProjectMenuOpen(false);
-      }
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        if (projectActionMenu) {
-          setProjectActionMenu(null);
-        } else {
-          setProjectMenuOpen(false);
-        }
-      }
-    };
-    document.addEventListener("pointerdown", closeOnOutsidePointer);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.removeEventListener("pointerdown", closeOnOutsidePointer);
-      document.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [projectActionMenu, projectMenuOpen]);
-
-  useEffect(() => {
-    if (pendingQuestions.length > 0) return;
-    let timer = 0;
-    let cancelled = false;
-    const focusComposer = (retries: number) => {
-      if (cancelled) return;
-      const input = document.querySelector<HTMLTextAreaElement>(
-        ".nova-mission-full textarea.cockpit-input"
-      );
-      if (input) {
-        input.focus({ preventScroll: true });
-        const cursor = input.value.length;
-        input.setSelectionRange(cursor, cursor);
-      } else if (retries > 0) {
-        timer = window.setTimeout(() => focusComposer(retries - 1), 40);
-      }
-    };
-    timer = window.setTimeout(() => focusComposer(6), 30);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [activeWorkspacePath, isNewChatDraft, pendingQuestions.length, selectedSession?.conversationId]);
-
-  const selectWorkspaceForMission = (workspacePath: string) => {
-    if (isInternalChatSandboxPath(workspacePath)) {
-      setProjectMenuOpen(false);
-      return;
-    }
-    const savedPaths = readRecentProjectPaths();
-    const nextSavedPaths = [
-      workspacePath,
-      ...savedPaths.filter((path) => path.toLowerCase() !== workspacePath.toLowerCase()),
-    ];
-    writeRecentProjectPaths(nextSavedPaths);
-    setAddedWorkspacePaths(nextSavedPaths);
-    setHiddenProjectPaths((hidden) => {
-      const next = hidden.filter((path) => path.toLowerCase() !== workspacePath.toLowerCase());
-      writeStoredStringList("nova_hidden_project_tabs", next);
-      return next;
-    });
-    setSelectedWorkspacePath(workspacePath);
-    setProjectMenuOpen(false);
-    setSelectedSessionId(null);
-    setIsNewChatDraft(true);
-  };
-
-  const closeProjectTab = (workspacePath: string) => {
-    setProjectMenuOpen(false);
-    // Stop any running CLI chats in the closed workspace so they don't keep NOVA active in the background
-    for (const s of cliSessions) {
-      if (
-        getSessionProjectPath(s).toLowerCase() === workspacePath.toLowerCase() &&
-        (s.status === "active" || s.status === "waiting_approval")
-      ) {
-        manuallyClosedIdsRef.current.add(s.conversationId);
-        void novaApi.stopSession(s.conversationId);
-      }
-    }
-    const nextHidden = [
-      ...hiddenProjectPaths.filter((path) => path.toLowerCase() !== workspacePath.toLowerCase()),
-      workspacePath,
-    ];
-    setHiddenProjectPaths(nextHidden);
-    setAddedWorkspacePaths((paths) =>
-      paths.filter((path) => path.toLowerCase() !== workspacePath.toLowerCase())
-    );
-    writeRecentProjectPaths(
-      readRecentProjectPaths().filter((path) => path.toLowerCase() !== workspacePath.toLowerCase())
-    );
-    writeStoredStringList(
-      "nova_hidden_project_tabs",
-      nextHidden
-    );
-    if (activeWorkspacePath.toLowerCase() === workspacePath.toLowerCase()) {
-      const nextProject = projectPaths.find(
-        (path) => path.toLowerCase() !== workspacePath.toLowerCase()
-      );
-      if (nextProject) selectWorkspaceForMission(nextProject);
-      else {
-        setSelectedWorkspacePath("");
-        setSelectedSessionId(null);
-        setIsNewChatDraft(false);
-      }
-    }
-  };
-
-  const confirmDeleteProject = async () => {
-    if (!deleteProjectTarget || deletingProject) return;
-    const target = deleteProjectTarget;
-    setDeletingProject(true);
-    try {
-      markProjectDeletedFromMemory(target.path);
-      closeProjectTab(target.path);
-      await novaApi.forgetWorkspaceProject(target.path);
-    } finally {
-      setDeletingProject(false);
-      setDeleteProjectTarget(null);
-    }
-  };
-
-  const closeChatTab = (conversationId: string) => {
-    const targetSession = cliSessions.find(
-      (s) => s.conversationId === conversationId || s.cliConversationId === conversationId
-    );
-    if (
-      targetSession &&
-      (targetSession.status === "active" || targetSession.status === "waiting_approval")
-    ) {
-      manuallyClosedIdsRef.current.add(targetSession.conversationId);
-      void novaApi.stopSession(targetSession.conversationId);
-    }
-    const idsToHide = [
-      conversationId,
-      ...(targetSession?.cliConversationId ? [targetSession.cliConversationId] : []),
-    ];
-    const nextHidden = [
-      ...hiddenChatIds.filter((id) => !idsToHide.includes(id)),
-      ...idsToHide,
-    ];
-    setHiddenChatIds(nextHidden);
-    writeStoredStringList("nova_hidden_chat_tabs", nextHidden);
-    if (selectedSessionId === conversationId || selectedSession?.conversationId === conversationId) {
-      setSelectedSessionId(null);
-      setIsNewChatDraft(true);
-    }
-  };
-
-  const handleResumePastSession = (resumed: AgentSession) => {
-    const resumedWorkspace = resumed.workspacePath?.trim();
-    if (resumedWorkspace) {
-      setHiddenProjectPaths((hidden) => {
-        const next = hidden.filter(
-          (path) => path.toLowerCase() !== resumedWorkspace.toLowerCase()
-        );
-        writeStoredStringList("nova_hidden_project_tabs", next);
-        return next;
-      });
-      setAddedWorkspacePaths((paths) =>
-        paths.some((path) => path.toLowerCase() === resumedWorkspace.toLowerCase())
-          ? paths
-          : [...paths, resumedWorkspace]
-      );
-      setSelectedWorkspacePath(resumedWorkspace);
-    }
-    const nextHidden = hiddenChatIds.filter(
-      (id) => id !== resumed.conversationId && id !== resumed.cliConversationId
-    );
-    if (nextHidden.length !== hiddenChatIds.length) {
-      setHiddenChatIds(nextHidden);
-      try {
-        localStorage.setItem("nova_hidden_chat_tabs", JSON.stringify(nextHidden));
-      } catch {}
-    }
-    setIsNewChatDraft(false);
-    setSelectedSessionId(resumed.conversationId);
-    switchAgentsView("workspace");
-  };
-
-  const handleForkSession = async (session: AgentSession) => {
-    if (forkingSessionId) return;
-    setForkingSessionId(session.conversationId);
-    try {
-      const res = await novaApi.forkCliSession(
-        session.cliConversationId || session.conversationId,
-        session.workspacePath,
-        session.runtimeProvider ?? "agy"
-      );
-      if (res.ok && res.session) {
-        const forked = res.session;
-        const nextHidden = hiddenChatIds.filter(
-          (id) => id !== forked.conversationId && id !== forked.cliConversationId
-        );
-        if (nextHidden.length !== hiddenChatIds.length) {
-          setHiddenChatIds(nextHidden);
-          try {
-            localStorage.setItem("nova_hidden_chat_tabs", JSON.stringify(nextHidden));
-          } catch {}
-        }
-        setIsNewChatDraft(false);
-        setSelectedSessionId(forked.conversationId);
-      }
-    } finally {
-      setForkingSessionId(null);
-    }
-  };
-
-  const addProjectFromFolder = async () => {
-    setProjectMenuOpen(false);
-    try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const selected = await withNativeDialog(() =>
-        open({
-          directory: true,
-          multiple: false,
-          title: "Select project folder",
-        })
-      );
-      if (typeof selected === "string") selectWorkspaceForMission(selected);
-    } catch {
-      // The project picker remains available on the empty state if the native dialog cannot open.
-    }
-  };
-
-  const handleMarkCalendarNotiDone = useCallback(
-    (entry: CalendarNotificationItem) => {
-      commitCalendarItems((prev) =>
-        prev.map((it) =>
-          it.id === entry.itemId
-            ? { ...it, doneDates: { ...(it.doneDates || {}), [entry.doneKey]: true } }
-            : it
-        )
-      );
-      setDismissedCalNotiIds((prev) => (prev.includes(entry.id) ? prev : [...prev, entry.id]));
-    },
-    [commitCalendarItems]
-  );
-
-  const handleSnoozeCalendarNoti = useCallback((entry: CalendarNotificationItem) => {
-    const wakeAt = Date.now() + 5 * 60_000;
-    setSnoozedCalNotiUntil((prev) => ({ ...prev, [entry.id]: wakeAt }));
-  }, []);
-
-  const handleDismissCalendarNoti = useCallback((entry: CalendarNotificationItem) => {
-    setDismissedCalNotiIds((prev) => (prev.includes(entry.id) ? prev : [...prev, entry.id]));
-  }, []);
 
   const handleOpenCalendarNoti = useCallback(
     (entry: CalendarNotificationItem) => {
@@ -3139,19 +2273,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
     setNotiPopoverOpen(false);
     setFocusPopoverOpen(true);
   }, []);
-
-  const handleClearAllNotifications = useCallback(() => {
-    setDismissedCalNotiIds((prev) => {
-      const next = new Set(prev);
-      for (const item of calendarNotifications) {
-        next.add(item.id);
-      }
-      return Array.from(next);
-    });
-    setFocusCompletionNotis([]);
-    setAgentCompletionNotis([]);
-    setDevEventNotis([]);
-  }, [calendarNotifications]);
 
   const handleHandoffToAgents = useCallback(
     (payload: { prompt?: string; workspacePath?: string; files?: File[] }) => {
@@ -3229,7 +2350,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
       }
       const fileName = res.name || `snip-${Date.now()}.png`;
       void novaApi.shelfAdd({
-        section: "file",
+        section: "clipboard",
         kind: "image",
         title: fileName,
         dataUrl: res.dataUrl,
@@ -3264,7 +2385,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   ]);
 
   useEffect(() => {
-    if (embeddedPreview) return;
     const onEscape = (event: KeyboardEvent) => {
       if (
         event.key === "Escape" &&
@@ -3284,7 +2404,6 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   }, [
     closeIsland,
     deleteProjectTarget,
-    embeddedPreview,
     focusPopoverOpen,
     notiPopoverOpen,
     projectActionMenu,
@@ -3292,16 +2411,9 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
   ]);
 
   return (
-    <div
-      ref={viewportRef}
-      className={`nova-island-viewport zone-top-center ${
-        embeddedPreview ? "embedded-viewport" : ""
-      }`}
-    >
-      {!embeddedPreview && (
-        <div ref={shadowRef} className="nova-island-shadow" aria-hidden="true" />
-      )}
-      {!embeddedPreview && supernovaIntro.active && (
+    <div ref={viewportRef} className="nova-island-viewport zone-top-center">
+      <div ref={shadowRef} className="nova-island-shadow" aria-hidden="true" />
+      {supernovaIntro.active && (
         <SupernovaIntroOverlay
           active={supernovaIntro.active}
           runKey={supernovaIntro.key}
@@ -3485,23 +2597,21 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
           }}
         />
       )}
-      <div
-        ref={shellRef}
-        className={`nova-island-shell ${supernovaIntro.active ? "is-supernova-intro" : ""} theme-obsidian aura-violet state-${novaState} ${
-          embeddedPreview
-            ? "is-expanded is-embedded"
-            : expandedRef.current
-              ? "is-expanded"
-              : "is-folded"
-        }${isMorphingRef.current ? " is-morphing" : ""}${
-          !expandedRef.current && pillHoveredRef.current ? " is-prewake" : ""
-        }`}
+        <div
+          ref={shellRef}
+          className={`nova-island-shell ${supernovaIntro.active ? "is-supernova-intro" : ""} theme-obsidian state-${novaState} ${
+            expandedRef.current ? "is-expanded" : "is-folded"
+          }${isMorphingRef.current ? " is-morphing" : ""}${
+            !expandedRef.current && pillHoveredRef.current ? " is-prewake" : ""
+          }${dropOverlayActive ? " is-drag-over" : ""}`}
         onMouseEnter={handleShellPointerEnter}
         onMouseLeave={handleShellPointerLeave}
         onDragEnter={(e) => {
+          if (isSelfDragSuppressed()) return;
           if (!e.dataTransfer?.types?.includes("Files")) return;
           e.preventDefault();
           islandDragDepthRef.current += 1;
+          islandDragOverRef.current = true;
           setIslandDragOver(true);
           if (islandModeRef.current !== "workspace") {
             islandModeRef.current = "workspace";
@@ -3512,22 +2622,36 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
           }
         }}
         onDragOver={(e) => {
+          if (isSelfDragSuppressed()) {
+            e.preventDefault();
+            if (e.dataTransfer) {
+              e.dataTransfer.dropEffect = "none";
+            }
+            return;
+          }
           if (!e.dataTransfer?.types?.includes("Files")) return;
           e.preventDefault();
           e.dataTransfer.dropEffect = "copy";
+          islandDragOverRef.current = true;
           setIslandDragOver(true);
         }}
         onDragLeave={(e) => {
           if (!e.dataTransfer?.types?.includes("Files")) return;
           islandDragDepthRef.current = Math.max(0, islandDragDepthRef.current - 1);
           if (islandDragDepthRef.current === 0) {
+            islandDragOverRef.current = false;
             setIslandDragOver(false);
           }
         }}
         onDrop={(e) => {
+          if (isSelfDragSuppressed()) {
+            e.preventDefault();
+            return;
+          }
           if (!e.dataTransfer?.types?.includes("Files")) return;
           e.preventDefault();
           islandDragDepthRef.current = 0;
+          islandDragOverRef.current = false;
           setIslandDragOver(false);
           const dropped = extractFilesFromDataTransfer(e.dataTransfer);
           if (dropped.length === 0) return;
@@ -3574,94 +2698,35 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
         </div>
 
         {/* LAYER A: COMPACT FOLDED PILL */}
-        <div ref={pillLayerRef} className="nova-pill-layer" aria-hidden={embeddedPreview}>
-          <div ref={pillSizerRef} className="nova-pill-measure nova-pill-sizer" aria-hidden="true">
-            <div className="nova-pill-orb-slot" />
-            <div
-              className={`nova-closed-status ${
-                liveClosedStatus.mode === "idle" ? "is-idle-pill" : ""
-              }${showIdleNotiBadge ? " has-idle-noti" : ""}`}
-            >
-              <span className={`nova-closed-label ${liveClosedStatus.cls}`}>
-                <span>{liveClosedStatus.text}</span>
-                {liveClosedStatus.sub && (
-                  <span className="nova-closed-sub">{liveClosedStatus.sub}</span>
-                )}
-              </span>
-              {showIdleNotiBadge && (
-                <span
-                  className={`nova-pill-noti-badge ${hasUrgentNotifications ? "is-urgent" : ""}`}
-                >
-                  {hasUrgentNotifications ? <BellRing size={10} /> : <Bell size={10} />}
-                  <span>{idleNotiCountLabel}</span>
-                </span>
-              )}
-              {liveClosedStatus.mode !== "idle" && (
-                <span className="nova-pill-indicator-slot" />
-              )}
-            </div>
-          </div>
-
-          <div ref={pillMeasureRef} className="nova-pill-measure">
-            <div className="nova-pill-orb-slot" aria-hidden="true" />
-            <div
-              ref={closedStatusRef}
-              className={`nova-closed-status ${
-                displayedClosedStatus.mode === "idle" ? "is-idle-pill" : ""
-              }${displayedShowIdleNotiBadge ? " has-idle-noti" : ""}`}
-            >
-              <span
-                key={pillTextAnimSeq}
-                className={`nova-closed-label ${displayedClosedStatus.cls}${
-                  pillAwaitingExpand
-                    ? " is-awaiting-island"
-                    : pillTextAnimSeq > 0
-                      ? " nova-pill-blur-glide"
-                      : ""
-                }`}
-              >
-                <span>{displayedClosedStatus.text}</span>
-                {displayedClosedStatus.sub && (
-                  <span className="nova-closed-sub">{displayedClosedStatus.sub}</span>
-                )}
-              </span>
-              {displayedShowIdleNotiBadge && (
-                <button
-                  type="button"
-                  className={`nova-pill-noti-badge ${hasUrgentNotifications ? "is-urgent" : ""}`}
-                  aria-label={`Open notifications (${notificationFeed.totalCount})`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openedByUrgentRef.current = false;
-                    openedForAlertOnlyRef.current = false;
-                    islandModeRef.current = "workspace";
-                    setIslandMode("workspace");
-                    setProjectMenuOpen(false);
-                    setNotiPopoverOpen(true);
-                    openIsland();
-                  }}
-                >
-                  {hasUrgentNotifications ? <BellRing size={10} /> : <Bell size={10} />}
-                  <span>{idleNotiCountLabel}</span>
-                </button>
-              )}
-              <span
-                className={`nova-pill-indicator-slot ${
-                  displayedClosedStatus.mode === "idle" ? "is-idle" : ""
-                }`}
-                aria-hidden="true"
-              />
-            </div>
-          </div>
-
-          <NovaPillIndicator
-            mode={liveClosedStatus.mode}
-            pillInnerWidthRef={pillInnerWidthRef}
-            novaFxRef={novaFxRef}
-            paused={islandExpandedVisual || supernovaIntro.active}
-            focusProgress={computeFocusProgress(focusState, focusTickMs)}
-          />
-        </div>
+        <IslandFoldedPill
+          pillLayerRef={pillLayerRef}
+          pillSizerRef={pillSizerRef}
+          pillMeasureRef={pillMeasureRef}
+          closedStatusRef={closedStatusRef}
+          pillInnerWidthRef={pillInnerWidthRef}
+          novaFxRef={novaFxRef}
+          liveClosedStatus={liveClosedStatus}
+          displayedClosedStatus={displayedClosedStatus}
+          showIdleNotiBadge={showIdleNotiBadge}
+          displayedShowIdleNotiBadge={displayedShowIdleNotiBadge}
+          idleNotiCountLabel={idleNotiCountLabel}
+          totalNotificationCount={notificationFeed.totalCount}
+          hasUrgentNotifications={hasUrgentNotifications}
+          pillAwaitingExpand={pillAwaitingExpand}
+          pillTextAnimSeq={pillTextAnimSeq}
+          islandExpandedVisual={islandExpandedVisual}
+          supernovaIntroActive={supernovaIntro.active}
+          focusProgress={computeFocusProgress(focusState, focusTickMs)}
+          onOpenNotifications={() => {
+            openedByUrgentRef.current = false;
+            openedForAlertOnlyRef.current = false;
+            islandModeRef.current = "workspace";
+            setIslandMode("workspace");
+            setProjectMenuOpen(false);
+            setNotiPopoverOpen(true);
+            openIsland();
+          }}
+        />
 
         {/* LAYER B: EXPANDED DYNAMIC ISLAND (Dedicated Alert Mode vs Full Workspace) */}
         <div
@@ -3669,7 +2734,7 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
           className={`nova-expanded-layer anchor-top-center ${
             islandMode === "alert" && totalUrgentCount > 0 ? "is-alert-mode" : ""
           }`}
-          aria-hidden={!embeddedPreview}
+          aria-hidden={true}
         >
           <div ref={expandedMeasureRef} className="nova-expanded-inner">
             {islandMode === "alert" && totalUrgentCount > 0 ? (
@@ -3691,623 +2756,161 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
               />
             ) : (
               <>
-            <div ref={topbarRef} className="nova-island-topbar nova-instrument-topbar">
-              <div className="nova-topbar-left">
-                <div className="nova-brand-cluster" aria-hidden="true" />
-
-                <div
-                  ref={topbarTabsRef}
-                  className="nova-island-module-tabs"
-                  role="tablist"
-                  aria-label="NOVA modules"
-                >
-                  {ISLAND_MODULE_TABS.map((tab) => {
-                    const isActive = activeModuleTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        ref={(el) => {
-                          tabButtonRefs.current[tab.id] = el;
-                        }}
-                        type="button"
-                        role="tab"
-                        id={`island-module-tab-${tab.id}`}
-                        aria-selected={isActive}
-                        aria-controls={`island-module-panel-${tab.id}`}
-                        className={`nova-island-module-tab ${isActive ? "is-active" : ""}`}
-                        onClick={() => switchModuleTab(tab.id)}
-                        onDragEnter={(e) => {
-                          if (!e.dataTransfer?.types?.includes("Files")) return;
-                          if (
-                            tab.id === "chat" ||
-                            tab.id === "shelf" ||
-                            (tab.id === "agents" && activeWorkspacePath)
-                          ) {
-                            switchModuleTab(tab.id);
-                          }
-                        }}
-                      >
-                        <NovaIcon name={tab.id} active={isActive} size={14} />
-                        <span>{tab.label}</span>
-                        {tab.id === "agents" && activeAgentCount > 0 && (
-                          <span className="nova-module-tab-badge">{activeAgentCount}</span>
-                        )}
-                        {tab.id === "chat" && chatStreamingRun && (
-                          <span className="nova-chat-tab-streaming-dot" aria-label="Streaming" />
-                        )}
-                      </button>
-                    );
-                  })}
-                  <span ref={tabInkRef} className="nova-module-tab-ink" aria-hidden="true" />
-                </div>
-              </div>
-
-              <div ref={topbarControlsRef} className="nova-header-controls">
-                <FocusPopover
-                  open={focusPopoverOpen}
-                  onOpenChange={(nextOpen) => {
-                    if (nextOpen) {
-                      setProjectMenuOpen(false);
-                      setNotiPopoverOpen(false);
-                    }
-                    setFocusPopoverOpen(nextOpen);
-                  }}
-                  state={focusState}
-                  durations={focusDurations}
-                  nowMs={focusState.status === "running" ? focusTickMs : Date.now()}
-                  onStart={() => {
-                    const now = Date.now();
-                    setFocusTickMs(now);
-                    setFocusState((prev) => startFocusTimer(prev, focusDurations, now));
-                  }}
-                  onPause={() => {
-                    const now = Date.now();
-                    setFocusTickMs(now);
-                    setFocusState((prev) => pauseFocusTimer(prev, now));
-                  }}
-                  onReset={() => setFocusState((prev) => resetFocusTimer(prev, focusDurations))}
-                  onSkip={() => {
-                    const { nextState } = completeFocusBlock(
-                      focusState,
-                      focusDurations,
-                      formatLocalDayKey()
-                    );
-                    setFocusState(nextState);
-                  }}
-                  onSelectPhase={(phase: FocusPhase) =>
-                    setFocusState((prev) => selectFocusPhase(prev, phase, focusDurations))
-                  }
-                  onChangeLabel={(label) => setFocusState((prev) => ({ ...prev, label }))}
-                />
-
-                <NotificationsPopover
-                  open={notiPopoverOpen}
-                  onOpenChange={(nextOpen) => {
-                    if (nextOpen) {
-                      setProjectMenuOpen(false);
-                      setFocusPopoverOpen(false);
-                    }
-                    setNotiPopoverOpen(nextOpen);
-                  }}
-                  feed={notificationFeed}
-                  nowMs={nowTickMs}
-                  use12Hour={use12HourTime}
-                  onOpenAlertMode={() => {
-                    islandModeRef.current = "alert";
-                    setIslandMode("alert");
-                  }}
-                  onOpenCalendarEvent={handleOpenCalendarNoti}
-                  onMarkCalendarDone={handleMarkCalendarNotiDone}
-                  onSnoozeCalendar={handleSnoozeCalendarNoti}
-                  onDismissCalendar={handleDismissCalendarNoti}
-                  onOpenFocus={handleOpenFocus}
-                  onDismissFocusCompletion={(id) =>
-                    setFocusCompletionNotis((prev) => prev.filter((item) => item.id !== id))
-                  }
-                  onOpenAgentSession={handleOpenAgentCompletionNoti}
-                  onDismissAgentCompletion={(id) =>
-                    setAgentCompletionNotis((prev) => prev.filter((item) => item.id !== id))
-                  }
-                  onOpenDevEvent={(entry) => {
-                    islandModeRef.current = "workspace";
-                    setIslandMode("workspace");
-                    if (entry.actionPrompt) {
-                      handleHandoffToAgents({
-                        prompt: entry.actionPrompt,
-                        workspacePath: entry.workspacePath,
-                      });
-                    } else {
-                      switchModuleTab("dev");
-                    }
-                    setDevEventNotis((prev) => prev.filter((item) => item.id !== entry.id));
-                  }}
-                  onDismissDevEvent={(id) =>
-                    setDevEventNotis((prev) => prev.filter((item) => item.id !== id))
-                  }
-                  onClearAll={handleClearAllNotifications}
-                />
-
-                <button
-                  type="button"
-                  className={`nova-icon-btn nova-snip-btn ${snipBusy ? "is-busy" : ""}`}
-                  title="Vision Snip (capture region)"
-                  aria-label="Vision Snip"
-                  disabled={snipBusy}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void handleVisionSnip();
-                  }}
-                >
-                  <Scan size={14} />
-                </button>
-
-                {!embeddedPreview && (
-                  <button
-                    type="button"
-                    className="nova-icon-btn"
-                    title="NOVA Settings"
-                    aria-label="Open NOVA Settings"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void novaApi.openHubWindow();
-                    }}
-                  >
-                    <Settings size={14} />
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  className={`nova-icon-btn nova-pin-btn ${islandPinned ? "is-pinned" : ""}`}
-                  title={islandPinned ? "Unpin Island (Esc to fold)" : "Pin Island open"}
-                  aria-label={islandPinned ? "Unpin Island" : "Pin Island open"}
-                  aria-pressed={islandPinned}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (islandPinnedRef.current) {
-                      closeIsland({ force: true });
-                    } else {
-                      islandPinnedRef.current = true;
-                      setIslandPinned(true);
-                    }
-                  }}
-                >
-                  <Pin size={14} />
-                </button>
-              </div>
-            </div>
+            <IslandTopBar
+              topbarRef={topbarRef}
+              topbarTabsRef={topbarTabsRef}
+              topbarControlsRef={topbarControlsRef}
+              tabButtonRefs={tabButtonRefs}
+              tabInkRef={tabInkRef}
+              activeModuleTab={activeModuleTab}
+              activeAgentCount={activeAgentCount}
+              chatStreaming={Boolean(chatStreamingRun)}
+              activeWorkspacePath={activeWorkspacePath}
+              isSelfDragSuppressed={isSelfDragSuppressed}
+              onSelectTab={switchModuleTab}
+              focusPopoverOpen={focusPopoverOpen}
+              onFocusPopoverOpenChange={(nextOpen) => {
+                if (nextOpen) {
+                  setProjectMenuOpen(false);
+                  setNotiPopoverOpen(false);
+                }
+                setFocusPopoverOpen(nextOpen);
+              }}
+              focusState={focusState}
+              focusDurations={focusDurations}
+              focusNowMs={focusState.status === "running" ? focusTickMs : Date.now()}
+              onFocusStart={() => {
+                const now = Date.now();
+                setFocusTickMs(now);
+                setFocusState((prev) => startFocusTimer(prev, focusDurations, now));
+              }}
+              onFocusPause={() => {
+                const now = Date.now();
+                setFocusTickMs(now);
+                setFocusState((prev) => pauseFocusTimer(prev, now));
+              }}
+              onFocusReset={() => setFocusState((prev) => resetFocusTimer(prev, focusDurations))}
+              onFocusSkip={() => {
+                const { nextState } = completeFocusBlock(
+                  focusState,
+                  focusDurations,
+                  formatLocalDayKey()
+                );
+                setFocusState(nextState);
+              }}
+              onFocusSelectPhase={(phase: FocusPhase) =>
+                setFocusState((prev) => selectFocusPhase(prev, phase, focusDurations))
+              }
+              onFocusChangeLabel={(label) => setFocusState((prev) => ({ ...prev, label }))}
+              notiPopoverOpen={notiPopoverOpen}
+              onNotiPopoverOpenChange={(nextOpen) => {
+                if (nextOpen) {
+                  setProjectMenuOpen(false);
+                  setFocusPopoverOpen(false);
+                }
+                setNotiPopoverOpen(nextOpen);
+              }}
+              notificationFeed={notificationFeed}
+              nowTickMs={nowTickMs}
+              use12HourTime={use12HourTime}
+              onOpenAlertMode={() => {
+                islandModeRef.current = "alert";
+                setIslandMode("alert");
+              }}
+              onOpenCalendarEvent={handleOpenCalendarNoti}
+              onMarkCalendarDone={handleMarkCalendarNotiDone}
+              onSnoozeCalendar={handleSnoozeCalendarNoti}
+              onDismissCalendar={handleDismissCalendarNoti}
+              onOpenFocus={handleOpenFocus}
+              onDismissFocusCompletion={(id) =>
+                setFocusCompletionNotis((prev) => prev.filter((item) => item.id !== id))
+              }
+              onOpenAgentSession={handleOpenAgentCompletionNoti}
+              onDismissAgentCompletion={(id) =>
+                setAgentCompletionNotis((prev) => prev.filter((item) => item.id !== id))
+              }
+              onOpenDevEvent={(entry) => {
+                islandModeRef.current = "workspace";
+                setIslandMode("workspace");
+                if (entry.actionPrompt) {
+                  handleHandoffToAgents({
+                    prompt: entry.actionPrompt,
+                    workspacePath: entry.workspacePath,
+                  });
+                } else {
+                  switchModuleTab("dev");
+                }
+                setDevEventNotis((prev) => prev.filter((item) => item.id !== entry.id));
+              }}
+              onDismissDevEvent={(id) =>
+                setDevEventNotis((prev) => prev.filter((item) => item.id !== id))
+              }
+              onClearAllNotifications={handleClearAllNotifications}
+              snipBusy={snipBusy}
+              onVisionSnip={() => void handleVisionSnip()}
+              islandPinned={islandPinned}
+              onTogglePin={() => {
+                const next = !islandPinnedRef.current;
+                islandPinnedRef.current = next;
+                setIslandPinned(next);
+                if (!next && foldTimerRef.current) {
+                  window.clearTimeout(foldTimerRef.current);
+                  foldTimerRef.current = null;
+                }
+              }}
+            />
 
             <div ref={islandBodyRef} className="nova-island-body">
               <TabStage stageKey={activeModuleTab} className="nova-tab-panel-stage">
               {activeModuleTab === "agents" && (
-                <div
-                  className="nova-mission-layout"
-                  role="tabpanel"
-                  id="island-module-panel-agents"
-                  aria-labelledby="island-module-tab-agents"
-                >
-                  {!activeWorkspacePath ? (
-                    <div className="nova-agents-hero-pad">
-                      <ProjectSelectHero
-                        snapshot={snapshot}
-                        compact
-                        onSelectWorkspace={selectWorkspaceForMission}
-                      />
-                    </div>
-                  ) : (
-                    <div className="nova-mission-full">
-                      <div className="nova-agents-context-bar">
-                        <div className="nova-topbar-workspace-strip">
-                          <div className="nova-project-switcher-wrap" ref={projectSwitcherRef}>
-                            <div className="nova-project-switcher">
-                              <button
-                                type="button"
-                                className="nova-project-switcher-select"
-                                aria-haspopup="menu"
-                                aria-expanded={projectMenuOpen}
-                                onClick={() => {
-                                  setNotiPopoverOpen(false);
-                                  setFocusPopoverOpen(false);
-                                  setProjectMenuOpen((open) => !open);
-                                }}
-                                title={activeWorkspacePath}
-                              >
-                                <FolderGit2 size={12} />
-                                <span>
-                                  {resolveWorkspaceLabel(
-                                    activeWorkspacePath,
-                                    snapshot.recentWorkspaces,
-                                    sessions
-                                  )}
-                                </span>
-                                <ChevronDown size={12} />
-                              </button>
-                            </div>
-                            {projectMenuOpen &&
-                              createPortal(
-                                <div
-                                  ref={projectMenuRef}
-                                  className="nova-project-menu is-portaled"
-                                  data-nova-island-hover-region={
-                                    projectMenuPosition ? "true" : undefined
-                                  }
-                                  style={{
-                                    top: `${projectMenuPosition?.top ?? -10000}px`,
-                                    left: `${projectMenuPosition?.left ?? 8}px`,
-                                    maxHeight: projectMenuPosition
-                                      ? `${projectMenuPosition.maxHeight}px`
-                                      : undefined,
-                                    visibility: projectMenuPosition ? "visible" : "hidden",
-                                  }}
-                                  role="menu"
-                                  aria-label="Choose project"
-                                >
-                                  <div className="nova-popover-heading">Projects</div>
-                                  {projectPaths.map((path) => {
-                                    const label = resolveWorkspaceLabel(
-                                      path,
-                                      snapshot.recentWorkspaces,
-                                      sessions
-                                    );
-                                    const selected =
-                                      activeWorkspacePath.toLowerCase() === path.toLowerCase();
-                                    const actionsOpen = projectActionMenu?.path === path;
-                                    return (
-                                      <div
-                                        key={path}
-                                        className={`nova-project-menu-row ${selected ? "selected" : ""}`}
-                                      >
-                                        <button
-                                          type="button"
-                                          role="menuitemradio"
-                                          aria-checked={selected}
-                                          className="nova-project-menu-select"
-                                          title={path}
-                                          onClick={(e) => {
-                                            notifyIslandPopoverSelect(e);
-                                            selectWorkspaceForMission(path);
-                                          }}
-                                        >
-                                          <FolderGit2 size={12} />
-                                          <span>{label}</span>
-                                          {selected && (
-                                            <Check size={12} className="nova-project-menu-check" />
-                                          )}
-                                        </button>
-                                        <button
-                                          type="button"
-                                          className={`nova-project-menu-close ${actionsOpen ? "is-active" : ""}`}
-                                          aria-label={`Project options for ${label}`}
-                                          aria-expanded={actionsOpen}
-                                          title="Project options"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            const btnRect = e.currentTarget.getBoundingClientRect();
-                                            const menuRect =
-                                              projectMenuRef.current?.getBoundingClientRect();
-                                            const submenuWidth = 148;
-                                            const submenuHeight = 76;
-                                            const rightLeft =
-                                              (menuRect ? menuRect.right : btnRect.right) + 6;
-                                            const leftFallback =
-                                              (menuRect ? menuRect.left : btnRect.left) -
-                                              submenuWidth -
-                                              6;
-                                            const left =
-                                              rightLeft + submenuWidth <= window.innerWidth - 8
-                                                ? rightLeft
-                                                : Math.max(8, leftFallback);
-                                            const top = Math.max(
-                                              8,
-                                              Math.min(
-                                                btnRect.top - 6,
-                                                window.innerHeight - submenuHeight - 8
-                                              )
-                                            );
-                                            setProjectActionMenu((prev) =>
-                                              prev?.path === path
-                                                ? null
-                                                : { path, label, top, left }
-                                            );
-                                          }}
-                                        >
-                                          <MoreHorizontal size={12} />
-                                        </button>
-                                      </div>
-                                    );
-                                  })}
-                                  <div className="nova-project-menu-separator" />
-                                  <button
-                                    type="button"
-                                    className="nova-project-menu-add"
-                                    role="menuitem"
-                                    onClick={(e) => {
-                                      notifyIslandPopoverSelect(e);
-                                      void addProjectFromFolder();
-                                    }}
-                                  >
-                                    <Plus size={13} /> Add project folder
-                                  </button>
-                                </div>,
-                                document.body
-                              )}
-                            {projectMenuOpen &&
-                              projectActionMenu &&
-                              createPortal(
-                                <div
-                                  ref={projectSubmenuRef}
-                                  className="nova-project-submenu is-portaled"
-                                  data-nova-island-hover-region="true"
-                                  style={{
-                                    top: `${projectActionMenu.top}px`,
-                                    left: `${projectActionMenu.left}px`,
-                                  }}
-                                  role="menu"
-                                  aria-label={`${projectActionMenu.label} options`}
-                                >
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    className="nova-project-submenu-btn"
-                                    title="Hide from switcher while keeping history"
-                                    onClick={(e) => {
-                                      notifyIslandPopoverSelect(e);
-                                      const targetPath = projectActionMenu.path;
-                                      setProjectActionMenu(null);
-                                      closeProjectTab(targetPath);
-                                    }}
-                                  >
-                                    <Archive size={12} />
-                                    <span>Archive</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    className="nova-project-submenu-btn is-danger"
-                                    title="Remove project and conversations from NOVA's memory (keeps files on disk)"
-                                    onClick={(e) => {
-                                      notifyIslandPopoverSelect(e);
-                                      const target = projectActionMenu;
-                                      const key = normalizeProjectPathKey(target.path);
-                                      const activeCount = cliSessions.filter(
-                                        (s) =>
-                                          normalizeProjectPathKey(getSessionProjectPath(s)) === key &&
-                                          (s.status === "active" ||
-                                            s.status === "waiting_approval")
-                                      ).length;
-                                      setProjectActionMenu(null);
-                                      setProjectMenuOpen(false);
-                                      setDeleteProjectTarget({
-                                        path: target.path,
-                                        label: target.label,
-                                        activeCount,
-                                      });
-                                    }}
-                                  >
-                                    <Trash2 size={12} />
-                                    <span>Delete</span>
-                                  </button>
-                                </div>,
-                                document.body
-                              )}
-                          </div>
-                          <span className="nova-unified-divider" aria-hidden="true" />
-                          <div
-                            className="nova-chat-tabs nova-unified-chat-tabs"
-                            aria-label="Chats in project"
-                          >
-                            {workspaceSessions.length === 0 ? (
-                              <button
-                                type="button"
-                                className={`nova-chat-tab nova-chat-new-tab ${agentsView === "workspace" ? "selected" : ""}`}
-                                aria-pressed={agentsView === "workspace"}
-                                onClick={() => {
-                                  switchAgentsView("workspace");
-                                  setSelectedSessionId(null);
-                                  setIsNewChatDraft(true);
-                                }}
-                              >
-                                <Plus size={12} />
-                                <span>New chat</span>
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className={`nova-chat-add nova-chat-add-icon nova-chat-new-tab ${
-                                  agentsView === "workspace" && (isNewChatDraft || !selectedSession)
-                                    ? "selected"
-                                    : ""
-                                }`}
-                                aria-label="New chat"
-                                title="New chat"
-                                aria-pressed={agentsView === "workspace" && (isNewChatDraft || !selectedSession)}
-                                onClick={() => {
-                                  switchAgentsView("workspace");
-                                  setSelectedSessionId(null);
-                                  setIsNewChatDraft(true);
-                                }}
-                              >
-                                <Plus size={14} />
-                              </button>
-                            )}
-                            {workspaceSessions.map((session, index) => {
-                              const agentDesc = getAgentDescriptor(
-                                snapshot,
-                                session.runtimeProvider ?? "agy"
-                              );
-                              const tabTitle =
-                                session.customTitle?.trim() ||
-                                session.lastUserInput?.trim() ||
-                                `Chat ${index + 1}`;
-                              const tabSelected =
-                                agentsView === "workspace" &&
-                                selectedSession?.conversationId === session.conversationId;
-                              return (
-                                <div
-                                  key={session.conversationId}
-                                  className={`nova-chat-tab ${tabSelected ? "selected" : ""}`}
-                                  title={tabTitle || session.workspacePath}
-                                >
-                                  <button
-                                    type="button"
-                                    className="nova-chat-tab-main"
-                                    onClick={() => {
-                                      switchAgentsView("workspace");
-                                      setSelectedSessionId(session.conversationId);
-                                      setIsNewChatDraft(false);
-                                    }}
-                                  >
-                                    <span className={`ws-status-dot status-${session.status}`} />
-                                    <span
-                                      className="nova-chat-agent-icon"
-                                      title={agentDesc.displayName}
-                                    >
-                                      <AgentBrandIcon descriptor={agentDesc} />
-                                    </span>
-                                    {session.worktree?.status === "active" && (
-                                      <span
-                                        className="nova-chat-wt-icon"
-                                        title={`Isolated worktree: ${session.worktree.branch}`}
-                                      >
-                                        <GitBranch size={11} />
-                                      </span>
-                                    )}
-                                    <span className="nova-chat-tab-title">
-                                      {tabTitle.slice(0, 28)}
-                                    </span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="nova-tab-close"
-                                    aria-label="Close chat tab"
-                                    title="Close chat tab"
-                                    onClick={() => closeChatTab(session.conversationId)}
-                                  >
-                                    <X size={10} />
-                                  </button>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        <div className="nova-context-actions">
-                          {selectedSession &&
-                            !selectedSession.conversationId.startsWith("pending-") && (
-                              <button
-                                type="button"
-                                className="nova-icon-btn nova-context-ide-btn"
-                                disabled={
-                                  Boolean(forkingSessionId) ||
-                                  selectedSession.status === "active" ||
-                                  selectedSession.status === "waiting_approval"
-                                }
-                                aria-label="Fork conversation"
-                                title={
-                                  (selectedSession.runtimeProvider ?? "agy") === "agy"
-                                    ? "Fork conversation into a new branch (Antigravity ACP session/fork)"
-                                    : (selectedSession.runtimeProvider ?? "agy") === "codex_cli"
-                                      ? "Fork Codex session into a new branch (codex exec fork)"
-                                      : "Fork Claude session into a new branch (claude --fork-session)"
-                                }
-                                onClick={() => void handleForkSession(selectedSession)}
-                              >
-                                {forkingSessionId === selectedSession.conversationId ? (
-                                  <RefreshCw size={12} className="spinning" />
-                                ) : (
-                                  <GitFork size={13} />
-                                )}
-                              </button>
-                            )}
-                          <button
-                            type="button"
-                            className={`nova-icon-btn history-trigger-btn ${
-                              agentsView === "history" ? "is-active" : ""
-                            }`}
-                            aria-label={agentsView === "history" ? "Back to workspace" : "Past conversations"}
-                            aria-pressed={agentsView === "history"}
-                            title={agentsView === "history" ? "Back to workspace" : "Past conversations"}
-                            onClick={() =>
-                              switchAgentsView(agentsView === "history" ? "workspace" : "history")
-                            }
-                          >
-                            <HistorySubtabIcon active={agentsView === "history"} size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className="nova-icon-btn nova-context-ide-btn"
-                            aria-label="Open workspace in Antigravity IDE"
-                            title={`Open in IDE: ${selectedSession?.workspacePath || activeWorkspacePath}`}
-                            onClick={() =>
-                              void novaApi.openInEditor(
-                                selectedSession?.workspacePath || activeWorkspacePath,
-                                undefined,
-                                "antigravity"
-                              )
-                            }
-                          >
-                            <ExternalLink size={13} />
-                          </button>
-                        </div>
-                      </div>
-
-                      <TabStage stageKey={agentsView} className="nova-cal-view-stage">
-                        {agentsView === "history" ? (
-                          <PastCliHistoryPanel
-                            workspacePath={activeWorkspacePath}
-                            openProjectPaths={projectPaths}
-                            provider={selectedSession?.runtimeProvider ?? (snapshot.settings.defaultAgentProvider === "codex_cli" || snapshot.settings.defaultAgentProvider === "claude_cli" ? snapshot.settings.defaultAgentProvider : "agy")}
-                            onSelectSession={handleResumePastSession}
-                            onClose={() => switchAgentsView("workspace")}
-                          />
-                        ) : selectedSession ? (
-                          <>
-                            <div className="nova-session-detail nova-session-transcript-panel">
-                              <WorktreeBanner session={selectedSession} />
-                              <SessionTelemetryView
-                                session={selectedSession}
-                                compact
-                                onRewoundPrompt={(restoredPrompt) =>
-                                  setSessionRewindDraft({
-                                    prompt: restoredPrompt,
-                                    seq: Date.now(),
-                                  })
-                                }
-                              />
-                            </div>
-                            <div className="nova-session-composer-dock">
-                              <SessionCockpit
-                                snapshot={snapshot}
-                                session={selectedSession}
-                                compact
-                                initialPrompt={sessionRewindDraft?.prompt}
-                                initialPromptSeq={sessionRewindDraft?.seq}
-                                onRequestNewChat={() => {
-                                  setSelectedSessionId(null);
-                                  setIsNewChatDraft(true);
-                                }}
-                              />
-                            </div>
-                          </>
-                        ) : (
-                          <div className="nova-session-composer-dock nova-session-composer-dock-empty">
-                            <NewRunBar
-                              snapshot={snapshot}
-                              workspacePath={activeWorkspacePath}
-                              initialPrompt={agentHandoffDraft?.prompt}
-                              initialPromptSeq={agentHandoffDraft?.seq}
-                              initialImages={agentHandoffDraft?.images}
-                              onStarted={() => {
-                                keepOpenAfterSendUntilRef.current = Date.now() + 1200;
-                                setIsNewChatDraft(false);
-                              }}
-                            />
-                          </div>
-                        )}
-                      </TabStage>
-                    </div>
-                  )}
-                </div>
+                <IslandAgentsWorkspaceView
+                  snapshot={snapshot}
+                  sessions={sessions}
+                  cliSessions={cliSessions}
+                  agentsView={agentsView}
+                  switchAgentsView={switchAgentsView}
+                  activeWorkspacePath={activeWorkspacePath}
+                  projectPaths={projectPaths}
+                  workspaceSessions={workspaceSessions}
+                  selectedSession={selectedSession}
+                  isNewChatDraft={isNewChatDraft}
+                  forkingSessionId={forkingSessionId}
+                  projectMenuOpen={projectMenuOpen}
+                  projectMenuPosition={projectMenuPosition}
+                  projectActionMenu={projectActionMenu}
+                  projectSwitcherRef={projectSwitcherRef}
+                  projectMenuRef={projectMenuRef}
+                  projectSubmenuRef={projectSubmenuRef}
+                  agentHandoffDraft={agentHandoffDraft}
+                  sessionRewindDraft={sessionRewindDraft}
+                  onSetSessionRewindDraft={setSessionRewindDraft}
+                  onToggleProjectMenu={() => {
+                    setNotiPopoverOpen(false);
+                    setFocusPopoverOpen(false);
+                    setProjectMenuOpen((open) => !open);
+                  }}
+                  onSetProjectActionMenu={setProjectActionMenu}
+                  onCloseProjectMenu={() => setProjectMenuOpen(false)}
+                  onRequestDeleteProject={setDeleteProjectTarget}
+                  onSelectWorkspace={selectWorkspaceForMission}
+                  onCloseProjectTab={closeProjectTab}
+                  onAddProjectFromFolder={() => void addProjectFromFolder()}
+                  onNewChatDraft={() => {
+                    setSelectedSessionId(null);
+                    setIsNewChatDraft(true);
+                  }}
+                  onSelectSession={(conversationId) => {
+                    setSelectedSessionId(conversationId);
+                    setIsNewChatDraft(false);
+                  }}
+                  onCloseChatTab={closeChatTab}
+                  onForkSession={(session) => void handleForkSession(session)}
+                  onResumePastSession={handleResumePastSession}
+                  onRunStarted={() => {
+                    keepOpenAfterSendUntilRef.current = Date.now() + 1200;
+                    setIsNewChatDraft(false);
+                  }}
+                />
               )}
 
               {activeModuleTab === "chat" && (
@@ -4363,6 +2966,17 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
                 <ShelfPanel
                   isActive={activeModuleTab === "shelf" && islandMode === "workspace"}
                   activeWorkspacePath={activeWorkspacePath}
+                  autoClearSelection={settings.shelfAutoClearSelection !== false}
+                  onShelfDragOutChange={(active) => {
+                    shelfDragOutRef.current = active;
+                    if (active) {
+                      islandDragDepthRef.current = 0;
+                      islandDragOverRef.current = false;
+                      setIslandDragOver(false);
+                    } else {
+                      shelfDragOutCooldownUntilRef.current = Date.now() + 500;
+                    }
+                  }}
                   onSendToAgents={(payload) =>
                     handleHandoffToAgents({ ...payload, workspacePath: activeWorkspacePath })
                   }
@@ -4388,19 +3002,25 @@ export const IslandSurface: React.FC<IslandSurfaceProps> = ({
             )}
           </div>
         </div>
-        {islandDragOver && islandExpandedVisual && (
-          <div className="nova-island-drop-stage" aria-hidden="true">
-            <div className="nova-island-drop-icon">
-              <Upload size={17} />
+        {dropStageMounted && islandExpandedVisual && (
+          <div
+            ref={dropStageRef}
+            className={`nova-island-drop-stage ${dropOverlayVisible ? "is-visible" : ""}`}
+            aria-hidden="true"
+          >
+            <div className="nova-island-drop-inner">
+              <div className="nova-island-drop-icon">
+                <Upload size={16} />
+              </div>
+              <div className="nova-island-drop-title">
+                {resolvedDropTarget === "shelf"
+                  ? "Drop to save to Shelf"
+                  : resolvedDropTarget === "agents"
+                    ? `Drop to attach to Agent · ${activeWorkspaceName}`
+                    : "Drop to attach to Chat"}
+              </div>
+              <div className="nova-island-drop-hint">Images · Code · Text · PDF</div>
             </div>
-            <div className="nova-island-drop-title">
-              {resolvedDropTarget === "shelf"
-                ? "Drop to save to Shelf"
-                : resolvedDropTarget === "agents"
-                  ? `Drop to attach to Agent · ${activeWorkspaceName}`
-                  : "Drop to attach to Chat"}
-            </div>
-            <div className="nova-island-drop-hint">Images · Code · Text · PDF</div>
           </div>
         )}
       </div>

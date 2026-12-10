@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Check,
   Download,
-  KeyRound,
   Plus,
   RefreshCw,
   Trash2,
@@ -22,7 +21,8 @@ import {
   saveCachedChatThreads,
 } from "../lib/chatStore";
 import { getAgentDescriptor } from "../agents/registry";
-import { NovaSelect, NovaSwitch, SettingRow, StatusBanner } from "./NovaSwitch";
+import { NovaSelect } from "./NovaSelect";
+import { NovaSwitch, SettingRow, StatusBanner } from "./NovaSwitch";
 
 interface ChatSettingsSectionProps {
   snapshot: NovaSnapshot;
@@ -504,7 +504,6 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
               <div key={p.id} className="chat-settings-provider-row">
                 <div className="chat-settings-provider-info">
                   <div className="chat-settings-provider-title">
-                    <KeyRound size={13} />
                     <span>{p.label}</span>
                     <span
                       className={`chat-settings-status-pill ${isConfigured ? "is-on" : ""}`}
@@ -566,7 +565,6 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
             <div className="chat-settings-provider-info">
               <div className="chat-settings-provider-title">
                 <span>Ollama / LM Studio / Local OpenAI-Compatible</span>
-                <span className="chat-settings-status-pill is-on">Local</span>
               </div>
               <div className="setting-row-desc">
                 Local OpenAI-compatible <code>/v1</code> endpoint.
@@ -603,7 +601,7 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
                   disabled={detectingLocal}
                   onClick={() => void handleDetectLocalModels()}
                 >
-                  <RefreshCw size={12} />
+                  <RefreshCw size={12} className={detectingLocal ? "spinning" : undefined} />
                   <span>{detectingLocal ? "Scanning…" : "Detect Models"}</span>
                 </button>
                 <button
@@ -795,9 +793,12 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
               {chat.personas.map((p) => {
                 const isEditing = editingPersonaId === p.id;
                 return (
-                  <div key={p.id} className="settings-list-row">
+                  <div
+                    key={p.id}
+                    className={isEditing ? "chat-settings-persona-editor" : "settings-list-row"}
+                  >
                     {isEditing ? (
-                      <div className="chat-settings-persona-editor">
+                      <>
                         <input
                           type="text"
                           className="nova-input"
@@ -833,7 +834,7 @@ export const ChatSettingsSection: React.FC<ChatSettingsSectionProps> = ({ snapsh
                             Cancel
                           </button>
                         </div>
-                      </div>
+                      </>
                     ) : (
                       <>
                         <div className="chat-settings-persona-copy">
