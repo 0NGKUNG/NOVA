@@ -1,9 +1,11 @@
+import { loadTsModule } from "./_helpers/tsLoader.mjs";
+import { readModuleSource } from "./_helpers/readSources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { getSessionProjectPath } from "../src/surfaces/island/islandHelpers.ts";
+const { getSessionProjectPath } = loadTsModule("src/surfaces/island/islandHelpers.ts");
 
 test("getSessionProjectPath groups active worktree sessions under sourceWorkspacePath", () => {
   assert.equal(
@@ -33,7 +35,7 @@ test("getSessionProjectPath groups active worktree sessions under sourceWorkspac
 });
 
 test("Isolated Git Worktree Mode is wired front-to-back across server, state, client, and Island UI", () => {
-  const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
+  const serverRs = readModuleSource("src-tauri/src/server");
   for (const route of [
     "/session/worktree/diff",
     "/session/worktree/merge",
@@ -44,14 +46,14 @@ test("Isolated Git Worktree Mode is wired front-to-back across server, state, cl
   }
   assert.equal(serverRs.includes("use_worktree"), true, "server.rs must accept use_worktree");
 
-  const dispatchRs = fs.readFileSync(path.resolve("src-tauri/src/state/dispatch.rs"), "utf8");
+  const dispatchRs = readModuleSource("src-tauri/src/state/dispatch.rs", "src-tauri/src/state/warm_pool.rs", "src-tauri/src/state/cli_stream.rs");
   assert.equal(
     dispatchRs.includes("create_session_worktree"),
     true,
     "dispatch.rs must create isolated worktrees for new sessions"
   );
 
-  const clientTs = fs.readFileSync(path.resolve("src/lib/novaClient.ts"), "utf8");
+  const clientTs = readModuleSource("src/lib/novaClient.ts", "src/lib/api");
   for (const fnName of [
     "getSessionWorktreeDiff",
     "mergeSessionWorktree",
@@ -61,7 +63,7 @@ test("Isolated Git Worktree Mode is wired front-to-back across server, state, cl
     assert.equal(clientTs.includes(fnName), true, `novaClient.ts missing ${fnName}`);
   }
 
-  const composerTsx = fs.readFileSync(path.resolve("src/components/AgentComposer.tsx"), "utf8");
+  const composerTsx = readModuleSource("src/components/AgentComposer.tsx", "src/components/composer");
   assert.equal(composerTsx.includes("WorktreePicker"), true, "AgentComposer missing WorktreePicker");
   assert.equal(composerTsx.includes("composer-wt-toggle"), true, "AgentComposer missing Worktree toggle");
   assert.equal(composerTsx.includes("worktreeBranch"), true, "AgentComposer missing worktreeBranch input");
@@ -82,7 +84,7 @@ test("Isolated Git Worktree Mode is wired front-to-back across server, state, cl
   assert.equal(bannerTsx.includes("Apply to Workspace"), true, "WorktreeBanner missing Apply");
   assert.equal(bannerTsx.includes("Squash &amp; Commit"), true, "WorktreeBanner missing Squash & Commit");
 
-  const islandTsx = fs.readFileSync(path.resolve("src/surfaces/IslandSurface.tsx"), "utf8");
+  const islandTsx = readModuleSource("src/surfaces/IslandSurface.tsx", "src/surfaces/island");
   assert.equal(islandTsx.includes("<WorktreeBanner"), true, "IslandSurface must render WorktreeBanner");
   assert.equal(
     islandTsx.includes("getSessionProjectPath"),

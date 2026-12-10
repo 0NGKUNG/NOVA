@@ -1,3 +1,4 @@
+import { readModuleSource } from "./_helpers/readSources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -159,7 +160,7 @@ test("refreshAgentUsageIfStale skips claude_cli, respects maxAgeMs when fresh, a
 });
 
 test("IslandSurface and AgentUsagePopover wire event-driven usage refresh with no idle 5m polling loop", () => {
-  const islandSrc = fs.readFileSync(path.resolve("src/surfaces/IslandSurface.tsx"), "utf8");
+  const islandSrc = readModuleSource("src/surfaces/IslandSurface.tsx", "src/surfaces/island");
   const popoverSrc = fs.readFileSync(path.resolve("src/components/AgentUsagePopover.tsx"), "utf8");
 
   assert.equal(islandSrc.includes("refreshAgentUsageIfStale"), true);

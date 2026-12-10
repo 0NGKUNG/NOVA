@@ -1,3 +1,4 @@
+import { readModuleSource } from "./_helpers/readSources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -137,8 +138,8 @@ test("deriveThreadTitle, buildAgentHandoffPrompt, and prepareThreadsForLocalCach
 });
 
 test("Chat UI strictly follows Obsidian Instrument design system with zero legacy icon overrides", () => {
-  const chatPanelSrc = fs.readFileSync(path.resolve("src/components/ChatPanel.tsx"), "utf8");
-  const stylesSrc = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
+  const chatPanelSrc = readModuleSource("src/components/ChatPanel.tsx", "src/components/chat");
+  const stylesSrc = readModuleSource("src/styles.css", "src/styles");
 
   for (const requiredClass of [
     "nova-agents-context-bar",
@@ -186,15 +187,19 @@ test("Chat UI strictly follows Obsidian Instrument design system with zero legac
 });
 
 test("closing a Chat tab returns to the persistent New chat tab and keeps history", () => {
-  const chatPanelSrc = fs.readFileSync(path.resolve("src/components/ChatPanel.tsx"), "utf8");
-  const islandSurfaceSrc = fs.readFileSync(path.resolve("src/surfaces/IslandSurface.tsx"), "utf8");
-  const stylesSrc = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
+  const chatPanelSrc = readModuleSource("src/components/ChatPanel.tsx", "src/components/chat");
+  const islandSurfaceSrc = readModuleSource("src/surfaces/IslandSurface.tsx", "src/surfaces/island");
+  const stylesSrc = readModuleSource("src/styles.css", "src/styles");
   const closeButtonStart = chatPanelSrc.indexOf('aria-label="Close chat tab"');
   assert.notEqual(closeButtonStart, -1, "ChatPanel must render its close-tab control");
 
   const closeButtonEnd = chatPanelSrc.indexOf("</button>", closeButtonStart);
   const closeButton = chatPanelSrc.slice(closeButtonStart, closeButtonEnd);
-  assert.ok(closeButton.includes("onCloseThread(activeThread.id)"), "Closing a tab must return to New chat without deleting history");
+  assert.ok(
+    (closeButton.includes("onCloseThread(activeThread.id)") || closeButton.includes("onCloseActiveThread()")) &&
+      chatPanelSrc.includes("onCloseThread(activeThread.id)"),
+    "Closing a tab must return to New chat without deleting history"
+  );
   assert.equal(closeButton.includes("onDeleteThread(activeThread.id)"), false);
 
   assert.match(chatPanelSrc, /nova-chat-new-tab[\s\S]*?New chat/);

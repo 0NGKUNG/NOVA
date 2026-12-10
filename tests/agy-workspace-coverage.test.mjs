@@ -1,10 +1,11 @@
+import { readModuleSource } from "./_helpers/readSources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
 test("AGY backend uses --type http (never --transport), supports env/headers, and enforces customization containment", () => {
-  const agyAdminRs = fs.readFileSync(path.resolve("src-tauri/src/agy_admin.rs"), "utf8");
+  const agyAdminRs = readModuleSource("src-tauri/src/agy_admin");
   const prodCode = agyAdminRs.split("#[cfg(test)]")[0];
   assert.equal(
     prodCode.includes('"--transport"'),
@@ -30,8 +31,8 @@ test("AGY hooks support gitFolder.folderUri project preset matching and backup p
 });
 
 test("Server routes and novaClient expose complete AGY admin & customization APIs", () => {
-  const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
-  const novaClientTs = fs.readFileSync(path.resolve("src/lib/novaClient.ts"), "utf8");
+  const serverRs = readModuleSource("src-tauri/src/server");
+  const novaClientTs = readModuleSource("src/lib/novaClient.ts", "src/lib/api");
 
   for (const route of [
     "/agy/admin",
@@ -50,27 +51,25 @@ test("Server routes and novaClient expose complete AGY admin & customization API
     "/agy/remote-control",
   ]) {
     assert.equal(serverRs.includes(route), true, `server.rs must expose ${route}`);
+    const expectedClientPath = route === "/agy/workspace-skills" ? "/api/agent/workspace-skills" : `/api${route}`;
     assert.equal(
-      novaClientTs.includes(`/api${route}`),
+      novaClientTs.includes(expectedClientPath),
       true,
-      `novaClient.ts must call /api${route}`
+      `novaClient.ts must call ${expectedClientPath}`
     );
   }
 });
 
 test("AgentComposer loads workspace skills for AGY, Codex, and Claude slash autocomplete", () => {
-  const composerTsx = fs.readFileSync(path.resolve("src/components/AgentComposer.tsx"), "utf8");
+  const composerTsx = readModuleSource("src/components/AgentComposer.tsx", "src/components/composer");
   assert.equal(composerTsx.includes("listAgentWorkspaceSkills"), true);
   assert.equal(composerTsx.includes("workspaceSkills"), true);
 });
 
 test("AGY Settings & HubSurface cover Customizations, Trusted Workspaces, Storage, Remote Control, and Desktop App Policies", () => {
-  const adminTsx = fs.readFileSync(
-    path.resolve("src/components/AgyWorkspaceAdminSection.tsx"),
-    "utf8"
-  );
-  const hubTsx = fs.readFileSync(path.resolve("src/surfaces/HubSurface.tsx"), "utf8");
-  const css = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
+  const adminTsx = readModuleSource("src/components/AgyWorkspaceAdminSection.tsx", "src/components/agy");
+  const hubTsx = readModuleSource("src/surfaces/HubSurface.tsx", "src/surfaces/hub");
+  const css = readModuleSource("src/styles.css", "src/styles");
 
   assert.equal(adminTsx.includes('>Global</div>'), true);
   assert.equal(adminTsx.includes('>CLI</div>'), true);
@@ -100,10 +99,10 @@ test("AGY Settings & HubSurface cover Customizations, Trusted Workspaces, Storag
 test("AGY Orchestrator Planner/Executor and Codex Performance tiers are wired front-to-back", () => {
   const pickerTsx = fs.readFileSync(path.resolve("src/components/ModelEffortPicker.tsx"), "utf8");
   const orchSelectTsx = fs.readFileSync(path.resolve("src/components/OrchestratorRoleSelect.tsx"), "utf8");
-  const composerTsx = fs.readFileSync(path.resolve("src/components/AgentComposer.tsx"), "utf8");
-  const settingsTsx = fs.readFileSync(path.resolve("src/components/AgentsSettingsSection.tsx"), "utf8");
+  const composerTsx = readModuleSource("src/components/AgentComposer.tsx", "src/components/composer");
+  const settingsTsx = readModuleSource("src/components/AgentsSettingsSection.tsx", "src/components/agentsSettings");
   const registryTs = fs.readFileSync(path.resolve("src/agents/registry.ts"), "utf8");
-  const css = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
+  const css = readModuleSource("src/styles.css", "src/styles");
 
   assert.equal(pickerTsx.includes("orch-config-panel"), true);
   assert.equal(pickerTsx.includes("OrchestratorRoleSelect"), true);
@@ -130,11 +129,11 @@ test("AGY Orchestrator Planner/Executor and Codex Performance tiers are wired fr
 });
 
 test("Antigravity ACP session/fork is wired across ACP client, dispatch, HTTP route, novaClient, and Island UI", () => {
-  const acpRs = fs.readFileSync(path.resolve("src-tauri/src/agents/acp.rs"), "utf8");
-  const dispatchRs = fs.readFileSync(path.resolve("src-tauri/src/state/acp_dispatch.rs"), "utf8");
-  const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
-  const novaClientTs = fs.readFileSync(path.resolve("src/lib/novaClient.ts"), "utf8");
-  const islandTsx = fs.readFileSync(path.resolve("src/surfaces/IslandSurface.tsx"), "utf8");
+  const acpRs = readModuleSource("src-tauri/src/agents/acp");
+  const dispatchRs = readModuleSource("src-tauri/src/state/acp_dispatch.rs", "src-tauri/src/state/past_sessions.rs");
+  const serverRs = readModuleSource("src-tauri/src/server");
+  const novaClientTs = readModuleSource("src/lib/novaClient.ts", "src/lib/api");
+  const islandTsx = readModuleSource("src/surfaces/IslandSurface.tsx", "src/surfaces/island");
 
   assert.equal(acpRs.includes('"session/fork"'), true);
   assert.equal(acpRs.includes("parse_fork_session_response"), true);
@@ -146,11 +145,8 @@ test("Antigravity ACP session/fork is wired across ACP client, dispatch, HTTP ro
 });
 
 test("AGY shared permissions (config.json) and AGENTS.md frontmatter summaries are wired front-to-back", () => {
-  const agyAdminRs = fs.readFileSync(path.resolve("src-tauri/src/agy_admin.rs"), "utf8");
-  const adminTsx = fs.readFileSync(
-    path.resolve("src/components/AgyWorkspaceAdminSection.tsx"),
-    "utf8"
-  );
+  const agyAdminRs = readModuleSource("src-tauri/src/agy_admin");
+  const adminTsx = readModuleSource("src/components/AgyWorkspaceAdminSection.tsx", "src/components/agy");
 
   assert.equal(agyAdminRs.includes("globalPermissionGrants"), true);
   assert.equal(agyAdminRs.includes("mutate_agy_permission_rule"), true);
@@ -160,14 +156,11 @@ test("AGY shared permissions (config.json) and AGENTS.md frontmatter summaries a
 });
 
 test("AGY Phase 1 full CLI & customization control routes, client methods, and UI panels are wired", () => {
-  const agyAdminRs = fs.readFileSync(path.resolve("src-tauri/src/agy_admin.rs"), "utf8");
-  const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
-  const novaClientTs = fs.readFileSync(path.resolve("src/lib/novaClient.ts"), "utf8");
-  const adminTsx = fs.readFileSync(
-    path.resolve("src/components/AgyWorkspaceAdminSection.tsx"),
-    "utf8"
-  );
-  const hubTsx = fs.readFileSync(path.resolve("src/surfaces/HubSurface.tsx"), "utf8");
+  const agyAdminRs = readModuleSource("src-tauri/src/agy_admin");
+  const serverRs = readModuleSource("src-tauri/src/server");
+  const novaClientTs = readModuleSource("src/lib/novaClient.ts", "src/lib/api");
+  const adminTsx = readModuleSource("src/components/AgyWorkspaceAdminSection.tsx", "src/components/agy");
+  const hubTsx = readModuleSource("src/surfaces/HubSurface.tsx", "src/surfaces/hub");
 
   for (const sym of [
     "discover_plugin_auth_providers",
@@ -203,11 +196,11 @@ test("AGY Phase 1 full CLI & customization control routes, client methods, and U
 });
 
 test("AGY Phase 2 cloud remote agents, session flags, and dedicated /btw card are wired front-to-back", () => {
-  const agyRs = fs.readFileSync(path.resolve("src-tauri/src/agents/agy.rs"), "utf8");
-  const dispatchRs = fs.readFileSync(path.resolve("src-tauri/src/state/dispatch.rs"), "utf8");
-  const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
-  const novaClientTs = fs.readFileSync(path.resolve("src/lib/novaClient.ts"), "utf8");
-  const composerTsx = fs.readFileSync(path.resolve("src/components/AgentComposer.tsx"), "utf8");
+  const agyRs = readModuleSource("src-tauri/src/agents/agy");
+  const dispatchRs = readModuleSource("src-tauri/src/state/dispatch.rs", "src-tauri/src/state/warm_pool.rs", "src-tauri/src/state/cli_stream.rs");
+  const serverRs = readModuleSource("src-tauri/src/server");
+  const novaClientTs = readModuleSource("src/lib/novaClient.ts", "src/lib/api");
+  const composerTsx = readModuleSource("src/components/AgentComposer.tsx", "src/components/composer");
 
   for (const flag of [
     '"--remote-agent"',
@@ -232,11 +225,11 @@ test("AGY Phase 2 cloud remote agents, session flags, and dedicated /btw card ar
 
 test("AGY Turn Checkpoint & Undo to this point rewind flow is wired front-to-back", () => {
   const rewindRs = fs.readFileSync(path.resolve("src-tauri/src/state/rewind.rs"), "utf8");
-  const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
-  const novaClientTs = fs.readFileSync(path.resolve("src/lib/novaClient.ts"), "utf8");
-  const telemetryTsx = fs.readFileSync(path.resolve("src/components/SessionTelemetryView.tsx"), "utf8");
-  const islandTsx = fs.readFileSync(path.resolve("src/surfaces/IslandSurface.tsx"), "utf8");
-  const css = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
+  const serverRs = readModuleSource("src-tauri/src/server");
+  const novaClientTs = readModuleSource("src/lib/novaClient.ts", "src/lib/api");
+  const telemetryTsx = readModuleSource("src/components/SessionTelemetryView.tsx", "src/components/telemetry");
+  const islandTsx = readModuleSource("src/surfaces/IslandSurface.tsx", "src/surfaces/island");
+  const css = readModuleSource("src/styles.css", "src/styles");
 
   assert.equal(rewindRs.includes("capture_turn_checkpoint"), true);
   assert.equal(rewindRs.includes("preview_session_rewind"), true);

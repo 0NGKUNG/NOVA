@@ -1,49 +1,16 @@
+import { loadTsModule } from "./_helpers/tsLoader.mjs";
+import { readModuleSource } from "./_helpers/readSources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import ts from "typescript";
 
 async function loadDevStoreModule() {
-  const tsPath = path.resolve("src/lib/devStore.ts");
-  const source = fs.readFileSync(tsPath, "utf8");
-  const transpiled = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.ESNext,
-      target: ts.ScriptTarget.ES2022,
-    },
-  });
-  const dataUrl = `data:text/javascript;base64,${Buffer.from(
-    transpiled.outputText,
-    "utf8"
-  ).toString("base64")}`;
-  return import(dataUrl);
-}
-
-function transpileToDataUrl(tsRelativePath, rewrites = {}) {
-  const tsPath = path.resolve(tsRelativePath);
-  let source = fs.readFileSync(tsPath, "utf8");
-  for (const [from, to] of Object.entries(rewrites)) {
-    source = source.replaceAll(`"${from}"`, `"${to}"`).replaceAll(`'${from}'`, `'${to}'`);
-  }
-  const transpiled = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.ESNext,
-      target: ts.ScriptTarget.ES2022,
-    },
-  });
-  return `data:text/javascript;base64,${Buffer.from(
-    transpiled.outputText,
-    "utf8"
-  ).toString("base64")}`;
+  return loadTsModule("src/lib/devStore.ts");
 }
 
 async function loadNotificationsModule() {
-  const calendarUrl = transpileToDataUrl("src/lib/calendarStore.ts");
-  const notificationsUrl = transpileToDataUrl("src/lib/notifications.ts", {
-    "./calendarStore": calendarUrl,
-  });
-  return import(notificationsUrl);
+  return loadTsModule("src/lib/notifications.ts");
 }
 
 test("devStore helpers format hardware stats, extract error excerpts, and build Agent prompts", async () => {
@@ -110,10 +77,10 @@ test("buildNotificationFeed includes dev_event notifications cleanly", async () 
 });
 
 test("Dev routes, DevPanel popovers, and Obsidian invariants respect project contracts", () => {
-  const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
-  const devPanel = fs.readFileSync(path.resolve("src/components/DevPanel.tsx"), "utf8");
+  const serverRs = readModuleSource("src-tauri/src/server");
+  const devPanel = readModuleSource("src/components/DevPanel.tsx", "src/components/dev");
   const devCss = fs.readFileSync(path.resolve("src/styles/dev.css"), "utf8");
-  const islandSrc = fs.readFileSync(path.resolve("src/surfaces/IslandSurface.tsx"), "utf8");
+  const islandSrc = readModuleSource("src/surfaces/IslandSurface.tsx", "src/surfaces/island");
 
   for (const route of [
     '"/dev/runtime"',

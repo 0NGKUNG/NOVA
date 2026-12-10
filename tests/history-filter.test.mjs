@@ -1,23 +1,11 @@
+import { loadTsModule } from "./_helpers/tsLoader.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import ts from "typescript";
 
 async function loadHistoryFilterModule() {
-  const tsPath = path.resolve("src/lib/historyFilter.ts");
-  const source = fs.readFileSync(tsPath, "utf8");
-  const transpiled = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.ESNext,
-      target: ts.ScriptTarget.ES2022,
-    },
-  });
-  const dataUrl = `data:text/javascript;base64,${Buffer.from(
-    transpiled.outputText,
-    "utf8"
-  ).toString("base64")}`;
-  return import(dataUrl);
+  return loadTsModule("src/lib/historyFilter.ts");
 }
 
 function makeSession(idx, cwd, opts = {}) {
@@ -142,19 +130,7 @@ test("filterAndSliceHistorySessions supports single-project filter, 30->100 prog
 });
 
 async function loadProjectHistoryModule() {
-  const tsPath = path.resolve("src/lib/projectHistory.ts");
-  const source = fs.readFileSync(tsPath, "utf8");
-  const transpiled = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.ESNext,
-      target: ts.ScriptTarget.ES2022,
-    },
-  });
-  const dataUrl = `data:text/javascript;base64,${Buffer.from(
-    transpiled.outputText,
-    "utf8"
-  ).toString("base64")}`;
-  return import(dataUrl);
+  return loadTsModule("src/lib/projectHistory.ts");
 }
 
 test("isInternalChatSandboxPath excludes NOVA chat_sandbox from agent working projects while preserving normal repos", async () => {

@@ -1,3 +1,4 @@
+import { readModuleSource } from "./_helpers/readSources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -200,9 +201,9 @@ test("normalizeCalendarTags, normalizeCalendarDotTags, getCalendarDotsForDate, a
 });
 
 test("CalendarPanel and IslandSurface uphold V5 UI and Tauri overlay invariants", () => {
-  const calSrc = fs.readFileSync(path.resolve("src/components/CalendarPanel.tsx"), "utf8");
-  const stylesSrc = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
-  const islandSrc = fs.readFileSync(path.resolve("src/surfaces/IslandSurface.tsx"), "utf8");
+  const calSrc = readModuleSource("src/components/CalendarPanel.tsx", "src/components/calendar");
+  const stylesSrc = readModuleSource("src/styles.css", "src/styles");
+  const islandSrc = readModuleSource("src/surfaces/IslandSurface.tsx", "src/surfaces/island");
 
   assert.ok(calSrc.includes("createPortal("), "Calendar floating modals must portal to document.body");
   assert.ok(
