@@ -28,7 +28,7 @@ fn config_path(home: Option<&Path>) -> Result<PathBuf, String> {
 
 fn hook_command() -> Vec<String> {
     vec![
-        crate::agy_hooks::installed_hook_exe_path()
+        crate::fs_utils::installed_hook_exe_path()
             .to_string_lossy()
             .to_string(),
         "--source".into(),
@@ -37,9 +37,7 @@ fn hook_command() -> Vec<String> {
 }
 
 fn read_doc(path: &Path) -> Result<Document, String> {
-    let raw = fs::read_to_string(path).unwrap_or_default();
-    raw.parse::<Document>()
-        .map_err(|e| format!("Codex config.toml is invalid TOML: {e}"))
+    crate::admin_common::read_toml_doc(path, "Codex")
 }
 
 fn current_notify(doc: &Document) -> Vec<String> {
@@ -88,35 +86,6 @@ pub fn inspect(home: Option<&Path>) -> Result<CodexHookStatus, String> {
     })
 }
 
-fn backup_and_prune(path: &Path) -> Result<(), String> {
-    if !path.exists() {
-        return Ok(());
-    }
-    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-    let backup = path.with_file_name(format!("config.toml.nova-backup-{stamp}"));
-    fs::copy(path, &backup).map_err(|e| format!("Could not back up Codex config: {e}"))?;
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut backups = fs::read_dir(parent)
-        .map_err(|e| e.to_string())?
-        .flatten()
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("config.toml.nova-backup-")
-        })
-        .filter_map(|entry| {
-            let modified = entry.metadata().ok()?.modified().ok()?;
-            Some((modified, entry.path()))
-        })
-        .collect::<Vec<_>>();
-    backups.sort_by(|a, b| b.0.cmp(&a.0));
-    for (_, old) in backups.into_iter().skip(3) {
-        let _ = fs::remove_file(old);
-    }
-    Ok(())
-}
-
 pub fn set_installed(home: Option<&Path>, enabled: bool) -> Result<CodexHookStatus, String> {
     let path = config_path(home)?;
     let mut doc = read_doc(&path)?;
@@ -140,7 +109,7 @@ pub fn set_installed(home: Option<&Path>, enabled: bool) -> Result<CodexHookStat
         }
         doc.remove("notify");
     }
-    backup_and_prune(&path)?;
+    crate::fs_utils::backup_and_prune(&path, 3)?;
     fs::write(&path, doc.to_string())
         .map_err(|e| format!("Could not update Codex config.toml: {e}"))?;
     inspect(home)

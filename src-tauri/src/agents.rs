@@ -10,6 +10,8 @@ pub mod acp;
 pub mod agy;
 pub mod codex_cli;
 pub mod claude_cli;
+pub mod cli_login;
+pub mod profiles;
 
 use crate::models::{
     AgentCapabilities, AgentDescriptor, AgentModelOption, AgentPermissionOption,
@@ -96,10 +98,6 @@ impl AgentProvider {
                 ))
             }
         }
-    }
-
-    pub async fn read_usage(self) -> Result<AgentUsageSnapshot, String> {
-        read_usage_cached(self, false).await
     }
 }
 
@@ -262,10 +260,6 @@ pub fn adapter_for(provider: AgentProvider) -> &'static dyn AgentAdapter {
     }
 }
 
-pub fn resolve_cli_path(provider: AgentProvider) -> Option<PathBuf> {
-    adapter_for(provider).resolve_cli_path()
-}
-
 /// Builds normalized descriptors for every registered agent (cached CLI paths + model catalogs).
 pub fn build_agent_descriptors() -> Vec<AgentDescriptor> {
     all_adapters()
@@ -300,9 +294,10 @@ struct CachedUsageEntry {
 
 const USAGE_CACHE_TTL: Duration = Duration::from_secs(30);
 
-fn usage_cache() -> &'static Mutex<HashMap<(AgentProvider, Option<PathBuf>), CachedUsageEntry>> {
-    static CACHE: OnceLock<Mutex<HashMap<(AgentProvider, Option<PathBuf>), CachedUsageEntry>>> =
-        OnceLock::new();
+type UsageCache = Mutex<HashMap<(AgentProvider, Option<PathBuf>), CachedUsageEntry>>;
+
+fn usage_cache() -> &'static UsageCache {
+    static CACHE: OnceLock<UsageCache> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 

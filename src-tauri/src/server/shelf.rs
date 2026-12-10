@@ -1,7 +1,8 @@
+use super::http::err_response;
 use crate::shelf::{
     add_shelf_item, clear_unpinned_shelf_items, copy_many_shelf_items_to_clipboard,
-    copy_shelf_item_to_clipboard, delete_shelf_item, load_shelf_items, reveal_shelf_item,
-    set_shelf_item_pinned, AddShelfParams,
+    copy_shelf_item_to_clipboard, delete_shelf_item, load_shelf_items, open_shelf_item,
+    reveal_shelf_item, set_shelf_item_pinned, AddShelfParams,
 };
 use crate::state::AppCore;
 use axum::extract::State;
@@ -51,14 +52,8 @@ pub(super) async fn api_shelf_add(
             let _ = core.events_tx.send(json!({ "type": "shelf_updated" }));
             (StatusCode::OK, Json(json!({ "ok": true, "item": item })))
         }
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": format!("Shelf add failed: {e}") })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, format!("Shelf add failed: {e}")),
     }
 }
 
@@ -78,14 +73,8 @@ pub(super) async fn api_shelf_pin(
             let _ = core.events_tx.send(json!({ "type": "shelf_updated" }));
             (StatusCode::OK, Json(json!({ "ok": true, "items": items })))
         }
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
@@ -104,14 +93,8 @@ pub(super) async fn api_shelf_delete(
             let _ = core.events_tx.send(json!({ "type": "shelf_updated" }));
             (StatusCode::OK, Json(json!({ "ok": true, "items": items })))
         }
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
@@ -119,41 +102,33 @@ pub(super) async fn api_shelf_delete(
 #[serde(rename_all = "camelCase")]
 pub(super) struct ShelfClearReq {
     section: Option<String>,
+    #[serde(default)]
+    ids: Option<Vec<String>>,
 }
 
 pub(super) async fn api_shelf_clear(
     State(core): State<AppCore>,
     Json(req): Json<ShelfClearReq>,
 ) -> impl IntoResponse {
-    match tokio::task::spawn_blocking(move || clear_unpinned_shelf_items(req.section.as_deref()))
-        .await
+    match tokio::task::spawn_blocking(move || {
+        clear_unpinned_shelf_items(req.section.as_deref(), req.ids.as_deref())
+    })
+    .await
     {
         Ok(Ok(items)) => {
             let _ = core.events_tx.send(json!({ "type": "shelf_updated" }));
             (StatusCode::OK, Json(json!({ "ok": true, "items": items })))
         }
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
 pub(super) async fn api_shelf_copy(Json(req): Json<ShelfIdReq>) -> impl IntoResponse {
     match tokio::task::spawn_blocking(move || copy_shelf_item_to_clipboard(&req.id)).await {
         Ok(Ok(())) => (StatusCode::OK, Json(json!({ "ok": true }))),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
@@ -168,27 +143,23 @@ pub(super) async fn api_shelf_copy_many(
 ) -> impl IntoResponse {
     match tokio::task::spawn_blocking(move || copy_many_shelf_items_to_clipboard(&req.ids)).await {
         Ok(Ok(count)) => (StatusCode::OK, Json(json!({ "ok": true, "count": count }))),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+pub(super) async fn api_shelf_open(Json(req): Json<ShelfIdReq>) -> impl IntoResponse {
+    match tokio::task::spawn_blocking(move || open_shelf_item(&req.id)).await {
+        Ok(Ok(())) => (StatusCode::OK, Json(json!({ "ok": true }))),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
 pub(super) async fn api_shelf_reveal(Json(req): Json<ShelfIdReq>) -> impl IntoResponse {
     match tokio::task::spawn_blocking(move || reveal_shelf_item(&req.id)).await {
         Ok(Ok(())) => (StatusCode::OK, Json(json!({ "ok": true }))),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }

@@ -1,25 +1,10 @@
+use crate::fs_utils::installed_hook_exe_path;
 use crate::models::AgyHookStatus;
 use crate::risk::render_line_diff;
 use serde_json::{json, Map, Value};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-pub fn nova_data_dir() -> PathBuf {
-    let mut base = env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("AppData\\Local")))
-        .unwrap_or_else(env::temp_dir);
-    base.push("NOVA");
-    let _ = fs::create_dir_all(&base);
-    base
-}
-
-pub fn installed_hook_exe_path() -> PathBuf {
-    let bin_dir = nova_data_dir().join("bin");
-    let _ = fs::create_dir_all(&bin_dir);
-    bin_dir.join("nova-hook.exe")
-}
 
 /// Ensures `nova-hook.exe` is copied into `%LOCALAPPDATA%\NOVA\bin\nova-hook.exe`
 /// from the newest available build (`target/debug`, `target/release`, or sibling of `nova.exe`)

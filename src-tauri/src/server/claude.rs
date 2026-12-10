@@ -1,3 +1,4 @@
+use super::http::err_response;
 use super::codex::{CodexAdminQuery, CodexCustomizationReq};
 use crate::state::AppCore;
 use axum::extract::{Query, State};
@@ -28,10 +29,7 @@ pub(super) async fn api_claude_admin(
     .and_then(|r| r)
     {
         Ok(v) => (StatusCode::OK, Json(json!({ "ok": true, "overview": v }))),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -57,10 +55,7 @@ pub(super) async fn api_claude_customization_read(
             StatusCode::OK,
             Json(json!({ "ok": true, "content": content })),
         ),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -87,10 +82,7 @@ pub(super) async fn api_claude_customization_write(
             core.broadcast_snapshot(None);
             (StatusCode::OK, Json(json!({ "ok": true })))
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -116,10 +108,7 @@ pub(super) async fn api_claude_customization_delete(
             core.broadcast_snapshot(None);
             (StatusCode::OK, Json(json!({ "ok": true })))
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -139,10 +128,7 @@ pub(super) async fn api_claude_permissions(
             core.broadcast_snapshot(None);
             (StatusCode::OK, Json(json!({ "ok": true })))
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -169,10 +155,7 @@ pub(super) async fn api_claude_mcp(
             core.broadcast_snapshot(None);
             (StatusCode::OK, Json(json!({ "ok": true })))
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -199,10 +182,7 @@ pub(super) async fn api_claude_plugin(
             core.broadcast_snapshot(None);
             (StatusCode::OK, Json(json!({ "ok": true })))
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -228,10 +208,7 @@ pub(super) async fn api_claude_storage_delete(
             core.broadcast_snapshot(None);
             (StatusCode::OK, Json(json!({ "ok": true })))
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -249,7 +226,7 @@ pub(super) async fn api_claude_hooks(
     let config_dir = crate::agents::claude_cli::resolve_active_claude_config_dir(&settings);
     match crate::claude_admin::set_hooks(req.install, config_dir.as_deref()) {
         Ok(v) => (StatusCode::OK, Json(v)),
-        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"ok":false,"error":e}))),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -261,6 +238,6 @@ pub(super) async fn api_claude_hooks_preview(
     let config_dir = crate::agents::claude_cli::resolve_active_claude_config_dir(&settings);
     match crate::claude_admin::preview_hooks(req.install, config_dir.as_deref()) {
         Ok(diff) => (StatusCode::OK, Json(json!({"ok":true,"diff":diff}))),
-        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"ok":false,"error":e}))),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }

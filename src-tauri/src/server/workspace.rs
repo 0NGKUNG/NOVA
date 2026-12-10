@@ -1,3 +1,4 @@
+use super::http::err_response;
 use crate::state::AppCore;
 use crate::system_tools::{
     capture_screen_data_url, capture_vision_snip, exec_workspace_shell_command,
@@ -28,10 +29,7 @@ pub(super) async fn api_read_artifact(
             StatusCode::OK,
             Json(json!({ "ok": true, "content": content })),
         ),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -45,10 +43,7 @@ pub(super) async fn api_screen_snip() -> impl IntoResponse {
             StatusCode::OK,
             Json(json!({ "ok": true, "dataUrl": data_url })),
         ),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -72,10 +67,7 @@ pub(super) async fn api_vision_snip() -> impl IntoResponse {
             StatusCode::OK,
             Json(json!({ "ok": true, "cancelled": true })),
         ),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -90,10 +82,7 @@ pub(super) async fn api_clipboard_image() -> impl IntoResponse {
             Json(json!({ "ok": true, "dataUrl": data_url, "name": name })),
         ),
         Ok(None) => (StatusCode::OK, Json(json!({ "ok": false }))),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -105,10 +94,7 @@ pub(super) struct TextReq {
 pub(super) async fn api_clipboard_copy(Json(req): Json<TextReq>) -> impl IntoResponse {
     match write_clipboard_text(&req.text) {
         Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -119,10 +105,7 @@ pub(super) async fn api_clipboard_text() -> impl IntoResponse {
         .and_then(|r| r)
     {
         Ok(text) => (StatusCode::OK, Json(json!({ "ok": true, "text": text }))),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -144,10 +127,7 @@ pub(super) async fn api_focus_session(
             .map(|s| (s.process_chain.clone(), s.workspace_path.clone()))
     };
     let Some((chain, ws)) = target else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "ok": false, "error": "Session not found" })),
-        );
+        return err_response(StatusCode::NOT_FOUND, "Session not found");
     };
     match tokio::task::spawn_blocking(move || focus_session_window(&chain, &ws))
         .await
@@ -155,10 +135,7 @@ pub(super) async fn api_focus_session(
         .and_then(|r| r)
     {
         Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -179,10 +156,7 @@ pub(super) async fn api_open_editor(Json(req): Json<OpenEditorReq>) -> impl Into
         req.workspace_path.as_deref(),
     ) {
         Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -201,10 +175,7 @@ pub(super) async fn api_launch_session(Json(req): Json<LaunchSessionReq>) -> imp
         req.initial_prompt.as_deref(),
     ) {
         Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -216,10 +187,7 @@ pub(super) struct UrlReq {
 pub(super) async fn api_open_url(Json(req): Json<UrlReq>) -> impl IntoResponse {
     match open_url_or_path(&req.url) {
         Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -239,14 +207,8 @@ pub(super) async fn api_workspace_files(
     let limit = q.limit.unwrap_or(24);
     match tokio::task::spawn_blocking(move || search_workspace_files(&ws, &query, limit)).await {
         Ok(Ok(files)) => (StatusCode::OK, Json(json!({ "ok": true, "files": files }))),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": format!("File search task failed: {e}") })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, format!("File search task failed: {e}")),
     }
 }
 
@@ -280,10 +242,7 @@ pub(super) struct WorkspaceExecReq {
 pub(super) async fn api_workspace_exec(Json(req): Json<WorkspaceExecReq>) -> impl IntoResponse {
     match exec_workspace_shell_command(&req.workspace_path, &req.command).await {
         Ok(res) => (StatusCode::OK, Json(json!({ "ok": true, "result": res }))),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -303,14 +262,8 @@ pub(super) async fn api_session_worktree_diff(
     .await
     {
         Ok(Ok(summary)) => (StatusCode::OK, Json(json!({ "ok": true, "diff": summary }))),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": format!("Worktree diff task failed: {e}") })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, format!("Worktree diff task failed: {e}")),
     }
 }
 
@@ -339,14 +292,8 @@ pub(super) async fn api_session_worktree_merge(
     .await
     {
         Ok(Ok(val)) => (StatusCode::OK, Json(val)),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": format!("Worktree merge task failed: {e}") })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, format!("Worktree merge task failed: {e}")),
     }
 }
 
@@ -364,13 +311,7 @@ pub(super) async fn api_session_worktree_discard(
         .await
     {
         Ok(Ok(val)) => (StatusCode::OK, Json(val)),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": format!("Worktree discard task failed: {e}") })),
-        ),
+        Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, format!("Worktree discard task failed: {e}")),
     }
 }

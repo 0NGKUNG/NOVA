@@ -1,5 +1,6 @@
 //! Anthropic Claude Code CLI integration.
-use super::codex_cli::CodexLoginStatus;
+use super::profiles::{is_valid_profile_id, profiles_root, resolve_where_binary};
+use super::cli_login::{extract_url_with_prefixes, CliLogin, CodexLoginStatus};
 use super::{
     silent_std_command, silent_tokio_command, AgentAdapter, AgentProvider, AgentStreamEvent,
     AgentTurnRequest, BoxFuture,
@@ -12,8 +13,6 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
 pub static CLAUDE_ADAPTER: ClaudeAdapter = ClaudeAdapter;
 pub struct ClaudeAdapter;
@@ -27,26 +26,12 @@ pub fn clear_auth_pause() {
     AUTH_PAUSED.store(false, Ordering::Relaxed);
 }
 
-fn user_home_dir() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
-}
-
 pub fn nova_claude_profiles_root() -> Result<PathBuf, String> {
-    let home =
-        user_home_dir().ok_or_else(|| "Could not determine user home directory.".to_string())?;
-    Ok(home.join(".nova").join("profiles").join("claude"))
+    profiles_root("claude")
 }
 
 fn valid_profile_id(id: &str) -> bool {
-    !id.is_empty()
-        && id != "default"
-        && id != NOVA_DEFAULT_CLAUDE_PROFILE_ID
-        && id.len() <= 40
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    is_valid_profile_id(id, NOVA_DEFAULT_CLAUDE_PROFILE_ID)
 }
 
 pub fn ensure_claude_profile_dir(profile_id: &str) -> Result<PathBuf, String> {
@@ -61,10 +46,6 @@ pub fn ensure_claude_profile_dir(profile_id: &str) -> Result<PathBuf, String> {
 
 pub fn default_claude_config_dir() -> Option<PathBuf> {
     ensure_claude_profile_dir(NOVA_DEFAULT_CLAUDE_PROFILE_ID).ok()
-}
-
-pub fn ensure_nova_default_claude_config_dir() -> Result<PathBuf, String> {
-    ensure_claude_profile_dir(NOVA_DEFAULT_CLAUDE_PROFILE_ID)
 }
 
 pub fn resolve_claude_profile_config_dir(
@@ -186,12 +167,6 @@ pub fn probe_signed_in_at(cli: &Path, config_dir: Option<&Path>) -> bool {
     probe_claude_account_at(cli, config_dir).signed_in
 }
 
-pub fn probe_signed_in(cli: &Path) -> bool {
-    default_claude_config_dir()
-        .map(|dir| probe_signed_in_at(cli, Some(&dir)))
-        .unwrap_or(false)
-}
-
 pub async fn read_all_claude_accounts_status(
     settings: &NovaSettings,
 ) -> Vec<AgentAccountUsageEntry> {
@@ -311,235 +286,60 @@ pub fn resolve_cli_path() -> Option<PathBuf> {
             return Some(p);
         }
     }
-    if let Some(home) = std::env::var_os("USERPROFILE") {
-        let p = PathBuf::from(home).join(".local/bin/claude.exe");
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        let p = PathBuf::from(appdata).join("npm/claude.cmd");
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    for bin in ["claude.exe", "claude"] {
-        if let Ok(out) = super::silent_std_command("where.exe").arg(bin).output() {
-            if out.status.success() {
-                if let Some(p) = String::from_utf8_lossy(&out.stdout).lines().next() {
-                    let p = PathBuf::from(p.trim());
-                    if p.is_file() {
-                        return Some(p);
-                    }
+    static CLAUDE_CLI_PATH: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    CLAUDE_CLI_PATH
+        .get_or_init(|| {
+            if let Some(home) = std::env::var_os("USERPROFILE") {
+                let p = PathBuf::from(home).join(".local/bin/claude.exe");
+                if p.is_file() {
+                    return Some(p);
                 }
             }
-        }
-    }
-    None
-}
-
-struct ClaudeLoginState {
-    status: CodexLoginStatus,
-    cancel_tx: Option<tokio::sync::oneshot::Sender<()>>,
-}
-
-fn claude_login_state() -> &'static Arc<Mutex<ClaudeLoginState>> {
-    static STATE: OnceLock<Arc<Mutex<ClaudeLoginState>>> = OnceLock::new();
-    STATE.get_or_init(|| {
-        Arc::new(Mutex::new(ClaudeLoginState {
-            status: CodexLoginStatus::default(),
-            cancel_tx: None,
-        }))
-    })
-}
-
-pub fn get_claude_login_status() -> CodexLoginStatus {
-    claude_login_state()
-        .lock()
-        .map(|guard| guard.status.clone())
-        .unwrap_or_default()
-}
-
-pub fn cancel_claude_profile_login() -> bool {
-    let mut guard = match claude_login_state().lock() {
-        Ok(guard) => guard,
-        Err(_) => return false,
-    };
-    let had_active = guard.cancel_tx.is_some() || guard.status.active;
-    if let Some(tx) = guard.cancel_tx.take() {
-        let _ = tx.send(());
-    }
-    if had_active {
-        guard.status = CodexLoginStatus {
-            active: false,
-            account_id: guard.status.account_id.clone(),
-            phase: "cancelled".to_string(),
-            auth_url: None,
-            message: Some("Sign-in cancelled.".to_string()),
-        };
-    }
-    had_active
+            if let Some(appdata) = std::env::var_os("APPDATA") {
+                let p = PathBuf::from(appdata).join("npm/claude.cmd");
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+            ["claude.exe", "claude"]
+                .into_iter()
+                .find_map(resolve_where_binary)
+        })
+        .clone()
 }
 
 fn extract_claude_auth_url(text: &str) -> Option<String> {
-    for prefix in ["https://claude.ai/", "https://console.anthropic.com/", "https://"] {
-        if let Some(start) = text.find(prefix) {
-            let rest = &text[start..];
-            let end = rest
-                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')'))
-                .unwrap_or(rest.len());
-            let candidate = rest[..end].trim_end_matches(['.', ',', ';']);
-            if candidate.len() > prefix.len() {
-                return Some(candidate.to_string());
-            }
-        }
-    }
-    None
+    extract_url_with_prefixes(
+        text,
+        &["https://claude.ai/", "https://console.anthropic.com/", "https://"],
+    )
+}
+
+static CLAUDE_LOGIN: CliLogin = CliLogin::new(
+    "Claude",
+    AgentProvider::ClaudeCli,
+    extract_claude_auth_url,
+    clear_auth_pause,
+);
+
+pub fn get_claude_login_status() -> CodexLoginStatus {
+    CLAUDE_LOGIN.status()
+}
+
+pub fn cancel_claude_profile_login() -> bool {
+    CLAUDE_LOGIN.cancel()
 }
 
 pub async fn start_claude_profile_login(
     account_id: String,
     config_dir: PathBuf,
 ) -> Result<CodexLoginStatus, String> {
-    use tokio::io::{AsyncBufReadExt, BufReader};
-
-    cancel_claude_profile_login();
     let cli = resolve_cli_path().ok_or_else(|| "Claude Code CLI was not found.".to_string())?;
     let mut command = silent_tokio_command(cli);
     command
         .args(["auth", "login"])
-        .env("CLAUDE_CONFIG_DIR", &config_dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("Failed starting `claude auth login`: {error}"))?;
-    let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel::<()>();
-    let state = claude_login_state().clone();
-    {
-        let mut guard = state.lock().unwrap();
-        guard.cancel_tx = Some(cancel_tx);
-        guard.status = CodexLoginStatus {
-            active: true,
-            account_id: Some(account_id.clone()),
-            phase: "awaiting_browser".to_string(),
-            auth_url: None,
-            message: Some("Complete Claude sign-in in the browser.".to_string()),
-        };
-    }
-
-    let last_err_line = Arc::new(Mutex::new(String::new()));
-    if let Some(stdout) = child.stdout.take() {
-        let state_out = state.clone();
-        tokio::spawn(async move {
-            let mut reader = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                if let Some(url) = extract_claude_auth_url(&line) {
-                    if let Ok(mut guard) = state_out.lock() {
-                        if guard.status.active && guard.status.auth_url.is_none() {
-                            guard.status.auth_url = Some(url);
-                        }
-                    }
-                }
-            }
-        });
-    }
-    if let Some(stderr) = child.stderr.take() {
-        let state_err = state.clone();
-        let err_buf = last_err_line.clone();
-        tokio::spawn(async move {
-            let mut reader = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                let trimmed = line.trim();
-                if !trimmed.is_empty() {
-                    if let Ok(mut eb) = err_buf.lock() {
-                        *eb = trimmed.to_string();
-                    }
-                }
-                if let Some(url) = extract_claude_auth_url(&line) {
-                    if let Ok(mut guard) = state_err.lock() {
-                        if guard.status.active && guard.status.auth_url.is_none() {
-                            guard.status.auth_url = Some(url);
-                        }
-                    }
-                }
-            }
-        });
-    }
-
-    let state_wait = state.clone();
-    tokio::spawn(async move {
-        let outcome = tokio::select! {
-            _ = &mut cancel_rx => {
-                let _ = child.kill().await;
-                return;
-            }
-            result = tokio::time::timeout(Duration::from_secs(300), child.wait()) => result,
-        };
-        let next_status = match outcome {
-            Ok(Ok(status)) if status.success() => {
-                clear_auth_pause();
-                super::clear_usage_cache(AgentProvider::ClaudeCli);
-                CodexLoginStatus {
-                    active: false,
-                    account_id: Some(account_id),
-                    phase: "completed".to_string(),
-                    auth_url: None,
-                    message: Some("Signed in successfully.".to_string()),
-                }
-            }
-            Ok(Ok(_)) => {
-                let detail = last_err_line
-                    .lock()
-                    .ok()
-                    .map(|s| s.clone())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "Claude sign-in did not complete.".to_string());
-                CodexLoginStatus {
-                    active: false,
-                    account_id: Some(account_id),
-                    phase: "failed".to_string(),
-                    auth_url: None,
-                    message: Some(detail),
-                }
-            }
-            Ok(Err(error)) => CodexLoginStatus {
-                active: false,
-                account_id: Some(account_id),
-                phase: "failed".to_string(),
-                auth_url: None,
-                message: Some(format!("Claude login process failed: {error}")),
-            },
-            Err(_) => {
-                let _ = child.kill().await;
-                CodexLoginStatus {
-                    active: false,
-                    account_id: Some(account_id),
-                    phase: "failed".to_string(),
-                    auth_url: None,
-                    message: Some("Claude sign-in timed out after 5 minutes.".to_string()),
-                }
-            }
-        };
-        if let Ok(mut guard) = state_wait.lock() {
-            guard.cancel_tx = None;
-            if guard.status.phase != "cancelled" {
-                guard.status = next_status;
-            }
-        }
-    });
-
-    for _ in 0..12 {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        let current = get_claude_login_status();
-        if current.auth_url.is_some() || !current.active {
-            return Ok(current);
-        }
-    }
-
-    Ok(get_claude_login_status())
+        .env("CLAUDE_CONFIG_DIR", &config_dir);
+    CLAUDE_LOGIN.start(command, account_id).await
 }
 
 pub fn list_past_claude_sessions(

@@ -1,3 +1,4 @@
+use super::http::err_response;
 use crate::models::CalendarItem;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -6,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 fn calendar_store_path() -> std::path::PathBuf {
-    crate::agy_hooks::nova_data_dir().join("calendar.json")
+    crate::fs_utils::nova_data_dir().join("calendar.json")
 }
 
 #[derive(Deserialize)]
@@ -33,23 +34,14 @@ pub(super) async fn api_save_calendar(Json(req): Json<SaveCalendarReq>) -> impl 
     match serde_json::to_string_pretty(&req.items) {
         Ok(serialized) => {
             if let Err(e) = std::fs::write(&tmp, serialized) {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({ "ok": false, "error": e.to_string() })),
-                );
+                return err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
             }
             let _ = std::fs::remove_file(&path);
             if let Err(e) = std::fs::rename(&tmp, &path) {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({ "ok": false, "error": e.to_string() })),
-                );
+                return err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
             }
             (StatusCode::OK, Json(json!({ "ok": true })))
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e.to_string()),
     }
 }

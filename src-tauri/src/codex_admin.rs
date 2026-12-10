@@ -1,23 +1,16 @@
 //! Codex profile, workspace, MCP, permissions, and local storage administration.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use crate::admin_common::{read_toml_doc, AdminEntry, AdminMcpServer, AdminStorage};
+use crate::fs_utils::path_inside;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use toml_edit::{value, Array, Document, Item, Table};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CodexAdminEntry {
-    pub name: String,
-    pub path: String,
-    pub scope: String,
-    pub size_bytes: u64,
-    pub modified: Option<String>,
-    pub enabled: Option<bool>,
-    pub customization_name: Option<String>,
-    pub session_id: Option<String>,
-}
+pub type CodexAdminEntry = AdminEntry;
+pub type CodexMcpServer = AdminMcpServer;
+pub type CodexStorage = AdminStorage;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -25,24 +18,6 @@ pub struct CodexPermissions {
     pub sandbox_mode: String,
     pub approval_policy: String,
     pub trusted_dirs: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CodexMcpServer {
-    pub name: String,
-    pub transport: String,
-    pub command: Option<String>,
-    pub url: Option<String>,
-    pub args: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct CodexStorage {
-    pub count: usize,
-    pub total_bytes: u64,
-    pub items: Vec<CodexAdminEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,34 +44,7 @@ fn resolve_home(home: Option<&Path>) -> Result<PathBuf, String> {
 }
 
 fn read_doc(path: &Path) -> Result<Document, String> {
-    let raw = fs::read_to_string(path).unwrap_or_default();
-    raw.parse::<Document>()
-        .map_err(|e| format!("Codex config.toml is invalid TOML: {e}"))
-}
-
-fn path_inside(path: &Path, root: &Path) -> bool {
-    let candidate = canonicalize_with_missing_tail(path);
-    let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    candidate.starts_with(root)
-}
-
-fn canonicalize_with_missing_tail(path: &Path) -> PathBuf {
-    if let Ok(p) = fs::canonicalize(path) {
-        return p;
-    }
-    let mut tail = Vec::new();
-    let mut cur = path;
-    while !cur.exists() {
-        let Some(name) = cur.file_name() else { break };
-        tail.push(name.to_os_string());
-        let Some(parent) = cur.parent() else { break };
-        cur = parent;
-    }
-    let mut out = fs::canonicalize(cur).unwrap_or_else(|_| cur.to_path_buf());
-    for part in tail.into_iter().rev() {
-        out.push(part);
-    }
-    out
+    read_toml_doc(path, "Codex")
 }
 
 fn entry(path: &Path, scope: &str) -> CodexAdminEntry {
@@ -340,43 +288,8 @@ pub fn inspect(home: Option<&Path>, workspace: Option<&str>) -> Result<CodexAdmi
     })
 }
 
-fn backup(path: &Path) -> Result<(), String> {
-    if !path.is_file() {
-        return Ok(());
-    }
-    let stamp = format!(
-        "{}-{:03}",
-        chrono::Local::now().format("%Y%m%d-%H%M%S"),
-        SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .subsec_millis()
-    );
-    let backup = path.with_file_name(format!(
-        "{}.nova-backup-{stamp}",
-        path.file_name().unwrap_or_default().to_string_lossy()
-    ));
-    fs::copy(path, &backup).map_err(|e| format!("Could not back up {}: {e}", path.display()))?;
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let prefix = format!(
-        "{}.nova-backup-",
-        path.file_name().unwrap_or_default().to_string_lossy()
-    );
-    let mut items = fs::read_dir(parent)
-        .map_err(|e| e.to_string())?
-        .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
-        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-        .collect::<Vec<_>>();
-    items.sort_by(|a, b| b.0.cmp(&a.0));
-    for (_, old) in items.into_iter().skip(3) {
-        let _ = fs::remove_file(old);
-    }
-    Ok(())
-}
-
 fn write_config(doc: &Document, path: &Path) -> Result<(), String> {
-    backup(path)?;
+    crate::fs_utils::backup_and_prune(path, 3)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -496,7 +409,7 @@ pub fn write_customization(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    backup(&path)?;
+    crate::fs_utils::backup_and_prune(&path, 3)?;
     fs::write(path, content).map_err(|e| format!("Could not save customization: {e}"))
 }
 
@@ -518,7 +431,7 @@ pub fn delete_customization(
         return Err("Customization path escaped its allowed root.".into());
     }
     if path.is_file() {
-        backup(&path)?;
+        crate::fs_utils::backup_and_prune(&path, 3)?;
         fs::remove_file(&path).map_err(|e| format!("Could not delete customization: {e}"))?;
     }
     Ok(())
@@ -687,7 +600,7 @@ pub fn remove_storage_session(home: Option<&Path>, session_id: &str) -> Result<(
             })
             .collect::<Vec<_>>()
             .join("\n");
-        backup(&index)?;
+        crate::fs_utils::backup_and_prune(&index, 3)?;
         fs::write(
             index,
             if kept.is_empty() {

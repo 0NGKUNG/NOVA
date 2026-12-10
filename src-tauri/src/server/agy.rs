@@ -1,3 +1,4 @@
+use super::http::err_response;
 use crate::agents::AgentProvider;
 use crate::agy_admin::{
     ask_agy_btw, cached_account_tier, cancel_agy_acp_login, collect_workspace_agy_skills,
@@ -42,10 +43,7 @@ pub(super) async fn api_apply_agy_hooks(
                 Json(json!({ "ok": true, "status": status, "backupPath": backup_path })),
             )
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -84,10 +82,7 @@ pub(super) async fn api_agent_workspace_skills(
     let provider = match AgentProvider::parse(q.provider.as_deref()) {
         Ok(p) => p,
         Err(e) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({ "ok": false, "error": e })),
-            )
+            return err_response(StatusCode::BAD_REQUEST, e)
         }
     };
     let ws = q.workspace_path.unwrap_or_default().trim().to_string();
@@ -202,10 +197,7 @@ pub(super) async fn api_agy_permissions_mutate(
             StatusCode::OK,
             Json(json!({ "ok": true, "permissions": permissions })),
         ),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -265,10 +257,7 @@ pub(super) async fn api_agy_cli_settings(
             StatusCode::OK,
             Json(json!({ "ok": true, "permissions": permissions })),
         ),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -292,10 +281,7 @@ pub(super) async fn api_agy_plugin_toggle(
                 Json(json!({ "ok": true, "overview": overview })),
             )
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -327,10 +313,7 @@ pub(super) async fn api_agy_plugin_manage(
                 Json(json!({ "ok": true, "output": output, "overview": overview })),
             )
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -365,10 +348,7 @@ pub(super) async fn api_agy_mcp_manage(Json(req): Json<AgyMcpManageReq>) -> impl
             StatusCode::OK,
             Json(json!({ "ok": true, "overview": overview })),
         ),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -387,10 +367,7 @@ pub(super) async fn api_agy_customization_read(
             StatusCode::OK,
             Json(json!({ "ok": true, "content": content })),
         ),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -415,10 +392,7 @@ pub(super) async fn api_agy_customization_write(
                 Json(json!({ "ok": true, "overview": overview })),
             )
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -435,10 +409,7 @@ pub(super) async fn api_agy_customization_delete(
                 Json(json!({ "ok": true, "overview": overview })),
             )
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -480,10 +451,7 @@ pub(super) async fn api_agy_skill_create(
                 Json(json!({ "ok": true, "filePath": file_path, "overview": overview })),
             )
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -507,10 +475,7 @@ pub(super) async fn api_agy_agent_create(
                 Json(json!({ "ok": true, "filePath": file_path, "overview": overview })),
             )
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -542,10 +507,7 @@ pub(super) async fn api_agy_conversations_manage(
             StatusCode::OK,
             Json(json!({ "ok": true, "output": output, "conversations": conversations })),
         ),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -566,10 +528,7 @@ pub(super) async fn api_agy_remote_control(
             StatusCode::OK,
             Json(json!({ "ok": true, "output": output, "remoteControl": remote_control })),
         ),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -582,10 +541,7 @@ pub(super) async fn api_agy_update(State(core): State<AppCore>) -> impl IntoResp
                 Json(json!({ "ok": true, "output": output, "version": version })),
             )
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -601,10 +557,7 @@ pub(super) async fn api_agy_desktop_policies_update(
                 Json(json!({ "ok": true, "desktopPolicies": desktop_policies })),
             )
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -627,10 +580,7 @@ pub(super) async fn api_agy_hook_group_toggle(
                 Json(json!({ "ok": true, "hookGroups": hook_groups })),
             )
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -645,18 +595,18 @@ pub(super) async fn api_agy_ops(Json(req): Json<AgyOpsReq>) -> impl IntoResponse
     match req.action.as_str() {
         "changelog" => match read_agy_changelog().await {
             Ok(output) => (StatusCode::OK, Json(json!({ "ok": true, "output": output }))),
-            Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": e }))),
+            Err(e) => err_response(StatusCode::BAD_REQUEST, e),
         },
         "install" => match run_agy_install().await {
             Ok(output) => (StatusCode::OK, Json(json!({ "ok": true, "output": output }))),
-            Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": e }))),
+            Err(e) => err_response(StatusCode::BAD_REQUEST, e),
         },
         "mic_serve_start" => match start_agy_mic_serve(req.addr.as_deref()) {
             Ok(mic_serve) => (
                 StatusCode::OK,
                 Json(json!({ "ok": true, "micServe": mic_serve })),
             ),
-            Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": e }))),
+            Err(e) => err_response(StatusCode::BAD_REQUEST, e),
         },
         "mic_serve_stop" => {
             let mic_serve = stop_agy_mic_serve();
@@ -672,10 +622,7 @@ pub(super) async fn api_agy_ops(Json(req): Json<AgyOpsReq>) -> impl IntoResponse
                 Json(json!({ "ok": true, "micServe": mic_serve })),
             )
         }
-        other => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": format!("Unsupported AGY ops action: {other}") })),
-        ),
+        other => err_response(StatusCode::BAD_REQUEST, format!("Unsupported AGY ops action: {other}")),
     }
 }
 
@@ -696,10 +643,7 @@ pub(super) async fn api_agy_btw(Json(req): Json<AgyBtwReq>) -> impl IntoResponse
     .await
     {
         Ok(answer) => (StatusCode::OK, Json(json!({ "ok": true, "answer": answer }))),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -736,10 +680,7 @@ pub(super) async fn api_agy_login_start(State(core): State<AppCore>) -> impl Int
                 })),
             )
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -777,10 +718,7 @@ pub(super) async fn api_agy_login_complete(
                 })),
             )
         }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e })),
-        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 

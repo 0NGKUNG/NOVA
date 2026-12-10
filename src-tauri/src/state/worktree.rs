@@ -4,9 +4,10 @@
 //! diffs all committed + uncommitted + untracked edits against the worktree's base commit,
 //! and supports applying patches, squash-committing, or discarding safely.
 
+use super::git_utils::{find_git_repo_root, resolve_git_path, TempIndexGuard};
 use super::{detect_git_branch_for_dir, AppCore};
 use crate::agents::silent_std_command;
-use crate::agy_hooks::nova_data_dir;
+use crate::fs_utils::nova_data_dir;
 use crate::models::{SessionWorktreeInfo, WorktreeChangedFile, WorktreeDiffSummary};
 use crate::system_tools::kill_owned_child_tree;
 use serde_json::{json, Value};
@@ -17,14 +18,6 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 const MAX_WORKTREE_DIFF_BYTES: usize = 120_000;
-
-struct TempIndexGuard(PathBuf);
-
-impl Drop for TempIndexGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
 
 pub fn nova_worktrees_root() -> PathBuf {
     nova_data_dir().join("worktrees")
@@ -125,45 +118,6 @@ fn sanitize_repo_slug(repo_root: &Path) -> String {
     } else {
         trimmed.chars().take(48).collect()
     }
-}
-
-fn find_git_repo_root(dir: &Path) -> Option<PathBuf> {
-    if !dir.is_dir() {
-        return None;
-    }
-    let out = silent_std_command("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if raw.is_empty() {
-        return None;
-    }
-    let pb = PathBuf::from(raw);
-    pb.is_dir().then_some(pb)
-}
-
-fn resolve_git_path(dir: &Path, item: &str) -> Option<PathBuf> {
-    let out = silent_std_command("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["rev-parse", "--git-path", item])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let rel = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if rel.is_empty() {
-        return None;
-    }
-    let pb = PathBuf::from(&rel);
-    Some(if pb.is_absolute() { pb } else { dir.join(pb) })
 }
 
 fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> (String, bool) {

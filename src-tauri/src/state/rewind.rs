@@ -8,6 +8,7 @@
 //! - **Multi-conversation safety**: If a newer session subsequently touched the same
 //!   workspace, reverts are scoped strictly to files touched by the undone turns.
 
+use super::git_utils::{find_git_repo_root, resolve_git_path, TempIndexGuard};
 use super::{
     normalize_path_key, snapshot_logs_into_latest_turn, truncate_chars, AppCore,
 };
@@ -21,14 +22,6 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-struct TempIndexGuard(PathBuf);
-
-impl Drop for TempIndexGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
-
 fn canonical_path_for_prefix(p: &Path) -> String {
     let raw = fs::canonicalize(p)
         .unwrap_or_else(|_| p.to_path_buf())
@@ -37,52 +30,11 @@ fn canonical_path_for_prefix(p: &Path) -> String {
     raw.strip_prefix("//?/").unwrap_or(&raw).to_string()
 }
 
-fn find_git_repo_root(workspace: &Path) -> Option<PathBuf> {
-    if !workspace.is_dir() {
-        return None;
-    }
-    let out = silent_std_command("git")
-        .arg("-C")
-        .arg(workspace)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let root = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if root.is_empty() {
-        return None;
-    }
-    let pb = PathBuf::from(root);
-    pb.is_dir().then_some(pb)
-}
-
-fn resolve_git_index_path(repo_root: &Path) -> Option<PathBuf> {
-    let out = silent_std_command("git")
-        .arg("-C")
-        .arg(repo_root)
-        .args(["rev-parse", "--git-path", "index"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    let rel = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if rel.is_empty() {
-        return None;
-    }
-    let pb = PathBuf::from(&rel);
-    Some(if pb.is_absolute() {
-        pb
-    } else {
-        repo_root.join(pb)
-    })
-}
-
 fn write_shadow_tree(repo_root: &Path) -> Result<String, String> {
     let tmp_idx = std::env::temp_dir().join(format!("nova-git-idx-{}", uuid::Uuid::new_v4()));
     let _guard = TempIndexGuard(tmp_idx.clone());
 
-    let real_index = resolve_git_index_path(repo_root).unwrap_or_else(|| repo_root.join(".git").join("index"));
+    let real_index = resolve_git_path(repo_root, "index").unwrap_or_else(|| repo_root.join(".git").join("index"));
     if real_index.is_file() {
         let _ = fs::copy(&real_index, &tmp_idx);
     } else {
