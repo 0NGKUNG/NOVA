@@ -1,3 +1,4 @@
+import { readModuleSource } from "./_helpers/readSources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -100,8 +101,8 @@ test("computeLocalMoteTargets returns right-relative local coords and action col
 test("Phase 1 pill indicator enforces zero yellow Nova clash, zero hazy glow, and zero DOM reflow reads", () => {
   const novaSrc = fs.readFileSync(path.resolve("src/components/Nova.tsx"), "utf8");
   const indicatorSrc = fs.readFileSync(path.resolve("src/components/NovaPillIndicator.tsx"), "utf8");
-  const islandSrc = fs.readFileSync(path.resolve("src/surfaces/IslandSurface.tsx"), "utf8");
-  const stylesSrc = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
+  const islandSrc = readModuleSource("src/surfaces/IslandSurface.tsx", "src/surfaces/island");
+  const stylesSrc = readModuleSource("src/styles.css", "src/styles");
 
   assert.equal(
     novaSrc.includes("ALERT_RGB"),

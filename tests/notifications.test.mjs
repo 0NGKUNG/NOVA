@@ -1,8 +1,8 @@
+import { loadTsModule } from "./_helpers/tsLoader.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import ts from "typescript";
 
 function transpileToDataUrl(tsRelativePath, rewrites = {}) {
   const tsPath = path.resolve(tsRelativePath);
@@ -23,11 +23,7 @@ function transpileToDataUrl(tsRelativePath, rewrites = {}) {
 }
 
 async function loadNotificationsModule() {
-  const calendarUrl = transpileToDataUrl("src/lib/calendarStore.ts");
-  const notificationsUrl = transpileToDataUrl("src/lib/notifications.ts", {
-    "./calendarStore": calendarUrl,
-  });
-  return import(notificationsUrl);
+  return loadTsModule("src/lib/notifications.ts");
 }
 
 test("computeCalendarNotifications filters by lead window, end time, done, dismissed, snoozed, and midnight rollover", async () => {

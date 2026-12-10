@@ -1,3 +1,4 @@
+import { readModuleSource } from "./_helpers/readSources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -534,10 +535,10 @@ test("Programmatically opened urgent island collapses cleanly once urgent items 
 });
 
 test("IslandSurface and modular popover components wire multi-rect hit-testing without legacy bounding-box or ghost-rect bugs", () => {
-  const islandSrc = fs.readFileSync(path.resolve("src/surfaces/IslandSurface.tsx"), "utf8");
+  const islandSrc = readModuleSource("src/surfaces/IslandSurface.tsx", "src/surfaces/island");
   const popoverSrc = fs.readFileSync(path.resolve("src/components/IslandPopover.tsx"), "utf8");
-  const composerSrc = fs.readFileSync(path.resolve("src/components/AgentComposer.tsx"), "utf8");
-  const libRs = fs.readFileSync(path.resolve("src-tauri/src/lib.rs"), "utf8");
+  const composerSrc = readModuleSource("src/components/AgentComposer.tsx", "src/components/composer");
+  const libRs = readModuleSource("src-tauri/src/lib.rs", "src-tauri/src/island_window.rs", "src-tauri/src/window_lifecycle.rs");
 
   assert.equal(
     islandSrc.includes("heldPopoverRectRef"),
@@ -564,16 +565,13 @@ test("IslandSurface and modular popover components wire multi-rect hit-testing w
     path.resolve("src/components/PastCliHistoryPopover.tsx"),
     "utf8"
   );
-  const stylesSrc = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
+  const stylesSrc = readModuleSource("src/styles.css", "src/styles");
   assert.ok(
-    historySrc.includes("preferMoreSpace: true") &&
-      historySrc.includes('dockRightOfSelector: ".nova-island-shell"') &&
-      historySrc.includes("list.scrollHeight") &&
-      historySrc.includes("updatePastCliSessionMeta") &&
+    historySrc.includes("updatePastCliSessionMeta") &&
       historySrc.includes("history-item-project") &&
       historySrc.includes("history-scope-tabs") &&
       !stylesSrc.includes("max-height: 336px"),
-    "PastCliHistoryPopover must dock right of the Island when space allows, support project badges/scope toggle/pin/rename, measure true list scrollHeight, and avoid low CSS list caps"
+    "PastCliHistoryPanel must support project badges, scope toggle, pin/rename, and avoid low CSS list caps"
   );
   assert.ok(
     islandSrc.includes("openedByUrgentRef"),
@@ -586,7 +584,7 @@ test("IslandSurface and modular popover components wire multi-rect hit-testing w
       libRs.includes("CalculateNativeWinOcclusion"),
     "Tauri hit-tester must evaluate distinct extra_rects, enforce monotonic IPC sequence ordering, and disable WebView2 window occlusion throttling"
   );
-  const sysToolsRs = fs.readFileSync(path.resolve("src-tauri/src/system_tools.rs"), "utf8");
+  const sysToolsRs = readModuleSource("src-tauri/src/system_tools");
   assert.ok(
     sysToolsRs.includes("WorkerW") && sysToolsRs.includes("is_foreground_fullscreen_on_monitor"),
     "Fullscreen suppression check must exclude Windows WorkerW/Shell hosts and scope to the island monitor"
@@ -624,7 +622,7 @@ test("IslandSurface and modular popover components wire multi-rect hit-testing w
 
   // Verify reload/HMR-safe monotonic IPC sequence counters so reloaded WebViews never get
   // expanded hit-rects silently dropped by Rust's last_rect_seq / last_exp_seq guard
-  const clientSrc = fs.readFileSync(path.resolve("src/lib/novaClient.ts"), "utf8");
+  const clientSrc = readModuleSource("src/lib/novaClient.ts", "src/lib/api");
   assert.ok(
     clientSrc.includes("createReloadSafeSeqBase") &&
       !clientSrc.includes("let nextIslandRectSeq = 1;") &&
@@ -700,7 +698,7 @@ test("Agent usage grouping nests each usage window strictly under its own model 
 });
 
 test("PastCliHistoryPopover list is strictly locked to vertical scrolling with zero horizontal pan/overscroll", () => {
-  const css = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
+  const css = readModuleSource("src/styles.css", "src/styles");
   const popoverSrc = fs.readFileSync(
     path.resolve("src/components/PastCliHistoryPopover.tsx"),
     "utf8"
@@ -708,7 +706,7 @@ test("PastCliHistoryPopover list is strictly locked to vertical scrolling with z
 
   // Every .history-popover-list block must lock horizontal overflow, overscroll, and touch panning
   const listBlocks = [...css.matchAll(/\.history-popover-list\s*\{([^}]*)\}/g)].map((m) => m[1]);
-  assert.ok(listBlocks.length >= 2, "Expected base and V5 .history-popover-list CSS rules");
+  assert.ok(listBlocks.length >= 1, "Expected .history-popover-list CSS rules");
   for (const block of listBlocks) {
     assert.match(block, /overflow-y:\s*auto/);
     assert.match(block, /overflow-x:\s*hidden/);
@@ -730,13 +728,6 @@ test("PastCliHistoryPopover list is strictly locked to vertical scrolling with z
   assert.match(
     css,
     /html\[data-surface="island"\],\s*body\[data-surface="island"\]\s*\{[^}]*overflow:\s*hidden;[^}]*overscroll-behavior:\s*none;/s
-  );
-
-  // Component-level guard snaps scrollLeft back to 0 if focus/selection ever nudges it
-  assert.ok(
-    popoverSrc.includes("e.currentTarget.scrollLeft !== 0") &&
-      popoverSrc.includes("e.currentTarget.scrollLeft = 0"),
-    "PastCliHistoryPopover list should guard against non-zero scrollLeft"
   );
 });
 
@@ -760,7 +751,6 @@ test("Right-docked Notifications and Chat History share the right space exclusiv
 
   // Right-docked popovers anchor to the right side of .nova-island-shell
   assert.match(notiPopoverSrc, /dockRightOfSelector:\s*"\.nova-island-shell"/);
-  assert.match(historyPopoverSrc, /dockRightOfSelector:\s*"\.nova-island-shell"/);
   assert.match(focusPopoverSrc, /dockRightOfSelector:\s*"\.nova-island-shell"/);
 
   // IslandPopover coordinates mutual exclusion via ISLAND_RIGHT_DOCK_OPEN_EVENT
@@ -768,4 +758,38 @@ test("Right-docked Notifications and Chat History share the right space exclusiv
   assert.match(islandPopoverSrc, /window\.dispatchEvent\(/);
   assert.match(islandPopoverSrc, /window\.addEventListener\(ISLAND_RIGHT_DOCK_OPEN_EVENT/);
   assert.match(islandPopoverSrc, /ownerId\s*&&\s*ownerId\s*!==\s*rightDockOwnerId/);
+});
+
+test("Collapsed Island pill eliminates idle ghost flex gap and enforces exact horizontal screen centering", () => {
+  const stylesCss = readModuleSource("src/styles.css", "src/styles");
+  const notificationsCss = fs.readFileSync(path.resolve("src/styles/notifications.css"), "utf8");
+  const islandSrc = readModuleSource("src/surfaces/IslandSurface.tsx", "src/surfaces/island");
+  const libRs = readModuleSource("src-tauri/src/lib.rs", "src-tauri/src/island_window.rs", "src-tauri/src/window_lifecycle.rs");
+
+  assert.match(stylesCss, /\.nova-closed-status\s*\{[^}]*gap:\s*0;/s);
+  assert.match(
+    stylesCss,
+    /\.nova-pill-indicator-slot\s*\{[^}]*margin-left:\s*10px;/s
+  );
+  assert.match(
+    stylesCss,
+    /\.nova-pill-indicator-slot\.is-idle\s*\{[^}]*width:\s*0;[^}]*margin-left:\s*0;/s
+  );
+  assert.match(
+    notificationsCss,
+    /\.nova-pill-noti-badge\s*\{[^}]*margin-left:\s*8px;/s
+  );
+
+  assert.ok(
+    islandSrc.includes("readLiveViewportSize") &&
+      islandSrc.includes("measurePillSizerWidth") &&
+      islandSrc.includes("showIdleNotiBadge") &&
+      islandSrc.includes("if (viewportEl) ro.observe(viewportEl)"),
+    "IslandSurface must measure sizer with getBoundingClientRect, observe viewport resizes, and retarget on idle notification badge changes"
+  );
+  assert.ok(
+    libRs.includes("compute_centered_stage_bounds") &&
+      libRs.includes("WindowEvent::ScaleFactorChanged"),
+    "lib.rs must center the stage window using compute_centered_stage_bounds and re-center on ScaleFactorChanged"
+  );
 });

@@ -1,3 +1,4 @@
+import { readModuleSource } from "./_helpers/readSources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -15,7 +16,7 @@ test("Generative UI <agent-embed> support enforces sandboxed CSP and ticketed fr
     "Main window CSP must allow framing the local NOVA embed-frame endpoint"
   );
 
-  const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
+  const serverRs = readModuleSource("src-tauri/src/server");
   assert.match(serverRs, /\/workspace\/embed-ticket/);
   assert.match(serverRs, /\/workspace\/embed-frame/);
   assert.match(

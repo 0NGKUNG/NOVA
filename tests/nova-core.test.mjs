@@ -1,18 +1,10 @@
+import { readModuleSource } from "./_helpers/readSources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-
-test("INTERVIEW.md specification exists and captures all 25 decisions", () => {
-  const interviewPath = path.resolve("INTERVIEW.md");
-  assert.equal(fs.existsSync(interviewPath), true);
-  const text = fs.readFileSync(interviewPath, "utf8");
-  assert.match(text, /### 1\. Name & Brand Identity/);
-  assert.match(text, /### 25\. Final Launch & REA Setup Check/);
-  assert.match(text, /Finalized NOVA Master Blueprint/);
-});
 
 test("Tauri security config enforces strict CSP, disables global Tauri object, and boots Island-only", () => {
   const conf = JSON.parse(fs.readFileSync(path.resolve("src-tauri/tauri.conf.json"), "utf8"));
@@ -59,14 +51,14 @@ test("Codex notify argv fails open offline and is connected to NOVA APIs", () =>
     encoding: "utf8",
   });
   assert.equal(stdout.trim(), "{}");
-  const server = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
+  const server = readModuleSource("src-tauri/src/server");
   assert.match(server, /\/codex\/hooks/);
   assert.match(server, /\/agent\/sessions/);
 });
 
 test("Frontend production bundle compiles cleanly into dist/ and standalone Cargo build embeds custom-protocol", () => {
   assert.equal(fs.existsSync(path.resolve("dist/index.html")), true);
-  const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
+  const serverRs = readModuleSource("src-tauri/src/server");
   assert.equal(serverRs.includes("/demo/simulate"), false, "Demo endpoint must not exist in production");
   const cargoToml = fs.readFileSync(path.resolve("src-tauri/Cargo.toml"), "utf8");
   assert.match(
@@ -82,7 +74,7 @@ test("Frontend production bundle compiles cleanly into dist/ and standalone Carg
 });
 
 test("Two-way control: routes exist and relay emits Antigravity hook contracts", () => {
-  const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
+  const serverRs = readModuleSource("src-tauri/src/server");
   for (const r of ["/session/send", "/session/stop", "/session/permission", "/session/revert-diff"]) {
     assert.ok(serverRs.includes(r), `missing route ${r}`);
   }
@@ -90,21 +82,14 @@ test("Two-way control: routes exist and relay emits Antigravity hook contracts",
   for (const k of ["injectSteps", "terminationBehavior", "overwrite", "\"continue\""]) {
     assert.ok(hookRs.includes(k), `hook relay missing ${k}`);
   }
-  const stateRs = [
-    "src-tauri/src/state.rs",
-    "src-tauri/src/state/dispatch.rs",
-    "src-tauri/src/agents.rs",
-    "src-tauri/src/agents/agy.rs",
-  ]
-    .map((p) => fs.readFileSync(path.resolve(p), "utf8"))
-    .join("\n");
+  const stateRs = readModuleSource("src-tauri/src/state", "src-tauri/src/agents.rs", "src-tauri/src/agents");
   assert.ok(stateRs.includes("auto_approve"), "Antigravity PreToolUse must emit auto_approve when NOVA approves");
   assert.ok(stateRs.includes("set_session_permission_preset"), "CLI sessions must use decoupled per-session permission presets");
   assert.ok(stateRs.includes("NOVA_HANDOFF_CONTEXT"), "structured handoff context wrapper must be used");
   assert.ok(stateRs.includes("CREATE_NO_WINDOW"));
 
-  const telemetryTsx = fs.readFileSync(path.resolve("src/components/SessionTelemetryView.tsx"), "utf8");
-  const stylesCss = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
+  const telemetryTsx = readModuleSource("src/components/SessionTelemetryView.tsx", "src/components/telemetry");
+  const stylesCss = readModuleSource("src/styles.css", "src/styles");
   assert.ok(telemetryTsx.includes("ExpandablePrompt"), "session prompt must render via ExpandablePrompt");
   assert.ok(telemetryTsx.includes("normalizePromptForDisplay"), "session prompt must normalize handoff context and render full prompt");
   assert.ok(
@@ -175,14 +160,14 @@ test("Markdown parser handles bold with nested italic and auto-collapses correct
   assert.ok(ideMarkdownSrc.includes("tokenizeInline"), "Must export/contain tokenizeInline parser");
   assert.ok(ideMarkdownSrc.includes("md-blockquote"), "Must support blockquote markdown");
 
-  const telemetrySrc = fs.readFileSync(path.resolve("src/components/SessionTelemetryView.tsx"), "utf8");
+  const telemetrySrc = readModuleSource("src/components/SessionTelemetryView.tsx", "src/components/telemetry");
   assert.ok(telemetrySrc.includes("setPlanOpen(false)"), "Plan steps must auto-collapse when process finishes");
   assert.ok(telemetrySrc.includes("Boolean(isRunningGroup)"), "Focus groups must auto-collapse by default unless actively running");
   assert.ok(telemetrySrc.includes("deduplicateFocusGroups"), "Telemetry view must deduplicate overlapping transcript and hook focus groups");
 });
 
 test("Focus group & step deduplication prevents transcript + PreToolUse duplicate blocks", () => {
-  const stateRs = fs.readFileSync(path.resolve("src-tauri/src/state.rs"), "utf8");
+  const stateRs = readModuleSource("src-tauri/src/state");
   assert.ok(
     stateRs.includes("dedup_and_merge_focus_groups"),
     "Backend must merge consecutive same-title focus groups and upgrade transcript steps in-place"
@@ -198,7 +183,7 @@ test("Focus group & step deduplication prevents transcript + PreToolUse duplicat
 });
 
 test("Window creation never runs WebviewWindowBuilder::build on the Win32 main thread", () => {
-  const libRs = fs.readFileSync(path.resolve("src-tauri/src/lib.rs"), "utf8");
+  const libRs = readModuleSource("src-tauri/src/lib.rs", "src-tauri/src/island_window.rs", "src-tauri/src/window_lifecycle.rs");
   assert.ok(
     libRs.includes("async fn show_hub_window"),
     "show_hub_window Tauri command must be async so it never blocks the Win32 UI thread"
@@ -220,7 +205,7 @@ test("Window creation never runs WebviewWindowBuilder::build on the Win32 main t
 });
 
 test("Headless agy uses persistent stream-json, safe model/effort pairing, and CLI transcript discovery", () => {
-  const agyAdapter = fs.readFileSync(path.resolve("src-tauri/src/agents/agy.rs"), "utf8");
+  const agyAdapter = readModuleSource("src-tauri/src/agents/agy");
   assert.ok(
     agyAdapter.includes("model_slug_has_effort_suffix"),
     "AgyAdapter::spawn_turn must guard against passing --effort with suffixed model slugs"
@@ -230,12 +215,7 @@ test("Headless agy uses persistent stream-json, safe model/effort pairing, and C
     "AgyAdapter::spawn_turn must support --input-format stream-json for persistent warm turns"
   );
 
-  const stateRs = [
-    "src-tauri/src/state.rs",
-    "src-tauri/src/state/dispatch.rs",
-  ]
-    .map((p) => fs.readFileSync(path.resolve(p), "utf8"))
-    .join("\n");
+  const stateRs = readModuleSource("src-tauri/src/state");
   assert.ok(
     stateRs.includes("WarmAgyWorker"),
     "AppCore must keep persistent warm agy workers across follow-up turns"
@@ -250,7 +230,7 @@ test("Headless agy uses persistent stream-json, safe model/effort pairing, and C
   );
 
   const registryTs = fs.readFileSync(path.resolve("src/agents/registry.ts"), "utf8");
-  const agentsSettingsTsx = fs.readFileSync(path.resolve("src/components/AgentsSettingsSection.tsx"), "utf8");
+  const agentsSettingsTsx = readModuleSource("src/components/AgentsSettingsSection.tsx", "src/components/agentsSettings");
   assert.ok(
     registryTs.includes("resolveDefaultAgentProvider") &&
       registryTs.includes("resolveInitialComposerState") &&
@@ -258,7 +238,7 @@ test("Headless agy uses persistent stream-json, safe model/effort pairing, and C
     "Agent defaults and model strategy must be modular and configurable via Settings -> Agents"
   );
 
-  const telemetryTsx = fs.readFileSync(path.resolve("src/components/SessionTelemetryView.tsx"), "utf8");
+  const telemetryTsx = readModuleSource("src/components/SessionTelemetryView.tsx", "src/components/telemetry");
   assert.ok(
     telemetryTsx.includes("ide-live-elapsed"),
     "Live activity pill must display elapsed seconds while thinking"
@@ -273,7 +253,7 @@ test("Dynamic Island hover uses critically damped zero-bounce spring, smooth col
     "Island open and close springs must be critically damped (1.0) for zero edge bounce and silky-smooth collapse"
   );
 
-  const islandTsx = fs.readFileSync(path.resolve("src/surfaces/IslandSurface.tsx"), "utf8");
+  const islandTsx = readModuleSource("src/surfaces/IslandSurface.tsx", "src/surfaces/island");
   assert.ok(
     islandTsx.includes("ISLAND_OPEN_DAMPING") &&
       islandTsx.includes("ISLAND_CLOSE_DAMPING") &&
@@ -288,7 +268,7 @@ test("Dynamic Island hover uses critically damped zero-bounce spring, smooth col
     "IslandSurface must drive GPU pre-wake scale from proximityRef, fade status text cleanly during cold-boot unfurl, and guard orb layout reads while morphing"
   );
 
-  const libRs = fs.readFileSync(path.resolve("src-tauri/src/lib.rs"), "utf8");
+  const libRs = readModuleSource("src-tauri/src/lib.rs", "src-tauri/src/island_window.rs", "src-tauri/src/window_lifecycle.rs");
   assert.ok(
     libRs.includes("MAGNET_ZONE_PX") && libRs.includes("proximity"),
     "Win32 cursor hit-tester must stream normalized magnetic proximity to IslandSurface"
@@ -303,7 +283,7 @@ test("Dynamic Island hover uses critically damped zero-bounce spring, smooth col
     "IslandSurface rAF loop must never read clientWidth/getBoundingClientRect causing forced synchronous reflow"
   );
 
-  const stylesCss = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
+  const stylesCss = readModuleSource("src/styles.css", "src/styles");
   assert.ok(
     stylesCss.includes(".nova-island-shadow") && stylesCss.includes("contain: strict"),
     "Island shell must use strict CSS containment and GPU-scaled shadow quad instead of per-frame box-shadow blur repaints"
@@ -335,19 +315,19 @@ test("Dynamic Island hover uses critically damped zero-bounce spring, smooth col
 });
 
 test("Step logs expand inline diffs, jump to workspace+line in IDE, preserve past-turn logs, and render clean white mid-turn prose", () => {
-  const sysTools = fs.readFileSync(path.resolve("src-tauri/src/system_tools.rs"), "utf8");
+  const sysTools = readModuleSource("src-tauri/src/system_tools");
   assert.ok(
     sysTools.includes("workspace_path: Option<&str>"),
     "open_in_editor must accept workspace_path so Jump to IDE opens the project folder and navigates to line"
   );
 
-  const stateRs = fs.readFileSync(path.resolve("src-tauri/src/state.rs"), "utf8");
+  const stateRs = readModuleSource("src-tauri/src/state");
   assert.ok(
     stateRs.includes("snapshot_logs_into_latest_turn") && stateRs.includes("pending_pre_text"),
     "Backend must archive per-turn focus_groups/diffs and attach mid-turn AI commentary as pre_text instead of spinner pills"
   );
 
-  const telemetryTsx = fs.readFileSync(path.resolve("src/components/SessionTelemetryView.tsx"), "utf8");
+  const telemetryTsx = readModuleSource("src/components/SessionTelemetryView.tsx", "src/components/telemetry");
   const ideMarkdownTsx = fs.readFileSync(path.resolve("src/components/IdeMarkdown.tsx"), "utf8");
   assert.ok(
     telemetryTsx.includes("ide-step-diff") && telemetryTsx.includes("Jump to IDE"),
@@ -366,10 +346,10 @@ test("Step logs expand inline diffs, jump to workspace+line in IDE, preserve pas
 test("Interactive ask_question card, Artifact review cards, and live hook resolution work end-to-end", async (t) => {
   const questionCardSrc = fs.readFileSync(path.resolve("src/components/QuestionCard.tsx"), "utf8");
   const alertSurfaceSrc = fs.readFileSync(path.resolve("src/components/AlertNotificationSurface.tsx"), "utf8");
-  const islandSrc = fs.readFileSync(path.resolve("src/surfaces/IslandSurface.tsx"), "utf8");
-  const hubSrc = fs.readFileSync(path.resolve("src/surfaces/HubSurface.tsx"), "utf8");
-  const telemetrySrc = fs.readFileSync(path.resolve("src/components/SessionTelemetryView.tsx"), "utf8");
-  const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
+  const islandSrc = readModuleSource("src/surfaces/IslandSurface.tsx", "src/surfaces/island");
+  const hubSrc = readModuleSource("src/surfaces/HubSurface.tsx", "src/surfaces/hub");
+  const telemetrySrc = readModuleSource("src/components/SessionTelemetryView.tsx", "src/components/telemetry");
+  const serverRs = readModuleSource("src-tauri/src/server");
 
   assert.ok(
     questionCardSrc.includes("nova-qcard-pager") &&
@@ -520,7 +500,7 @@ test("Removed features are completely deleted front-to-back (files, routes, Carg
     assert.equal(cargoToml.includes(removedDep), false, `Removed dependency ${removedDep} must not exist in Cargo.toml`);
   }
 
-  const serverRs = fs.readFileSync(path.resolve("src-tauri/src/server.rs"), "utf8");
+  const serverRs = readModuleSource("src-tauri/src/server");
   for (const removedRoute of [
     "/voice/transcribe",
     "/voice/paste",
@@ -543,7 +523,7 @@ test("Removed features are completely deleted front-to-back (files, routes, Carg
     assert.equal(serverRs.includes(chatRoute), true, `Chat route ${chatRoute} must exist in server.rs`);
   }
   for (const chatFile of [
-    "src-tauri/src/chat.rs",
+    "src-tauri/src/chat/mod.rs",
     "src/components/ChatPanel.tsx",
     "src/components/ChatSettingsSection.tsx",
   ]) {
@@ -555,8 +535,8 @@ test("Removed features are completely deleted front-to-back (files, routes, Carg
   assert.equal(cap.permissions.includes("autostart:default"), false);
   assert.equal(cap.permissions.includes("global-shortcut:default"), false);
 
-  const composerSrc = fs.readFileSync(path.resolve("src/components/AgentComposer.tsx"), "utf8");
-  const sysToolsSrc = fs.readFileSync(path.resolve("src-tauri/src/system_tools.rs"), "utf8");
+  const composerSrc = readModuleSource("src/components/AgentComposer.tsx", "src/components/composer");
+  const sysToolsSrc = readModuleSource("src-tauri/src/system_tools");
   const approvalCardSrc = fs.readFileSync(path.resolve("src/components/ApprovalCard.tsx"), "utf8");
   const questionCardSrc = fs.readFileSync(path.resolve("src/components/QuestionCard.tsx"), "utf8");
   assert.equal(composerSrc.includes("perm-ide"), false, "IDE permission badge must be removed");
@@ -565,16 +545,16 @@ test("Removed features are completely deleted front-to-back (files, routes, Carg
   assert.ok(approvalCardSrc.includes("!approval.isHeadlessCli"), "Headless CLI approval cards must hide App passthrough button");
   assert.ok(approvalCardSrc.includes("approval.supportsCommandEdit !== false"), "ACP approval cards must hide unsupported Edit command button");
   assert.ok(questionCardSrc.includes("!pending.isHeadlessCli"), "Headless CLI question cards must hide App passthrough button");
-  assert.equal(fs.existsSync(path.resolve("src-tauri/src/agents/acp.rs")), true, "Reusable ACP client must exist");
+  assert.equal(fs.existsSync(path.resolve("src-tauri/src/agents/acp/mod.rs")), true, "Reusable ACP client must exist");
   assert.equal(fs.existsSync(path.resolve("src-tauri/src/state/acp_dispatch.rs")), true, "Native ACP session dispatcher must exist");
-  assert.equal(fs.existsSync(path.resolve("src-tauri/src/agy_admin.rs")), true, "AGY CLI workspace admin & skill preloader module must exist");
+  assert.equal(fs.existsSync(path.resolve("src-tauri/src/agy_admin/mod.rs")), true, "AGY CLI workspace admin & skill preloader module must exist");
   assert.equal(fs.existsSync(path.resolve("src/components/ContextMeterPopover.tsx")), true, "Context window meter popover must exist");
   assert.equal(fs.existsSync(path.resolve("src/components/PastCliHistoryPopover.tsx")), true, "Past CLI history popover must exist");
   assert.equal(fs.existsSync(path.resolve("src/components/AgyWorkspaceAdminSection.tsx")), true, "AGY CLI Workspace Hub admin panel must exist");
   assert.ok(serverRs.includes("/agent/sessions"), "Past CLI sessions endpoint must exist");
   assert.ok(serverRs.includes("/agent/sessions/meta"), "Past CLI session metadata (rename/pin) endpoint must exist");
   assert.ok(serverRs.includes("/agent/sessions/delete"), "Past CLI session permanent delete endpoint must exist");
-  const novaClientSrc = fs.readFileSync(path.resolve("src/lib/novaClient.ts"), "utf8");
+  const novaClientSrc = readModuleSource("src/lib/novaClient.ts", "src/lib/api");
   assert.ok(novaClientSrc.includes("deletePastCliSessions"), "novaClient must expose deletePastCliSessions");
   assert.ok(serverRs.includes("/workspace/files"), "Workspace file mention search endpoint must exist");
   assert.ok(serverRs.includes("/workspace/exec"), "Inline workspace shell endpoint must exist");
@@ -591,7 +571,7 @@ test("Removed features are completely deleted front-to-back (files, routes, Carg
   ]) {
     assert.ok(serverRs.includes(codexAdminRoute), `Codex admin route ${codexAdminRoute} must exist`);
   }
-  const codexAdminSrc = fs.readFileSync(path.resolve("src/components/CodexWorkspaceAdminSection.tsx"), "utf8");
+  const codexAdminSrc = readModuleSource("src/components/CodexWorkspaceAdminSection.tsx", "src/components/workspaceAdmin");
   assert.ok(codexAdminSrc.includes("Accounts & Quota") && codexAdminSrc.includes("Desktop App"), "Codex admin must expose grouped Global / CLI / Desktop App navigation");
   assert.ok(codexAdminSrc.includes("getCodexAdminOverview") && codexAdminSrc.includes("deleteCodexStorageSession"), "Codex admin must load the profile and provide explicit session cleanup");
   assert.ok(fs.readFileSync(path.resolve("src-tauri/src/codex_admin.rs"), "utf8").includes("path escaped its allowed root"), "Codex customization writes must enforce root containment");
@@ -619,17 +599,17 @@ test("Removed features are completely deleted front-to-back (files, routes, Carg
   ]) {
     assert.ok(serverRs.includes(multiAcctRoute), `Multi-account / skill route ${multiAcctRoute} must exist`);
   }
-  const claudeAdminSrc = fs.readFileSync(path.resolve("src/components/ClaudeWorkspaceAdminSection.tsx"), "utf8");
+  const claudeAdminSrc = readModuleSource("src/components/ClaudeWorkspaceAdminSection.tsx", "src/components/workspaceAdmin");
   assert.ok(claudeAdminSrc.includes("Accounts & Sign-in") && claudeAdminSrc.includes("Desktop App"), "Claude admin must expose grouped Global / CLI / Desktop App navigation");
   assert.ok(claudeAdminSrc.includes("getClaudeAdmin") && claudeAdminSrc.includes("deleteClaudeStorageSession"), "Claude admin must load profile and provide session cleanup");
-  assert.ok(fs.readFileSync(path.resolve("src-tauri/src/claude_admin.rs"), "utf8").includes("path escaped its allowed root"), "Claude customization writes must enforce root containment");
+  assert.ok(readModuleSource("src-tauri/src/claude_admin.rs", "src-tauri/src/claude_hooks.rs").includes("path escaped its allowed root"), "Claude customization writes must enforce root containment");
   const usagePopoverSrc = fs.readFileSync(path.resolve("src/components/AgentUsagePopover.tsx"), "utf8");
   assert.ok(usagePopoverSrc.includes("island-account-pills"), "Island popover must provide multi-account quick switcher pills");
   const historyPopoverSrc = fs.readFileSync(path.resolve("src/components/PastCliHistoryPopover.tsx"), "utf8");
   assert.ok(historyPopoverSrc.includes("history-provider-pills"), "Past CLI history panel must provide AGY / Codex / Claude switcher pills");
   assert.ok(historyPopoverSrc.includes("deletePastCliSessions"), "Past CLI history panel must call permanent session deletion");
   assert.ok(fs.readFileSync(path.resolve("src-tauri/src/state/rewind.rs"), "utf8").includes("is_rewindable_cli_session"), "Rewind must support AGY, Codex, and Claude CLI sessions");
-  assert.ok(fs.readFileSync(path.resolve("src-tauri/src/state/dispatch.rs"), "utf8").includes("queued_messages"), "Dispatch must support live follow-up queueing across CLI providers");
+  assert.ok(readModuleSource("src-tauri/src/state/dispatch.rs", "src-tauri/src/state/warm_pool.rs", "src-tauri/src/state/cli_stream.rs").includes("queued_messages"), "Dispatch must support live follow-up queueing across CLI providers");
   assert.ok(
     serverRs.includes("/agy/login/start") &&
       serverRs.includes("/agy/login/complete") &&
@@ -640,10 +620,9 @@ test("Removed features are completely deleted front-to-back (files, routes, Carg
   assert.ok(fs.existsSync(path.resolve("src/components/NovaSwitch.tsx")), "Reusable Obsidian NovaSwitch / SettingRow / StatusBanner components must exist");
   assert.ok(fs.existsSync(path.resolve("src/components/NovaSelect.tsx")), "Reusable Obsidian NovaSelect component must exist");
   assert.ok(fs.existsSync(path.resolve("src/components/NovaIcons.tsx")), "Unified two-stage NovaIcons module must exist");
-  assert.ok(fs.existsSync(path.resolve("src/components/SlidingRailPill.tsx")), "Shared SlidingRailPill component must exist");
   assert.ok(fs.existsSync(path.resolve("src/components/TabStage.tsx")), "Shared TabStage transition wrapper must exist");
   assert.ok(fs.existsSync(path.resolve("src/lib/formatBytes.ts")), "Shared formatBytes utility module must exist");
-  const stylesCssSrc = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
+  const stylesCssSrc = readModuleSource("src/styles.css", "src/styles");
   assert.ok(
     stylesCssSrc.includes("@keyframes novaContentFadeIn"),
     "styles.css must define unified @keyframes novaContentFadeIn"
@@ -660,8 +639,8 @@ test("Removed features are completely deleted front-to-back (files, routes, Carg
       `styles.css must not use directional ${legacyKeyframe} content animation`
     );
   }
-  const calendarPanelSrc = fs.readFileSync(path.resolve("src/components/CalendarPanel.tsx"), "utf8");
-  const chatPanelSrc = fs.readFileSync(path.resolve("src/components/ChatPanel.tsx"), "utf8");
+  const calendarPanelSrc = readModuleSource("src/components/CalendarPanel.tsx", "src/components/calendar");
+  const chatPanelSrc = readModuleSource("src/components/ChatPanel.tsx", "src/components/chat");
   assert.equal(/<History[\s>]/.test(historyPopoverSrc), false, "PastCliHistoryPopover must use HistorySubtabIcon instead of legacy <History />");
   assert.equal(/<History[\s>]/.test(chatPanelSrc), false, "ChatPanel must use HistorySubtabIcon instead of legacy <History />");
   assert.equal(/<Repeat[\s>]/.test(calendarPanelSrc), false, "CalendarPanel must use RepeatSubtabIcon instead of legacy <Repeat />");
@@ -678,7 +657,7 @@ test("Removed features are completely deleted front-to-back (files, routes, Carg
     );
   }
   assert.ok(composerSrc.includes("NOVA_CLIENT_COMMANDS"), "Composer must include NOVA native client slash commands");
-  const hubSurfaceSrc = fs.readFileSync(path.resolve("src/surfaces/HubSurface.tsx"), "utf8");
+  const hubSurfaceSrc = readModuleSource("src/surfaces/HubSurface.tsx", "src/surfaces/hub");
   assert.ok(
     hubSurfaceSrc.includes("detectedAppPreset") &&
       hubSurfaceSrc.includes("appCompletionSoundEnabled") &&

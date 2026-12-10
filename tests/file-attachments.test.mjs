@@ -1,23 +1,12 @@
+import { loadTsModule } from "./_helpers/tsLoader.mjs";
+import { readModuleSource } from "./_helpers/readSources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import ts from "typescript";
 
 async function loadFileAttachmentsModule() {
-  const tsPath = path.resolve("src/lib/fileAttachments.ts");
-  const source = fs.readFileSync(tsPath, "utf8");
-  const transpiled = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.ESNext,
-      target: ts.ScriptTarget.ES2022,
-    },
-  });
-  const dataUrl = `data:text/javascript;base64,${Buffer.from(
-    transpiled.outputText,
-    "utf8"
-  ).toString("base64")}`;
-  return import(dataUrl);
+  return loadTsModule("src/lib/fileAttachments.ts");
 }
 
 // Minimal FileReader polyfill for Node unit tests
@@ -123,11 +112,11 @@ test("pending dropped file queue hands off files safely across Island tab switch
 });
 
 test("Chat & Agents UI wire whole-Island drop stage, AttachmentStrip files, and native dialog return rule", () => {
-  const agentComposerTsx = fs.readFileSync(path.resolve("src/components/AgentComposer.tsx"), "utf8");
-  const chatPanelTsx = fs.readFileSync(path.resolve("src/components/ChatPanel.tsx"), "utf8");
-  const islandSurfaceTsx = fs.readFileSync(path.resolve("src/surfaces/IslandSurface.tsx"), "utf8");
+  const agentComposerTsx = readModuleSource("src/components/AgentComposer.tsx", "src/components/composer");
+  const chatPanelTsx = readModuleSource("src/components/ChatPanel.tsx", "src/components/chat");
+  const islandSurfaceTsx = readModuleSource("src/surfaces/IslandSurface.tsx", "src/surfaces/island");
   const nativeDialogTs = fs.readFileSync(path.resolve("src/lib/nativeDialog.ts"), "utf8");
-  const css = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
+  const css = readModuleSource("src/styles.css", "src/styles");
 
   assert.equal(agentComposerTsx.includes("AGENT_DROP_FILES_EVENT"), true);
   assert.equal(agentComposerTsx.includes("openNativeFilePicker"), true);
