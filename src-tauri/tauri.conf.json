@@ -47,6 +47,6 @@
       "../target/release/nova-hook.exe": "nova-hook.exe"
     },
     "shortDescription": "NOVA — Personal AI Agent Mission Control & Dynamic Island",
-    "longDescription": "Obsidian Instrument Dynamic Island, Multi-Agent CLI Mission Control (Antigravity, Codex, Claude Code), Smart Approval Engine, Quick Chat, Calendar & Focus HUD for Windows."
+    "longDescription": "Obsidian Instrument Dynamic Island, Multi-Agent CLI Mission Control (Antigravity, Codex, Claude Code), Smart Approval Engine, Quick Chat, Shelf, Calendar, Focus & Dev HUD for Windows."
   }
 }

@@ -68,7 +68,7 @@ function renderNovaMascotPng(size) {
   const cx = (size - 1) * 0.5;
   const cy = (size - 1) * 0.5;
 
-  // Circular mascot geometry matching NovaOrb.tsx proportions
+  // Circular mascot geometry matching Nova.tsx proportions
   const orbSize = size * 0.98;
   const baseR = orbSize * 0.34;
   const haloInnerR = baseR * 0.15;
@@ -80,7 +80,7 @@ function renderNovaMascotPng(size) {
   );
   const coreR = baseR * 0.94;
 
-  // Spherical eye constants from NovaOrb.tsx
+  // Spherical eye constants from Nova.tsx
   const EYE_SP = 0.34;
   const EYE_P = 0.06;
   const eyeW = Math.max(size <= 24 ? 1.8 : 0, orbSize * 0.094);
@@ -267,9 +267,8 @@ fs.writeFileSync(
   ])
 );
 
-// Web / Mobile PWA favicons
+// Web favicons
 fs.writeFileSync(path.join(publicDir, "favicon.png"), p64);
 fs.writeFileSync(path.join(publicDir, "icon-192.png"), renderNovaMascotPng(192));
-fs.writeFileSync(path.join(publicDir, "icon-512.png"), p512);
 
 console.log("Generated circular violet-ring NOVA mascot icons in src-tauri/icons/ and public/");

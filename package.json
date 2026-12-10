@@ -2,7 +2,7 @@
   "name": "nova",
   "private": true,
   "version": "1.0.0",
-  "description": "NOVA — Personal AI Agent Mission Control, Dynamic Island, Bilingual Voice & Dev HUD for Windows",
+  "description": "NOVA — Personal AI Agent Mission Control, Dynamic Island, Shelf & Dev HUD for Windows",
   "type": "module",
   "scripts": {
     "dev": "vite --port 1420 --strictPort",
