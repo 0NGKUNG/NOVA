@@ -3,7 +3,7 @@
    ============================================================================ */
 
 .nova-closed-status.is-idle-pill.has-idle-noti {
-  gap: 8px;
+  gap: 0;
   padding-right: 0;
 }
 
@@ -14,12 +14,13 @@
   gap: 3.5px;
   height: 20px;
   min-width: 30px;
+  margin-left: 8px;
   padding: 0 7px;
   flex-shrink: 0;
   border-radius: 999px;
-  border: 1px solid rgba(167, 139, 250, 0.28);
-  background: rgba(167, 139, 250, 0.14);
-  color: #ddd6fe;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.07);
+  color: #e4e3ec;
   font: inherit;
   font-size: 10.5px;
   font-weight: 640;
@@ -31,21 +32,21 @@
 }
 
 .nova-pill-noti-badge:hover {
-  background: rgba(167, 139, 250, 0.24);
-  border-color: rgba(167, 139, 250, 0.46);
-  color: #f5f3ff;
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #f4f3f0;
 }
 
 .nova-pill-noti-badge.is-urgent {
-  border-color: rgba(251, 191, 36, 0.36);
-  background: rgba(251, 191, 36, 0.15);
-  color: #fde68a;
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.11);
+  color: #f4f3f0;
 }
 
 .nova-pill-noti-badge.is-urgent:hover {
-  background: rgba(251, 191, 36, 0.25);
-  border-color: rgba(251, 191, 36, 0.54);
-  color: #fffbeb;
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #ffffff;
 }
 
 @keyframes novaPillNotiPop {
@@ -103,16 +104,16 @@
 }
 
 .nova-noti-trigger-btn.is-urgent {
-  background: rgba(251, 191, 36, 0.13);
-  border-color: rgba(251, 191, 36, 0.34);
-  color: #fde68a;
+  background: rgba(255, 255, 255, 0.085);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #f4f3f0;
 }
 
 .nova-noti-trigger-btn.is-urgent:hover,
 .nova-noti-trigger-btn.is-urgent.is-open {
-  background: rgba(251, 191, 36, 0.22);
-  border-color: rgba(251, 191, 36, 0.52);
-  color: #fffbeb;
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.26);
+  color: #ffffff;
 }
 
 .nova-noti-trigger-count {
@@ -203,7 +204,7 @@
 }
 
 .nova-noti-popover-title.is-urgent svg {
-  color: #fde68a;
+  color: #f4f3f0;
 }
 
 .nova-noti-head-badge {
@@ -214,8 +215,8 @@
   min-width: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: rgba(167, 139, 250, 0.16);
-  color: #c4b5fd;
+  background: rgba(255, 255, 255, 0.08);
+  color: #d6d5e0;
   font-size: 10px;
   font-weight: 650;
   line-height: 1;
@@ -223,8 +224,8 @@
 }
 
 .nova-noti-head-badge.is-urgent {
-  background: rgba(251, 191, 36, 0.18);
-  color: #fde68a;
+  background: rgba(255, 255, 255, 0.12);
+  color: #f4f3f0;
 }
 
 .nova-noti-clear-btn {
@@ -275,10 +276,6 @@
 }
 
 .nova-noti-empty-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.032);
   color: #6b6a7e;
   display: inline-flex;
   align-items: center;
@@ -307,13 +304,13 @@
 }
 
 .nova-noti-item.is-urgent {
-  border-color: rgba(251, 191, 36, 0.22);
-  background: rgba(251, 191, 36, 0.055);
+  border-color: rgba(255, 255, 255, 0.14);
+  background: var(--nova-overlay-surface);
 }
 
 .nova-noti-item.is-urgent:hover {
-  border-color: rgba(251, 191, 36, 0.36);
-  background: rgba(251, 191, 36, 0.095);
+  border-color: rgba(255, 255, 255, 0.22);
+  background: var(--nova-overlay-active);
 }
 
 .nova-noti-dot {
@@ -322,16 +319,15 @@
   border-radius: 50%;
   margin-top: 7px;
   flex-shrink: 0;
-  background: #a78bfa;
+  background: #8c8b9b;
 }
 
 .nova-noti-dot.is-urgent {
   background: #fbbf24;
-  box-shadow: 0 0 8px rgba(251, 191, 36, 0.45);
 }
 
 .nova-noti-dot.is-done {
-  background: #34d399;
+  background: #8c8b9b;
 }
 
 .nova-noti-item-body {
@@ -388,24 +384,16 @@
   color: #b4b3c2;
 }
 
-.nova-noti-pill.is-urgent {
-  background: rgba(251, 191, 36, 0.16);
-  color: #fde68a;
-}
-
-.nova-noti-pill.is-calendar {
-  background: rgba(167, 139, 250, 0.16);
-  color: #ddd6fe;
-}
-
+.nova-noti-pill.is-urgent,
 .nova-noti-pill.is-now {
-  background: rgba(52, 211, 153, 0.16);
-  color: #6ee7b7;
+  background: rgba(255, 255, 255, 0.11);
+  color: #f4f3f0;
 }
 
+.nova-noti-pill.is-calendar,
 .nova-noti-pill.is-done {
-  background: rgba(52, 211, 153, 0.14);
-  color: #6ee7b7;
+  background: rgba(255, 255, 255, 0.06);
+  color: #b4b3c2;
 }
 
 .nova-noti-item-sub {
@@ -458,15 +446,15 @@
 }
 
 .nova-noti-action-btn.is-primary {
-  border-color: rgba(167, 139, 250, 0.28);
-  background: rgba(167, 139, 250, 0.12);
-  color: #ddd6fe;
+  border-color: transparent;
+  background: #f4f3f0;
+  color: #08080b;
 }
 
 .nova-noti-action-btn.is-primary:hover {
-  border-color: rgba(167, 139, 250, 0.45);
-  background: rgba(167, 139, 250, 0.22);
-  color: #f5f3ff;
+  border-color: transparent;
+  background: #ffffff;
+  color: #08080b;
 }
 
 .nova-noti-dismiss-btn {

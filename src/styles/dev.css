@@ -48,10 +48,9 @@
 }
 
 .nova-dev-seg-btn.is-active {
-  background: #171721;
-  border-color: rgba(255, 255, 255, 0.11);
+  background: var(--bg-elevated, #111117);
+  border-color: rgba(255, 255, 255, 0.14);
   color: #f4f3f0;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
 .nova-dev-ws-select.nova-select-trigger {
@@ -81,10 +80,10 @@
   align-items: center;
   gap: 5px;
   height: 24px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.085);
-  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid transparent;
+  background: transparent;
   color: #b7b6c4;
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -95,9 +94,9 @@
 
 .nova-dev-hw-pill:hover,
 .nova-dev-hw-pill.is-open {
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.055);
   color: #f4f3f0;
-  border-color: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.1);
 }
 
 .nova-dev-hw-popover.is-portaled {
@@ -208,10 +207,9 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 10px;
-  border-radius: 9px;
-  background: #0e0e14;
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  padding: 4px 2px;
+  background: transparent;
+  border: 0;
   font-size: 11.5px;
   color: #8c8b9b;
 }
@@ -302,8 +300,8 @@
   font-size: 10.5px;
   padding: 1px 6px;
   border-radius: 5px;
-  background: rgba(253, 230, 138, 0.1);
-  color: #fde68a;
+  background: rgba(255, 255, 255, 0.06);
+  color: #d6d5e0;
   flex-shrink: 0;
 }
 
@@ -338,12 +336,12 @@
 }
 
 .nova-dev-mini-btn.is-ok {
-  color: #86efac;
+  color: #f4f3f0;
 }
 
 .nova-dev-mini-btn.is-danger:hover {
   color: #fca5a5;
-  background: rgba(239, 68, 68, 0.12);
+  background: rgba(255, 255, 255, 0.07);
 }
 
 .nova-dev-pill-btn {
@@ -367,9 +365,9 @@
 }
 
 .nova-dev-pill-btn.is-warn {
-  color: #fca5a5;
-  border-color: rgba(252, 165, 165, 0.25);
-  background: rgba(239, 68, 68, 0.08);
+  color: #f4f3f0;
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.07);
 }
 
 .nova-dev-script-chips {
@@ -393,7 +391,7 @@
 }
 
 .nova-dev-script-chip:hover {
-  background: #14141c;
+  background: var(--bg-elevated, #111117);
   color: #f4f3f0;
   border-color: rgba(255, 255, 255, 0.16);
 }
@@ -432,6 +430,10 @@
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.nova-dev-task-card .nova-dev-log-tail {
+  border-color: transparent;
 }
 
 .nova-dev-worktrees {

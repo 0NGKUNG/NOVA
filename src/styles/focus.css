@@ -71,14 +71,14 @@
 
 .nova-focus-trigger-ring-fill {
   fill: none;
-  stroke: #a78bfa;
+  stroke: #f4f3f0;
   stroke-width: 2;
   stroke-linecap: round;
   transition: stroke-dashoffset 220ms linear, stroke 180ms ease;
 }
 
 .nova-focus-trigger-ring-fill.is-break {
-  stroke: #34d399;
+  stroke: #9b9aab;
 }
 
 .nova-focus-trigger-time {
@@ -151,8 +151,8 @@
   gap: 3px;
   padding: 3px;
   border-radius: 10px;
-  background: rgba(8, 8, 12, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: var(--bg-island, #08080b);
+  border: 1px solid rgba(255, 255, 255, 0.065);
 }
 
 .nova-focus-phase-btn {
@@ -198,16 +198,14 @@
 
 .nova-focus-ring-fill {
   fill: none;
-  stroke: #a78bfa;
+  stroke: #f4f3f0;
   stroke-width: 5.5;
   stroke-linecap: round;
   transition: stroke-dashoffset 220ms linear, stroke 180ms ease;
-  filter: drop-shadow(0 0 6px rgba(167, 139, 250, 0.35));
 }
 
 .nova-focus-ring-fill.is-break {
-  stroke: #34d399;
-  filter: drop-shadow(0 0 6px rgba(52, 211, 153, 0.32));
+  stroke: #9b9aab;
 }
 
 .nova-focus-clock-center {
@@ -244,7 +242,7 @@
   padding: 0 10px;
   border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(8, 8, 12, 0.6);
+  background: var(--bg-island, #08080b);
   color: #f4f3f0;
   font-size: 12px;
   text-align: center;
@@ -257,33 +255,33 @@
 }
 
 .nova-focus-intent-input:focus {
-  border-color: rgba(167, 139, 250, 0.45);
-  background: rgba(12, 12, 18, 0.85);
+  border-color: rgba(255, 255, 255, 0.24);
+  background: var(--bg-island, #08080b);
 }
 
 .nova-focus-controls {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .nova-focus-icon-btn {
   display: inline-grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.035);
-  color: #a1a1aa;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  background: var(--nova-overlay-surface, #0e0e14);
+  color: #9b9aab;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
 .nova-focus-icon-btn:hover {
   background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.16);
   color: #f4f3f0;
 }
 
@@ -293,35 +291,27 @@
   justify-content: center;
   gap: 6px;
   min-width: 96px;
-  height: 32px;
+  height: 30px;
   padding: 0 14px;
-  border-radius: 9px;
-  border: 1px solid rgba(167, 139, 250, 0.34);
-  background: rgba(167, 139, 250, 0.16);
-  color: #f4f3f0;
-  font-size: 12.5px;
-  font-weight: 590;
+  border-radius: 8px;
+  border: 0;
+  background: #f4f3f0;
+  color: #08080b;
+  font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, transform 90ms ease;
+  transition: background-color 120ms ease;
 }
 
-.nova-focus-primary-btn:hover {
-  background: rgba(167, 139, 250, 0.24);
-  border-color: rgba(167, 139, 250, 0.48);
+.nova-focus-primary-btn:hover,
+.nova-focus-primary-btn.is-break:hover {
+  background: #ffffff;
 }
 
 .nova-focus-primary-btn.is-break {
-  border-color: rgba(52, 211, 153, 0.34);
-  background: rgba(52, 211, 153, 0.14);
-}
-
-.nova-focus-primary-btn.is-break:hover {
-  background: rgba(52, 211, 153, 0.22);
-  border-color: rgba(52, 211, 153, 0.48);
-}
-
-.nova-focus-primary-btn:active {
-  transform: scale(0.98);
+  border: 0;
+  background: #f4f3f0;
+  color: #08080b;
 }
 
 .nova-focus-cycle-row {
@@ -347,8 +337,7 @@
 }
 
 .nova-focus-cycle-dot.is-filled {
-  background: #a78bfa;
-  box-shadow: 0 0 6px rgba(167, 139, 250, 0.48);
+  background: #f4f3f0;
 }
 
 .nova-focus-cycle-count {
