@@ -1,0 +1,870 @@
+/* History, Inline History, Toast Stack & Unified Obsidian Instrument Overlays */
+
+.history-popover-item:hover {
+  background: rgba(255, 255, 255, 0.075);
+  color: #f4f4f6;
+}
+
+.history-popover-empty.is-error {
+  color: #fca5a5;
+}
+
+/* Floating Top-Center Overlay Notification Toast Stack (zero layout shift) */
+
+.nova-toast-stack {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100020;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(520px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.nova-agents-context-bar .history-trigger-btn.is-open,
+.nova-agents-context-bar .history-trigger-btn.is-active {
+  position: relative;
+  background: transparent;
+  color: #f4f3f0;
+}
+
+.nova-agents-context-bar .history-trigger-btn.is-active::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 1px;
+  transform: translateX(-50%);
+  width: 12px;
+  height: 2px;
+  border-radius: 999px;
+  background: #f4f3f0;
+}
+
+/* Inline History Subtab (inside NOVA Island for Agents & Chat) */
+
+.nova-inline-history-wrap {
+  display: flex;
+  flex-direction: column;
+  background: #0b0b0f;
+  min-width: 0;
+}
+
+.nova-inline-history-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+}
+
+.nova-inline-history-bar-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 560;
+  color: #dcdbe4;
+  white-space: nowrap;
+}
+
+.nova-inline-history-bar-left svg {
+  color: #8c8b9b;
+}
+
+.history-provider-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.history-provider-pill {
+  height: 19px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #8c8b9b;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.history-provider-pill:hover {
+  color: #e4e4e7;
+}
+
+.history-provider-pill.is-active {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f4f4f6;
+}
+
+.nova-inline-history-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.nova-inline-history-search {
+  width: min(230px, 100%);
+  min-width: 120px;
+  height: 26px;
+}
+
+.nova-inline-history-chips {
+  padding: 7px 14px 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+}
+
+.history-scope-tab.is-other {
+  color: #8b8a99;
+}
+
+.history-row-action-btn.is-danger:hover {
+  color: #fca5a5;
+}
+
+.history-refresh-btn.is-active {
+  background: rgba(255, 255, 255, 0.09);
+  color: #f4f3f0;
+}
+
+.nova-inline-history-clean-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 14px;
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.nova-inline-history-clean-copy {
+  font-size: 11.5px;
+  color: #9e9daf;
+}
+
+.nova-inline-history-clean-copy strong {
+  color: #f4f3f0;
+  font-weight: 580;
+}
+
+.nova-inline-history-clean-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.nova-inline-history-clean-btn {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #c8c7d4;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 540;
+  cursor: pointer;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+.nova-inline-history-clean-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #f4f3f0;
+}
+
+.nova-inline-history-clean-btn.is-danger {
+  border-color: rgba(239, 68, 68, 0.28);
+  background: rgba(239, 68, 68, 0.1);
+  color: #fca5a5;
+}
+
+.nova-inline-history-clean-btn.is-danger:hover {
+  border-color: rgba(239, 68, 68, 0.48);
+  background: rgba(239, 68, 68, 0.2);
+  color: #fecaca;
+}
+
+.nova-inline-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 268px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px 12px 10px;
+}
+
+.nova-inline-history-list::-webkit-scrollbar {
+  width: 4px;
+}
+
+.nova-inline-history-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.nova-inline-history-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+}
+
+.nova-alert-body .nova-question-card,
+.nova-alert-body .nova-approval-card {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 14px 18px 15px;
+}
+
+/* Unified V5 Graphite Instrument Overlays, Popovers & Drawers */
+
+.composer-autocomplete-menu,
+.context-meter-menu,
+.agent-usage-menu,
+.perm-menu,
+.nova-composer-menu,
+.nova-project-menu,
+.agent-provider-menu,
+.nova-select-menu,
+.nova-select-menu.is-portaled,
+.orch-cascade-menu,
+.orch-cascade-submenu,
+.model-effort-main,
+.model-effort-panel,
+.agy-model-menu .model-effort-main,
+.agy-model-menu .model-effort-panel {
+  background: var(--nova-overlay-bg);
+  border: 1px solid var(--nova-overlay-border);
+  border-radius: 12px;
+  color: #e4e3ec;
+  box-shadow: var(--nova-overlay-shadow);
+}
+
+.history-popover-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: #9e9dae;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+}
+
+.history-refresh-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #8c8b9b;
+  cursor: pointer;
+}
+
+.history-refresh-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.075);
+  color: #f4f3f0;
+}
+
+.history-scope-tabs {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.history-scope-tab {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 132px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #8f8e9f;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease, box-shadow 110ms ease;
+}
+
+.history-scope-tab svg {
+  flex: 0 0 auto;
+  opacity: 0.72;
+}
+
+.history-scope-tab span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-scope-tab:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: #e4e4e7;
+}
+
+.history-scope-tab.is-active {
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  color: #f4f3f0;
+}
+
+.history-scope-tab.is-active svg {
+  color: #f4f3f0;
+  opacity: 1;
+}
+
+.history-load-more-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: 6px;
+  padding: 10px 0 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.055);
+}
+
+.history-load-more-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.045);
+  color: #9e9db2;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease;
+}
+
+.history-load-more-btn svg {
+  opacity: 0.75;
+  transition: opacity 130ms ease;
+}
+
+.history-load-more-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: #747388;
+  transition: color 130ms ease;
+}
+
+.history-load-more-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #f4f3f0;
+}
+
+.history-load-more-btn:hover svg {
+  opacity: 1;
+}
+
+.history-load-more-btn:hover .history-load-more-count {
+  color: #d6d5e0;
+}
+
+.history-cap-hint {
+  margin-top: 6px;
+  padding: 6px 8px 4px;
+  text-align: center;
+  font-size: 10.5px;
+  color: #6b6a7d;
+}
+
+.history-search-box {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6.5px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  border-radius: 9px;
+  background: #08080b;
+  color: #7c7b8c;
+  transition: border-color 120ms ease;
+}
+
+.history-search-box input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #f4f3f0;
+  font-size: 12px;
+}
+
+.history-search-box input::placeholder {
+  color: #6b6a7a;
+}
+
+.history-search-clear {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #7d7c8c;
+  cursor: pointer;
+}
+
+.history-search-clear:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f4f3f0;
+}
+
+.history-popover-empty {
+  padding: 20px 14px;
+  font-size: 11.5px;
+  color: #848394;
+  text-align: center;
+}
+
+.history-popover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: none;
+  touch-action: pan-y;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  padding: 8px 3px 8px 8px;
+  scrollbar-gutter: stable;
+  user-select: none;
+}
+
+.history-section-label {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 4px 10px 3px;
+  font-size: 9.5px;
+  font-weight: 640;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  color: #747384;
+}
+
+.history-section-label:not(:first-child) {
+  margin-top: 5px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.065);
+}
+
+.history-popover-item {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: #dedde8;
+  text-align: left;
+  cursor: default;
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+.history-popover-item:hover,
+.history-popover-item:focus-within {
+  background: rgba(255, 255, 255, 0.032);
+  border-color: rgba(255, 255, 255, 0.045);
+  color: #f4f3f0;
+}
+
+.history-popover-item.is-editing {
+  background: var(--bg-card);
+  border-color: rgba(255, 255, 255, 0.1);
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px 7px 10px;
+}
+
+.history-popover-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 0 8px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.history-popover-item-main:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+
+.history-item-icon {
+  flex: 0 0 auto;
+  margin-top: 3px;
+  color: #787787;
+}
+
+.history-item-icon.is-pinned {
+  color: #e4e3ec;
+}
+
+.history-popover-item:hover .history-item-icon:not(.is-pinned) {
+  color: #b8b7c6;
+}
+
+.history-item-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.history-item-title {
+  font-size: 12px;
+  font-weight: 540;
+  line-height: 1.38;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: #e9e8f0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.history-item-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.history-item-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: min(175px, 100%);
+  min-width: 0;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--nova-overlay-surface);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #9c9bac;
+  font-size: 10px;
+  font-weight: 540;
+  line-height: 1;
+}
+
+.history-item-project svg {
+  flex: 0 0 auto;
+  color: #7e7d8e;
+}
+
+.history-item-project span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-item-open-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f4f3f0;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.history-item-trailing {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 48px;
+  padding: 8px 8px 8px 0;
+}
+
+.history-item-time {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: #7d7c8c;
+  white-space: nowrap;
+  transition: opacity 100ms ease;
+}
+
+.history-item-actions {
+  position: absolute;
+  right: 6px;
+  top: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 100ms ease;
+}
+
+.history-popover-item:hover .history-item-time,
+.history-popover-item:focus-within .history-item-time {
+  opacity: 0;
+}
+
+.history-popover-item:hover .history-item-actions,
+.history-popover-item:focus-within .history-item-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.history-row-action-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #8c8b9b;
+  cursor: pointer;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.history-row-action-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.085);
+  color: #f4f3f0;
+}
+
+.history-row-action-btn.is-active {
+  color: #f4f3f0;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.history-row-action-btn.is-save:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f4f3f0;
+}
+
+.history-item-edit-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.history-item-edit-icon .history-item-icon {
+  margin-top: 0;
+}
+
+.history-item-edit-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.history-item-rename-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 27px;
+  padding: 0 9px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 8px;
+  background: #08080b;
+  color: #f4f3f0;
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+  user-select: text;
+  transition: border-color 120ms ease;
+}
+
+.history-item-rename-input:focus {
+  border-color: rgba(161, 161, 170, 0.48);
+}
+
+.history-item-edit-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.history-item-meta {
+  font-size: 10px;
+  color: #7d7c8c;
+}
+
+.perm-menu-option:hover,
+.perm-menu-option.is-selected,
+.model-effort-row:hover,
+.model-effort-row.is-focused,
+.model-effort-row.is-selected,
+.model-effort-choice:hover,
+.model-effort-choice.is-selected,
+.nova-composer-menu > button:hover,
+.nova-composer-menu > button:focus-visible,
+.nova-project-menu-row:hover,
+.nova-project-menu-row.selected,
+.nova-project-menu-add:hover,
+.agent-provider-option:hover:not(:disabled),
+.agent-provider-option.is-selected,
+.composer-ac-item:hover,
+.composer-ac-item.is-active,
+.nova-select-option:hover:not(:disabled),
+.nova-select-option.is-active:not(:disabled),
+.nova-select-option:focus-visible,
+.orch-cascade-row:hover,
+.orch-cascade-row.is-hovered,
+.orch-cascade-row:focus-visible,
+.orch-cascade-effort-row:hover,
+.orch-cascade-effort-row:focus-visible {
+  background: var(--nova-overlay-hover);
+  color: #f4f3f0;
+}
+
+.nova-select-option.is-selected,
+.orch-cascade-row.is-selected,
+.orch-cascade-effort-row.is-selected {
+  background: var(--nova-overlay-active);
+  color: #f4f3f0;
+}
+
+.nova-project-menu-separator,
+.nova-composer-menu-sep {
+  background: var(--nova-overlay-divider);
+}
+
+.nova-agent-composer .cockpit-input:focus,
+.nova-agent-composer .cockpit-input:focus-visible,
+.history-search-box input:focus,
+.history-search-box input:focus-visible,
+.nova-project-switcher-select:focus-visible,
+.nova-chat-tab-main:focus-visible,
+.nova-tab-close:focus-visible {
+  outline: none;
+}
+
+.nova-agent-composer .nova-composer-toolbar button:focus-visible,
+.agent-provider-menu button:focus-visible,
+.agy-model-menu button:focus-visible,
+.model-effort-layout button:focus-visible,
+.agent-usage-menu button:focus-visible,
+.context-meter-menu button:focus-visible,
+.composer-autocomplete-menu button:focus-visible,
+.perm-menu button:focus-visible,
+.nova-composer-add:focus-visible,
+.nova-composer-send:focus-visible,
+.nova-composer-stop:focus-visible,
+.nova-composer-menu > button:focus-visible,
+.nova-project-menu-select:focus-visible,
+.nova-project-menu-close:focus-visible,
+.nova-project-menu-add:focus-visible {
+  outline: 1.5px solid rgba(244, 243, 240, 0.34);
+  outline-offset: -1.5px;
+}
+
+.history-popover-item-main:focus-visible {
+  outline-offset: -1.5px;
+}
+
+.perm-menu.is-portaled,
+.model-effort-list,
+.model-effort-panel,
+.agent-usage-menu,
+.nova-project-menu,
+.agent-provider-menu,
+.composer-autocomplete-menu,
+.nova-select-menu,
+.nova-select-menu.is-portaled {
+  overflow-x: hidden;
+  overscroll-behavior: none;
+  touch-action: pan-y;
+}
+
+.nova-btn-primary:focus-visible,
+.nova-shelf-preview-copy-btn:focus-visible,
+.nova-shelf-confirm-btn.is-primary:focus-visible,
+.nova-focus-primary-btn:focus-visible,
+.nova-qcard-continue-btn:focus-visible,
+.nova-btn-allow:focus-visible,
+.nova-composer-send:focus-visible {
+  outline: 1.5px solid rgba(8, 8, 11, 0.55);
+  outline-offset: -2.5px;
+}
+
+/* Universal Stable Scrollbar Gutter — prevents left-edge shift across pages/sections */
+
+.nova-hub-sidebar,
+.agent-rail-sidebar,
+.ide-conversation-feed,
+.nova-alert-body,
+.nova-chat-transcript,
+.agy-switch-modal {
+  scrollbar-gutter: stable;
+}

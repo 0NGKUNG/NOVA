@@ -72,14 +72,6 @@
   max-width: 96px;
 }
 
-.composer-wt-active-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 999px;
-  background: #8ed8b5;
-  flex: 0 0 auto;
-}
-
 .composer-wt-menu {
   width: 248px;
   min-width: 248px;
@@ -192,12 +184,6 @@
   padding: 8px 10px 9px;
 }
 
-.composer-wt-branch-label {
-  font-size: 10px;
-  font-weight: 540;
-  color: #8c8b9b;
-}
-
 .composer-wt-branch-input {
   width: 100%;
   min-width: 0;
@@ -276,10 +262,6 @@
   font-family: var(--font-mono);
   font-size: 11px;
   color: #f4f3f0;
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.085);
-  border-radius: 6px;
-  padding: 1px 6px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -296,14 +278,14 @@
   font-size: 10px;
   font-weight: 600;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .nova-wt-status-pill.is-merged {
-  color: #8ed8b5;
-  background: rgba(142, 216, 181, 0.1);
-  border-color: rgba(142, 216, 181, 0.25);
+  color: #f4f3f0;
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 .nova-wt-status-pill.is-discarded {
@@ -373,14 +355,14 @@
 
 .nova-wt-btn.is-danger:hover:not(:disabled) {
   color: #fca5a5;
-  background: rgba(239, 68, 68, 0.12);
+  background: rgba(248, 113, 113, 0.12);
   border-color: rgba(248, 113, 113, 0.28);
 }
 
 .nova-wt-btn.is-danger-solid {
-  background: rgba(239, 68, 68, 0.2);
-  border-color: rgba(248, 113, 113, 0.45);
-  color: #fecaca;
+  background: rgba(248, 113, 113, 0.14);
+  border-color: rgba(248, 113, 113, 0.32);
+  color: #fca5a5;
 }
 
 .nova-wt-notice {
@@ -390,15 +372,15 @@
 }
 
 .nova-wt-notice.is-error {
-  background: rgba(248, 113, 113, 0.1);
+  background: #0e0e14;
   border: 1px solid rgba(248, 113, 113, 0.28);
-  color: #fecaca;
+  color: #fca5a5;
 }
 
 .nova-wt-notice.is-ok {
-  background: rgba(142, 216, 181, 0.1);
-  border: 1px solid rgba(142, 216, 181, 0.26);
-  color: #c7eedc;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #f4f3f0;
 }
 
 .nova-wt-drawer {
@@ -426,10 +408,10 @@
 }
 
 .nova-wt-warn-badge {
-  color: #fcd34d;
-  background: rgba(251, 191, 36, 0.1);
-  border: 1px solid rgba(251, 191, 36, 0.26);
-  border-radius: 999px;
+  color: #d6d5e0;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
   padding: 0 7px;
   font-size: 10.5px;
 }
@@ -440,10 +422,9 @@
   gap: 3px;
   max-height: 132px;
   overflow-y: auto;
-  padding: 4px 6px;
-  border-radius: 8px;
-  background: #08080b;
-  border: 1px solid rgba(255, 255, 255, 0.075);
+  padding: 6px 2px;
+  border-top: 1px solid rgba(255, 255, 255, 0.065);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.065);
 }
 
 .nova-wt-file-row {
@@ -454,9 +435,7 @@
 }
 
 .nova-wt-file-badge {
-  width: 15px;
-  height: 15px;
-  border-radius: 4px;
+  width: 14px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -464,26 +443,17 @@
   font-size: 10px;
   font-weight: 700;
   flex-shrink: 0;
+  color: #8c8b9b;
 }
 
-.nova-wt-file-badge.is-added {
-  color: #8ed8b5;
-  background: rgba(142, 216, 181, 0.14);
-}
-
-.nova-wt-file-badge.is-modified {
-  color: #93c5fd;
-  background: rgba(96, 165, 250, 0.14);
+.nova-wt-file-badge.is-added,
+.nova-wt-file-badge.is-modified,
+.nova-wt-file-badge.is-renamed {
+  color: #8c8b9b;
 }
 
 .nova-wt-file-badge.is-deleted {
   color: #fca5a5;
-  background: rgba(248, 113, 113, 0.14);
-}
-
-.nova-wt-file-badge.is-renamed {
-  color: #fcd34d;
-  background: rgba(251, 191, 36, 0.14);
 }
 
 .nova-wt-file-path {
@@ -558,7 +528,7 @@
 }
 
 .nova-wt-diff-line.is-hunk {
-  color: #93c5fd;
+  color: #8c8b9b;
 }
 
 .nova-wt-squash-row {

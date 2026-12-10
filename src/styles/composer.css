@@ -1,0 +1,757 @@
+/* Composer: input dock, autocomplete, context meter, permission/model/effort/cascade menus */
+
+.cockpit { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.06); border-radius: 10px; transition: border-color 140ms ease, background 140ms ease; }
+
+.cockpit.newrun { border-top: 0; padding-top: 0; }
+
+.cockpit.is-dragover { background: rgba(255, 255, 255, 0.05); outline: 1px dashed rgba(225, 225, 229, 0.42); outline-offset: 3px; }
+
+.cockpit-attachments { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 2px 2px 0; }
+
+.cockpit-thumb-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 190px;
+  padding: 3px 6px 3px 3px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.cockpit-thumb-img {
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  flex-shrink: 0;
+  background: #09090b;
+}
+
+.cockpit-thumb-name {
+  font-size: 10.5px;
+  color: #d4d4d8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.cockpit-file-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  height: 30px;
+  padding: 3px 6px 3px 8px;
+  border-radius: 8px;
+  background: #141418;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.cockpit-file-icon {
+  color: #a1a1aa;
+  flex-shrink: 0;
+}
+
+.cockpit-file-size {
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: #7e7d8a;
+  flex-shrink: 0;
+}
+
+.cockpit-thumb-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #a1a1aa;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cockpit-thumb-remove:hover {
+  background: rgba(239, 68, 68, 0.25);
+  color: #fecaca;
+}
+
+.cockpit-input {
+  min-height: 30px !important;
+  max-height: 112px;
+  font-size: 12px;
+  line-height: 1.42;
+  padding: 5px 10px;
+  min-width: 0;
+  resize: none;
+  overflow-y: auto;
+}
+
+.perm-pill { position: relative; display: inline-flex; align-items: center; gap: 6px; }
+
+.perm-trigger { display: inline-flex; align-items: center; justify-content: space-between; gap: 7px; max-width: 138px; height: 27px; padding: 0 8px 0 10px; border: 1px solid rgba(255,255,255,.11); border-radius: 9px; background: rgba(255,255,255,.045); color: #cfced6; font-size: 10.5px; font-weight: 540; white-space: nowrap; cursor: pointer; }
+
+.perm-trigger:hover, .perm-trigger.is-open { border-color: rgba(255,255,255,.16); background: rgba(255,255,255,.07); color: #f1f0f3; }
+
+.perm-trigger svg { flex: 0 0 auto; color: #85848d; }
+
+.perm-menu { position: absolute; z-index: 120; left: 0; bottom: calc(100% + 7px); width: 310px; max-width: min(310px, calc(100vw - 32px)); padding: 5px; border: 1px solid rgba(255,255,255,.13); border-radius: 12px; background: #141416; color: #e7e6ea; box-shadow: 0 14px 36px rgba(0,0,0,.58); }
+
+.perm-menu.is-portaled { position: fixed; z-index: 99999; bottom: auto; overflow-y: auto; }
+
+.perm-menu.is-dropdown { top: calc(100% + 7px); bottom: auto; }
+
+.perm-menu-option { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; color: #c7c6cd; text-align: left; cursor: pointer; }
+
+.perm-menu-option:hover, .perm-menu-option.is-selected { background: rgba(255,255,255,.07); color: #f4f3f5; }
+
+.perm-option-check { display: inline-grid; place-items: center; width: 14px; flex: 0 0 auto; margin-left: auto; color: #d9d8de; }
+
+.perm-option-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 11px; font-weight: 600; }
+
+.perm-option-copy small { color: #929199; font-size: 9.5px; font-weight: 400; line-height: 1.32; white-space: normal; }
+
+.model-effort-layout { position: relative; display: block; min-width: 236px; color: #e8e7eb; }
+
+.model-effort-main, .model-effort-panel { position: absolute; top: 0; display: flex; width: 236px; flex-direction: column; overflow: hidden; padding: 5px; color: #e8e7eb; background: #151518; border: 1px solid rgba(255,255,255,.12); border-radius: 11px; box-shadow: 0 14px 36px rgba(0,0,0,.52), 0 0 0 1px rgba(0,0,0,.25); }
+
+.model-effort-layout.is-left .model-effort-main { left: 171px; }
+
+.model-effort-heading { flex: 0 0 auto; padding: 3px 6px 6px; margin-bottom: 3px; border-bottom: 1px solid rgba(255,255,255,.07); color: #8f8e97; font-size: 10px; }
+
+.model-effort-list { overflow-y: auto; padding: 0 2px 0 0; }
+
+.model-effort-row { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding: 2px 5px; border: 0; border-radius: 6px; background: transparent; color: #d6d5dc; text-align: left; font: inherit; font-size: 10px; cursor: pointer; }
+
+.model-effort-row:hover, .model-effort-row.is-focused, .model-effort-row.is-selected { background: rgba(255,255,255,.07); color: #fff; }
+
+.model-effort-meta { flex: 0 0 auto; color: #85848d; font-size: 9px; }
+
+.model-effort-chevron { flex: 0 0 auto; color: #85848d; }
+
+.model-effort-panel { left: 239px; width: 168px; overflow-y: auto; }
+
+.model-effort-layout.is-left .model-effort-panel { left: 0; }
+
+.model-effort-choice { display: flex; align-items: center; justify-content: space-between; min-height: 28px; padding: 0 7px; border: 0; border-radius: 6px; background: transparent; color: #c8c7cf; text-align: left; font: inherit; font-size: 10.5px; cursor: pointer; }
+
+.model-effort-choice:hover, .model-effort-choice.is-selected { background: rgba(255,255,255,.07); color: #fff; }
+
+.model-effort-choice svg { color: #d7d6dd; }
+
+.orch-cascade-menu,
+.orch-cascade-submenu { position: fixed; z-index: 100001; display: flex; flex-direction: column; gap: 2px; padding: 5px; border-radius: 12px; border: 1px solid var(--nova-overlay-border); background: var(--nova-overlay-bg); color: #e4e3ec; box-shadow: var(--nova-overlay-shadow); animation: novaSelectPop 120ms cubic-bezier(0.22, 1, 0.36, 1); overflow-y: auto; overflow-x: hidden; overscroll-behavior: none; touch-action: pan-y; }
+
+.orch-cascade-menu.is-compact,
+.orch-cascade-submenu.is-compact { padding: 4px; border-radius: 10px; }
+
+.orch-cascade-row,
+.orch-cascade-effort-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 32px; padding: 6px 9px; border: 0; border-radius: 8px; background: transparent; color: #c7c6cd; font: inherit; font-size: 12.5px; font-weight: 450; text-align: left; cursor: pointer; transition: background 110ms ease, color 110ms ease; }
+
+.orch-cascade-menu.is-compact .orch-cascade-row,
+.orch-cascade-submenu.is-compact .orch-cascade-effort-row { min-height: 26px; padding: 4px 8px; border-radius: 6px; font-size: 11px; }
+
+.orch-cascade-row:hover,
+.orch-cascade-row.is-hovered,
+.orch-cascade-row:focus-visible,
+.orch-cascade-effort-row:hover,
+.orch-cascade-effort-row:focus-visible { background: var(--nova-overlay-hover); color: #f4f3f0; outline: none; }
+
+.orch-cascade-row.is-selected,
+.orch-cascade-effort-row.is-selected { background: var(--nova-overlay-active); color: #f4f3f0; font-weight: 560; }
+
+.orch-cascade-row.is-selected.is-hovered { background: var(--nova-overlay-active); }
+
+.orch-cascade-main { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; overflow: hidden; }
+
+.orch-cascade-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.orch-cascade-effort { color: #8a8994; font-size: 11px; font-weight: 400; white-space: nowrap; }
+
+.orch-cascade-right { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+
+.orch-cascade-check { color: #f4f3f0; }
+
+.orch-cascade-arrow { color: #8a8994; }
+
+.cockpit-mode-select {
+  height: 28px;
+  border-radius: 9px;
+  font-size: 10.5px;
+  padding: 0 7px;
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(255, 255, 255, 0.11);
+  flex: 0 0 auto;
+}
+
+.nova-session-composer-dock > .cockpit { position: relative; margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
+
+.nova-session-composer-dock .cockpit.newrun, .nova-session-agent-cockpit.is-compact { position: relative; margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
+
+.nova-agent-composer { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; }
+
+.nova-composer-input-row { display: flex; align-items: flex-start; min-width: 0; }
+
+.nova-agent-composer .cockpit-input:focus { outline: none; }
+
+.nova-composer-tools-right { margin-left: auto; }
+
+.nova-composer-actions { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+
+.nova-composer-toolbar .perm-pill { min-width: 0; }
+
+.nova-composer-add-wrap { position: relative; }
+
+.nova-composer-add span { position: absolute; top: -5px; right: -5px; min-width: 14px; height: 14px; padding: 0 3px; display: grid; place-items: center; border-radius: 99px; background: #777780; color: #fff; font-size: 9px; font-weight: 800; }
+
+.nova-composer-add:focus-visible, .nova-composer-send:focus-visible, .nova-composer-stop:focus-visible, .nova-composer-menu > button:focus-visible { outline: 1.5px solid rgba(244, 243, 240, 0.36); outline-offset: -1.5px; }
+
+.nova-composer-menu.is-portaled { position: fixed; z-index: 99999; bottom: auto; }
+
+.nova-composer-menu > button { display: flex; align-items: center; width: 100%; min-height: 29px; gap: 8px; padding: 5px 8px; border: 0; border-radius: 7px; background: transparent; color: #c9c8cf; text-align: left; font: inherit; font-size: 10.5px; font-weight: 550; cursor: pointer; }
+
+.nova-composer-menu > button:hover, .nova-composer-menu > button:focus-visible { background: rgba(255,255,255,.07); color: #f1f0f3; }
+
+.nova-composer-menu > button svg { color: #a6a5ae; flex: 0 0 auto; width: 13px; height: 13px; }
+
+.nova-composer-menu > button kbd { margin-left: auto; color: #85848d; font: inherit; font-size: 9px; }
+
+/* Calm, single-surface composer styling inspired by the compact two-row reference. */
+
+.nova-agent-composer .cockpit-input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 36px !important;
+  max-height: 112px;
+  padding: 6px 3px 7px;
+  border: 0 !important;
+  border-radius: 7px;
+  background: transparent !important;
+  box-shadow: none !important;
+  font-size: 13px;
+  line-height: 1.48;
+  resize: none;
+  color: #f1f0f5;
+  font-weight: 430;
+  letter-spacing: -0.008em;
+}
+
+.nova-agent-composer .cockpit-input::placeholder {
+  color: #6e6d80;
+  font-weight: 430;
+  letter-spacing: -0.008em;
+}
+
+.nova-composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 1px 0 0;
+}
+
+.nova-composer-tools-left, .nova-composer-tools-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.nova-composer-add, .nova-composer-send {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid rgba(255,255,255,.14);
+  border-radius: 50%;
+  background: rgba(255,255,255,.06);
+  color: #d1d0d5;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.nova-composer-add:hover {
+  background: rgba(255,255,255,.07);
+  color: #f1f0f3;
+  border-color: transparent;
+}
+
+.nova-composer-add.has-attachments {
+  color: #eeeef1;
+  border-color: transparent;
+  background: rgba(255,255,255,.08);
+}
+
+.nova-agent-composer .agy-model-trigger,
+.nova-composer-toolbar .perm-trigger {
+  height: 28px;
+  padding-inline: 7px;
+  border-color: transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #bcbac3;
+}
+
+.nova-agent-composer .agy-model-trigger:hover,
+.nova-agent-composer .agy-model-trigger.is-open,
+.nova-composer-toolbar .perm-trigger:hover,
+.nova-composer-toolbar .perm-trigger.is-open {
+  border-color: transparent;
+  background: rgba(255,255,255,.036);
+  color: #eeeef1;
+}
+
+.nova-composer-toolbar .perm-trigger {
+  max-width: 118px;
+}
+
+.nova-agent-composer .agent-provider-trigger {
+  height: 28px;
+  padding-inline: 7px;
+  border-color: transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #bcbac3;
+}
+
+.nova-agent-composer .agent-provider-trigger:hover,
+.nova-agent-composer .agent-provider-trigger.is-open {
+  border-color: transparent;
+  background: rgba(255,255,255,.036);
+  color: #eeeef1;
+}
+
+.agent-provider-menu {
+  position: absolute;
+  z-index: 95;
+  bottom: calc(100% + 7px);
+  left: 0;
+  width: 172px;
+  max-width: min(172px, calc(100vw - 24px));
+  padding: 5px;
+  overflow-y: auto;
+  color: #e8e7eb;
+  background: #141416;
+  border: 1px solid rgba(255,255,255,.11);
+  border-radius: 12px;
+  box-shadow: 0 14px 34px rgba(0,0,0,.52);
+  animation: agyPopIn 110ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.agent-provider-menu.is-portaled { position: fixed; z-index: 99999; bottom: auto; }
+
+/* Phase 1: Slash command & @file autocomplete, live context window meter, and past CLI chat history */
+
+.composer-autocomplete-menu {
+  position: fixed;
+  z-index: 100000;
+  padding: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 12px;
+  background: #141416;
+  color: #e7e6ea;
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.62);
+  overflow-y: auto;
+}
+
+.context-meter-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.context-meter-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #b7b6c0;
+  font-size: 10px;
+  font-weight: 540;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.context-meter-trigger:hover,
+.context-meter-trigger.is-open {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.075);
+  color: #f1f0f4;
+}
+
+.context-meter-trigger.is-warn {
+  border-color: rgba(245, 158, 11, 0.32);
+  color: #fcd34d;
+}
+
+.context-meter-trigger.is-high {
+  border-color: rgba(248, 113, 113, 0.36);
+  color: #fca5a5;
+}
+
+.context-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #34d399;
+  transition: width 160ms ease;
+}
+
+.context-meter-fill.is-warn {
+  background: #fbbf24;
+}
+
+.context-meter-fill.is-high {
+  background: #f87171;
+}
+
+.nova-composer-menu {
+  position: absolute;
+  z-index: 30;
+  left: 0;
+  bottom: calc(100% + 9px);
+  width: 205px;
+  padding: 5px;
+  border: 1px solid rgba(255,255,255,.11);
+  border-radius: 12px;
+  background: #141416;
+  color: #e8e7eb;
+  box-shadow: 0 14px 34px rgba(0,0,0,.52);
+  min-width: 226px;
+}
+
+.nova-composer-menu-sep {
+  height: 1px;
+  margin: 5px 4px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.nova-composer-menu-toggle.is-checked {
+  color: #f4f3f1;
+}
+
+.nova-composer-menu-check {
+  margin-left: auto;
+  color: #f4f3f0 !important;
+}
+
+/* Flush Docked Graphite Composer (zero box-in-box borders) */
+
+.nova-session-composer-dock {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding-top: 0;
+  background: #0b0b0f;
+  border-top: 1px solid rgba(255, 255, 255, 0.065);
+  padding: 10px 16px 12px;
+}
+
+.nova-session-composer-dock .cockpit.newrun .nova-agent-composer,
+.nova-session-agent-cockpit.is-compact .nova-agent-composer {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  transition: box-shadow 140ms ease, background 140ms ease;
+  gap: 0;
+  border-color: rgba(255,255,255,.105);
+}
+
+.nova-session-composer-dock .cockpit.newrun:focus-within .nova-agent-composer,
+.nova-session-agent-cockpit.is-compact:focus-within .nova-agent-composer {
+  border-color: rgba(255,255,255,.13);
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+}
+
+.nova-composer-add {
+  border-color: transparent;
+  background: transparent;
+  color: #9c9ba9;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 0;
+}
+
+.nova-composer-add:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: transparent;
+  color: #f4f3f0;
+}
+
+.nova-composer-tools-left {
+  gap: 4px;
+}
+
+/* Unified Composer Ghost Controls — Usage & Context match Model Picker 1:1 */
+
+.agent-usage-trigger,
+.context-meter-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #bcbac3;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 540;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.agent-usage-trigger.has-metric,
+.agent-usage-trigger.has-metric.tone-ok,
+.agent-usage-trigger.has-metric.tone-warn,
+.agent-usage-trigger.has-metric.tone-low,
+.context-meter-trigger.is-warn,
+.context-meter-trigger.is-high {
+  border-color: transparent;
+  background: transparent;
+}
+
+.agent-usage-trigger:hover,
+.agent-usage-trigger.is-open,
+.agent-usage-trigger.has-metric:hover,
+.agent-usage-trigger.has-metric.is-open,
+.context-meter-trigger:hover,
+.context-meter-trigger.is-open {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.036);
+  color: #eeeef1;
+}
+
+.agent-usage-trigger > svg:first-child,
+.context-meter-trigger > svg:first-child {
+  flex: 0 0 auto;
+  color: #a6a4b0;
+}
+
+.agent-usage-trigger > svg:last-child,
+.context-meter-trigger > svg:last-child {
+  flex: 0 0 auto;
+  color: #85848d;
+  transition: transform 140ms ease, color 120ms ease;
+}
+
+.agent-usage-trigger > svg:last-child.is-open,
+.context-meter-trigger > svg:last-child.is-open {
+  transform: rotate(180deg);
+  color: #d4d4d8;
+}
+
+.agent-usage-badge.tone-warn,
+.context-meter-trigger.is-warn {
+  color: #fcd34d;
+}
+
+.agent-usage-badge.tone-low,
+.context-meter-trigger.is-high {
+  color: #fca5a5;
+}
+
+.agent-usage-trigger.has-metric.tone-warn > svg:first-child,
+.context-meter-trigger.is-warn > svg:first-child {
+  color: #fbbf24;
+}
+
+.agent-usage-trigger.has-metric.tone-low > svg:first-child,
+.context-meter-trigger.is-high > svg:first-child {
+  color: #fca5a5;
+}
+
+.context-meter-ring-track {
+  stroke: rgba(255, 255, 255, 0.18);
+}
+
+.context-meter-ring-fill {
+  stroke: currentColor;
+  transition: stroke-dashoffset 180ms ease;
+}
+
+.nova-composer-send {
+  border-color: transparent;
+  background: #f4f3f0;
+  color: #08080b;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 0;
+  box-shadow: none;
+  transition:
+    background 130ms ease,
+    color 130ms ease,
+    border-color 130ms ease,
+    transform 110ms ease;
+}
+
+.nova-composer-send:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: #ffffff;
+}
+
+.nova-composer-send:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.nova-composer-send:disabled {
+  opacity: 1;
+  cursor: default;
+  border: 1px solid rgba(255, 255, 255, 0.065);
+  background: rgba(255, 255, 255, 0.045);
+  color: #5b5a6c;
+  box-shadow: none;
+  transform: none;
+}
+
+.nova-composer-stop {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid rgba(248, 113, 113, 0.28);
+  border-radius: 999px;
+  background: rgba(248, 113, 113, 0.12);
+  color: #fca5a5;
+  cursor: pointer;
+  transition: background 130ms ease, border-color 130ms ease, color 130ms ease, transform 110ms ease;
+}
+
+.nova-composer-stop:hover {
+  background: rgba(248, 113, 113, 0.22);
+  border-color: rgba(248, 113, 113, 0.44);
+  color: #fecaca;
+}
+
+.nova-composer-stop:active {
+  transform: scale(0.94);
+}
+
+.nova-popover-heading,
+.model-effort-heading {
+  border-bottom-color: var(--nova-overlay-divider);
+  color: #848394;
+}
+
+.context-meter-menu {
+  position: fixed;
+  z-index: 100000;
+  width: 244px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.context-meter-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #a6a5b4;
+}
+
+.context-meter-header strong {
+  color: #f4f3f0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.context-meter-track {
+  height: 5px;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.075);
+  overflow: hidden;
+}
+
+.context-meter-stats {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: #7f7e8e;
+}
+
+.nova-composer-menu > button.nova-select-trigger.nova-composer-menu-select {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  height: auto;
+  min-height: 29px;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #c9c8cf;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 550;
+  text-align: left;
+}
+
+.nova-composer-menu > button.nova-select-trigger.nova-composer-menu-select:hover:not(:disabled),
+.nova-composer-menu > button.nova-select-trigger.nova-composer-menu-select.is-open,
+.nova-composer-menu > button.nova-select-trigger.nova-composer-menu-select:focus-visible {
+  border-color: transparent;
+  background: var(--nova-overlay-hover);
+  color: #f4f3f0;
+}
+
+.nova-composer-menu > button.nova-select-trigger.nova-composer-menu-select .nova-select-chev {
+  width: 12px;
+  height: 12px;
+  color: #85848d;
+  margin-left: auto;
+}
+
+.nova-session-composer-dock:not(.nova-session-composer-dock-empty) {
+  margin: 0;
+  padding: 10px 16px 12px;
+  border: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.065);
+  border-radius: 0;
+  background: var(--bg-surface);
+  transition: border-color 140ms ease;
+}
+
+.nova-session-composer-dock:not(.nova-session-composer-dock-empty):focus-within {
+  border-top-color: rgba(255, 255, 255, 0.13);
+}
+
+.nova-session-composer-dock.nova-session-composer-dock-empty {
+  border-top: 0;
+  background: #0b0b0f;
+  padding: 8px 16px;
+  display: flex;
+  align-items: center;
+  min-height: 88px;
+  height: auto;
+  flex: 0 0 auto;
+}
+
+.nova-session-composer-dock-empty > .cockpit {
+  width: 100%;
+  min-width: 0;
+}
