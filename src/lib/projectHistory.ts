@@ -1,14 +1,10 @@
+import { normalizePathKey, pathBasename } from "./pathUtils";
+
 const RECENT_PROJECTS_KEY = "nova_recent_projects_v2";
 const PROJECT_DELETED_CUTOFFS_KEY = "nova_deleted_project_cutoffs";
 
 export function normalizeProjectPathKey(rawPath: string): string {
-  return rawPath
-    .trim()
-    .replace(/^\\\\\?\\/, "")
-    .replace(/^\/\/\?\//, "")
-    .replace(/\\/g, "/")
-    .replace(/\/+$/, "")
-    .toLowerCase();
+  return normalizePathKey(rawPath);
 }
 
 export function isInternalChatSandboxPath(rawPath: string): boolean {
@@ -101,9 +97,7 @@ export function writeRecentProjectPaths(paths: string[]): void {
 }
 
 export function workspaceLabelFromPath(rawPath: string): string {
-  const cleaned = rawPath.trim().replace(/[\\/]+$/, "");
-  if (!cleaned) return "";
-  return cleaned.split(/[\\/]/).filter(Boolean).pop() || cleaned;
+  return pathBasename(rawPath);
 }
 
 const HIDDEN_HISTORY_SESSIONS_KEY = "nova_hidden_history_session_ids";
@@ -120,16 +114,4 @@ export function readHiddenHistorySessionIds(): Set<string> {
   } catch {
     return new Set();
   }
-}
-
-export function hideHistorySessionIds(sessionIds: readonly string[]): Set<string> {
-  const next = readHiddenHistorySessionIds();
-  for (const id of sessionIds) {
-    const clean = id.trim();
-    if (clean) next.add(clean);
-  }
-  try {
-    localStorage.setItem(HIDDEN_HISTORY_SESSIONS_KEY, JSON.stringify([...next]));
-  } catch {}
-  return next;
 }

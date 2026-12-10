@@ -4,6 +4,7 @@ import { ChevronDown, Gauge, LogIn, RefreshCw } from "lucide-react";
 import { AgentDefaultConfig, AgentDescriptor, AgentUsageSnapshot } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { notifyIslandPopoverSelect } from "../lib/islandHover";
+import { formatRelativeTime } from "../lib/timeFormat";
 import { groupUsageWindows } from "../agents/registry";
 import {
   invalidateAndRefreshAgentUsage,
@@ -37,15 +38,6 @@ export function formatResetCountdown(
   const days = Math.floor(hours / 24);
   const remHours = hours % 24;
   return { short: remHours > 0 ? `${days}d ${remHours}h` : `${days}d`, full };
-}
-
-export function formatFetchedAge(fetchedAt: number): string {
-  if (!fetchedAt) return "";
-  const sec = Math.max(0, Math.floor((Date.now() - fetchedAt) / 1000));
-  if (sec < 15) return "Just now";
-  if (sec < 60) return `${sec}s ago`;
-  const mins = Math.floor(sec / 60);
-  return `${mins}m ago`;
 }
 
 /**
@@ -305,7 +297,9 @@ export const AgentUsagePopover: React.FC<{
                 </strong>
               </div>
               <span className="agent-usage-age">
-                {liveUsage && fetchedAt > 0 && !loading ? formatFetchedAge(fetchedAt) : ""}
+                {liveUsage && fetchedAt > 0 && !loading
+                  ? formatRelativeTime(fetchedAt, { style: "fetched" })
+                  : ""}
               </span>
               {liveUsage && (
                 <button

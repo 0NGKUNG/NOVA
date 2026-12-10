@@ -3,13 +3,12 @@ import { FolderOpen } from "lucide-react";
 import { NovaSnapshot } from "../types";
 import { novaApi } from "../lib/novaClient";
 import { withNativeDialog } from "../lib/nativeDialog";
-import { Nova } from "./Nova";
 
 export const ProjectSelectHero: React.FC<{
   snapshot: NovaSnapshot;
   compact?: boolean;
   onSelectWorkspace?: (path: string) => void | Promise<void>;
-}> = ({ snapshot, compact = false, onSelectWorkspace }) => {
+}> = ({ compact = true, onSelectWorkspace }) => {
   const [notice, setNotice] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
 
@@ -52,33 +51,18 @@ export const ProjectSelectHero: React.FC<{
   return (
     <section
       className={`project-select-hero ${compact ? "compact" : ""}`}
-      aria-labelledby={!compact ? "project-select-title" : undefined}
-      aria-label={compact ? "Select a project" : undefined}
+      aria-label="Select a project"
     >
-      {!compact && (
-        <>
-          <div className="project-select-orb-frame">
-            <Nova state="idle" size={76} soundEnabled={snapshot.settings.soundEnabled} />
-          </div>
-          <div className="project-select-status">
-            <span className="hub-empty-status-dot" /> READY WHEN YOU ARE
-          </div>
-          <div className="project-select-copy">
-            <h2 id="project-select-title">Choose a project</h2>
-            <p>Select a project folder to open it in Antigravity.</p>
-          </div>
-        </>
-      )}
       <div className={`project-select-controls ${compact ? "is-compact" : ""}`}>
         <button
           type="button"
-          className={`nova-btn ${compact ? "nova-btn-ghost nova-btn-xs is-compact" : "nova-btn-primary"} project-select-button`}
+          className={`nova-btn nova-btn-primary nova-btn-xs ${compact ? "is-compact" : ""} project-select-button`}
           aria-label={opening ? "Opening project folder" : "Choose project folder"}
           title={opening ? "Opening project folder" : "Choose project folder"}
           onClick={() => void chooseProject()}
           disabled={opening}
         >
-          <FolderOpen size={compact ? 15 : 15} />
+          <FolderOpen size={14} />
           {opening ? "Opening…" : compact ? "Select project" : "Choose project folder"}
         </button>
       </div>

@@ -11,14 +11,8 @@ import {
   Cloud,
   Copy,
   CornerDownLeft,
-  File as FileIcon,
-  FileCode2,
-  FileText,
-  Folder,
   FolderOpen,
   FolderPlus,
-  GitBranch,
-  GitFork,
   MessageSquare,
   Paperclip,
   Pencil,
@@ -30,7 +24,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  AgentDescriptor,
   AgentProvider,
   AgentSession,
   InlineShellResult,
@@ -40,9 +33,8 @@ import {
 import { novaApi } from "../lib/novaClient";
 import { notifyIslandPopoverSelect } from "../lib/islandHover";
 import { openNativeFilePicker, withNativeDialog } from "../lib/nativeDialog";
-import {
-  workspaceLabelFromPath,
-} from "../lib/projectHistory";
+import { autoResizeTextarea } from "../lib/domUtils";
+import { pathBasename } from "../lib/pathUtils";
 import {
   encodeModelSelection,
   getAgentDescriptor,
@@ -63,17 +55,20 @@ import {
   AGENT_DROP_FILES_EVENT,
   AttachedFileItem,
   MAX_ATTACHED_FILES,
+  MAX_IMAGE_BYTES,
   consumePendingDroppedFiles,
   extractFilesFromDataTransfer,
-  formatFileSize,
   isSupportedImageFile,
   readFileAsDataUrl,
   readFilesToAttachments,
 } from "../lib/fileAttachments";
+import { AttachedImageItem, AttachmentStrip } from "./composer/AttachmentStrip";
+import { PermissionPresetPicker } from "./composer/PermissionPresetPicker";
+import { AgentProviderPicker } from "./composer/AgentProviderPicker";
+import { WorktreePicker } from "./composer/WorktreePicker";
+import { ComposerAutocompleteMenu, ComposerTrigger } from "./composer/ComposerAutocompleteMenu";
 
-type ComposerTrigger =
-  | { kind: "slash"; query: string; start: number; end: number }
-  | { kind: "file"; query: string; start: number; end: number };
+export { type AttachedImageItem, AttachmentStrip } from "./composer/AttachmentStrip";
 
 function detectComposerTrigger(value: string, caret: number): ComposerTrigger | null {
   const pos = Math.max(0, Math.min(caret, value.length));
@@ -116,436 +111,12 @@ const NOVA_CLIENT_COMMANDS: SlashOptionItem[] = [
 
 export { isSupportedImageFile };
 
-export interface AttachedImageItem {
-  id: string;
-  dataUrl: string;
-  name: string;
-}
-
 export async function fileToDataUrl(file: File): Promise<string | null> {
-  if (!isSupportedImageFile(file) || file.size <= 0 || file.size > 20 * 1024 * 1024) {
+  if (!isSupportedImageFile(file) || file.size <= 0 || file.size > MAX_IMAGE_BYTES) {
     return null;
   }
   return readFileAsDataUrl(file);
 }
-
-function autoResizeComposerTextarea(el: HTMLTextAreaElement | null, minHeight: number) {
-  if (!el) return;
-  el.style.height = "auto";
-  el.style.height = `${Math.min(112, Math.max(minHeight, el.scrollHeight))}px`;
-}
-
-
-const CODE_CHIP_EXT_RE =
-  /\.(ts|tsx|js|jsx|mjs|cjs|mts|cts|rs|py|go|java|kt|c|h|cc|cpp|hpp|cs|swift|rb|php|html?|css|scss|json|ya?ml|toml|sql|sh|ps1|xml|svg)$/i;
-
-export const AttachmentStrip: React.FC<{
-  images: AttachedImageItem[];
-  files?: AttachedFileItem[];
-  onRemove: (id: string) => void;
-  onRemoveFile?: (id: string) => void;
-}> = ({ images, files = [], onRemove, onRemoveFile }) => {
-  if (images.length === 0 && files.length === 0) return null;
-  return (
-    <div className="cockpit-attachments">
-      {images.map((img) => (
-        <div key={img.id} className="cockpit-thumb-card" title={img.name}>
-          <img src={img.dataUrl} alt={img.name} className="cockpit-thumb-img" />
-          <span className="cockpit-thumb-name">{img.name}</span>
-          <button
-            type="button"
-            className="cockpit-thumb-remove"
-            onClick={() => onRemove(img.id)}
-            title="Remove image"
-          >
-            <X size={11} />
-          </button>
-        </div>
-      ))}
-      {files.map((f) => {
-        const isCode = CODE_CHIP_EXT_RE.test(f.name);
-        return (
-          <div
-            key={f.id}
-            className="cockpit-file-card"
-            title={`${f.name} (${formatFileSize(f.size)})`}
-          >
-            {isCode ? (
-              <FileCode2 size={13} className="cockpit-file-icon" />
-            ) : f.kind === "text" ? (
-              <FileText size={13} className="cockpit-file-icon" />
-            ) : (
-              <FileIcon size={13} className="cockpit-file-icon" />
-            )}
-            <span className="cockpit-thumb-name">{f.name}</span>
-            <span className="cockpit-file-size">{formatFileSize(f.size)}</span>
-            <button
-              type="button"
-              className="cockpit-thumb-remove"
-              onClick={() => (onRemoveFile ?? onRemove)(f.id)}
-              title="Remove file"
-            >
-              <X size={11} />
-            </button>
-          </div>
-        );
-      })}
-    </div>
-  );
-};
-
-interface PermissionChoice<T extends string> {
-  id: T;
-  label: string;
-  hint: string;
-}
-
-const PermissionPresetPicker = <T extends string>({
-  value,
-  options,
-  ariaLabel,
-  className = "",
-  onOpen,
-  onSelect,
-}: {
-  value: T;
-  options: PermissionChoice<T>[];
-  ariaLabel: string;
-  className?: string;
-  onOpen?: () => void;
-  onSelect: (value: T) => void;
-}) => {
-  const [open, setOpen] = useState(false);
-  const pickerRef = useRef<HTMLDivElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-  const currentOption = options.find((o) => o.id === value) ?? options[0];
-
-  const position = useIslandPopover({
-    open,
-    onClose: () => setOpen(false),
-    containerRef: pickerRef,
-    menuRef,
-    measureWidth: () => menuRef.current?.offsetWidth || 310,
-    measureHeight: () =>
-      Math.min(340, menuRef.current?.scrollHeight ?? options.length * 54 + 14),
-    minHeight: 90,
-    gap: 7,
-    margin: 8,
-    preferMoreSpace: true,
-    deps: [options.length],
-  });
-
-  if (!currentOption) return null;
-
-  return (
-    <div className={`perm-pill ${className}`} ref={pickerRef}>
-      <button
-        type="button"
-        className={`perm-trigger ${open ? "is-open" : ""}`}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        title={currentOption.hint}
-        onClick={() =>
-          setOpen((wasOpen) => {
-            if (!wasOpen) onOpen?.();
-            return !wasOpen;
-          })
-        }
-      >
-        <span>{currentOption.label}</span>
-        <ChevronDown size={11} />
-      </button>
-      {open &&
-        createPortal(
-          <div
-            ref={menuRef}
-            className="perm-menu is-portaled"
-            data-nova-island-hover-region={position ? "true" : undefined}
-            style={{
-              top: `${position?.top ?? -10000}px`,
-              left: `${position?.left ?? 8}px`,
-              maxHeight: position ? `${position.maxHeight}px` : undefined,
-              visibility: position ? "visible" : "hidden",
-            }}
-            role="listbox"
-            aria-label={ariaLabel}
-          >
-            {options.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                role="option"
-                aria-selected={value === option.id}
-                className={`perm-menu-option ${value === option.id ? "is-selected" : ""}`}
-                title={option.hint}
-                onClick={(event) => {
-                  notifyIslandPopoverSelect(event);
-                  onSelect(option.id);
-                  setOpen(false);
-                }}
-              >
-                <span className="perm-option-copy">
-                  <span>{option.label}</span>
-                  <small>{option.hint}</small>
-                </span>
-                <span className="perm-option-check">
-                  {value === option.id ? <Check size={12} /> : null}
-                </span>
-              </button>
-            ))}
-          </div>,
-          document.body
-        )}
-    </div>
-  );
-};
-
-const AgentProviderPicker: React.FC<{
-  agents: AgentDescriptor[];
-  value: AgentProvider;
-  onChange: (provider: AgentProvider) => void;
-  onOpen?: () => void;
-}> = ({ agents, value, onChange, onOpen }) => {
-  const [open, setOpen] = useState(false);
-  const pickerRef = useRef<HTMLDivElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-
-  const selected = agents.find((a) => a.id === value) ?? agents[0];
-  const position = useIslandPopover({
-    open,
-    onClose: () => setOpen(false),
-    containerRef: pickerRef,
-    menuRef,
-    triggerSelector: ".agent-provider-trigger",
-    measureWidth: () => menuRef.current?.offsetWidth || 236,
-    measureHeight: () => menuRef.current?.scrollHeight || 42 + agents.length * 36,
-    minHeight: 82,
-    gap: 7,
-    margin: 8,
-    preferMoreSpace: true,
-    deps: [agents.length],
-  });
-
-  if (!selected) return null;
-
-  return (
-    <div className="agent-provider-picker" ref={pickerRef}>
-      <button
-        type="button"
-        className={`agent-provider-trigger ${open ? "is-open" : ""}`}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        title="Choose the CLI for this new chat"
-        onClick={() =>
-          setOpen((wasOpen) => {
-            if (!wasOpen) onOpen?.();
-            return !wasOpen;
-          })
-        }
-      >
-        <AgentBrandIcon descriptor={selected} />
-        <span>{selected.displayName}</span>
-        <ChevronDown size={10} className={open ? "is-open" : ""} />
-      </button>
-      {open &&
-        createPortal(
-          <div
-            ref={menuRef}
-            className="agent-provider-menu is-portaled"
-            data-nova-island-hover-region={position ? "true" : undefined}
-            style={{
-              top: `${position?.top ?? -10000}px`,
-              left: `${position?.left ?? 8}px`,
-              maxHeight: position ? `${position.maxHeight}px` : undefined,
-              visibility: position ? "visible" : "hidden",
-            }}
-            role="listbox"
-            aria-label="Choose CLI agent"
-          >
-            <div className="nova-popover-heading" role="presentation">
-              Agent
-            </div>
-            {agents.map((agent) => {
-              const isSelected = value === agent.id;
-              return (
-                <button
-                  key={agent.id}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  disabled={!agent.available}
-                  title={!agent.available ? `${agent.displayName} not found` : undefined}
-                  className={`agent-provider-option ${isSelected ? "is-selected" : ""} ${!agent.available ? "is-disabled" : ""}`}
-                  onClick={(event) => {
-                    if (!agent.available) return;
-                    notifyIslandPopoverSelect(event);
-                    onChange(agent.id);
-                    setOpen(false);
-                  }}
-                >
-                  <span className="agent-provider-option-icon" aria-hidden="true">
-                    <AgentBrandIcon descriptor={agent} />
-                  </span>
-                  <span className="agent-provider-option-copy">{agent.displayName}</span>
-                  {isSelected && <Check size={13} className="agent-provider-option-check" />}
-                </button>
-              );
-            })}
-          </div>,
-          document.body
-        )}
-    </div>
-  );
-};
-
-const WorktreePicker: React.FC<{
-  workspaceName: string;
-  currentBranch?: string | null;
-  enabled: boolean;
-  branch: string;
-  onToggle: (enabled: boolean) => void;
-  onBranchChange: (branch: string) => void;
-  onOpen?: () => void;
-  onDone?: () => void;
-}> = ({
-  workspaceName,
-  currentBranch,
-  enabled,
-  branch,
-  onToggle,
-  onBranchChange,
-  onOpen,
-  onDone,
-}) => {
-  const [open, setOpen] = useState(false);
-  const pickerRef = useRef<HTMLDivElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-  const branchInputRef = useRef<HTMLInputElement | null>(null);
-
-  const position = useIslandPopover({
-    open,
-    onClose: () => setOpen(false),
-    containerRef: pickerRef,
-    menuRef,
-    triggerSelector: ".composer-wt-toggle",
-    measureWidth: () => menuRef.current?.offsetWidth || 246,
-    measureHeight: () => menuRef.current?.scrollHeight || (enabled ? 186 : 126),
-    minHeight: 96,
-    gap: 7,
-    margin: 8,
-    preferMoreSpace: true,
-    deps: [enabled, currentBranch, workspaceName],
-  });
-
-  const baseLabel = currentBranch?.trim() || "Current checkout";
-  const triggerLabel = enabled
-    ? branch.trim() || "New Worktree"
-    : currentBranch?.trim() || "Local";
-
-  return (
-    <div className="composer-wt-picker" ref={pickerRef}>
-      <button
-        type="button"
-        className={`composer-wt-toggle ${open ? "is-open" : ""} ${enabled ? "is-active" : ""}`}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-pressed={enabled}
-        title={
-          enabled
-            ? `Isolated worktree active${branch.trim() ? ` (${branch.trim()})` : " (auto branch)"}`
-            : `Checkout branch: ${baseLabel}`
-        }
-        onClick={() =>
-          setOpen((wasOpen) => {
-            if (!wasOpen) onOpen?.();
-            return !wasOpen;
-          })
-        }
-      >
-        {enabled ? <GitFork size={12} /> : <GitBranch size={12} />}
-        <span className="composer-wt-trigger-label">{triggerLabel}</span>
-        <ChevronDown size={10} className={open ? "is-open" : ""} />
-      </button>
-      {open &&
-        createPortal(
-          <div
-            ref={menuRef}
-            className="perm-menu composer-wt-menu is-portaled"
-            data-nova-island-hover-region={position ? "true" : undefined}
-            style={{
-              top: `${position?.top ?? -10000}px`,
-              left: `${position?.left ?? 8}px`,
-              maxHeight: position ? `${position.maxHeight}px` : undefined,
-              visibility: position ? "visible" : "hidden",
-            }}
-            role="dialog"
-            aria-label="Workspace checkout"
-          >
-            <div className="composer-wt-repo-header" role="presentation">
-              <Folder size={13} />
-              <span title={workspaceName}>{workspaceName}</span>
-            </div>
-            <button
-              type="button"
-              className={`composer-wt-option ${!enabled ? "is-selected" : ""}`}
-              onClick={(event) => {
-                notifyIslandPopoverSelect(event);
-                onToggle(false);
-                setOpen(false);
-              }}
-            >
-              <GitBranch size={13} className="composer-wt-opt-icon" />
-              <span className="composer-wt-opt-copy">
-                <span className="composer-wt-opt-title">{baseLabel}</span>
-              </span>
-              <span className="composer-wt-opt-check">{!enabled ? <Check size={13} /> : null}</span>
-            </button>
-            <div className="composer-wt-divider" role="separator" />
-            <button
-              type="button"
-              className={`composer-wt-option is-multiline ${enabled ? "is-selected" : ""}`}
-              onClick={() => {
-                onToggle(true);
-                window.requestAnimationFrame(() => branchInputRef.current?.focus());
-              }}
-            >
-              <GitFork size={13} className="composer-wt-opt-icon" />
-              <span className="composer-wt-opt-copy">
-                <span className="composer-wt-opt-title">Work in a New Worktree</span>
-                <small className="composer-wt-opt-sub">Keeps your checkout untouched</small>
-              </span>
-              <span className="composer-wt-opt-check">{enabled ? <Check size={13} /> : null}</span>
-            </button>
-            {enabled && (
-              <>
-                <div className="composer-wt-divider" role="separator" />
-                <div className="composer-wt-branch-field">
-                  <input
-                    id="nova-wt-branch-input"
-                    ref={branchInputRef}
-                    type="text"
-                    className="nova-input composer-wt-branch-input"
-                    placeholder="Optional branch name (auto)"
-                    aria-label="Worktree branch name"
-                    value={branch}
-                    onChange={(e) => onBranchChange(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === "Escape") {
-                        e.preventDefault();
-                        setOpen(false);
-                        onDone?.();
-                      }
-                    }}
-                  />
-                </div>
-              </>
-            )}
-          </div>,
-          document.body
-        )}
-    </div>
-  );
-};
 
 interface UnifiedComposerProps {
   snapshot: NovaSnapshot;
@@ -731,7 +302,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       setImages(initialImages.slice(0, MAX_ATTACHED_FILES));
     }
     window.requestAnimationFrame(() => {
-      autoResizeComposerTextarea(inputRef.current, compact ? 42 : 48);
+      autoResizeTextarea(inputRef.current, compact ? 42 : 48, 112);
       inputRef.current?.focus({ preventScroll: true });
     });
   }, [initialPrompt, initialPromptSeq, initialImages, compact]);
@@ -825,7 +396,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
   const cliOk = descriptor.available;
   const caps = descriptor.capabilities;
   const effectiveWs = isNewChat ? ws : session?.workspacePath ?? ws;
-  const effectiveWsLabel = workspaceLabelFromPath(effectiveWs || "") || effectiveWs || "Workspace";
+  const effectiveWsLabel = pathBasename(effectiveWs || "", effectiveWs || "Workspace");
   const snapshotBranch = useMemo(() => {
     const cleanTarget = (effectiveWs || "").trim().toLowerCase();
     if (!cleanTarget) return null;
@@ -1023,7 +594,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
       if (!el) return;
       el.focus({ preventScroll: true });
       el.setSelectionRange(nextCaret, nextCaret);
-      autoResizeComposerTextarea(el, minTextareaH);
+      autoResizeTextarea(el, minTextareaH, 112);
     });
   };
   const minTextareaH = compact || isNewChat ? 24 : 30;
@@ -1350,7 +921,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
           <div className="project-picker-selection">
             <FolderOpen size={17} />
             <span className={ws ? "has-project" : ""} title={ws || undefined}>
-              {ws ? workspaceLabelFromPath(ws) || ws : "No project selected"}
+              {ws ? pathBasename(ws, ws) : "No project selected"}
             </span>
           </div>
           <button
@@ -1558,7 +1129,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
                         const el = inputRef.current;
                         if (el) {
                           el.focus({ preventScroll: true });
-                          autoResizeComposerTextarea(el, minTextareaH);
+                          autoResizeTextarea(el, minTextareaH, 112);
                         }
                       });
                     }}
@@ -1625,7 +1196,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
           {!btwCard.loading && (
             <div className="composer-btw-body">
               {btwCard.error ? (
-                <span style={{ color: "#fca5a5" }}>{btwCard.error}</span>
+                <span className="composer-btw-error">{btwCard.error}</span>
               ) : (
                 btwCard.answer
               )}
@@ -1720,10 +1291,10 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
           {extraDirs.map((dir) => (
             <span key={dir} className="composer-option-chip" title={`--add-dir ${dir}`}>
               <FolderPlus size={11} />
-              <span>{workspaceLabelFromPath(dir)}</span>
+              <span>{pathBasename(dir, dir)}</span>
               <button
                 type="button"
-                aria-label={`Remove extra folder ${workspaceLabelFromPath(dir)}`}
+                aria-label={`Remove extra folder ${pathBasename(dir, dir)}`}
                 onClick={() =>
                   setExtraDirs((prev) =>
                     prev.filter((d) => d.toLowerCase() !== dir.toLowerCase())
@@ -1777,7 +1348,7 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
               setText(e.target.value);
               setCaretPos(e.target.selectionStart ?? e.target.value.length);
               setAutocompleteDismissed(false);
-              autoResizeComposerTextarea(e.currentTarget, minTextareaH);
+              autoResizeTextarea(e.currentTarget, minTextareaH, 112);
             }}
             onClick={(e) => {
               setCaretPos(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
@@ -1827,87 +1398,20 @@ const UnifiedAgentComposer: React.FC<UnifiedComposerProps> = ({
             }}
           />
 
-          {autocompleteOpen &&
-            createPortal(
-              <div
-                ref={autocompleteMenuRef}
-                className="composer-autocomplete-menu is-portaled"
-                data-nova-island-hover-region={autocompletePosition ? "true" : undefined}
-                style={{
-                  top: `${autocompletePosition?.top ?? -10000}px`,
-                  left: `${autocompletePosition?.left ?? 8}px`,
-                  width: `${Math.max(280, Math.min(440, inputRowRef.current?.offsetWidth ?? 340))}px`,
-                  maxHeight: autocompletePosition ? `${autocompletePosition.maxHeight}px` : undefined,
-                  visibility: autocompletePosition ? "visible" : "hidden",
-                }}
-                role="listbox"
-                aria-label={
-                  activeTrigger?.kind === "slash" ? "Slash commands and skills" : "Workspace files"
-                }
-              >
-                <div className="nova-popover-heading">
-                  {activeTrigger?.kind === "slash"
-                    ? `Commands & Skills (${filteredSlashCommands.length})`
-                    : "Mention Workspace File"}
-                </div>
-                {activeTrigger?.kind === "slash" &&
-                  filteredSlashCommands.map((cmd, idx) => (
-                    <button
-                      key={cmd.name}
-                      type="button"
-                      role="option"
-                      aria-selected={idx === autocompleteIndex}
-                      className={`composer-ac-item ${idx === autocompleteIndex ? "is-active" : ""}`}
-                      onMouseEnter={() => setAutocompleteIndex(idx)}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={(e) => {
-                        notifyIslandPopoverSelect(e);
-                        applyAutocompleteValue(`/${cmd.name} `);
-                      }}
-                    >
-                      <Terminal size={12} className="composer-ac-icon" />
-                      <span className="composer-ac-copy">
-                        <span className="composer-ac-title-row">
-                          <span className="composer-ac-name">/{cmd.name}</span>
-                          {cmd.isNovaClient && <span className="composer-ac-badge">NOVA</span>}
-                        </span>
-                        {cmd.description && (
-                          <small className="composer-ac-desc">{cmd.description}</small>
-                        )}
-                      </span>
-                    </button>
-                  ))}
-
-                {activeTrigger?.kind === "file" &&
-                  fileLoading &&
-                  fileMatches.length === 0 && (
-                    <div className="composer-ac-empty">Searching workspace files…</div>
-                  )}
-
-                {activeTrigger?.kind === "file" &&
-                  fileMatches.map((filePath, idx) => (
-                    <button
-                      key={filePath}
-                      type="button"
-                      role="option"
-                      aria-selected={idx === autocompleteIndex}
-                      className={`composer-ac-item ${idx === autocompleteIndex ? "is-active" : ""}`}
-                      onMouseEnter={() => setAutocompleteIndex(idx)}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={(e) => {
-                        notifyIslandPopoverSelect(e);
-                        applyAutocompleteValue(`@${filePath} `);
-                      }}
-                    >
-                      <FileCode2 size={12} className="composer-ac-icon" />
-                      <span className="composer-ac-copy">
-                        <span className="composer-ac-name">{filePath}</span>
-                      </span>
-                    </button>
-                  ))}
-              </div>,
-              document.body
-            )}
+          {autocompleteOpen && (
+            <ComposerAutocompleteMenu
+              menuRef={autocompleteMenuRef}
+              inputRowWidth={inputRowRef.current?.offsetWidth ?? 340}
+              position={autocompletePosition}
+              activeTrigger={activeTrigger}
+              filteredSlashCommands={filteredSlashCommands}
+              fileLoading={fileLoading}
+              fileMatches={fileMatches}
+              autocompleteIndex={autocompleteIndex}
+              onHoverIndex={setAutocompleteIndex}
+              onSelectValue={applyAutocompleteValue}
+            />
+          )}
         </div>
 
         <div className="nova-composer-toolbar">

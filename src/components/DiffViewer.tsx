@@ -2,6 +2,7 @@ import React from "react";
 import { ExternalLink, FileCode2 } from "lucide-react";
 import { FileDiffPreview } from "../types";
 import { novaApi } from "../lib/novaClient";
+import { pathBasename } from "../lib/pathUtils";
 
 interface DiffViewerProps {
   diff: FileDiffPreview;
@@ -12,7 +13,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({ diff, compact = false })
   const lines = diff.unifiedDiff.split("\n");
   const visibleLines = compact ? lines.slice(0, 28) : lines;
 
-  const shortName = diff.filePath.split(/[/\\]/).pop() || diff.filePath;
+  const shortName = pathBasename(diff.filePath, diff.filePath);
 
   return (
     <div className="nova-diff-box">

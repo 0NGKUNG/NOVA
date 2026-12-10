@@ -1,4 +1,5 @@
 import type { AgentSession, WorkspaceEntry } from "../../types";
+import { pathBasename } from "../../lib/pathUtils";
 
 export type IslandSurfaceMode = "workspace" | "alert";
 export type IslandModuleTabId = "agents" | "chat" | "calendar" | "shelf" | "dev";
@@ -21,8 +22,8 @@ export const PILL_RADIUS = 17;
 export const ALERT_WIDTH = 760;
 export const EXPANDED_WIDTH = 760;
 export const EXPANDED_RADIUS = 24;
-export const MIN_PILL_WIDTH = 152;
-export const PILL_BREATHING_EXTRA_PX = 20;
+export const MIN_PILL_WIDTH = 136;
+export const PILL_BREATHING_EXTRA_PX = 6;
 export const MAX_PILL_WIDTH = 360;
 export const MAX_EXPANDED_HEIGHT = 540;
 export const SHADOW_BASE_W = 880;
@@ -58,7 +59,6 @@ export function resolveWorkspaceLabel(
   return (
     recentWorkspaces?.find((w) => w.path.toLowerCase() === lower)?.name ||
     sessions?.find((s) => s.workspacePath.toLowerCase() === lower)?.workspaceName ||
-    workspacePath.split(/[\\/]/).filter(Boolean).pop() ||
-    workspacePath
+    pathBasename(workspacePath, workspacePath)
   );
 }

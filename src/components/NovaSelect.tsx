@@ -27,7 +27,6 @@ export interface NovaSelectProps {
   placeholder?: string;
   disabled?: boolean;
   className?: string;
-  menuClassName?: string;
   compact?: boolean;
   insideIslandPopover?: boolean;
   leadingIcon?: React.ReactNode;
@@ -67,7 +66,6 @@ export const NovaSelect: React.FC<NovaSelectProps> = ({
   placeholder = "Select…",
   disabled = false,
   className = "",
-  menuClassName = "",
   compact = false,
   insideIslandPopover = false,
   leadingIcon,
@@ -337,7 +335,7 @@ export const NovaSelect: React.FC<NovaSelectProps> = ({
             data-nova-island-hover-region={
               isIslandManaged && coords ? "true" : undefined
             }
-            className={`nova-select-menu is-portaled ${compact ? "is-compact" : ""} ${coords?.dropDown === false ? "is-dropup" : ""} ${menuClassName}`}
+            className={`nova-select-menu is-portaled ${compact ? "is-compact" : ""} ${coords?.dropDown === false ? "is-dropup" : ""}`}
             style={{
               top: `${coords?.top ?? -10000}px`,
               left: `${coords?.left ?? 8}px`,

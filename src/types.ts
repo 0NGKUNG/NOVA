@@ -3,7 +3,6 @@ export interface ProcessAncestor {
   name: string;
 }
 
-export type AgyPermissionPreset = "auto" | "accept-edits" | "default" | "plan" | "full_access";
 export type AgentProvider = "agy" | "codex_cli" | "claude_cli";
 export type AgentModelMode = "cli_default" | "last_used" | "pinned";
 
@@ -573,6 +572,7 @@ export interface NovaSettings {
   hideInScreenShares?: boolean;
   autoKeepAwake?: boolean;
   shelfClipboardMonitor?: boolean;
+  shelfAutoClearSelection?: boolean;
   chat?: ChatSettings;
 }
 
@@ -896,8 +896,6 @@ export interface CodexModelOption {
   supportedEfforts: string[];
   defaultEffort: string;
 }
-
-export type CodexPermissionPreset = "ask" | "smart" | "review" | "full_access";
 
 export interface NovaSnapshot {
   version: string;

@@ -211,7 +211,7 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
                         <span className="nova-noti-dot is-urgent" aria-hidden="true" />
                         <div className="nova-noti-item-body">
                           <div className="nova-noti-item-top">
-                            <span className="nova-noti-item-title">Needs Your Choice</span>
+                            <span className="nova-noti-item-title">Input needed</span>
                             <span className="nova-noti-pill is-urgent">Action</span>
                           </div>
                           <div className="nova-noti-item-sub">{promptPreview}</div>
@@ -416,7 +416,7 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
                           <div className="nova-noti-item-sub">{f.summary}</div>
                           <div className="nova-noti-item-meta">
                             <Timer size={10} />
-                            <span>Novadoro</span>
+                            <span>Focus</span>
                             <span aria-hidden="true">·</span>
                             <span>{formatRelativeAgo(f.timestampMs, nowMs)}</span>
                           </div>

@@ -1,4 +1,6 @@
 import React, { useEffect, useRef } from "react";
+import { clamp, lerp } from "../lib/islandSpring";
+import { easeInOutCubic, easeOutCubic } from "../lib/pillIndicator";
 import { playSupernovaBootAudio, stopSupernovaBootAudio } from "../lib/soundEngine";
 
 interface SupernovaIntroOverlayProps {
@@ -18,19 +20,7 @@ interface SupernovaIntroOverlayProps {
   onComplete: () => void;
 }
 
-const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-const easeOutCubic = (t: number) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
 const easeOutQuart = (t: number) => 1 - Math.pow(1 - clamp(t, 0, 1), 4);
-const easeInOutCubic = (t: number) => {
-  const x = clamp(t, 0, 1);
-  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
-};
-const easeOutBack = (t: number, overshoot = 1.55) => {
-  const x = clamp(t, 0, 1);
-  const c3 = overshoot + 1;
-  return 1 + c3 * Math.pow(x - 1, 3) + overshoot * Math.pow(x - 1, 2);
-};
 
 // Palette 1: Obsidian + Starlight White + Lavender Violet (#a78bfa) + Sapphire Ice-Blue (#60a5fa)
 const STARDUST = Array.from({ length: 62 }, (_, i) => ({

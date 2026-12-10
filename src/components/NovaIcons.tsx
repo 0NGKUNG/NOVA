@@ -1,5 +1,5 @@
 import React, { useId } from "react";
-import { AGENT_BRAND_LOGO_PATHS } from "../lib/brandLogos";
+import { AGENT_BRAND_LOGO_PATHS } from "../agents/registry";
 import type { AgentDescriptor, AgentProvider } from "../types";
 
 export { AGENT_BRAND_LOGO_PATHS };

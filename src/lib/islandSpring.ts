@@ -41,10 +41,10 @@ export const closeCurve: EaseFn = cubicBezier(0.25, 1, 0.5, 1);
 /** Smooth content reveal curve */
 export const revealCurve: EaseFn = cubicBezier(0.22, 1, 0.36, 1);
 
-export const ISLAND_CLOSE_MS = 300;
-export const ISLAND_OPEN_RESPONSE = 0.30;
+export const ISLAND_CLOSE_MS = 260;
+export const ISLAND_OPEN_RESPONSE = 0.25;
 export const ISLAND_OPEN_DAMPING = 1.0;
-export const ISLAND_CLOSE_RESPONSE = 0.32;
+export const ISLAND_CLOSE_RESPONSE = 0.24;
 export const ISLAND_CLOSE_DAMPING = 1.0;
 
 /**
@@ -81,7 +81,7 @@ export class Spring {
   }
 
   get settled(): boolean {
-    return Math.abs(this.target - this.value) < 0.2 && Math.abs(this.velocity) < 1.2;
+    return Math.abs(this.target - this.value) < 0.08 && Math.abs(this.velocity) < 0.6;
   }
 
   step(dtSeconds: number): void {
