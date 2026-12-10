@@ -1,43 +1,44 @@
-# NOVA — Personal AI Agent Mission Control & Dynamic Island for Windows
+# NOVA
 
-**NOVA** is an Obsidian Instrument Windows desktop companion, Dynamic Island, Smart Approval Engine, Multi-Agent CLI Mission Control, Quick Chat, Calendar, and Focus HUD built on **Tauri v2 (Rust) + React 19 + TypeScript**.
+A lightweight Windows desktop companion and Dynamic Island for managing AI coding agents, quick chat, clipboard/file staging, calendar, focus timer, and local dev tools. Built with **Tauri v2 (Rust)**, **React 19**, and **TypeScript**.
 
-See [INTERVIEW.md](./INTERVIEW.md) for the original 25-decision personalization blueprint.
+## Features
 
-## Highlights
-- **Obsidian Instrument Dynamic Island & Hub Settings** (`#08080b` / `#0b0b0f` / `#0e0e14`):
-  - Critically damped zero-bounce hover springs, magnetic cursor wake, fullscreen app/game suppression, and synthesized WebAudio stereo cues.
-  - Switchable **NOVA** animated core orb + compact idle pill indicator with live agent activity pulses and notification badges.
-  - Strictly contained Tauri v2 security (`withGlobalTauri: false`, strict CSP, localhost-only `:47920` IPC with constant-time token & Origin protection).
-- **Multi-Agent CLI Mission Control (Antigravity, Codex CLI & Claude Code)**:
-  - **Antigravity (`agy`)**: Native `agy acp --stdio` & persistent warm `stream-json` sessions, Orchestrator Planner/Executor role picker, `/btw` side questions, session fork, cloud remote agents, and full Workspace Admin (skills, custom agents, rules, MCP, plugins, desktop app policies, trusted workspaces, & storage).
-  - **OpenAI Codex CLI (`codex`)**: Isolated multi-account `CODEX_HOME` profile switcher with live rate-limit usage windows, service tiers, reversible `notify` hook integration, session token telemetry, and Workspace Admin.
-  - **Anthropic Claude Code (`claude`)**: Isolated multi-account `CLAUDE_CONFIG_DIR` profile switcher, reversible hooks, live inline `Edit`/`Write` diffs, and real-time context window + USD session cost telemetry (`ContextMeterPopover`).
-- **Smart Approvals, Cross-CLI Rewind & Live Queue**:
-  - **1st-Class Hook Relay (`target/release/nova-hook.exe`)**: <100ms fail-open native Rust CLI relay supporting Antigravity, Codex `notify`, and Claude Code hooks with dated config backups.
-  - **Smart Approval Engine**: Command Risk Analyzer, 1-click Scoped Rule Builder, inline unified file-write diff previews, interactive `ask_question` cards, and IDE `file:line` jump.
-  - **Turn Rewind & Live Queue**: Git shadow checkpoints (with diff-replay fallback) for safe turn-level rewind across AGY, Codex, and Claude Code, plus live follow-up message queueing and in-Island past CLI history.
-- **Built-in Daily Companion Modules**:
-  - **Multi-Provider Quick Chat**: Gemini, Anthropic, OpenAI, Groq, OpenRouter, Ollama/LM Studio, plus zero-key CLI relay (`AGY` / `Codex` / `Claude`), personas, and multi-format file/image attachments.
-  - **Persistent Calendar**: Month & Repeat views, tag dots, snoozable lead-time notifications, and Hub preferences.
-  - **Novadoro Focus Timer & Unified Notifications Inbox**: Right-docked Focus timer with Pomodoro cycle tracking and prioritized urgent/completion notifications.
+- **Dynamic Island** — Sits at the top center of your screen and expands on hover or click. Supports pinning, auto-hide in fullscreen apps, hiding from screen shares, and auto keep-awake.
+- **Agents** — Manage Antigravity (`agy`), Codex (`codex`), and Claude Code (`claude`) from one place. Includes multi-account profiles, live tool approvals (`nova-hook.exe`), inline diffs, turn rewind, message queue, past CLI history, and isolated Git worktrees.
+- **Chat** — Fast multi-provider chat (Gemini, Anthropic, OpenAI, Groq, OpenRouter, Ollama/LM Studio, or local CLI relay) with image and file attachments.
+- **Shelf** — Clipboard history and file drop tray with click-to-select batch actions, Quick-View preview, send to Agents or Chat, and native Windows drag-out.
+- **Calendar & Focus** — Repeating events with reminders, a Pomodoro focus timer, and a unified notifications inbox.
+- **Dev** — View and run project scripts, inspect open ports, control Docker containers, check Git status/diffs/worktrees, and track GitHub Actions.
+- **Tools & Security** — Vision Snip screen capture, Settings Hub, and a local-only server on port `47920` with token authentication.
 
-## Quick Commands
+## Requirements
+
+- **Windows 10 / 11** with Microsoft Edge WebView2 (included on Windows 11)
+- **Rust** (stable toolchain with `cargo`) and **Visual Studio C++ Build Tools**
+- **Node.js 20+** and `npm`
+- **Optional CLIs**: `agy`, `codex`, or `claude` for Agents; `git`, `docker`, and `gh` for Dev tools
+
+## Commands
 
 ```powershell
-# Typecheck and run automated test suites
+# Install frontend dependencies
+npm install
+
+# Run in dev mode
+npm run tauri dev
+
+# Run checks and tests
 npx tsc --noEmit
 npm test
 cargo test --workspace
 
-# Build production frontend, release hook relay, and desktop binary
+# Build production binaries
 npm run build
 cargo build --release -p nova-hook
 cargo build --release -p nova
 
-# Launch native Windows Tauri desktop app (Island + Hub + System Tray + Core Server on :47920)
-.\target\debug\nova.exe
-
-# Or run NOVA Core Engine headless (:47920)
-.\target\debug\nova.exe --headless
+# Run desktop app (or headless server only on :47920)
+.\target\release\nova.exe
+.\target\release\nova.exe --headless
 ```
