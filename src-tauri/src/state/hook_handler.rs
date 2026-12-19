@@ -156,11 +156,27 @@ impl AppCore {
                 diff_preview.clone()
             };
 
-            let risk = assess_tool_risk(
+            let mut risk = assess_tool_risk(
                 &tool_name,
                 env.command_line.as_deref(),
                 env.target_file.as_deref(),
             );
+            if env
+                .tool_args
+                .get("BypassSandbox")
+                .and_then(Value::as_bool)
+                == Some(true)
+            {
+                risk.score = risk.score.max(70);
+                if matches!(risk.level.as_str(), "safe" | "low" | "medium") {
+                    risk.level = "high".to_string();
+                }
+                risk.reasons
+                    .push("Runs command outside sandbox (BypassSandbox: true)".to_string());
+                if !risk.tags.iter().any(|t| t == "sandbox-bypass") {
+                    risk.tags.push("sandbox-bypass".to_string());
+                }
+            }
 
             // Reconcile optimistic `pending-*` or linked CLI headless session with its real Antigravity UUID
             let session_pos = g
@@ -1244,16 +1260,17 @@ impl AppCore {
                     }
                 }
             }
-        } else if !is_nova_owned_cli {
-            // External terminal `agy` launched by the user: never hijack its CLI flags or TUI prompts.
+        } else if !is_nova_owned_cli && !agy_approve_enabled {
+            // Approval-in-Island disabled for external CLI `agy`: pass through cleanly.
             self.broadcast_snapshot(None);
             return HookRelayResponse {
                 decision: Some("allow".into()),
                 ..Default::default()
             };
         } else {
-            // Fallback for legacy stream-json NOVA-owned CLI processes (ACP sessions already
-            // returned `"allow"` above so `session/request_permission` is the single source of truth).
+            // Applies to both NOVA-owned CLI processes and external Kitty `agy` CLI sessions
+            // when `agy_approve_in_island` is enabled. (ACP sessions already returned `"allow"`
+            // above so `session/request_permission` remains the single source of truth.)
             match cli_permission_preset.as_str() {
                 "full_access" => {
                     self.broadcast_snapshot(None);

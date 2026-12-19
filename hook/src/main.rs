@@ -184,10 +184,36 @@ fn collect_process_chain() -> Vec<ProcessAncestor> {
 
 #[cfg(not(windows))]
 fn collect_process_chain() -> Vec<ProcessAncestor> {
-    vec![ProcessAncestor {
-        pid: std::process::id(),
-        name: "nova-hook".to_string(),
-    }]
+    let mut chain = Vec::new();
+    let mut pid = std::process::id();
+    for _ in 0..14 {
+        let stat_path = format!("/proc/{pid}/stat");
+        let Ok(raw) = fs::read_to_string(&stat_path) else {
+            break;
+        };
+        let Some(lparen) = raw.find('(') else { break };
+        let Some(rparen) = raw.rfind(')') else { break };
+        let comm = raw[lparen + 1..rparen].to_string();
+        chain.push(ProcessAncestor { pid, name: comm });
+        let rest = raw[rparen + 1..].trim();
+        // Fields after ')': state(0), ppid(1)
+        let ppid = rest
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(0);
+        if ppid <= 1 || ppid == pid {
+            break;
+        }
+        pid = ppid;
+    }
+    if chain.is_empty() {
+        chain.push(ProcessAncestor {
+            pid: std::process::id(),
+            name: "nova-hook".to_string(),
+        });
+    }
+    chain
 }
 
 fn str_field(v: &Value, keys: &[&str]) -> Option<String> {
@@ -384,7 +410,12 @@ fn format_agent_output(agent: &str, event: &str, reply: HookRelayResponse) -> St
             }
         });
         if agent.eq_ignore_ascii_case("antigravity") {
-            let mut out = json!({ "decision": decision });
+            let agy_decision = if decision == "auto_approve" {
+                "allow".to_string()
+            } else {
+                decision
+            };
+            let mut out = json!({ "decision": agy_decision });
             if let Some(reason) = reply.reason {
                 if !reason.is_empty() {
                     out["reason"] = Value::String(reason);
@@ -553,7 +584,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(approved, r#"{"decision":"auto_approve"}"#);
+        assert_eq!(approved, r#"{"decision":"allow"}"#);
 
         let passthrough =
             format_agent_output("antigravity", "PreToolUse", HookRelayResponse::default());
