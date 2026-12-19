@@ -64,7 +64,8 @@ pub fn resolve_cli_flags_for_preset(preset: &str) -> (Option<&'static str>, bool
     }
 }
 
-/// Resolves and caches the installed headless Antigravity CLI (`agy.exe`) path on Windows.
+/// Resolves and caches the installed headless Antigravity CLI path.
+#[cfg(windows)]
 pub fn resolve_cli_path() -> Option<PathBuf> {
     static AGY_CLI_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
     AGY_CLI_PATH
@@ -87,6 +88,26 @@ pub fn resolve_cli_path() -> Option<PathBuf> {
                 }
             }
             resolve_where_binary("agy.exe")
+        })
+        .clone()
+}
+
+#[cfg(not(windows))]
+pub fn resolve_cli_path() -> Option<PathBuf> {
+    static AGY_CLI_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+    AGY_CLI_PATH
+        .get_or_init(|| {
+            if let Some(home) = crate::fs_utils::user_home_dir() {
+                for p in [
+                    home.join(".local").join("bin").join("agy"),
+                    home.join(".gemini").join("antigravity-cli").join("bin").join("agy"),
+                ] {
+                    if p.is_file() {
+                        return Some(p);
+                    }
+                }
+            }
+            resolve_where_binary("agy")
         })
         .clone()
 }

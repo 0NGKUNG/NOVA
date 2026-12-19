@@ -10,13 +10,21 @@ pub fn user_home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// `%LOCALAPPDATA%\NOVA` (created on demand).
+/// `%LOCALAPPDATA%\NOVA` on Windows, `$XDG_DATA_HOME/nova` (`~/.local/share/nova`) on Linux (created on demand).
 pub fn nova_data_dir() -> PathBuf {
+    #[cfg(windows)]
     let mut base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .or_else(|| user_home_dir().map(|p| p.join("AppData\\Local")))
         .unwrap_or_else(std::env::temp_dir);
-    base.push("NOVA");
+
+    #[cfg(not(windows))]
+    let mut base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| user_home_dir().map(|p| p.join(".local").join("share")))
+        .unwrap_or_else(std::env::temp_dir);
+
+    base.push(if cfg!(windows) { "NOVA" } else { "nova" });
     let _ = fs::create_dir_all(&base);
     base
 }
@@ -24,7 +32,11 @@ pub fn nova_data_dir() -> PathBuf {
 pub fn installed_hook_exe_path() -> PathBuf {
     let bin_dir = nova_data_dir().join("bin");
     let _ = fs::create_dir_all(&bin_dir);
-    bin_dir.join("nova-hook.exe")
+    bin_dir.join(if cfg!(windows) {
+        "nova-hook.exe"
+    } else {
+        "nova-hook"
+    })
 }
 
 /// Writes `content` to a sibling `<name>.tmp` file, then swaps it into place.

@@ -235,8 +235,8 @@ pub fn capture_vision_snip() -> Result<Option<(String, String, Option<String>)>,
     }
 }
 
-/// Reads an image from the Windows Clipboard (either raw bitmap pixels or a copied Explorer image file)
-/// and returns `(data_url, filename)` so `Ctrl+V` works even when copying image files from File Explorer.
+/// Reads an image from the system clipboard and returns `(data_url, filename)`.
+#[cfg(windows)]
 pub fn read_clipboard_image_data_url() -> Result<Option<(String, String)>, String> {
     let temp_png = std::env::temp_dir().join(format!("nova-cb-{}.png", uuid::Uuid::new_v4()));
     let path_escaped = temp_png.to_string_lossy().replace('\'', "''");
@@ -317,12 +317,73 @@ pub fn read_clipboard_image_data_url() -> Result<Option<(String, String)>, Strin
     Ok(None)
 }
 
+#[cfg(not(windows))]
+pub fn read_clipboard_image_data_url() -> Result<Option<(String, String)>, String> {
+    let Ok(types_out) = silent_cmd("wl-paste").arg("--list-types").output() else {
+        return Ok(None);
+    };
+    if !types_out.status.success() {
+        return Ok(None);
+    }
+    let types_str = String::from_utf8_lossy(&types_out.stdout);
+    let mime = if types_str.lines().any(|l| l.trim() == "image/png") {
+        "image/png"
+    } else if types_str.lines().any(|l| l.trim() == "image/jpeg") {
+        "image/jpeg"
+    } else {
+        return Ok(None);
+    };
+
+    let Ok(img_out) = silent_cmd("wl-paste").args(["--type", mime]).output() else {
+        return Ok(None);
+    };
+    if !img_out.status.success() || img_out.stdout.is_empty() || img_out.stdout.len() > 20 * 1024 * 1024 {
+        return Ok(None);
+    }
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&img_out.stdout);
+    let ext = if mime == "image/jpeg" { "jpg" } else { "png" };
+    Ok(Some((format!("data:{mime};base64,{b64}"), format!("clipboard.{ext}"))))
+}
+
 pub fn write_clipboard_text(text: &str) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        use std::io::Write;
+        use std::process::Stdio;
+        if let Ok(mut child) = silent_cmd("wl-copy")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            if let Ok(status) = child.wait() {
+                if status.success() {
+                    return Ok(());
+                }
+            }
+        }
+    }
     let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     cb.set_text(text.to_string()).map_err(|e| e.to_string())
 }
 
 pub fn read_clipboard_text() -> Result<Option<String>, String> {
+    #[cfg(not(windows))]
+    {
+        if let Ok(out) = silent_cmd("wl-paste").args(["--no-newline", "--type", "text/plain"]).output() {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout).to_string();
+                if s.is_empty() {
+                    return Ok(None);
+                }
+                return Ok(Some(s));
+            }
+            return Ok(None);
+        }
+    }
     let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     match cb.get_text() {
         Ok(text) => Ok(Some(text)),
