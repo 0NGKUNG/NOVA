@@ -11,20 +11,25 @@ use std::path::{Path, PathBuf};
 /// so hooks survive rebuilds and directory moves without letting a stale release binary
 /// shadow a freshly compiled dev binary.
 pub fn sync_hook_binary() -> PathBuf {
+    const HOOK_BIN: &str = if cfg!(windows) {
+        "nova-hook.exe"
+    } else {
+        "nova-hook"
+    };
     let dest = installed_hook_exe_path();
     let mut candidates: Vec<PathBuf> = Vec::new();
 
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("nova-hook.exe"));
+            candidates.push(dir.join(HOOK_BIN));
         }
     }
     if let Ok(cwd) = env::current_dir() {
-        candidates.push(cwd.join("target").join("release").join("nova-hook.exe"));
-        candidates.push(cwd.join("target").join("debug").join("nova-hook.exe"));
+        candidates.push(cwd.join("target").join("release").join(HOOK_BIN));
+        candidates.push(cwd.join("target").join("debug").join(HOOK_BIN));
         if let Some(parent) = cwd.parent() {
-            candidates.push(parent.join("target").join("release").join("nova-hook.exe"));
-            candidates.push(parent.join("target").join("debug").join("nova-hook.exe"));
+            candidates.push(parent.join("target").join("release").join(HOOK_BIN));
+            candidates.push(parent.join("target").join("debug").join(HOOK_BIN));
         }
     }
 

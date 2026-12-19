@@ -91,6 +91,38 @@ pub fn copy_shelf_item_to_clipboard(id: &str) -> Result<(), String> {
         }
     }
 
+    #[cfg(not(windows))]
+    {
+        if item.kind == "image" {
+            if let Some(ref disk_path) = item.disk_path {
+                if Path::new(disk_path).is_file() {
+                    if let Ok(bytes) = fs::read(disk_path) {
+                        use std::io::Write;
+                        use std::process::Stdio;
+                        let mime = item.mime_type.as_deref().unwrap_or("image/png");
+                        let mut child = crate::agents::silent_std_command("wl-copy")
+                            .args(["--type", mime])
+                            .stdin(Stdio::piped())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .spawn()
+                            .map_err(|e| format!("Failed copying image via wl-copy: {e}"))?;
+                        if let Some(mut stdin) = child.stdin.take() {
+                            let _ = stdin.write_all(&bytes);
+                        }
+                        let status = child
+                            .wait()
+                            .map_err(|e| format!("wl-copy wait failed: {e}"))?;
+                        if status.success() {
+                            finish_shelf_clipboard_write();
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if let Some(ref text) = item.text_content {
         let res = write_clipboard_text(text);
         if res.is_ok() {

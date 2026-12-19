@@ -197,6 +197,7 @@ pub async fn start_core_http_server(
 
     let api = Router::new()
         .route("/health", get(api_health))
+        .route("/events", get(api_events_stream))
         .route("/window/wake", post(api_window_wake))
         .route("/snapshot", get(api_snapshot))
         .route("/hook", post(api_hook))
@@ -714,4 +715,63 @@ async fn handle_ws_client(socket: WebSocket, core: AppCore) {
     }
 
     send_task.abort();
+}
+
+async fn api_events_stream(
+    State(core): State<AppCore>,
+    Extension(_scope): Extension<AuthScope>,
+) -> Response {
+    let rx = core.events_tx.subscribe();
+    let stream = futures_util::stream::unfold(
+        (core, rx, true),
+        |(core, mut rx, first)| async move {
+            if first {
+                let line = format!(
+                    "{}\n",
+                    json!({
+                        "type": "snapshot",
+                        "sound": null,
+                        "data": core.snapshot()
+                    })
+                );
+                return Some((Ok::<String, std::convert::Infallible>(line), (core, rx, false)));
+            }
+
+            match tokio::time::timeout(std::time::Duration::from_secs(25), rx.recv()).await {
+                Ok(Ok(ev)) => {
+                    let line = format!("{ev}\n");
+                    Some((Ok(line), (core, rx, false)))
+                }
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {
+                    let line = format!(
+                        "{}\n",
+                        json!({
+                            "type": "snapshot",
+                            "sound": null,
+                            "data": core.snapshot()
+                        })
+                    );
+                    Some((Ok(line), (core, rx, false)))
+                }
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => None,
+                Err(_) => Some((Ok("{\"type\":\"ping\"}\n".to_string()), (core, rx, false))),
+            }
+        },
+    );
+
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/x-ndjson; charset=utf-8"),
+    );
+    headers.insert(
+        HeaderName::from_static("cache-control"),
+        HeaderValue::from_static("no-store"),
+    );
+    headers.insert(
+        HeaderName::from_static("x-accel-buffering"),
+        HeaderValue::from_static("no"),
+    );
+
+    (StatusCode::OK, headers, axum::body::Body::from_stream(stream)).into_response()
 }

@@ -15,21 +15,31 @@ pub(crate) mod server;
 pub(crate) mod shelf;
 pub(crate) mod state;
 pub(crate) mod system_tools;
+#[cfg(feature = "desktop")]
 mod island_window;
+#[cfg(feature = "desktop")]
 mod window_lifecycle;
 
+#[cfg(feature = "desktop")]
 use island_window::{
     apply_island_capture_exclusion, island_live_fullscreen, place_stage_window,
     reassert_island_topmost, should_reassert_island_topmost, show_island_no_activate,
     spawn_island_hit_tester, IslandStageState,
 };
 use state::AppCore;
+#[cfg(feature = "desktop")]
 use std::sync::atomic::Ordering;
+#[cfg(feature = "desktop")]
 use std::sync::{Arc, Mutex};
+#[cfg(feature = "desktop")]
 use std::time::Duration;
+#[cfg(feature = "desktop")]
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+#[cfg(feature = "desktop")]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+#[cfg(feature = "desktop")]
 use tauri::Manager;
+#[cfg(feature = "desktop")]
 use window_lifecycle::{
     spawn_show_hub_window, terminate_unresponsive_nova_instances, try_wake_existing_instance,
     WakeOutcome, IS_QUITTING,
@@ -70,6 +80,7 @@ pub fn has_interactive_shell_desktop() -> bool {
     true
 }
 
+#[cfg(feature = "desktop")]
 pub fn run() {
     if std::env::args().any(|a| a == "--headless") {
         run_headless();

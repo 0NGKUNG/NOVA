@@ -88,11 +88,19 @@ fn ipc_token_and_port() -> (String, u16) {
         .and_then(|v| v.parse::<u16>().ok())
         .unwrap_or(DEFAULT_PORT);
 
+    #[cfg(windows)]
     let mut base = env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .or_else(|| env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("AppData\\Local")))
         .unwrap_or_else(env::temp_dir);
-    base.push("NOVA");
+
+    #[cfg(not(windows))]
+    let mut base = env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".local").join("share")))
+        .unwrap_or_else(env::temp_dir);
+
+    base.push(if cfg!(windows) { "NOVA" } else { "nova" });
     base.push("ipc.token");
     let token = fs::read_to_string(base)
         .map(|s| s.trim().to_string())

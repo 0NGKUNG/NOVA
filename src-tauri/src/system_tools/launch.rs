@@ -29,6 +29,13 @@ pub fn open_url_or_path(target: &str) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
+        silent_cmd("xdg-open")
+            .arg(trimmed)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Failed to open URL: {e}"))?;
         Ok(())
     }
 }
@@ -128,10 +135,19 @@ pub fn kill_owned_child_tree(pid: u32) -> Result<(), String> {
     if pid <= 4 || pid == std::process::id() {
         return Err("Invalid child PID".to_string());
     }
-    let _ = silent_cmd("taskkill")
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .output()
-        .map_err(|e| format!("Failed to stop headless agent process: {e}"))?;
+    #[cfg(windows)]
+    {
+        let _ = silent_cmd("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .output()
+            .map_err(|e| format!("Failed to stop headless agent process: {e}"))?;
+    }
+    #[cfg(not(windows))]
+    {
+        let pid_str = pid.to_string();
+        let _ = silent_cmd("pkill").args(["-TERM", "-P", &pid_str]).output();
+        let _ = silent_cmd("kill").args(["-TERM", &pid_str]).output();
+    }
     Ok(())
 }
 
@@ -305,8 +321,39 @@ pub fn focus_session_window(chain: &[ProcessAncestor], fallback_workspace: &str)
 }
 
 #[cfg(not(windows))]
-pub fn focus_session_window(_chain: &[ProcessAncestor], _fallback_workspace: &str) -> Result<String, String> {
-    Ok("Window focus is supported on Windows".to_string())
+pub fn focus_session_window(chain: &[ProcessAncestor], fallback_workspace: &str) -> Result<String, String> {
+    let target_pids: std::collections::HashSet<u32> = chain
+        .iter()
+        .filter(|p| !p.name.to_ascii_lowercase().contains("nova-hook"))
+        .map(|p| p.pid)
+        .collect();
+
+    if !target_pids.is_empty() {
+        if let Ok(out) = silent_cmd("hyprctl").args(["clients", "-j"]).output() {
+            if out.status.success() {
+                if let Ok(clients) = serde_json::from_slice::<Vec<serde_json::Value>>(&out.stdout) {
+                    for client in clients {
+                        if let Some(pid) = client.get("pid").and_then(|v| v.as_u64()) {
+                            let pid_u32 = pid as u32;
+                            if target_pids.contains(&pid_u32) {
+                                let _ = silent_cmd("hyprctl")
+                                    .args(["dispatch", "focuswindow", &format!("pid:{pid_u32}")])
+                                    .output();
+                                return Ok("Focused active session window".to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !fallback_workspace.trim().is_empty() {
+        if let Ok(msg) = open_in_editor(fallback_workspace, None, Some("antigravity"), None) {
+            return Ok(msg);
+        }
+    }
+    Ok("No matching Hyprland window found".to_string())
 }
 
 pub fn open_in_explorer(target_path: &str, select_file: bool) -> Result<(), String> {
@@ -336,6 +383,21 @@ pub fn open_in_explorer(target_path: &str, select_file: bool) -> Result<(), Stri
                 .spawn()
                 .map_err(|e| format!("Failed opening Explorer: {e}"))?;
         }
+    }
+    #[cfg(not(windows))]
+    {
+        let dir = if select_file && p.is_file() {
+            p.parent().unwrap_or(p)
+        } else {
+            p
+        };
+        silent_cmd("xdg-open")
+            .arg(dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Failed opening file manager: {e}"))?;
     }
     Ok(())
 }
