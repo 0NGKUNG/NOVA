@@ -122,6 +122,18 @@ pub fn assess_tool_risk(
         let is_local_only_http = (lower.contains("127.0.0.1") || lower.contains("localhost"))
             && !lower.contains("https://");
         let high_markers = [
+            ("sudo ", "Runs command with elevated privileges (`sudo`)", "privilege"),
+            ("pacman ", "Arch system package operation (`pacman`)", "system-pkg"),
+            ("yay ", "AUR package operation (`yay`)", "system-pkg"),
+            ("paru ", "AUR package operation (`paru`)", "system-pkg"),
+            ("systemctl ", "Modifies systemd service state", "service"),
+            ("pkill ", "Terminates running processes (`pkill`)", "process-kill"),
+            ("killall ", "Terminates running processes (`killall`)", "process-kill"),
+            ("chmod ", "Changes filesystem permissions", "fs-perm"),
+            ("chown ", "Changes filesystem ownership", "fs-perm"),
+            ("wget ", "External network transfer (`wget`)", "network"),
+            ("dd ", "Low-level disk/block write (`dd`)", "destructive"),
+            ("mkfs", "Filesystem format command (`mkfs`)", "destructive"),
             ("winget ", "System package installation/modification", "system-pkg"),
             ("choco ", "Chocolatey system package operation", "system-pkg"),
             ("stop-process", "Terminates OS processes", "process-kill"),
@@ -150,6 +162,8 @@ pub fn assess_tool_risk(
 
         // Medium-risk mutation / build / install commands
         let medium_markers = [
+            ("rm ", "Deletes files from disk (`rm`)", "fs-delete"),
+            ("mv ", "Moves or overwrites files (`mv`)", "fs-write"),
             ("npm install", "Installs or modifies Node dependencies", "deps"),
             ("npm.cmd install", "Installs or modifies Node dependencies", "deps"),
             ("pnpm install", "Installs or modifies pnpm dependencies", "deps"),
@@ -198,6 +212,16 @@ pub fn assess_tool_risk(
             "dir",
             "ls",
             "pwd",
+            "cat ",
+            "head ",
+            "tail ",
+            "grep ",
+            "rg ",
+            "find ",
+            "which ",
+            "stat ",
+            "wc ",
+            "uname",
             "echo ",
             "write-output",
         ];
@@ -233,6 +257,7 @@ pub fn assess_tool_risk(
             if lower_fp.contains(".env")
                 || lower_fp.contains("credentials")
                 || lower_fp.contains(".gemini\\config")
+                || lower_fp.contains(".gemini/config")
                 || lower_fp.contains("id_rsa")
             {
                 score = 82;
