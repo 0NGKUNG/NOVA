@@ -161,12 +161,14 @@ impl AppCore {
                 env.command_line.as_deref(),
                 env.target_file.as_deref(),
             );
-            if env
-                .tool_args
-                .get("BypassSandbox")
-                .and_then(Value::as_bool)
-                == Some(true)
-            {
+            let is_bypass_sandbox = ["BypassSandbox", "bypassSandbox", "bypass_sandbox"]
+                .iter()
+                .any(|key| match env.tool_args.get(*key) {
+                    Some(Value::Bool(true)) => true,
+                    Some(Value::String(s)) => s.trim().eq_ignore_ascii_case("true"),
+                    _ => false,
+                });
+            if is_bypass_sandbox {
                 risk.score = risk.score.max(70);
                 if matches!(risk.level.as_str(), "safe" | "low" | "medium") {
                     risk.level = "high".to_string();
@@ -256,6 +258,7 @@ impl AppCore {
                     AgentSession {
                         conversation_id: env.conversation_id.clone(),
                         agent: env.agent.clone(),
+                        created_by_nova: false,
                         runtime_provider: cli_provider,
                         runtime_sandbox: None,
                         runtime_approval: None,
@@ -1303,9 +1306,11 @@ impl AppCore {
                     }
                     true
                 }
-                // `"auto"` / `"plan"`
+                // `"auto"` / `"plan"` — auto-allow verified safe reads & normal workspace edits,
+                // but surface a NOVA Island approval card for non-read-only commands (`score >= 30`)
+                // and any medium/high/critical actions (`score >= 40`).
                 _ => {
-                    if risk.score < 40 {
+                    if risk.score < 40 && !(is_command_tool && risk.score >= 30) {
                         self.broadcast_snapshot(None);
                         return HookRelayResponse {
                             decision: Some("auto_approve".into()),

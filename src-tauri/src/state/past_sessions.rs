@@ -146,6 +146,7 @@ impl AppCore {
             let ids: std::collections::HashSet<String> = g
                 .sessions
                 .iter()
+                .filter(|s| s.created_by_nova)
                 .flat_map(|s| {
                     let mut ids = vec![s.conversation_id.clone()];
                     if let Some(ref cid) = s.cli_conversation_id {
@@ -231,10 +232,17 @@ impl AppCore {
                 .iter_mut()
                 .find(|s| s.conversation_id == sid || s.cli_conversation_id.as_deref() == Some(sid))
             {
+                let promoted = !existing.created_by_nova;
+                existing.created_by_nova = true;
                 if saved_custom_title.is_some() {
                     existing.custom_title = saved_custom_title;
                 }
-                return Ok(existing.clone());
+                let out = existing.clone();
+                drop(g);
+                if promoted {
+                    self.broadcast_snapshot(None);
+                }
+                return Ok(out);
             }
         }
 
@@ -270,6 +278,7 @@ impl AppCore {
             let mut sess = AgentSession {
                 conversation_id: sid.to_string(),
                 agent: "agy".to_string(),
+                created_by_nova: true,
                 runtime_provider: Some(AgentProvider::Agy),
                 runtime_sandbox: None,
                 runtime_approval: None,
@@ -584,6 +593,7 @@ impl AppCore {
             let mut sess = AgentSession {
                 conversation_id: forked.session_id.clone(),
                 agent: "agy".to_string(),
+                created_by_nova: true,
                 runtime_provider: Some(AgentProvider::Agy),
                 runtime_sandbox: None,
                 runtime_approval: None,
@@ -729,6 +739,7 @@ impl AppCore {
         let session = AgentSession {
             conversation_id: sid.to_string(),
             agent: key.into(),
+            created_by_nova: true,
             runtime_provider: Some(provider),
             runtime_sandbox: Some(sandbox.into()),
             runtime_approval: Some(approval.into()),
@@ -882,6 +893,7 @@ impl AppCore {
                 AgentSession {
                     conversation_id: new_cid,
                     agent: key.into(),
+                    created_by_nova: true,
                     runtime_provider: Some(provider),
                     runtime_sandbox: Some(sandbox.into()),
                     runtime_approval: Some(approval.into()),

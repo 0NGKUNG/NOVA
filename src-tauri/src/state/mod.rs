@@ -472,6 +472,11 @@ impl AppCore {
     pub fn broadcast_snapshot(&self, sound_cue: Option<&str>) {
         let snap = self.snapshot();
         let _ = self.events_tx.send(json!({
+            "type": "approvals",
+            "pendingApprovals": snap.pending_approvals,
+            "pendingQuestions": snap.pending_questions
+        }));
+        let _ = self.events_tx.send(json!({
             "type": "snapshot",
             "sound": sound_cue,
             "data": snap
@@ -818,6 +823,7 @@ mod tests {
         let mut sess = AgentSession {
             conversation_id: "c1".into(),
             agent: "antigravity".into(),
+            created_by_nova: true,
             runtime_provider: Some(AgentProvider::Agy),
             runtime_sandbox: None,
             runtime_approval: None,

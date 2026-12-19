@@ -509,6 +509,7 @@ impl AppCore {
                     AgentSession {
                         conversation_id: canon_cid.clone(),
                         agent: req.provider.id().to_string(),
+                        created_by_nova: true,
                         runtime_provider: Some(req.provider),
                         runtime_sandbox: None,
                         runtime_approval: None,

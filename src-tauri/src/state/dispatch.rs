@@ -1033,6 +1033,7 @@ impl AppCore {
                     AgentSession {
                         conversation_id: pending_id.clone(),
                         agent: adapter.id().into(),
+                        created_by_nova: true,
                         runtime_provider: Some(runtime_provider),
                         runtime_sandbox: runtime_sandbox.clone(),
                         runtime_approval: runtime_approval.clone(),
