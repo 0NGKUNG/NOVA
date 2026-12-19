@@ -99,7 +99,8 @@ impl AppCore {
                         let stale_secs = chrono::DateTime::parse_from_rfc3339(&sess.updated_at)
                             .map(|dt| (now_utc - dt.with_timezone(&chrono::Utc)).num_seconds())
                             .unwrap_or(999);
-                        if stale_secs >= 12 {
+                        let threshold_secs = if sess.bg_running { 12 } else { 600 };
+                        if stale_secs >= threshold_secs {
                             sess.stop_requested = false;
                             Self::finalize_session_turn(sess, true, None, None, &now_str);
                             fixed_any = true;

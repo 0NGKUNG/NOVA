@@ -261,6 +261,10 @@ pub struct PastCliSession {
 pub struct AgentSession {
     pub conversation_id: String,
     pub agent: String,
+    /// `true` when this chat was created or explicitly opened inside NOVA;
+    /// `false` for external AGY CLI / App sessions passively observed via hooks.
+    #[serde(default)]
+    pub created_by_nova: bool,
     /// CLI runtime used to create/control this session. `None` means this is
     /// observed app activity rather than a NOVA-managed CLI session.
     #[serde(default)]

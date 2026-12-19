@@ -919,6 +919,7 @@ mod tests {
         let base_session = |runtime_provider: Option<AgentProvider>, agent: &str| AgentSession {
             conversation_id: "conv-1".into(),
             agent: agent.into(),
+            created_by_nova: true,
             runtime_provider,
             runtime_sandbox: None,
             runtime_approval: None,
