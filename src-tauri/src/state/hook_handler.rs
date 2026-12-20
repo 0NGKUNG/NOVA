@@ -1252,7 +1252,7 @@ impl AppCore {
                             ..Default::default()
                         };
                     }
-                    if risk.score >= 40 {
+                    if risk.score >= 60 {
                         true
                     } else {
                         self.broadcast_snapshot(None);
@@ -1306,11 +1306,11 @@ impl AppCore {
                     }
                     true
                 }
-                // `"auto"` / `"plan"` — auto-allow verified safe reads & normal workspace edits,
-                // but surface a NOVA Island approval card for non-read-only commands (`score >= 30`)
-                // and any medium/high/critical actions (`score >= 40`).
+                // `"auto"` / `"plan"` — match real AGY CLI `auto`: auto-allow verified safe reads,
+                // normal workspace edits, and normal sandboxed commands (`score < 60`), surfacing
+                // NOVA Island approval cards only for high/critical actions (`score >= 60`).
                 _ => {
-                    if risk.score < 40 && !(is_command_tool && risk.score >= 30) {
+                    if risk.score < 60 {
                         self.broadcast_snapshot(None);
                         return HookRelayResponse {
                             decision: Some("auto_approve".into()),
