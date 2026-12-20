@@ -3,37 +3,297 @@ use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
+/// Splits a shell script on top-level command separators (`\n`, `\r`, `;`, `|`, `||`, `&&`)
+/// while respecting single and double quotes so patterns like `grep "a | b"` stay intact.
+fn split_top_level_segments(input: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let bytes = input.as_bytes();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    let mut quote: Option<u8> = None;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' && q == b'"' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'\'' | b'"' => {
+                quote = Some(b);
+                i += 1;
+            }
+            b'\n' | b'\r' | b';' | b'|' => {
+                let seg = input[start..i].trim();
+                if !seg.is_empty() {
+                    parts.push(seg);
+                }
+                i += 1;
+                if b == b'|' && i < bytes.len() && bytes[i] == b'|' {
+                    i += 1;
+                }
+                start = i;
+            }
+            b'&' if i + 1 < bytes.len() && bytes[i + 1] == b'&' => {
+                let seg = input[start..i].trim();
+                if !seg.is_empty() {
+                    parts.push(seg);
+                }
+                i += 2;
+                start = i;
+            }
+            _ => i += 1,
+        }
+    }
+    if start < input.len() {
+        let seg = input[start..].trim();
+        if !seg.is_empty() {
+            parts.push(seg);
+        }
+    }
+    parts
+}
+
+fn normalize_executable_head(raw: &str) -> String {
+    let clean = raw.trim_matches(|c: char| matches!(c, '(' | ')' | '{' | '}' | '&' | '@' | '\'' | '"'));
+    let base = clean.rsplit(['/', '\\']).next().unwrap_or(clean);
+    base.strip_suffix(".exe").unwrap_or(base).to_string()
+}
+
+fn strip_matching_quotes(s: &str) -> &str {
+    let t = s.trim();
+    if t.len() >= 2
+        && ((t.starts_with('"') && t.ends_with('"')) || (t.starts_with('\'') && t.ends_with('\'')))
+    {
+        &t[1..t.len() - 1]
+    } else {
+        t
+    }
+}
+
+fn push_command_segments(lower: &str, out: &mut Vec<(String, String)>, depth: u8) {
+    if depth > 4 {
+        return;
+    }
+    for sub in split_top_level_segments(lower) {
+        let mut tokens = sub.split_whitespace().peekable();
+        while let Some(&tok) = tokens.peek() {
+            let clean = tok.trim_matches(|c: char| matches!(c, '(' | ')' | '{' | '}' | '&' | '@' | '\'' | '"'));
+            if clean.is_empty()
+                || clean == "&"
+                || (clean.contains('=') && !clean.starts_with('-'))
+            {
+                tokens.next();
+                continue;
+            }
+            let norm = normalize_executable_head(clean);
+            if matches!(
+                norm.as_str(),
+                "env" | "command" | "builtin" | "time" | "nohup" | "nice" | "exec"
+            ) {
+                tokens.next();
+                continue;
+            }
+            if norm == "cmd" {
+                tokens.next();
+                if tokens.peek().is_some_and(|t| *t == "/c" || *t == "/k") {
+                    tokens.next();
+                }
+                continue;
+            }
+
+            let rest_tokens: Vec<&str> = tokens.skip(1).collect();
+            let rest = rest_tokens.join(" ");
+            out.push((norm.clone(), rest.clone()));
+
+            // Unwrap `sudo [flags...] <cmd> ...` so nested risky commands are also inspected.
+            if norm == "sudo" {
+                let mut idx = 0usize;
+                while idx < rest_tokens.len() {
+                    let rt = rest_tokens[idx];
+                    if rt == "--" {
+                        idx += 1;
+                        break;
+                    }
+                    if matches!(rt, "-u" | "-g" | "-c" | "-p" | "-h" | "-r" | "-t" | "-d") {
+                        idx += 2;
+                        continue;
+                    }
+                    if rt.starts_with('-') {
+                        idx += 1;
+                        continue;
+                    }
+                    break;
+                }
+                if idx < rest_tokens.len() {
+                    let inner = rest_tokens[idx..].join(" ");
+                    push_command_segments(&inner, out, depth + 1);
+                }
+            } else if matches!(norm.as_str(), "sh" | "bash" | "zsh" | "fish" | "dash") {
+                // Unwrap `sh -c "..."` / `bash -lc "..."` inner scripts.
+                let mut idx = 0usize;
+                while idx < rest_tokens.len() {
+                    let rt = rest_tokens[idx];
+                    if rt == "-c"
+                        || rt == "-lc"
+                        || (rt.starts_with('-') && !rt.starts_with("--") && rt.ends_with('c'))
+                    {
+                        if idx + 1 < rest_tokens.len() {
+                            let inner_raw = rest_tokens[idx + 1..].join(" ");
+                            let inner = strip_matching_quotes(&inner_raw);
+                            if !inner.is_empty() {
+                                push_command_segments(inner, out, depth + 1);
+                            }
+                        }
+                        break;
+                    }
+                    if !rt.starts_with('-') {
+                        break;
+                    }
+                    idx += 1;
+                }
+            }
+            break;
+        }
+    }
+}
+
 /// Splits a shell script into logical command segments and returns the normalized executable token
-/// of each segment (skipping leading `&`, `cmd /c`, env assignments, and punctuation).
+/// of each segment (skipping leading `&`, `cmd /c`, transparent wrappers, env assignments, and punctuation).
 fn command_segment_heads(lower: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    for raw_seg in lower.split(['\n', '\r', ';', '|']) {
-        for sub in raw_seg.split("&&") {
-            let mut tokens = sub.split_whitespace().peekable();
-            while let Some(&tok) = tokens.peek() {
-                let clean = tok.trim_matches(|c: char| matches!(c, '(' | ')' | '{' | '}' | '&' | '@' | '\'' | '"'));
-                if clean.is_empty()
-                    || clean == "&"
-                    || (clean.contains('=') && !clean.starts_with('-'))
-                {
-                    tokens.next();
-                    continue;
+    push_command_segments(lower, &mut out, 0);
+    out
+}
+
+fn is_rm_recursive_force(rest: &str) -> bool {
+    let mut has_recursive = false;
+    let mut has_force = false;
+    for tok in rest.split_whitespace() {
+        if tok == "--" {
+            break;
+        }
+        if tok == "--recursive" {
+            has_recursive = true;
+        } else if tok == "--force" {
+            has_force = true;
+        } else if tok.starts_with('-') && !tok.starts_with("--") && tok.len() >= 2 {
+            for ch in tok[1..].chars() {
+                if ch == 'r' || ch == 'R' {
+                    has_recursive = true;
+                } else if ch == 'f' {
+                    has_force = true;
                 }
-                if clean == "cmd" || clean == "cmd.exe" {
-                    tokens.next();
-                    if tokens.peek().is_some_and(|t| *t == "/c" || *t == "/k") {
-                        tokens.next();
-                    }
-                    continue;
-                }
-                let head = clean.to_string();
-                let rest: Vec<&str> = tokens.skip(1).collect();
-                out.push((head, rest.join(" ")));
-                break;
             }
         }
     }
-    out
+    has_recursive && has_force
+}
+
+fn systemctl_subcommand(rest: &str) -> Option<&str> {
+    let tokens: Vec<&str> = rest.split_whitespace().collect();
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let t = tokens[i];
+        if t == "--version" || t == "--help" {
+            return Some(t);
+        }
+        if matches!(
+            t,
+            "-h" | "--host" | "-m" | "--machine" | "-t" | "--type" | "-p" | "--property" | "-n" | "--lines" | "-s" | "--signal"
+        ) {
+            i += 2;
+            continue;
+        }
+        if t.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        return Some(t);
+    }
+    None
+}
+
+fn is_systemctl_readonly(rest: &str) -> bool {
+    matches!(
+        systemctl_subcommand(rest),
+        Some(
+            "status"
+                | "is-active"
+                | "is-enabled"
+                | "is-failed"
+                | "show"
+                | "cat"
+                | "list-units"
+                | "list-unit-files"
+                | "list-timers"
+                | "list-sockets"
+                | "help"
+                | "--version"
+                | "--help"
+        )
+    )
+}
+
+fn has_file_redirection(lower: &str) -> bool {
+    let cleaned = lower
+        .replace("2>/dev/null", "")
+        .replace("1>/dev/null", "")
+        .replace("&>/dev/null", "")
+        .replace(">/dev/null", "")
+        .replace("2>&1", "");
+    cleaned.contains('>')
+}
+
+fn is_safe_segment(head: &str, rest: &str) -> bool {
+    let first = rest.split_whitespace().next().unwrap_or("");
+    let second = rest.split_whitespace().nth(1).unwrap_or("");
+    match head {
+        "ls" | "dir" | "pwd" | "cat" | "head" | "tail" | "grep" | "egrep" | "fgrep" | "rg"
+        | "ag" | "fd" | "which" | "where" | "where.exe" | "type" | "stat" | "file" | "wc"
+        | "uname" | "echo" | "printf" | "write-output" | "sort" | "uniq" | "cut" | "tr"
+        | "awk" | "column" | "nl" | "rev" | "tac" | "basename" | "dirname" | "realpath"
+        | "readlink" | "date" | "id" | "whoami" | "hostname" | "uptime" | "df" | "du"
+        | "free" | "ps" | "pgrep" | "lscpu" | "lsblk" | "lsusb" | "lspci" | "ss" | "ip"
+        | "true" | "false" | "test" | "[" | "xdg-settings" | "xdg-mime" | "journalctl"
+        | "jq" | "yq" | "bat" | "tree" | "less" | "more" | "strings" | "hexdump" | "xxd"
+        | "sha256sum" | "md5sum" | "b2sum" | "cmp" | "diff" | "get-childitem"
+        | "get-content" | "get-item" | "get-command" | "select-string" | "test-path" => true,
+        "find" => {
+            !rest.split_whitespace().any(|t| {
+                matches!(t, "-delete" | "-exec" | "-execdir" | "-ok" | "-okdir")
+            })
+        }
+        "sed" => {
+            !rest.split_whitespace().any(|t| {
+                t == "-i" || t == "--in-place" || t.starts_with("-i") || t.starts_with("--in-place=")
+            })
+        }
+        "systemctl" => is_systemctl_readonly(rest),
+        "git" => match first {
+            "status" | "diff" | "log" | "show" | "rev-parse" | "ls-files" | "describe" => true,
+            "branch" => !rest.split_whitespace().skip(1).any(|t| {
+                matches!(t, "-d" | "-m" | "-c" | "--delete" | "--move" | "--copy")
+            }),
+            _ => false,
+        },
+        "cargo" => matches!(first, "check" | "test" | "clippy" | "metadata" | "tree" | "-v" | "--version"),
+        "npm" | "pnpm" | "yarn" => {
+            matches!(first, "test" | "-v" | "--version")
+                || (first == "run" && matches!(second, "test" | "build"))
+        }
+        "node" | "rustc" | "python" | "python3" => matches!(first, "-v" | "--version"),
+        "tsc" => rest.split_whitespace().any(|t| t == "--noemit"),
+        "luac" => rest.split_whitespace().any(|t| t == "-p"),
+        _ => false,
+    }
 }
 
 /// Evaluates the operational risk of a tool invocation (`run_command`, `write_file`, `edit_file`, etc.)
@@ -47,6 +307,12 @@ pub fn assess_tool_risk(
     let mut reasons = Vec::new();
     let mut tags = Vec::new();
     let mut suggested_rule_pattern = None;
+
+    let push_tag = |tags: &mut Vec<String>, tag: &str| {
+        if !tags.iter().any(|t| t == tag) {
+            tags.push(tag.to_string());
+        }
+    };
 
     if let Some(cmd) = command_line {
         let trimmed = cmd.trim();
@@ -70,7 +336,6 @@ pub fn assess_tool_risk(
 
         // Critical / destructive multi-word patterns
         let critical_markers = [
-            ("rm -rf", "Recursive force deletion (`rm -rf`)"),
             ("remove-item -recurse -force", "Recursive force deletion in PowerShell"),
             ("del /f /s /q", "Recursive silent file deletion"),
             ("format-volume", "Disk volume format command detected"),
@@ -89,15 +354,20 @@ pub fn assess_tool_risk(
             if lower.contains(pat) {
                 score = score.max(92);
                 reasons.push(msg.to_string());
-                if !tags.contains(&"destructive".to_string()) {
-                    tags.push("destructive".to_string());
-                }
+                push_tag(&mut tags, "destructive");
             }
         }
 
-        // Token-boundary critical commands (prevents `--output-format` matching `format ` or `codex ` matching `iex `)
+        // Segment-head checks (prevents substring false positives like `git add` matching `dd ` or `grep "sudo "` matching `sudo `)
+        let is_local_only_http = (lower.contains("127.0.0.1") || lower.contains("localhost"))
+            && !lower.contains("https://");
+
         for (head, rest) in &segments {
-            if matches!(head.as_str(), "format" | "format.com")
+            let bin = head.as_str();
+            let first = rest.split_whitespace().next().unwrap_or("");
+
+            // Critical disk / dynamic execution / recursive force rm
+            if matches!(bin, "format" | "format.com")
                 && rest.split_whitespace().any(|arg| {
                     let a = arg.trim_matches(|c: char| c == '"' || c == '\'');
                     a.len() == 2 && a.ends_with(':') && a.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
@@ -105,140 +375,217 @@ pub fn assess_tool_risk(
             {
                 score = score.max(95);
                 reasons.push("Disk format command detected".to_string());
-                if !tags.contains(&"destructive".to_string()) {
-                    tags.push("destructive".to_string());
-                }
+                push_tag(&mut tags, "destructive");
             }
-            if head == "iex" {
+            if bin == "iex" {
                 score = score.max(92);
                 reasons.push("Dynamic remote/string script execution (`iex`)".to_string());
-                if !tags.contains(&"destructive".to_string()) {
-                    tags.push("destructive".to_string());
-                }
+                push_tag(&mut tags, "destructive");
             }
-        }
-
-        // High-risk network / privilege / process patterns
-        let is_local_only_http = (lower.contains("127.0.0.1") || lower.contains("localhost"))
-            && !lower.contains("https://");
-        let high_markers = [
-            ("sudo ", "Runs command with elevated privileges (`sudo`)", "privilege"),
-            ("pacman ", "Arch system package operation (`pacman`)", "system-pkg"),
-            ("yay ", "AUR package operation (`yay`)", "system-pkg"),
-            ("paru ", "AUR package operation (`paru`)", "system-pkg"),
-            ("systemctl ", "Modifies systemd service state", "service"),
-            ("pkill ", "Terminates running processes (`pkill`)", "process-kill"),
-            ("killall ", "Terminates running processes (`killall`)", "process-kill"),
-            ("chmod ", "Changes filesystem permissions", "fs-perm"),
-            ("chown ", "Changes filesystem ownership", "fs-perm"),
-            ("wget ", "External network transfer (`wget`)", "network"),
-            ("dd ", "Low-level disk/block write (`dd`)", "destructive"),
-            ("mkfs", "Filesystem format command (`mkfs`)", "destructive"),
-            ("winget ", "System package installation/modification", "system-pkg"),
-            ("choco ", "Chocolatey system package operation", "system-pkg"),
-            ("stop-process", "Terminates OS processes", "process-kill"),
-            ("taskkill", "Terminates OS processes", "process-kill"),
-            ("curl ", "External network transfer", "network"),
-            ("invoke-webrequest", "External HTTP request", "network"),
-            ("invoke-restmethod", "External REST API call", "network"),
-            ("ssh ", "Remote shell connection", "remote"),
-            ("scp ", "Remote file transfer", "remote"),
-            ("npm publish", "Publishes package to registry", "publish"),
-            ("cargo publish", "Publishes crate to registry", "publish"),
-        ];
-
-        for (pat, msg, tag) in high_markers {
-            if tag == "network" && is_local_only_http {
+            if bin == "rm" {
+                if is_rm_recursive_force(rest) {
+                    score = score.max(92);
+                    reasons.push("Recursive force deletion (`rm -rf`)".to_string());
+                    push_tag(&mut tags, "destructive");
+                } else {
+                    score = score.max(45);
+                    reasons.push("Deletes files from disk (`rm`)".to_string());
+                    push_tag(&mut tags, "fs-delete");
+                }
                 continue;
             }
-            if lower.contains(pat) {
-                score = score.max(68);
-                reasons.push(msg.to_string());
-                if !tags.contains(&tag.to_string()) {
-                    tags.push(tag.to_string());
+
+            // High-risk privilege / package / service / process / permission / network / remote / disk
+            match bin {
+                "sudo" => {
+                    score = score.max(68);
+                    reasons.push("Runs command with elevated privileges (`sudo`)".to_string());
+                    push_tag(&mut tags, "privilege");
                 }
+                "pacman" => {
+                    score = score.max(68);
+                    reasons.push("Arch system package operation (`pacman`)".to_string());
+                    push_tag(&mut tags, "system-pkg");
+                }
+                "yay" => {
+                    score = score.max(68);
+                    reasons.push("AUR package operation (`yay`)".to_string());
+                    push_tag(&mut tags, "system-pkg");
+                }
+                "paru" => {
+                    score = score.max(68);
+                    reasons.push("AUR package operation (`paru`)".to_string());
+                    push_tag(&mut tags, "system-pkg");
+                }
+                "systemctl" => {
+                    if !is_systemctl_readonly(rest) {
+                        score = score.max(68);
+                        reasons.push("Modifies systemd service state".to_string());
+                        push_tag(&mut tags, "service");
+                    }
+                }
+                "pkill" => {
+                    score = score.max(68);
+                    reasons.push("Terminates running processes (`pkill`)".to_string());
+                    push_tag(&mut tags, "process-kill");
+                }
+                "killall" => {
+                    score = score.max(68);
+                    reasons.push("Terminates running processes (`killall`)".to_string());
+                    push_tag(&mut tags, "process-kill");
+                }
+                "chmod" => {
+                    score = score.max(68);
+                    reasons.push("Changes filesystem permissions".to_string());
+                    push_tag(&mut tags, "fs-perm");
+                }
+                "chown" => {
+                    score = score.max(68);
+                    reasons.push("Changes filesystem ownership".to_string());
+                    push_tag(&mut tags, "fs-perm");
+                }
+                "curl" | "wget" => {
+                    if !is_local_only_http {
+                        score = score.max(68);
+                        reasons.push(format!("External network transfer (`{bin}`)"));
+                        push_tag(&mut tags, "network");
+                    }
+                }
+                "invoke-webrequest" => {
+                    if !is_local_only_http {
+                        score = score.max(68);
+                        reasons.push("External HTTP request".to_string());
+                        push_tag(&mut tags, "network");
+                    }
+                }
+                "invoke-restmethod" => {
+                    if !is_local_only_http {
+                        score = score.max(68);
+                        reasons.push("External REST API call".to_string());
+                        push_tag(&mut tags, "network");
+                    }
+                }
+                "dd" => {
+                    score = score.max(68);
+                    reasons.push("Low-level disk/block write (`dd`)".to_string());
+                    push_tag(&mut tags, "destructive");
+                }
+                b if b == "mkfs" || b.starts_with("mkfs.") => {
+                    score = score.max(68);
+                    reasons.push("Filesystem format command (`mkfs`)".to_string());
+                    push_tag(&mut tags, "destructive");
+                }
+                "winget" => {
+                    score = score.max(68);
+                    reasons.push("System package installation/modification".to_string());
+                    push_tag(&mut tags, "system-pkg");
+                }
+                "choco" => {
+                    score = score.max(68);
+                    reasons.push("Chocolatey system package operation".to_string());
+                    push_tag(&mut tags, "system-pkg");
+                }
+                "stop-process" | "taskkill" => {
+                    score = score.max(68);
+                    reasons.push("Terminates OS processes".to_string());
+                    push_tag(&mut tags, "process-kill");
+                }
+                "ssh" => {
+                    score = score.max(68);
+                    reasons.push("Remote shell connection".to_string());
+                    push_tag(&mut tags, "remote");
+                }
+                "scp" => {
+                    score = score.max(68);
+                    reasons.push("Remote file transfer".to_string());
+                    push_tag(&mut tags, "remote");
+                }
+                "mv" => {
+                    score = score.max(45);
+                    reasons.push("Moves or overwrites files (`mv`)".to_string());
+                    push_tag(&mut tags, "fs-write");
+                }
+                "move-item" => {
+                    score = score.max(45);
+                    reasons.push("Moves or renames filesystem entries".to_string());
+                    push_tag(&mut tags, "fs-write");
+                }
+                "new-item" => {
+                    score = score.max(45);
+                    reasons.push("Creates filesystem entries".to_string());
+                    push_tag(&mut tags, "fs-write");
+                }
+                "git" => match first {
+                    "push" => {
+                        score = score.max(65);
+                        reasons.push("Pushes commits to remote repository".to_string());
+                        push_tag(&mut tags, "git-remote");
+                    }
+                    "commit" => {
+                        score = score.max(45);
+                        reasons.push("Creates a Git commit".to_string());
+                        push_tag(&mut tags, "git-write");
+                    }
+                    "checkout" => {
+                        score = score.max(45);
+                        reasons.push("Switches branches or overwrites working files".to_string());
+                        push_tag(&mut tags, "git-write");
+                    }
+                    _ => {}
+                },
+                "npm" | "npm.cmd" => match first {
+                    "publish" => {
+                        score = score.max(68);
+                        reasons.push("Publishes package to registry".to_string());
+                        push_tag(&mut tags, "publish");
+                    }
+                    "install" => {
+                        score = score.max(45);
+                        reasons.push("Installs or modifies Node dependencies".to_string());
+                        push_tag(&mut tags, "deps");
+                    }
+                    _ => {}
+                },
+                "pnpm" if first == "install" => {
+                    score = score.max(45);
+                    reasons.push("Installs or modifies pnpm dependencies".to_string());
+                    push_tag(&mut tags, "deps");
+                }
+                "cargo" => match first {
+                    "publish" => {
+                        score = score.max(68);
+                        reasons.push("Publishes crate to registry".to_string());
+                        push_tag(&mut tags, "publish");
+                    }
+                    "add" => {
+                        score = score.max(45);
+                        reasons.push("Modifies Rust Cargo dependencies".to_string());
+                        push_tag(&mut tags, "deps");
+                    }
+                    _ => {}
+                },
+                "pip" | "pip3" if first == "install" => {
+                    score = score.max(45);
+                    reasons.push("Installs Python packages".to_string());
+                    push_tag(&mut tags, "deps");
+                }
+                _ => {}
             }
         }
 
-        // Medium-risk mutation / build / install commands
-        let medium_markers = [
-            ("rm ", "Deletes files from disk (`rm`)", "fs-delete"),
-            ("mv ", "Moves or overwrites files (`mv`)", "fs-write"),
-            ("npm install", "Installs or modifies Node dependencies", "deps"),
-            ("npm.cmd install", "Installs or modifies Node dependencies", "deps"),
-            ("pnpm install", "Installs or modifies pnpm dependencies", "deps"),
-            ("cargo add", "Modifies Rust Cargo dependencies", "deps"),
-            ("pip install", "Installs Python packages", "deps"),
-            ("git commit", "Creates a Git commit", "git-write"),
-            ("git push", "Pushes commits to remote repository", "git-remote"),
-            ("git checkout", "Switches branches or overwrites working files", "git-write"),
-            ("move-item", "Moves or renames filesystem entries", "fs-write"),
-            ("new-item", "Creates filesystem entries", "fs-write"),
-        ];
-
-        for (pat, msg, tag) in medium_markers {
-            if lower.contains(pat) {
-                score = score.max(45);
-                reasons.push(msg.to_string());
-                if !tags.contains(&tag.to_string()) {
-                    tags.push(tag.to_string());
-                }
-            }
-        }
-
-        // Known safe read-only / test / check commands
-        let safe_prefixes = [
-            "git status",
-            "git diff",
-            "git log",
-            "git branch",
-            "get-childitem",
-            "get-content",
-            "get-item",
-            "get-command",
-            "select-string",
-            "test-path",
-            "node -v",
-            "npm -v",
-            "rustc -v",
-            "cargo -v",
-            "cargo check",
-            "cargo test",
-            "npm test",
-            "npm run test",
-            "npm run build",
-            "tsc --noemit",
-            "where.exe",
-            "dir",
-            "ls",
-            "pwd",
-            "cat ",
-            "head ",
-            "tail ",
-            "grep ",
-            "rg ",
-            "find ",
-            "which ",
-            "stat ",
-            "wc ",
-            "uname",
-            "echo ",
-            "write-output",
-        ];
-
-        let has_chain = lower.contains(';')
-            || lower.contains("&&")
-            || lower.contains("||")
-            || lower.contains('|');
-
-        if score <= 15 && safe_prefixes.iter().any(|p| lower.starts_with(p)) && !has_chain {
+        // Known safe single- or multi-segment read-only / filter / test / check commands
+        if score <= 15
+            && !segments.is_empty()
+            && !has_file_redirection(&lower)
+            && segments.iter().all(|(h, r)| is_safe_segment(h, r))
+        {
             score = 5;
             reasons.push("Verified read-only inspection or local test/check command".to_string());
-            tags.push("read-or-test".to_string());
+            push_tag(&mut tags, "read-or-test");
         } else if reasons.is_empty() {
             score = 35;
             reasons.push("Shell command execution in workspace".to_string());
-            tags.push("shell".to_string());
+            push_tag(&mut tags, "shell");
         }
     } else if matches!(
         tool_name,
@@ -525,6 +872,57 @@ mod tests {
         let real_fmt = assess_tool_risk("run_command", Some("format D: /q"), None);
         assert_eq!(real_fmt.level, "critical");
         assert!(real_fmt.score >= 90);
+
+        // Piped & chained read-only commands MUST classify as safe
+        let piped = assess_tool_risk(
+            "run_command",
+            Some(r#"grep -n -C 8 "window.urgent" /usr/share/hypr/stubs/hl.meta.lua | head -n 40"#),
+            None,
+        );
+        assert_eq!(piped.level, "safe", "piped grep score={}", piped.score);
+        assert!(piped.score <= 10);
+
+        let chained = assess_tool_risk(
+            "run_command",
+            Some("ls -la ~/.config/hypr/ && xdg-settings get default-web-browser"),
+            None,
+        );
+        assert_eq!(chained.level, "safe", "chained ls score={}", chained.score);
+
+        // Substring false positives MUST NOT trigger high/medium risk
+        let git_add = assess_tool_risk("run_command", Some("git add src/risk.rs"), None);
+        assert!(git_add.score < 60, "git add hit false positive: {}", git_add.score);
+
+        let grep_sudo = assess_tool_risk("run_command", Some(r#"grep -n "sudo " README.md"#), None);
+        assert_eq!(grep_sudo.level, "safe", "grep sudo score={}", grep_sudo.score);
+
+        let grep_rm = assess_tool_risk("run_command", Some(r#"grep -n "rm " src/risk.rs"#), None);
+        assert_eq!(grep_rm.level, "safe", "grep rm score={}", grep_rm.score);
+
+        // Read-only vs mutating systemctl
+        let sc_status = assess_tool_risk("run_command", Some("systemctl --user status nova-daemon.service"), None);
+        assert_eq!(sc_status.level, "safe", "systemctl status score={}", sc_status.score);
+
+        let sc_restart = assess_tool_risk("run_command", Some("systemctl --user restart nova-daemon.service"), None);
+        assert_eq!(sc_restart.level, "high", "systemctl restart score={}", sc_restart.score);
+        assert!(sc_restart.score >= 60);
+
+        // git push, rm -rf, wrapped sudo via sh -c, and file redirection
+        let push = assess_tool_risk("run_command", Some("git push origin main"), None);
+        assert_eq!(push.level, "high", "git push score={}", push.score);
+        assert!(push.score >= 60);
+
+        let rm_rf = assess_tool_risk("run_command", Some("rm -rf /tmp/foo"), None);
+        assert_eq!(rm_rf.level, "critical");
+        assert!(rm_rf.score >= 90);
+
+        let wrapped = assess_tool_risk("run_command", Some(r#"sh -c "sudo pacman -Syu""#), None);
+        assert_eq!(wrapped.level, "high", "wrapped sudo score={}", wrapped.score);
+        assert!(wrapped.score >= 60);
+
+        let redir = assess_tool_risk("run_command", Some("echo hi > out.txt"), None);
+        assert_ne!(redir.level, "safe", "redirection should not be safe");
+        assert_eq!(redir.score, 35);
     }
 
     #[test]
