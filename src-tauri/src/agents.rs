@@ -1,21 +1,12 @@
-//! Modular CLI Coding Agent Registry & Adapter Contract.
-//!
-//! Every CLI coding agent (AGY, Codex CLI, and any future runtime such as Claude Code,
-//! Gemini CLI, or OpenCode) implements `AgentAdapter` in its own submodule and registers
-//! once in `all_adapters()`. The rest of NOVA (snapshot descriptors, Settings -> Agents,
-//! Island composer, usage popover, and prompt dispatcher) interacts exclusively through
-//! this provider-agnostic boundary.
+//! Modular CLI Coding Agent Registry & Adapter Contract (Linux AGY-only edition).
 
 pub mod acp;
 pub mod agy;
-pub mod codex_cli;
-pub mod claude_cli;
-pub mod cli_login;
 pub mod profiles;
 
 use crate::models::{
     AgentCapabilities, AgentDescriptor, AgentModelOption, AgentPermissionOption,
-    AgentUsageSnapshot, NovaSettings, SlashCommandItem,
+    AgentUsageSnapshot, SlashCommandItem,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -27,40 +18,22 @@ use std::process::Child;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-#[cfg(windows)]
-pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-/// Creates a `std::process::Command` configured to never flash a console window on Windows.
+/// Creates a `std::process::Command`.
 pub fn silent_std_command(program: impl AsRef<OsStr>) -> std::process::Command {
-    let mut cmd = std::process::Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    cmd
+    std::process::Command::new(program)
 }
 
-/// Creates a `tokio::process::Command` configured to never flash a console window on Windows.
+/// Creates a `tokio::process::Command`.
 pub fn silent_tokio_command(program: impl AsRef<OsStr>) -> tokio::process::Command {
-    let mut cmd = tokio::process::Command::new(program);
-    #[cfg(windows)]
-    {
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    cmd
+    tokio::process::Command::new(program)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentProvider {
-    /// Antigravity's headless `agy.exe` CLI.
+    /// Antigravity's headless `agy` CLI.
     #[default]
     Agy,
-    /// OpenAI Codex CLI (`codex.exe`).
-    CodexCli,
-    /// Anthropic Claude Code CLI.
-    ClaudeCli,
 }
 
 impl AgentProvider {
@@ -76,8 +49,7 @@ impl AgentProvider {
         adapter_for(self).capabilities()
     }
 
-    /// Parses an explicitly requested provider. Unknown values fail closed so
-    /// a future provider can never silently run a different agent by mistake.
+    /// Parses an explicitly requested provider. Unknown values fail closed.
     pub fn parse(value: Option<&str>) -> Result<Self, String> {
         let normalized = value
             .map(str::trim)
@@ -85,18 +57,9 @@ impl AgentProvider {
             .map(str::to_ascii_lowercase);
         match normalized.as_deref() {
             None | Some("agy") | Some("antigravity") => Ok(Self::Agy),
-            Some("codex") | Some("codex_cli") => Ok(Self::CodexCli),
-            Some("claude") | Some("claude_code") | Some("claude_cli") => Ok(Self::ClaudeCli),
-            Some(other) => {
-                let supported = all_adapters()
-                    .iter()
-                    .map(|a| a.display_name())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                Err(format!(
-                    "Agent provider '{other}' is not supported. Supported agents: {supported}."
-                ))
-            }
+            Some(other) => Err(format!(
+                "Agent provider '{other}' is not supported. Supported agents: Antigravity."
+            )),
         }
     }
 }
@@ -113,9 +76,6 @@ pub struct AgentTurnRequest<'a> {
     pub approval_policy: Option<&'a str>,
     pub images: &'a [PathBuf],
     pub persistent_stream: bool,
-    /// Provider-specific account configuration home (CODEX_HOME or CLAUDE_CONFIG_DIR).
-    pub account_home: Option<&'a Path>,
-    pub service_tier: Option<&'a str>,
     pub orchestrator_planner: Option<&'a str>,
     pub orchestrator_executor: Option<&'a str>,
     pub remote_agent: bool,
@@ -129,7 +89,7 @@ pub struct AgentTurnRequest<'a> {
     pub fork_session: bool,
 }
 
-/// Typed, provider-neutral stream event emitted by every `AgentAdapter::parse_stream_line`.
+/// Typed stream event emitted by `AgentAdapter::parse_stream_line`.
 #[derive(Debug, Clone)]
 pub enum AgentStreamEvent {
     Init {
@@ -186,7 +146,7 @@ pub enum AgentStreamEvent {
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// Core contract implemented by every CLI coding agent backend.
+/// Core contract implemented by the AGY CLI backend.
 pub trait AgentAdapter: Send + Sync {
     fn provider(&self) -> AgentProvider;
     fn id(&self) -> &'static str;
@@ -224,28 +184,9 @@ pub trait AgentAdapter: Send + Sync {
     fn parse_stream_line(&self, line: &str) -> Option<AgentStreamEvent>;
     fn parse_non_json_error(&self, line: &str) -> Option<String>;
     fn read_usage<'a>(&'a self) -> BoxFuture<'a, Result<AgentUsageSnapshot, String>>;
-    fn read_usage_for_home<'a>(
-        &'a self,
-        _account_home: Option<PathBuf>,
-    ) -> BoxFuture<'a, Result<AgentUsageSnapshot, String>> {
-        self.read_usage()
-    }
 }
 
-static REGISTERED_ADAPTERS: [&'static dyn AgentAdapter; 3] =
-    [&agy::AGY_ADAPTER, &codex_cli::CODEX_ADAPTER, &claude_cli::CLAUDE_ADAPTER];
-
-/// Resolves the selected provider profile directory used by chat, usage, and session operations.
-pub fn resolve_active_account_home(
-    provider: AgentProvider,
-    settings: &NovaSettings,
-) -> Option<PathBuf> {
-    match provider {
-        AgentProvider::CodexCli => codex_cli::resolve_active_codex_home(settings),
-        AgentProvider::ClaudeCli => claude_cli::resolve_active_claude_config_dir(settings),
-        AgentProvider::Agy => None,
-    }
-}
+static REGISTERED_ADAPTERS: [&'static dyn AgentAdapter; 1] = [&agy::AGY_ADAPTER];
 
 /// Ordered registry of all supported coding agents.
 pub fn all_adapters() -> &'static [&'static dyn AgentAdapter] {
@@ -255,12 +196,10 @@ pub fn all_adapters() -> &'static [&'static dyn AgentAdapter] {
 pub fn adapter_for(provider: AgentProvider) -> &'static dyn AgentAdapter {
     match provider {
         AgentProvider::Agy => &agy::AGY_ADAPTER,
-        AgentProvider::CodexCli => &codex_cli::CODEX_ADAPTER,
-        AgentProvider::ClaudeCli => &claude_cli::CLAUDE_ADAPTER,
     }
 }
 
-/// Builds normalized descriptors for every registered agent (cached CLI paths + model catalogs).
+/// Builds normalized descriptors for every registered agent.
 pub fn build_agent_descriptors() -> Vec<AgentDescriptor> {
     all_adapters()
         .iter()
@@ -294,20 +233,17 @@ struct CachedUsageEntry {
 
 const USAGE_CACHE_TTL: Duration = Duration::from_secs(30);
 
-type UsageCache = Mutex<HashMap<(AgentProvider, Option<PathBuf>), CachedUsageEntry>>;
+type UsageCache = Mutex<HashMap<AgentProvider, CachedUsageEntry>>;
 
 fn usage_cache() -> &'static UsageCache {
     static CACHE: OnceLock<UsageCache> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Clears any server-side cached usage snapshot for `provider` (e.g. after switching accounts).
+/// Clears any server-side cached usage snapshot for `provider`.
 pub fn clear_usage_cache(provider: AgentProvider) {
     if let Ok(mut guard) = usage_cache().lock() {
-        guard.retain(|(p, _), _| *p != provider);
-    }
-    if provider == AgentProvider::CodexCli {
-        codex_cli::clear_accounts_usage_cache();
+        guard.remove(&provider);
     }
 }
 
@@ -316,19 +252,9 @@ pub async fn read_usage_cached(
     provider: AgentProvider,
     force: bool,
 ) -> Result<AgentUsageSnapshot, String> {
-    read_usage_for_home_cached(provider, None, force).await
-}
-
-/// Reads an agent's rate-limit / usage snapshot for a specific account home directory.
-pub async fn read_usage_for_home_cached(
-    provider: AgentProvider,
-    account_home: Option<PathBuf>,
-    force: bool,
-) -> Result<AgentUsageSnapshot, String> {
-    let key = (provider, account_home.clone());
     if !force {
         if let Ok(guard) = usage_cache().lock() {
-            if let Some(entry) = guard.get(&key) {
+            if let Some(entry) = guard.get(&provider) {
                 if entry.fetched_at.elapsed() < USAGE_CACHE_TTL {
                     return Ok(entry.snapshot.clone());
                 }
@@ -336,12 +262,10 @@ pub async fn read_usage_for_home_cached(
         }
     }
 
-    let snapshot = adapter_for(provider)
-        .read_usage_for_home(account_home)
-        .await?;
+    let snapshot = adapter_for(provider).read_usage().await?;
     if let Ok(mut guard) = usage_cache().lock() {
         guard.insert(
-            key,
+            provider,
             CachedUsageEntry {
                 snapshot: snapshot.clone(),
                 fetched_at: Instant::now(),

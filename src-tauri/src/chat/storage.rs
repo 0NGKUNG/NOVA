@@ -1,6 +1,7 @@
 use super::*;
 
-pub(super) const SECRET_PROVIDERS: [&str; 6] = [
+pub(super) const SECRET_PROVIDERS: [&str; 7] = [
+    "gemini_free",
     "gemini",
     "openai",
     "anthropic",

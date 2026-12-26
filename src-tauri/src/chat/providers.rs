@@ -175,17 +175,19 @@ pub(super) fn resolve_effective_system_prompt(settings: &NovaSettings, persona_i
         .personas
         .iter()
         .find(|p| p.id == pid)
-        .or_else(|| settings.chat.personas.first())
-        .map(|p| p.system_prompt.trim())
-        .unwrap_or("");
+        .map(|p| p.system_prompt.trim().to_string())
+        .or_else(|| super::voice::resolve_voice_mode_prompt(pid))
+        .or_else(|| settings.chat.personas.first().map(|p| p.system_prompt.trim().to_string()))
+        .unwrap_or_default();
     let custom_prompt = settings.chat.system_prompt.trim();
 
-    match (persona_prompt.is_empty(), custom_prompt.is_empty()) {
+    let base = match (persona_prompt.is_empty(), custom_prompt.is_empty()) {
         (true, true) => String::new(),
-        (false, true) => persona_prompt.to_string(),
+        (false, true) => persona_prompt,
         (true, false) => custom_prompt.to_string(),
         (false, false) => format!("{persona_prompt}\n\nAdditional user instructions:\n{custom_prompt}"),
-    }
+    };
+    super::memory::append_memory_prompt(&base)
 }
 
 pub(super) struct ProviderTurnParams<'a> {
@@ -205,7 +207,7 @@ pub(super) struct ProviderTurnParams<'a> {
 pub(super) async fn run_chat_provider_turn(
     params: &ProviderTurnParams<'_>,
 ) -> CliRelayOutcome {
-    if matches!(params.provider, "cli_agy" | "cli_codex" | "cli_claude") {
+    if params.provider == "cli_agy" {
         return run_cli_relay_turn(params).await;
     }
 
@@ -597,24 +599,11 @@ pub async fn test_chat_provider(
     if normalized == "cli_agy" {
         let p = adapter_for(AgentProvider::Agy)
             .resolve_cli_path()
-            .ok_or_else(|| "Antigravity CLI (agy.exe) not found.".to_string())?;
+            .ok_or_else(|| "Antigravity CLI (agy) not found.".to_string())?;
         return Ok((
             started.elapsed().as_millis(),
             format!("Antigravity CLI ready ({})", p.display()),
         ));
-    }
-    if normalized == "cli_codex" {
-        let p = adapter_for(AgentProvider::CodexCli)
-            .resolve_cli_path()
-            .ok_or_else(|| "Codex CLI (codex.exe) not found on PATH.".to_string())?;
-        return Ok((
-            started.elapsed().as_millis(),
-            format!("Codex CLI ready ({})", p.display()),
-        ));
-    }
-    if normalized == "cli_claude" {
-        let p = adapter_for(AgentProvider::ClaudeCli).resolve_cli_path().ok_or_else(|| "Claude Code CLI (claude.exe) not found.".to_string())?;
-        return Ok((started.elapsed().as_millis(), format!("Claude Code CLI ready ({})", p.display())));
     }
 
     let secrets = load_secrets_map();

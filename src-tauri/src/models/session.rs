@@ -39,6 +39,8 @@ pub struct SessionStep {
     pub tool_name: Option<String>,
     pub summary: String,
     #[serde(default)]
+    pub command_line: Option<String>,
+    #[serde(default)]
     pub detail: Option<String>,
     #[serde(default)]
     pub verb: String,
@@ -54,6 +56,12 @@ pub struct SessionStep {
     pub removed_lines: Option<usize>,
     #[serde(default)]
     pub unified_diff: Option<String>,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub started_at: Option<String>,
+    #[serde(default)]
+    pub completed_at: Option<String>,
     pub status: String, // "running" | "done" | "error" | "waiting"
     pub timestamp: String,
 }
@@ -74,6 +82,12 @@ pub struct FocusGroup {
     pub explicit_focus: bool,
     #[serde(default)]
     pub pre_text: Option<String>,
+    #[serde(default)]
+    pub thinking: Option<String>,
+    #[serde(default)]
+    pub thinking_duration_ms: Option<u64>,
+    #[serde(default)]
+    pub thinking_tokens: Option<u64>,
     pub started_at: String,
     #[serde(default)]
     pub ended_at: Option<String>,
@@ -444,8 +458,4 @@ pub struct NovaSnapshot {
     pub agents: Vec<AgentDescriptor>,
     #[serde(default)]
     pub agy_cli_available: bool,
-    #[serde(default)]
-    pub codex_cli_available: bool,
-    #[serde(default)]
-    pub codex_models: Vec<CodexModelOption>,
 }

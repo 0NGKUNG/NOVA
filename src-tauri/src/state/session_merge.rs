@@ -55,6 +55,9 @@ pub(super) fn merge_step_into_vec(dst: &mut Vec<SessionStep>, incoming: SessionS
                 existing.status = incoming.status;
                 existing.timestamp = incoming.timestamp;
             }
+            if incoming.command_line.is_some() {
+                existing.command_line = incoming.command_line;
+            }
             if incoming.detail.is_some() {
                 existing.detail = incoming.detail;
             }
@@ -70,6 +73,15 @@ pub(super) fn merge_step_into_vec(dst: &mut Vec<SessionStep>, incoming: SessionS
             }
             if incoming.unified_diff.is_some() {
                 existing.unified_diff = incoming.unified_diff;
+            }
+            if incoming.exit_code.is_some() {
+                existing.exit_code = incoming.exit_code;
+            }
+            if existing.started_at.is_none() && incoming.started_at.is_some() {
+                existing.started_at = incoming.started_at;
+            }
+            if incoming.completed_at.is_some() {
+                existing.completed_at = incoming.completed_at;
             }
             return;
         }
@@ -130,10 +142,11 @@ pub(super) fn dedup_and_merge_focus_groups(groups: &mut Vec<FocusGroup>) {
             grp.title = auto_summarize_group_steps(&grp.steps);
         }
 
-        // Do not merge across a new mid-turn prose block once `prev` already has steps,
-        // so chronological interleaving (`steps -> AI prose -> next steps`) stays intact.
+        // Do not merge across a new mid-turn prose or thinking block once `prev` already has steps,
+        // so chronological interleaving (`Thought -> steps -> Thought -> next steps`) stays intact.
         let should_merge_with_prev = merged.last().is_some_and(|prev| {
-            let can_combine = prev.steps.is_empty() || grp.pre_text.is_none();
+            let can_combine = prev.steps.is_empty()
+                || (grp.pre_text.is_none() && grp.thinking.is_none());
             can_combine
                 && (prev.title.trim().eq_ignore_ascii_case(grp.title.trim())
                     || (!prev.explicit_focus && prev.steps.is_empty()))
@@ -144,6 +157,22 @@ pub(super) fn dedup_and_merge_focus_groups(groups: &mut Vec<FocusGroup>) {
                 if grp.explicit_focus {
                     prev.title = grp.title;
                     prev.explicit_focus = true;
+                }
+                if let Some(th) = grp.thinking {
+                    match prev.thinking.as_mut() {
+                        Some(ex) if !ex.contains(th.trim()) => {
+                            ex.push_str("\n\n");
+                            ex.push_str(&th);
+                        }
+                        None => prev.thinking = Some(th),
+                        _ => {}
+                    }
+                }
+                if grp.thinking_duration_ms.is_some() && prev.thinking_duration_ms.is_none() {
+                    prev.thinking_duration_ms = grp.thinking_duration_ms;
+                }
+                if grp.thinking_tokens.is_some() && prev.thinking_tokens.is_none() {
+                    prev.thinking_tokens = grp.thinking_tokens;
                 }
                 if let Some(pt) = grp.pre_text {
                     match prev.pre_text.as_mut() {

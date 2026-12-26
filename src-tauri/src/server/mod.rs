@@ -1,6 +1,4 @@
-mod accounts;
 mod sessions;
-use accounts::*;
 use sessions::*;
 
 mod agy;
@@ -9,15 +7,9 @@ mod calendar;
 
 mod chat;
 
-mod claude;
-
-mod codex;
-
-mod dev;
+mod voice;
 
 mod http;
-
-mod shelf;
 
 mod workspace;
 
@@ -27,9 +19,7 @@ use crate::agents::AgentProvider;
 
 use crate::agy_admin::delete_agy_conversations;
 
-use crate::models::{
-    AgentAccountProfile, AgentAccountUsageEntry, ApprovalRule, NormalizedHookEnvelope, NovaSettings,
-};
+use crate::models::{ApprovalRule, NormalizedHookEnvelope, NovaSettings};
 
 use crate::state::{AppCore, CORE_PORT};
 
@@ -134,13 +124,11 @@ async fn security_gate(State(core): State<AppCore>, mut req: Request, next: Next
     }
 
     let ipc_token = core.inner.lock().unwrap().ipc_token.clone();
-    let is_embed_frame = path == "/api/workspace/embed-frame" && req.method() == Method::GET;
 
     // 1. Strict Origin check on every browser request (blocks cross-site localhost CSRF / drive-by attacks)
     if let Some(origin_hdr) = req.headers().get(ORIGIN) {
         let origin_str = origin_hdr.to_str().unwrap_or_default();
-        let allow_null_sandbox_reload = is_embed_frame && origin_str.eq_ignore_ascii_case("null");
-        if !allow_null_sandbox_reload && !is_trusted_origin(origin_str) {
+        if !is_trusted_origin(origin_str) {
             return err_response(StatusCode::FORBIDDEN, "Untrusted Origin blocked by NOVA security policy")
                 .into_response();
         }
@@ -151,8 +139,8 @@ async fn security_gate(State(core): State<AppCore>, mut req: Request, next: Next
         return next.run(req).await;
     }
 
-    // Safe unauthenticated liveness check (embed-frame validates its own 256-bit capability ticket)
-    if path == "/api/health" || is_embed_frame {
+    // Safe unauthenticated liveness check
+    if path == "/api/health" {
         req.extensions_mut().insert(AuthScope::PublicHealth);
         return next.run(req).await;
     }
@@ -198,7 +186,6 @@ pub async fn start_core_http_server(
     let api = Router::new()
         .route("/health", get(api_health))
         .route("/events", get(api_events_stream))
-        .route("/window/wake", post(api_window_wake))
         .route("/snapshot", get(api_snapshot))
         .route("/hook", post(api_hook))
         .route("/approvals/resolve", post(api_resolve_approval))
@@ -240,26 +227,38 @@ pub async fn start_core_http_server(
         .route("/chat/secrets", post(chat::api_chat_set_secret))
         .route("/chat/test", post(chat::api_chat_test))
         .route("/chat/local-models", post(chat::api_chat_local_models))
-        .route("/agent-usage/refresh", post(api_refresh_agent_usage))
-        .route("/agent/accounts/usage", post(api_agent_accounts_usage))
-        .route("/agent/accounts/add", post(api_agent_account_add))
-        .route("/agent/accounts/select", post(api_agent_account_select))
-        .route("/agent/accounts/rename", post(api_agent_account_rename))
-        .route("/agent/accounts/remove", post(api_agent_account_remove))
-        .route("/agent/accounts/logout", post(api_agent_account_logout))
+        .route("/chat/command", post(voice::api_chat_command))
+        .route("/chat/memory", get(voice::api_chat_memory_get))
+        .route("/chat/memory/remember", post(voice::api_chat_memory_remember))
+        .route("/chat/memory/forget", post(voice::api_chat_memory_forget))
+        .route("/chat/memory/clear", post(voice::api_chat_memory_clear))
+        .route("/chat/memory/extract", post(voice::api_chat_memory_extract))
+        .route("/chat/tts", post(voice::api_chat_tts))
+        .route("/chat/tts/stop", post(voice::api_chat_tts_stop))
+        .route("/chat/live/start", post(voice::api_chat_live_start))
+        .route("/chat/live/toggle", post(voice::api_chat_live_toggle))
+        .route("/chat/live/send-text", post(voice::api_chat_live_send_text))
+        .route("/chat/live/stop", post(voice::api_chat_live_stop))
+        .route("/chat/live/preview", post(voice::api_chat_live_preview))
+        .route("/chat/live/token", post(voice::api_chat_live_token))
+        .route("/chat/voice/status", get(voice::api_voice_status))
         .route(
-            "/agent/accounts/login/start",
-            post(api_agent_account_login_start),
+            "/chat/voice/modes",
+            get(voice::api_voice_modes_list).post(voice::api_voice_modes_upsert),
         )
         .route(
-            "/agent/accounts/login/status",
-            get(api_agent_account_login_status),
+            "/chat/voice/modes/delete",
+            post(voice::api_voice_modes_delete),
         )
-        .route(
-            "/agent/accounts/login/cancel",
-            post(api_agent_account_login_cancel),
-        )
-        .route("/agent/account/status", post(api_agent_account_status))
+        .route("/chat/voice/mode", post(voice::api_voice_set_mode))
+        .route("/chat/voice/auto-speak", post(voice::api_voice_auto_speak))
+        .route("/chat/voice/start", post(voice::api_voice_record_start))
+        .route("/chat/voice/stop", post(voice::api_voice_record_stop))
+        .route("/chat/voice/toggle", post(voice::api_voice_record_toggle))
+        .route("/chat/voice/cancel", post(voice::api_voice_cancel))
+        .route("/chat/voice/process", post(voice::api_voice_process))
+        .route("/notch/context", post(voice::api_notch_context))
+        .route("/agent-usage/refresh", post(agy::api_refresh_agent_usage))
         .route("/agent/sessions", get(api_list_past_cli_sessions))
         .route("/agent/sessions/open", post(api_open_past_cli_session))
         .route("/agent/sessions/fork", post(api_fork_cli_session))
@@ -312,65 +311,6 @@ pub async fn start_core_http_server(
         .route("/agy/workers/reset", post(agy::api_agy_workers_reset))
         .route("/hooks/antigravity", post(agy::api_apply_agy_hooks))
         .route(
-            "/codex/hooks",
-            get(codex::api_codex_hooks).post(codex::api_set_codex_hooks),
-        )
-        .route("/codex/admin", get(codex::api_codex_admin_overview))
-        .route(
-            "/claude/admin",
-            get(claude::api_claude_admin).post(claude::api_claude_hooks),
-        )
-        .route(
-            "/claude/admin/hooks/preview",
-            post(claude::api_claude_hooks_preview),
-        )
-        .route(
-            "/claude/admin/customization/read",
-            post(claude::api_claude_customization_read),
-        )
-        .route(
-            "/claude/admin/customization/write",
-            post(claude::api_claude_customization_write),
-        )
-        .route(
-            "/claude/admin/customization/delete",
-            post(claude::api_claude_customization_delete),
-        )
-        .route(
-            "/claude/admin/permissions",
-            post(claude::api_claude_permissions),
-        )
-        .route("/claude/admin/mcp", post(claude::api_claude_mcp))
-        .route("/claude/admin/plugin", post(claude::api_claude_plugin))
-        .route(
-            "/claude/admin/storage/delete",
-            post(claude::api_claude_storage_delete),
-        )
-        .route(
-            "/codex/admin/customization/read",
-            post(codex::api_codex_customization_read),
-        )
-        .route(
-            "/codex/admin/customization/write",
-            post(codex::api_codex_customization_write),
-        )
-        .route(
-            "/codex/admin/customization/delete",
-            post(codex::api_codex_customization_delete),
-        )
-        .route(
-            "/codex/admin/permissions",
-            post(codex::api_codex_permissions),
-        )
-        .route("/codex/admin/mcp", post(codex::api_codex_mcp))
-        .route("/codex/admin/plugin", post(codex::api_codex_plugin))
-        .route(
-            "/codex/admin/storage/delete",
-            post(codex::api_codex_storage_delete),
-        )
-        .route("/context/snip", post(workspace::api_screen_snip))
-        .route("/context/vision-snip", post(workspace::api_vision_snip))
-        .route(
             "/context/clipboard-image",
             post(workspace::api_clipboard_image),
         )
@@ -394,32 +334,8 @@ pub async fn start_core_http_server(
             "/workspace/read-artifact",
             post(workspace::api_read_artifact),
         )
-        .route("/workspace/embed-ticket", post(api_create_embed_ticket))
-        .route("/workspace/embed-frame", get(api_render_embed_frame))
         .route("/workspace/launch", post(workspace::api_launch_session))
-        .route("/workspace/open-url", post(workspace::api_open_url))
-        .route("/shelf", get(shelf::api_get_shelf))
-        .route("/shelf/add", post(shelf::api_shelf_add))
-        .route("/shelf/pin", post(shelf::api_shelf_pin))
-        .route("/shelf/delete", post(shelf::api_shelf_delete))
-        .route("/shelf/clear", post(shelf::api_shelf_clear))
-        .route("/shelf/copy", post(shelf::api_shelf_copy))
-        .route("/shelf/copy-many", post(shelf::api_shelf_copy_many))
-        .route("/shelf/open", post(shelf::api_shelf_open))
-        .route("/shelf/reveal", post(shelf::api_shelf_reveal))
-        .route("/dev/runtime", post(dev::api_dev_runtime))
-        .route("/dev/runtime/kill", post(dev::api_dev_runtime_kill))
-        .route("/dev/runtime/script/start", post(dev::api_dev_script_start))
-        .route("/dev/runtime/script/stop", post(dev::api_dev_script_stop))
-        .route("/dev/runtime/script/logs", get(dev::api_dev_script_logs))
-        .route("/dev/runtime/docker/action", post(dev::api_dev_docker_action))
-        .route("/dev/git/status", post(dev::api_dev_git_status))
-        .route("/dev/git/diff", post(dev::api_dev_git_diff))
-        .route("/dev/git/fetch", post(dev::api_dev_git_fetch))
-        .route("/dev/git/worktree/prune", post(dev::api_dev_git_worktree_prune))
-        .route("/dev/git/open-explorer", post(dev::api_dev_open_explorer))
-        .route("/dev/gh/overview", post(dev::api_dev_gh_overview))
-        .route("/dev/gh/run-log", post(dev::api_dev_gh_run_log));
+        .route("/workspace/open-url", post(workspace::api_open_url));
 
     let app = Router::new()
         .nest("/api", api)
@@ -445,26 +361,6 @@ pub async fn start_core_http_server(
 
 async fn api_health() -> Json<Value> {
     Json(json!({ "ok": true, "service": "nova-core", "port": CORE_PORT }))
-}
-
-async fn api_window_wake(State(core): State<AppCore>) -> impl IntoResponse {
-    let ping_rx = core.ui_liveness.lock().unwrap().as_ref().map(|ping| ping());
-    let _ = core.events_tx.send(json!({ "type": "window_wake" }));
-    if let Some(rx) = ping_rx {
-        if tokio::time::timeout(std::time::Duration::from_millis(900), rx)
-            .await
-            .is_err()
-        {
-            return err_response(StatusCode::SERVICE_UNAVAILABLE, "UI event loop unresponsive");
-        }
-    }
-    (
-        StatusCode::OK,
-        Json(json!({
-            "ok": true,
-            "interactiveDesktop": crate::has_interactive_shell_desktop()
-        })),
-    )
 }
 
 async fn api_snapshot(
@@ -535,85 +431,6 @@ async fn api_resolve_question(
     ) {
         Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
         Err(e) => err_response(StatusCode::BAD_REQUEST, e),
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CreateEmbedTicketReq {
-    conversation_id: Option<String>,
-    file_path: String,
-    embed_id: Option<String>,
-    inline: Option<bool>,
-}
-
-async fn api_create_embed_ticket(
-    State(core): State<AppCore>,
-    Json(req): Json<CreateEmbedTicketReq>,
-) -> impl IntoResponse {
-    let embed_id = req.embed_id.as_deref().unwrap_or("nova-embed");
-    let inline = req.inline.unwrap_or(true);
-    match core.create_embed_ticket(
-        req.conversation_id.as_deref(),
-        &req.file_path,
-        embed_id,
-        inline,
-    ) {
-        Ok(ticket) => (
-            StatusCode::OK,
-            Json(json!({
-                "ok": true,
-                "ticket": ticket,
-                "renderPath": format!("/api/workspace/embed-frame?ticket={ticket}")
-            })),
-        ),
-        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
-    }
-}
-
-#[derive(Deserialize)]
-struct RenderEmbedQuery {
-    ticket: Option<String>,
-}
-
-async fn api_render_embed_frame(
-    State(core): State<AppCore>,
-    Query(q): Query<RenderEmbedQuery>,
-) -> Response {
-    let ticket = q.ticket.as_deref().unwrap_or_default();
-    match core.render_embed_ticket(ticket) {
-        Ok(html) => {
-            let mut headers = HeaderMap::new();
-            headers.insert(
-                CONTENT_TYPE,
-                HeaderValue::from_static("text/html; charset=utf-8"),
-            );
-            headers.insert(
-                HeaderName::from_static("content-security-policy"),
-                HeaderValue::from_static(
-                    "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://www.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; img-src data: blob: https:; media-src data: blob:; font-src data: https://fonts.gstatic.com; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
-                ),
-            );
-            headers.insert(
-                HeaderName::from_static("x-content-type-options"),
-                HeaderValue::from_static("nosniff"),
-            );
-            headers.insert(
-                HeaderName::from_static("referrer-policy"),
-                HeaderValue::from_static("no-referrer"),
-            );
-            headers.insert(
-                HeaderName::from_static("cache-control"),
-                HeaderValue::from_static("no-store"),
-            );
-            (StatusCode::OK, headers, html).into_response()
-        }
-        Err(err) => (
-            StatusCode::NOT_FOUND,
-            [(CONTENT_TYPE, "text/plain; charset=utf-8")],
-            err,
-        )
-            .into_response(),
     }
 }
 
@@ -717,44 +534,109 @@ async fn handle_ws_client(socket: WebSocket, core: AppCore) {
     send_task.abort();
 }
 
+#[derive(Deserialize)]
+struct EventsQuery {
+    #[serde(default)]
+    compact: Option<String>,
+}
+
+fn is_compact_param(v: &Option<String>) -> bool {
+    matches!(v.as_deref(), Some("1") | Some("true") | Some("yes"))
+}
+
+fn compact_event_value(mut ev: serde_json::Value) -> serde_json::Value {
+    if ev.get("type").and_then(|v| v.as_str()) != Some("snapshot") {
+        return ev;
+    }
+    if let Some(sessions) = ev
+        .get_mut("data")
+        .and_then(|d| d.get_mut("sessions"))
+        .and_then(|s| s.as_array_mut())
+    {
+        for sess in sessions.iter_mut() {
+            let is_nova = sess
+                .get("createdByNova")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if !is_nova {
+                if let Some(obj) = sess.as_object_mut() {
+                    for arr_key in [
+                        "turns",
+                        "steps",
+                        "diffs",
+                        "focusGroups",
+                        "planSteps",
+                        "questionExchanges",
+                        "artifacts",
+                        "subagents",
+                        "availableCommands",
+                        "queuedMessages",
+                    ] {
+                        if obj.contains_key(arr_key) {
+                            obj.insert(arr_key.to_string(), json!([]));
+                        }
+                    }
+                    for opt_key in ["latestOutput", "latestThinking"] {
+                        if obj.contains_key(opt_key) {
+                            obj.insert(opt_key.to_string(), serde_json::Value::Null);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ev
+}
+
 async fn api_events_stream(
     State(core): State<AppCore>,
     Extension(_scope): Extension<AuthScope>,
+    Query(q): Query<EventsQuery>,
 ) -> Response {
+    let compact = is_compact_param(&q.compact);
     let rx = core.events_tx.subscribe();
     let stream = futures_util::stream::unfold(
-        (core, rx, true),
-        |(core, mut rx, first)| async move {
+        (core, rx, true, compact),
+        |(core, mut rx, first, compact)| async move {
             if first {
-                let line = format!(
-                    "{}\n",
-                    json!({
-                        "type": "snapshot",
-                        "sound": null,
-                        "data": core.snapshot()
-                    })
-                );
-                return Some((Ok::<String, std::convert::Infallible>(line), (core, rx, false)));
+                let mut ev = json!({
+                    "type": "snapshot",
+                    "sound": null,
+                    "data": core.snapshot()
+                });
+                if compact {
+                    ev = compact_event_value(ev);
+                }
+                let line = format!("{ev}\n");
+                return Some((
+                    Ok::<String, std::convert::Infallible>(line),
+                    (core, rx, false, compact),
+                ));
             }
 
             match tokio::time::timeout(std::time::Duration::from_secs(25), rx.recv()).await {
                 Ok(Ok(ev)) => {
+                    let ev = if compact { compact_event_value(ev) } else { ev };
                     let line = format!("{ev}\n");
-                    Some((Ok(line), (core, rx, false)))
+                    Some((Ok(line), (core, rx, false, compact)))
                 }
                 Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {
-                    let line = format!(
-                        "{}\n",
-                        json!({
-                            "type": "snapshot",
-                            "sound": null,
-                            "data": core.snapshot()
-                        })
-                    );
-                    Some((Ok(line), (core, rx, false)))
+                    let mut ev = json!({
+                        "type": "snapshot",
+                        "sound": null,
+                        "data": core.snapshot()
+                    });
+                    if compact {
+                        ev = compact_event_value(ev);
+                    }
+                    let line = format!("{ev}\n");
+                    Some((Ok(line), (core, rx, false, compact)))
                 }
                 Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => None,
-                Err(_) => Some((Ok("{\"type\":\"ping\"}\n".to_string()), (core, rx, false))),
+                Err(_) => Some((
+                    Ok("{\"type\":\"ping\"}\n".to_string()),
+                    (core, rx, false, compact),
+                )),
             }
         },
     );

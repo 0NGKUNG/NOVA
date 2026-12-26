@@ -7,7 +7,7 @@ use super::{
     snapshot_logs_into_latest_turn, truncate_chars, AppCore,
 };
 use crate::agents::{
-    adapter_for, agy, codex_cli, AgentProvider, AgentStreamEvent, AgentTurnRequest,
+    adapter_for, agy, AgentProvider, AgentStreamEvent, AgentTurnRequest,
 };
 use crate::models::{
     AgentSession, SessionTurn,
@@ -246,12 +246,12 @@ impl AppCore {
         // 1. Resolve the runtime provider attached to this chat (or the requested default).
         let (
             runtime_provider,
-            saved_sandbox,
-            saved_approval,
+            _saved_sandbox,
+            _saved_approval,
             saved_preset,
             saved_model,
             saved_effort,
-            saved_service_tier,
+            _saved_service_tier,
             saved_orch_planner,
             saved_orch_executor,
         ) = {
@@ -407,26 +407,7 @@ impl AppCore {
             raw_preset
         };
 
-        let (runtime_sandbox, runtime_approval) = if runtime_provider == AgentProvider::CodexCli {
-            let (preset_sb, preset_ap) = codex_cli::resolve_permission_preset(&effective_preset);
-            let sb = params
-                .requested_sandbox
-                .map(str::trim)
-                .filter(|s| matches!(*s, "read-only" | "workspace-write" | "danger-full-access"))
-                .map(str::to_string)
-                .or(saved_sandbox)
-                .unwrap_or_else(|| preset_sb.to_string());
-            let ap = params
-                .requested_approval
-                .map(str::trim)
-                .filter(|s| matches!(*s, "on-request" | "approve-for-me" | "never"))
-                .map(str::to_string)
-                .or(saved_approval)
-                .unwrap_or_else(|| preset_ap.to_string());
-            (Some(sb), Some(ap))
-        } else {
-            (None, None)
-        };
+        let (runtime_sandbox, runtime_approval): (Option<String>, Option<String>) = (None, None);
 
         let resolved_ws = {
             let g = self.inner.lock().unwrap();
@@ -528,31 +509,11 @@ impl AppCore {
         let req_effort: Option<String> = params
             .effort
             .map(str::trim)
-            .filter(|e| {
-                matches!(*e, "low" | "medium" | "high" | "xhigh" | "max")
-                    || (runtime_provider == AgentProvider::CodexCli && *e == "ultra")
-            })
+            .filter(|e| matches!(*e, "low" | "medium" | "high" | "xhigh" | "max"))
             .map(str::to_string)
             .or_else(|| (!caps.persistent_stream).then_some(saved_effort).flatten());
 
-        let req_service_tier: Option<String> = if runtime_provider == AgentProvider::CodexCli {
-            match params.service_tier {
-                Some(raw) => codex_cli::resolve_codex_service_tier(Some(raw)).map(str::to_string),
-                None => codex_cli::resolve_codex_service_tier(saved_service_tier.as_deref())
-                    .map(str::to_string)
-                    .or_else(|| {
-                        let g = self.inner.lock().unwrap();
-                        g.settings
-                            .agent_configs
-                            .get(adapter.id())
-                            .and_then(|c| c.default_service_tier.as_deref())
-                            .and_then(|s| codex_cli::resolve_codex_service_tier(Some(s)))
-                            .map(str::to_string)
-                    }),
-            }
-        } else {
-            None
-        };
+        let req_service_tier: Option<String> = None;
 
         let (
             resolved_sandbox_enabled,
@@ -673,20 +634,12 @@ impl AppCore {
             cfg.last_used_model = Some(req_model.clone().unwrap_or_default());
             cfg.last_used_effort = Some(req_effort.clone().unwrap_or_default());
             cfg.last_used_permission = Some(effective_preset.clone());
-            cfg.last_used_service_tier = Some(req_service_tier.clone().unwrap_or_default());
         }
 
         let prompt_for_cli = match ide_handoff_context.as_deref().filter(|s| !s.is_empty()) {
             Some(ctx) => format!("{ctx}{final_prompt}"),
             None => final_prompt.clone(),
         };
-        let active_account_home =
-            if matches!(runtime_provider, AgentProvider::CodexCli | AgentProvider::ClaudeCli) {
-                let settings_snapshot = self.inner.lock().unwrap().settings.clone();
-                crate::agents::resolve_active_account_home(runtime_provider, &settings_snapshot)
-            } else {
-                None
-            };
         let ndjson_line = adapter.format_stream_input_line(&prompt_for_cli)?;
 
         let now = chrono::Utc::now().to_rfc3339();
@@ -731,7 +684,6 @@ impl AppCore {
                         is_warm_worker_compatible(
                             w,
                             runtime_provider,
-                            active_account_home.as_deref(),
                             &clean_ws,
                             &effective_preset,
                             req_model.as_deref(),
@@ -908,14 +860,8 @@ impl AppCore {
             approval_policy: runtime_approval.as_deref(),
             images: &saved_paths,
             persistent_stream: use_persistent_stream,
-            account_home: active_account_home.as_deref(),
-            service_tier: req_service_tier.as_deref(),
             orchestrator_planner: resolved_orch_planner.as_deref(),
-            orchestrator_executor: if runtime_provider == AgentProvider::ClaudeCli {
-                params.custom_agent
-            } else {
-                resolved_orch_executor.as_deref().or(saved_orch_executor.as_deref())
-            },
+            orchestrator_executor: resolved_orch_executor.as_deref().or(saved_orch_executor.as_deref()),
             remote_agent: params.remote_agent.unwrap_or(false),
             remote_project: params.remote_project,
             new_project: params.new_project.unwrap_or(false),
@@ -1117,7 +1063,6 @@ impl AppCore {
                         pid,
                         stdin: stdin.clone(),
                         provider: runtime_provider,
-                        account_home: active_account_home.clone(),
                         permission_preset: effective_preset,
                         model: req_model,
                         effort: req_effort,
@@ -1153,15 +1098,12 @@ impl AppCore {
 
         // Stream provider-neutral `AgentStreamEvent`s from the adapter
         let reaper_core = self.clone();
-        let reaper_account_home = active_account_home.clone();
         tokio::task::spawn_blocking(move || {
             let adapter = adapter_for(runtime_provider);
             let caps = adapter.capabilities();
             let hooks_active = compute_hooks_active_for_provider(
                 runtime_provider,
-                runtime_provider == AgentProvider::Agy
-                    && reaper_core.cached_agy_hooks(false).nova_enabled,
-                reaper_account_home.as_deref(),
+                reaper_core.cached_agy_hooks(false).nova_enabled,
             );
             let record_stream_steps = !hooks_active;
 
@@ -1686,15 +1628,10 @@ impl AppCore {
 }
 
 pub(crate) fn compute_hooks_active_for_provider(
-    provider: AgentProvider,
+    _provider: AgentProvider,
     agy_hooks_enabled: bool,
-    claude_account_home: Option<&std::path::Path>,
 ) -> bool {
-    match provider {
-        AgentProvider::Agy => agy_hooks_enabled,
-        AgentProvider::ClaudeCli => crate::claude_admin::are_hooks_installed(claude_account_home),
-        AgentProvider::CodexCli => false,
-    }
+    agy_hooks_enabled
 }
 
 pub(crate) fn apply_session_usage_telemetry(
@@ -1719,88 +1656,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hooks_active_scoping_isolates_agy_claude_and_codex() {
-        let root = std::env::temp_dir().join(format!("nova-dispatch-hooks-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-
-        // AGY hooks enabled must NOT disable streamed steps for Claude (when Claude hooks aren't installed) or Codex
-        assert!(compute_hooks_active_for_provider(AgentProvider::Agy, true, None));
-        assert!(!compute_hooks_active_for_provider(
-            AgentProvider::ClaudeCli,
-            true,
-            Some(&root)
-        ));
-        assert!(!compute_hooks_active_for_provider(
-            AgentProvider::CodexCli,
-            true,
-            Some(&root)
-        ));
-
-        // When Claude profile settings.json configures NOVA hooks (`--source claude`), Claude hooks_active is true
-        std::fs::write(
-            root.join("settings.json"),
-            r#"{"hooks":{"PreToolUse":[{"hooks":[{"command":"nova-hook.exe --source claude"}]}]}}"#,
-        )
-        .unwrap();
-        assert!(compute_hooks_active_for_provider(
-            AgentProvider::ClaudeCli,
-            false,
-            Some(&root)
-        ));
-
-        std::fs::remove_dir_all(root).unwrap();
+    fn hooks_active_scoping_tracks_agy_hooks() {
+        assert!(compute_hooks_active_for_provider(AgentProvider::Agy, true));
+        assert!(!compute_hooks_active_for_provider(AgentProvider::Agy, false));
     }
 
     #[test]
-    fn warm_worker_compatibility_isolates_provider_and_account_home() {
-        let mut child = crate::agents::silent_std_command("cmd")
-            .args(["/c", "exit 0"])
+    fn warm_worker_compatibility_checks_workspace_and_model() {
+        let mut child = crate::agents::silent_std_command("true")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
         let stdin = Arc::new(Mutex::new(child.stdin.take().unwrap()));
-        let home_a = PathBuf::from("C:\\nova\\profiles\\claude\\work");
-        let home_b = PathBuf::from("C:\\nova\\profiles\\claude\\personal");
         let worker = WarmAgyWorker {
             pid: child.id(),
             stdin,
-            provider: AgentProvider::ClaudeCli,
-            account_home: Some(home_a.clone()),
-            permission_preset: "acceptEdits".into(),
-            model: Some("sonnet".into()),
+            provider: AgentProvider::Agy,
+            permission_preset: "auto".into(),
+            model: Some("gemini-helium-high".into()),
             effort: Some("high".into()),
-            workspace_path: "C:\\repo".into(),
+            workspace_path: "/tmp/repo".into(),
             turn_active: false,
             last_used_at: std::time::Instant::now(),
         };
 
         assert!(is_warm_worker_compatible(
             &worker,
-            AgentProvider::ClaudeCli,
-            Some(&home_a),
-            "c:/repo/",
-            "acceptEdits",
-            Some("sonnet"),
+            AgentProvider::Agy,
+            "/tmp/repo/",
+            "auto",
+            Some("gemini-helium-high"),
             Some("high"),
         ));
         assert!(!is_warm_worker_compatible(
             &worker,
             AgentProvider::Agy,
-            Some(&home_a),
-            "C:\\repo",
-            "acceptEdits",
-            Some("sonnet"),
-            Some("high"),
-        ));
-        assert!(!is_warm_worker_compatible(
-            &worker,
-            AgentProvider::ClaudeCli,
-            Some(&home_b),
-            "C:\\repo",
-            "acceptEdits",
-            Some("sonnet"),
+            "/tmp/other",
+            "auto",
+            Some("gemini-helium-high"),
             Some("high"),
         ));
 

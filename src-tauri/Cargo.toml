@@ -1,66 +1,29 @@
 [package]
 name = "nova"
-description = "NOVA — Personal AI Agent Mission Control, Dynamic Island & Dev HUD for Windows"
+description = "NOVA Personal — Lean Linux AGY Headless Daemon"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-default-run = "nova"
+default-run = "nova-daemon"
 
 [lib]
 name = "nova_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
-
-[[bin]]
-name = "nova"
-path = "src/main.rs"
-required-features = ["desktop"]
+crate-type = ["rlib"]
 
 [[bin]]
 name = "nova-daemon"
 path = "src/bin/nova_daemon.rs"
 
-[build-dependencies]
-tauri-build = { version = "2", features = [], optional = true }
-
-[features]
-# Embed `../dist` (`tauri://localhost`) by default on all standalone `cargo build` / `--release` builds
-# so `nova.exe` never fails with `localhost:1420 ERR_CONNECTION_REFUSED` (`tauri dev` passes `--no-default-features`).
-default = ["desktop", "custom-protocol"]
-desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-build"]
-custom-protocol = ["tauri?/custom-protocol"]
-
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"], optional = true }
-tauri-plugin-dialog = { version = "2", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.7", features = ["ws"] }
 tower-http = { version = "0.6", features = ["cors"] }
 futures-util = "0.3"
-sysinfo = "0.32"
 arboard = "3.4"
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
-toml_edit = "0.19.15"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "native-tls"] }
-
-[target.'cfg(windows)'.dependencies]
-windows-core = "0.58"
-windows = { version = "0.58", features = [
-  "implement",
-  "Win32_Foundation",
-  "Win32_Graphics_Gdi",
-  "Win32_Security_Credentials",
-  "Win32_System_Com",
-  "Win32_System_Com_StructuredStorage",
-  "Win32_System_DataExchange",
-  "Win32_System_Memory",
-  "Win32_System_Ole",
-  "Win32_System_Power",
-  "Win32_UI_Input_KeyboardAndMouse",
-  "Win32_UI_Shell",
-  "Win32_UI_Shell_Common",
-  "Win32_UI_WindowsAndMessaging",
-] }
+tokio-tungstenite = { version = "0.24", features = ["native-tls"] }

@@ -79,23 +79,12 @@ pub(super) fn is_cli_hook_event(env: &NormalizedHookEnvelope, transcript_path: O
                 .rsplit(['\\', '/'])
                 .next()
                 .unwrap_or(&process.name);
-            name.eq_ignore_ascii_case("agy.exe")
-                || name.eq_ignore_ascii_case("agy")
-                || name.eq_ignore_ascii_case("codex.exe")
-                || name.eq_ignore_ascii_case("codex")
-                || name.eq_ignore_ascii_case("claude.exe")
-                || name.eq_ignore_ascii_case("claude")
+            name.eq_ignore_ascii_case("agy.exe") || name.eq_ignore_ascii_case("agy")
         })
 }
 
-pub(super) fn hook_cli_provider(agent: &str) -> AgentProvider {
-    if agent.eq_ignore_ascii_case("codex") {
-        AgentProvider::CodexCli
-    } else if agent.eq_ignore_ascii_case("claude") || agent.eq_ignore_ascii_case("claude_code") {
-        AgentProvider::ClaudeCli
-    } else {
-        AgentProvider::Agy
-    }
+pub(super) fn hook_cli_provider(_agent: &str) -> AgentProvider {
+    AgentProvider::Agy
 }
 
 #[derive(Default, Debug)]
@@ -184,7 +173,11 @@ pub(super) fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsig
     let mut collected_turns: Vec<SessionTurn> = Vec::new();
     let mut current_turn: Option<SessionTurn> = None;
     let mut pending_pre_text: Option<String> = None;
+    let mut pending_thinking: Option<(String, Option<u64>, Option<u64>)> = None;
+    let mut prev_event_ts: Option<String> = None;
     let mut awaiting_question: Option<(Vec<QuestionItem>, String)> = None;
+    // Queue of (focus_group_idx, step_idx) for transcript tool calls awaiting GENERIC results
+    let mut awaiting_results: std::collections::VecDeque<(usize, usize)> = std::collections::VecDeque::new();
 
     let finalize_turn_snapshot = |turn: &mut SessionTurn,
                                   groups: &[FocusGroup],
@@ -260,6 +253,7 @@ pub(super) fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsig
                             .and_then(|v| v.as_str())
                             .filter(|s| !s.is_empty())
                             .map(|s| s.to_string());
+                        prev_event_ts = turn_ts.clone();
                         current_turn = Some(SessionTurn {
                             id: format!("turn-{}", collected_turns.len() + 1),
                             user_prompt: cleaned,
@@ -280,6 +274,8 @@ pub(super) fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsig
                     }
                     // Strictly scope steps, focus groups, diffs, notes & output to the CURRENT user turn only!
                     pending_pre_text = None;
+                    pending_thinking = None;
+                    awaiting_results.clear();
                     awaiting_question = None;
                     out.plan_steps = None;
                     out.current_focus = None;
@@ -296,18 +292,18 @@ pub(super) fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsig
         }
 
         if step_type == "GENERIC" {
+            let gen_ts = obj
+                .get("created_at")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string());
+            let raw_c = obj
+                .get("content")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
             if let Some((q_items, q_ts)) = awaiting_question.take() {
-                let raw_c = obj
-                    .get("content")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default();
                 let (answers, skipped) = parse_question_result_answers(raw_c, q_items.len());
-                let ts = obj
-                    .get("created_at")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.to_string())
-                    .unwrap_or(q_ts);
+                let ts = gen_ts.clone().unwrap_or(q_ts);
                 let next_qx_id = format!("qx-{}", out.question_exchanges.len() + 1);
                 merge_question_exchange(
                     &mut out.question_exchanges,
@@ -319,6 +315,39 @@ pub(super) fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsig
                         timestamp: ts,
                     },
                 );
+            } else if let Some((g_idx, s_idx)) = awaiting_results.pop_front() {
+                if let Some(st) = out
+                    .focus_groups
+                    .get_mut(g_idx)
+                    .and_then(|g| g.steps.get_mut(s_idx))
+                {
+                    if let Some(ref ts) = gen_ts {
+                        st.completed_at = Some(ts.clone());
+                    }
+                    if let Some(ec) = obj.get("exit_code").and_then(|v| v.as_i64()) {
+                        st.exit_code = Some(ec as i32);
+                        if ec != 0 {
+                            st.status = "error".to_string();
+                        }
+                    }
+                    let cleaned_out = raw_c
+                        .lines()
+                        .skip_while(|l| {
+                            let lt = l.trim();
+                            lt.starts_with("Created At:")
+                                || lt.starts_with("Completed At:")
+                                || lt.is_empty()
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let trimmed_out = cleaned_out.trim();
+                    if !trimmed_out.is_empty() && st.detail.is_none() {
+                        st.detail = Some(truncate_chars(trimmed_out, 1_400));
+                    }
+                }
+            }
+            if gen_ts.is_some() {
+                prev_event_ts = gen_ts;
             }
             continue;
         }
@@ -339,14 +368,23 @@ pub(super) fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsig
                     }
                 }
             }
+            let step_out_tokens = obj
+                .get("output_tokens")
+                .and_then(|v| v.as_u64())
+                .filter(|&n| n > 0);
             if let Some(th) = obj.get("thinking").and_then(|v| v.as_str()) {
                 if let Some(clean_th) = extract_latest_thinking_paragraph(th) {
+                    let th_dur = prev_event_ts
+                        .as_deref()
+                        .and_then(|p| diff_timestamps_ms(p, &step_ts));
+                    pending_thinking = Some((clean_th.clone(), th_dur, step_out_tokens));
                     out.latest_thinking = Some(clean_th.clone());
                     if let Some(cur) = current_turn.as_mut() {
                         cur.thinking = Some(clean_th);
                     }
                 }
             }
+            prev_event_ts = Some(step_ts.clone());
             let tool_calls = obj.get("tool_calls").and_then(|v| v.as_array());
             let has_tool_calls = tool_calls.is_some_and(|a| !a.is_empty());
 
@@ -480,10 +518,14 @@ pub(super) fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsig
                                 title: f,
                                 explicit_focus: true,
                                 pre_text: pending_pre_text.take(),
+                                thinking: pending_thinking.as_ref().map(|t| t.0.clone()),
+                                thinking_duration_ms: pending_thinking.as_ref().and_then(|t| t.1),
+                                thinking_tokens: pending_thinking.as_ref().and_then(|t| t.2),
                                 started_at: step_ts.clone(),
                                 ended_at: None,
                                 steps: Vec::new(),
                             });
+                            pending_thinking = None;
                         }
                     } else if name == "update_steps" {
                         if let Some(st) = extract_plan_steps(args) {
@@ -504,9 +546,9 @@ pub(super) fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsig
                             out.diffs.push(dp);
                         }
 
-                        // If the agent wrote new mid-turn prose before this tool call and the last group
-                        // already ran steps, start a fresh group so prose stays interleaved in order!
-                        if pending_pre_text.is_some() {
+                        // If the agent wrote new mid-turn prose or a new thought before this tool call
+                        // and the last group already ran steps, start a fresh group so blocks stay interleaved!
+                        if pending_pre_text.is_some() || pending_thinking.is_some() {
                             if let Some(prev) = out.focus_groups.last_mut() {
                                 if !prev.steps.is_empty() && prev.ended_at.is_none() {
                                     prev.ended_at = Some(step_ts.clone());
@@ -516,6 +558,7 @@ pub(super) fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsig
 
                         let need_new = out.focus_groups.last().is_none_or(|g| g.ended_at.is_some());
                         if need_new {
+                            let th_data = pending_thinking.take();
                             out.focus_groups.push(FocusGroup {
                                 id: format!("fg-{}", out.focus_groups.len() + 1),
                                 title: out
@@ -524,22 +567,38 @@ pub(super) fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsig
                                     .unwrap_or_else(|| "Working…".to_string()),
                                 explicit_focus: out.current_focus.is_some(),
                                 pre_text: pending_pre_text.take(),
+                                thinking: th_data.as_ref().map(|t| t.0.clone()),
+                                thinking_duration_ms: th_data.as_ref().and_then(|t| t.1),
+                                thinking_tokens: th_data.as_ref().and_then(|t| t.2),
                                 started_at: step_ts.clone(),
                                 ended_at: None,
                                 steps: Vec::new(),
                             });
-                        } else if let Some(pt) = pending_pre_text.take() {
-                            if let Some(grp) = out.focus_groups.last_mut() {
-                                match grp.pre_text.as_mut() {
-                                    Some(ex) => {
-                                        ex.push_str("\n\n");
-                                        ex.push_str(&pt);
+                        } else {
+                            if let Some(pt) = pending_pre_text.take() {
+                                if let Some(grp) = out.focus_groups.last_mut() {
+                                    match grp.pre_text.as_mut() {
+                                        Some(ex) => {
+                                            ex.push_str("\n\n");
+                                            ex.push_str(&pt);
+                                        }
+                                        None => grp.pre_text = Some(pt),
                                     }
-                                    None => grp.pre_text = Some(pt),
+                                }
+                            }
+                            if let Some((th, dur, toks)) = pending_thinking.take() {
+                                if let Some(grp) = out.focus_groups.last_mut() {
+                                    if grp.thinking.is_none() {
+                                        grp.thinking = Some(th);
+                                        grp.thinking_duration_ms = dur;
+                                        grp.thinking_tokens = toks;
+                                    }
                                 }
                             }
                         }
+                        let g_idx = out.focus_groups.len().saturating_sub(1);
                         if let Some(grp) = out.focus_groups.last_mut() {
+                            let s_idx = grp.steps.len();
                             grp.steps.push(SessionStep {
                                 id: call_id.clone().unwrap_or_else(|| {
                                     format!("tr-{}-{}", grp.id, grp.steps.len())
@@ -549,6 +608,7 @@ pub(super) fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsig
                                 event: "Transcript".to_string(),
                                 tool_name: Some(name.to_string()),
                                 summary: meta.summary,
+                                command_line: meta.command_line,
                                 detail: meta.detail,
                                 verb: meta.verb,
                                 file_path: meta.file_path,
@@ -557,9 +617,15 @@ pub(super) fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsig
                                 added_lines: step_added,
                                 removed_lines: step_removed,
                                 unified_diff: step_unified_diff,
+                                exit_code: None,
+                                started_at: Some(step_ts.clone()),
+                                completed_at: None,
                                 status: "done".to_string(),
                                 timestamp: step_ts.clone(),
                             });
+                            if !matches!(name, "ask_question" | "AskUserQuestion") {
+                                awaiting_results.push_back((g_idx, s_idx));
+                            }
                             if !grp.explicit_focus {
                                 grp.title = auto_summarize_group_steps(&grp.steps);
                             }

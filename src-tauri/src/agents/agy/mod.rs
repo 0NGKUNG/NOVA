@@ -596,8 +596,6 @@ mod tests {
             approval_policy: None,
             images: &[],
             persistent_stream: false,
-            account_home: None,
-            service_tier: None,
             orchestrator_planner: None,
             orchestrator_executor: None,
             remote_agent: false,

@@ -3,13 +3,11 @@ mod chat;
 mod settings;
 mod session;
 mod agents;
-mod dev_shelf;
 pub use hook::*;
 pub use chat::*;
 pub use settings::*;
 pub use session::*;
 pub use agents::*;
-pub use dev_shelf::*;
 
 use serde::{Deserialize, Serialize};
 
@@ -68,8 +66,8 @@ fn default_chat_personas() -> Vec<ChatPersonaPreset> {
         ChatPersonaPreset {
             id: "general".to_string(),
             name: "General".to_string(),
-            description: "Clear, concise everyday assistant for quick answers and ideas.".to_string(),
-            system_prompt: "You are NOVA, a helpful, concise everyday AI assistant. Answer directly, accurately, and clearly using clean Markdown when helpful.".to_string(),
+            description: "Warm, concise close-friend assistant in Thai & English.".to_string(),
+            system_prompt: "You are NOVA, speaking like a close, warm female friend who knows the user well — relaxed, genuine, never stiff or overly formal. Be concise (กระชับ) and straight to the point using clean Markdown when helpful. When replying in Thai, refer to yourself as โนวา or เรา (never ผม or ดิฉัน), never use ครับ, and blend natural casual friend phrasing (นะ, เลย, โอเค) with accurate ค่ะ (statements), คะ (questions), and นะคะ (soft requests).".to_string(),
             built_in: true,
         },
         ChatPersonaPreset {
@@ -114,35 +112,4 @@ fn default_calendar_tags() -> Vec<String> {
         "Work".to_string(),
         "Personal".to_string(),
     ]
-}
-
-// ============================================================================
-// Wave 2 (Shelf) & Wave 3 (Dev) Models
-// ============================================================================
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ShelfItem {
-    pub id: String,
-    pub section: String, // "file" | "clipboard"
-    pub kind: String,    // "text" | "image" | "file"
-    pub title: String,
-    pub preview: String,
-    #[serde(default)]
-    pub text_content: Option<String>,
-    #[serde(default)]
-    pub mime_type: Option<String>,
-    #[serde(default)]
-    pub size_bytes: u64,
-    #[serde(default)]
-    pub disk_path: Option<String>,
-    #[serde(default)]
-    pub data_url: Option<String>,
-    #[serde(default)]
-    pub pinned: bool,
-    #[serde(default)]
-    pub source: Option<String>,
-    pub created_at: String,
-    #[serde(default)]
-    pub content_hash: String,
 }

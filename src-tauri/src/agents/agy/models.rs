@@ -11,8 +11,12 @@ pub(super) const ORCHESTRATOR_PLANNER_ORDER: [&str; 4] = [
     "claude-opus-5-5",
 ];
 
-pub(super) const ORCHESTRATOR_EXECUTOR_ORDER: [&str; 3] =
-    ["gemini-4-hydrogen", "gemini-4-neon", "claude-sonnet-5-5"];
+pub(super) const ORCHESTRATOR_EXECUTOR_ORDER: [&str; 4] = [
+    "gemini-helium",
+    "gemini-4-hydrogen",
+    "gemini-4-neon",
+    "claude-sonnet-5-5",
+];
 
 pub fn is_orchestrator_model_id(id: &str) -> bool {
     matches!(

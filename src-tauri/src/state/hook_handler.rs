@@ -217,37 +217,13 @@ impl AppCore {
                 (pos, false)
             } else {
                 let cli_provider = cli_hook_event.then(|| hook_cli_provider(&env.agent));
-                let cli_default_preset = cli_provider.map(|provider| match provider {
-                    AgentProvider::Agy => {
-                        let configured = g.settings.agent_configs.get("agy").and_then(|cfg| {
-                            cfg.default_permission
-                                .as_deref()
-                                .or(cfg.last_used_permission.as_deref())
-                        });
-                        crate::agents::agy::normalize_permission_preset(configured).to_string()
-                    }
-                    AgentProvider::CodexCli => g
-                        .settings
-                        .agent_configs
-                        .get("codex_cli")
-                        .and_then(|cfg| {
-                            cfg.default_permission
-                                .as_deref()
-                                .or(cfg.last_used_permission.as_deref())
-                        })
-                        .unwrap_or("ask")
-                        .to_string(),
-                    AgentProvider::ClaudeCli => g
-                        .settings
-                        .agent_configs
-                        .get("claude_cli")
-                        .and_then(|cfg| {
-                            cfg.default_permission
-                                .as_deref()
-                                .or(cfg.last_used_permission.as_deref())
-                        })
-                        .unwrap_or("default")
-                        .to_string(),
+                let cli_default_preset = cli_provider.map(|_| {
+                    let configured = g.settings.agent_configs.get("agy").and_then(|cfg| {
+                        cfg.default_permission
+                            .as_deref()
+                            .or(cfg.last_used_permission.as_deref())
+                    });
+                    crate::agents::agy::normalize_permission_preset(configured).to_string()
                 });
                 let saved_custom_title = g
                     .chat_metadata
@@ -437,6 +413,9 @@ impl AppCore {
                                 title: f,
                                 explicit_focus: true,
                                 pre_text: None,
+                                thinking: None,
+                                thinking_duration_ms: None,
+                                thinking_tokens: None,
                                 started_at: now.clone(),
                                 ended_at: None,
                                 steps: Vec::new(),
@@ -657,6 +636,7 @@ impl AppCore {
                                 event: env.event.clone(),
                                 tool_name: env.tool_name.clone(),
                                 summary: meta.summary.clone(),
+                                command_line: meta.command_line.clone(),
                                 detail: meta.detail.clone(),
                                 verb: meta.verb.clone(),
                                 file_path: meta.file_path.clone(),
@@ -665,6 +645,9 @@ impl AppCore {
                                 added_lines: step_added,
                                 removed_lines: step_removed,
                                 unified_diff: step_unified_diff.clone(),
+                                exit_code: None,
+                                started_at: Some(now.clone()),
+                                completed_at: None,
                                 status: "running".into(),
                                 timestamp: now.clone(),
                             };
@@ -717,6 +700,9 @@ impl AppCore {
                                             title: fallback_title,
                                             explicit_focus: is_exp,
                                             pre_text: None,
+                                            thinking: None,
+                                            thinking_duration_ms: None,
+                                            thinking_tokens: None,
                                             started_at: now.clone(),
                                             ended_at: None,
                                             steps: Vec::new(),
@@ -761,6 +747,10 @@ impl AppCore {
 
                         if let Some(pos) = existing_pos {
                             sess.steps[pos].status = final_status.into();
+                            sess.steps[pos].completed_at = Some(now.clone());
+                            if meta.command_line.is_some() && sess.steps[pos].command_line.is_none() {
+                                sess.steps[pos].command_line = meta.command_line.clone();
+                            }
                             if final_detail.is_some() {
                                 sess.steps[pos].detail = final_detail.clone();
                             }
@@ -785,6 +775,7 @@ impl AppCore {
                                     event: env.event.clone(),
                                     tool_name: env.tool_name.clone(),
                                     summary: meta.summary.clone(),
+                                    command_line: meta.command_line.clone(),
                                     detail: final_detail.clone(),
                                     verb: meta.verb.clone(),
                                     file_path: meta.file_path.clone(),
@@ -793,6 +784,9 @@ impl AppCore {
                                     added_lines: step_added,
                                     removed_lines: step_removed,
                                     unified_diff: step_unified_diff.clone(),
+                                    exit_code: None,
+                                    started_at: Some(now.clone()),
+                                    completed_at: Some(now.clone()),
                                     status: final_status.into(),
                                     timestamp: now.clone(),
                                 },
@@ -830,6 +824,10 @@ impl AppCore {
                                 }
                                 grp.steps[gp].event = env.event.clone();
                                 grp.steps[gp].status = final_status.into();
+                                grp.steps[gp].completed_at = Some(now.clone());
+                                if meta.command_line.is_some() && grp.steps[gp].command_line.is_none() {
+                                    grp.steps[gp].command_line = meta.command_line.clone();
+                                }
                                 if final_detail.is_some() {
                                     grp.steps[gp].detail = final_detail.clone();
                                 }
@@ -868,6 +866,9 @@ impl AppCore {
                                     title: fallback_title,
                                     explicit_focus: is_exp,
                                     pre_text: None,
+                                    thinking: None,
+                                    thinking_duration_ms: None,
+                                    thinking_tokens: None,
                                     started_at: now.clone(),
                                     ended_at: None,
                                     steps: Vec::new(),
@@ -881,6 +882,7 @@ impl AppCore {
                                     event: env.event.clone(),
                                     tool_name: env.tool_name.clone(),
                                     summary: meta.summary,
+                                    command_line: meta.command_line,
                                     detail: final_detail,
                                     verb: meta.verb,
                                     file_path: meta.file_path,
@@ -889,6 +891,9 @@ impl AppCore {
                                     added_lines: step_added,
                                     removed_lines: step_removed,
                                     unified_diff: step_unified_diff,
+                                    exit_code: None,
+                                    started_at: Some(now.clone()),
+                                    completed_at: Some(now.clone()),
                                     status: final_status.into(),
                                     timestamp: now.clone(),
                                 });

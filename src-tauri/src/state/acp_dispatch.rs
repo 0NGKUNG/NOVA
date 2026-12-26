@@ -10,7 +10,7 @@
 
 use super::{
     auto_summarize_group_steps, clean_user_prompt,
-    dedup_and_merge_focus_groups, extract_artifact_metadata,
+    dedup_and_merge_focus_groups, diff_timestamps_ms, extract_artifact_metadata,
     extract_focus_phrase, extract_plan_steps, format_tool_step, humanize_model_name,
     normalize_path_key,
     snapshot_logs_into_latest_turn, truncate_chars,
@@ -224,6 +224,9 @@ fn ensure_acp_focus_group<'a>(sess: &'a mut AgentSession, now: &str) -> &'a mut 
             title,
             explicit_focus: explicit,
             pre_text: None,
+            thinking: None,
+            thinking_duration_ms: None,
+            thinking_tokens: None,
             started_at: now.to_string(),
             ended_at: None,
             steps: Vec::new(),
@@ -1057,6 +1060,24 @@ impl AppCore {
                                 let mut combined = sess.latest_thinking.take().unwrap_or_default();
                                 combined.push_str(&text);
                                 sess.latest_thinking = Some(truncate_chars(&combined, 12_000));
+                                // Start a fresh interleaved FocusGroup when a new thought begins after tool steps
+                                if sess
+                                    .focus_groups
+                                    .last()
+                                    .is_some_and(|fg| !fg.steps.is_empty() && fg.ended_at.is_none())
+                                {
+                                    if let Some(prev) = sess.focus_groups.last_mut() {
+                                        prev.ended_at = Some(now.clone());
+                                    }
+                                }
+                                let grp = ensure_acp_focus_group(sess, &now);
+                                let mut g_th = grp.thinking.take().unwrap_or_default();
+                                if g_th.is_empty() {
+                                    grp.started_at = now.clone();
+                                }
+                                g_th.push_str(&text);
+                                grp.thinking = Some(truncate_chars(&g_th, 4_000));
+                                grp.thinking_duration_ms = diff_timestamps_ms(&grp.started_at, &now);
                                 sess.phase = "thinking".into();
                                 sess.updated_at = now;
                                 accepted = true;
@@ -1152,6 +1173,7 @@ impl AppCore {
                                 _ => "Ran".to_string(),
                             });
                     let meta_detail = meta_opt.as_ref().and_then(|m| m.detail.clone());
+                    let meta_command_line = meta_opt.as_ref().and_then(|m| m.command_line.clone());
                     let meta_file_path = meta_opt.as_ref().and_then(|m| m.file_path.clone());
                     let meta_line_range = meta_opt.as_ref().and_then(|m| m.line_range.clone());
                     let display_summary = meta_opt
@@ -1178,6 +1200,9 @@ impl AppCore {
                                     title: f,
                                     explicit_focus: true,
                                     pre_text: None,
+                                    thinking: None,
+                                    thinking_duration_ms: None,
+                                    thinking_tokens: None,
                                     started_at: now.clone(),
                                     ended_at: None,
                                     steps: Vec::new(),
@@ -1254,6 +1279,12 @@ impl AppCore {
                             };
 
                             if !matches!(tool_name.as_str(), "update_focus" | "update_steps") {
+                                let resolved_cmd = command_line
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .map(|s| truncate_chars(s, 480))
+                                    .or_else(|| meta_command_line.clone());
                                 let detail = output
                                     .as_deref()
                                     .map(|o| truncate_chars(o, 1_800))
@@ -1261,6 +1292,22 @@ impl AppCore {
                                 let is_cmd = command_line.is_some()
                                     || kind.as_deref() == Some("execute")
                                     || matches!(tool_name.as_str(), "run_command" | "Bash");
+                                let completed_ts = matches!(norm_status, "done" | "error")
+                                    .then(|| now.clone());
+
+                                // Freeze thinking duration on the active FocusGroup when the first tool starts
+                                if let Some(last_fg) = sess.focus_groups.last_mut() {
+                                    if last_fg.thinking.is_some()
+                                        && last_fg.steps.is_empty()
+                                        && last_fg.ended_at.is_none()
+                                    {
+                                        if let Some(ms) =
+                                            diff_timestamps_ms(&last_fg.started_at, &now)
+                                        {
+                                            last_fg.thinking_duration_ms = Some(ms);
+                                        }
+                                    }
+                                }
 
                                 if norm_status == "running" {
                                     if !sess.stop_requested && sess.status == "active" {
@@ -1288,8 +1335,14 @@ impl AppCore {
                                 if let Some(st) = existing_step {
                                     st.status = norm_status.into();
                                     st.timestamp = now.clone();
+                                    if resolved_cmd.is_some() {
+                                        st.command_line = resolved_cmd.clone();
+                                    }
                                     if detail.is_some() {
                                         st.detail = detail.clone();
+                                    }
+                                    if completed_ts.is_some() {
+                                        st.completed_at = completed_ts.clone();
                                     }
                                     if let Some((add, rem, ref ud)) = primary_diff {
                                         st.added_lines = Some(add);
@@ -1309,6 +1362,7 @@ impl AppCore {
                                         event: "AcpToolCall".into(),
                                         tool_name: Some(tool_name.clone()),
                                         summary: truncate_chars(&display_summary, 180),
+                                        command_line: resolved_cmd.clone(),
                                         detail: detail.clone(),
                                         verb: meta_verb.clone(),
                                         file_path: meta_file_path.clone().or(target_file.clone()),
@@ -1317,6 +1371,9 @@ impl AppCore {
                                         added_lines: primary_diff.as_ref().map(|d| d.0),
                                         removed_lines: primary_diff.as_ref().map(|d| d.1),
                                         unified_diff: primary_diff.as_ref().map(|d| d.2.clone()),
+                                        exit_code: None,
+                                        started_at: Some(now.clone()),
+                                        completed_at: completed_ts.clone(),
                                         status: norm_status.into(),
                                         timestamp: now.clone(),
                                     };
@@ -1337,8 +1394,14 @@ impl AppCore {
                                         {
                                             st.status = norm_status.into();
                                             st.timestamp = now.clone();
+                                            if resolved_cmd.is_some() {
+                                                st.command_line = resolved_cmd.clone();
+                                            }
                                             if detail.is_some() {
                                                 st.detail = detail.clone();
+                                            }
+                                            if completed_ts.is_some() {
+                                                st.completed_at = completed_ts.clone();
                                             }
                                             if let Some((add, rem, ref ud)) = primary_diff {
                                                 st.added_lines = Some(add);
@@ -1360,6 +1423,7 @@ impl AppCore {
                                         event: "AcpToolCall".into(),
                                         tool_name: Some(tool_name),
                                         summary: truncate_chars(&display_summary, 180),
+                                        command_line: resolved_cmd,
                                         detail,
                                         verb: meta_verb,
                                         file_path: meta_file_path.or(target_file),
@@ -1368,6 +1432,9 @@ impl AppCore {
                                         added_lines: primary_diff.as_ref().map(|d| d.0),
                                         removed_lines: primary_diff.as_ref().map(|d| d.1),
                                         unified_diff: primary_diff.as_ref().map(|d| d.2.clone()),
+                                        exit_code: None,
+                                        started_at: Some(now.clone()),
+                                        completed_at: completed_ts,
                                         status: norm_status.into(),
                                         timestamp: now.clone(),
                                     };

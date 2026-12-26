@@ -542,6 +542,7 @@ pub(super) fn merge_question_exchange(
 pub(super) struct FormattedStepMeta {
     pub(super) verb: String,
     pub(super) summary: String,
+    pub(super) command_line: Option<String>,
     pub(super) detail: Option<String>,
     pub(super) file_path: Option<String>,
     pub(super) line_range: Option<String>,
@@ -620,21 +621,24 @@ pub(super) fn format_tool_step(
             let raw_cmd = cmd_line
                 .map(|s| s.to_string())
                 .or_else(|| arg_string(args, &["CommandLine", "command", "cmd"]));
+            let full_cmd = raw_cmd
+                .as_deref()
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .map(|c| truncate_chars(c, 480));
             let first_line_cmd = raw_cmd
                 .as_deref()
                 .and_then(|c| c.lines().map(str::trim).find(|l| !l.is_empty()))
-                .map(|l| truncate_chars(l, 96));
+                .map(|l| truncate_chars(l, 140));
 
-            let (summary, detail) = match (summary_hint, first_line_cmd) {
-                (Some(sum), Some(cmd)) => (sum, Some(cmd)),
-                (Some(sum), None) => (sum, None),
-                (None, Some(cmd)) => (cmd, None),
-                (None, None) => ("terminal command".to_string(), None),
-            };
+            let summary = summary_hint
+                .or_else(|| first_line_cmd.clone())
+                .unwrap_or_else(|| "terminal command".to_string());
             Some(FormattedStepMeta {
                 verb: "Ran".to_string(),
                 summary,
-                detail,
+                command_line: full_cmd,
+                detail: None,
                 file_path: None,
                 line_range: None,
                 start_line: None,
@@ -657,6 +661,7 @@ pub(super) fn format_tool_step(
             Some(FormattedStepMeta {
                 verb: "Analyzed".to_string(),
                 summary: base,
+                command_line: None,
                 detail: None,
                 file_path: if fp.is_empty() { None } else { Some(fp) },
                 line_range,
@@ -675,6 +680,7 @@ pub(super) fn format_tool_step(
             Some(FormattedStepMeta {
                 verb: "Edited".to_string(),
                 summary: file_basename(&fp),
+                command_line: None,
                 detail: None,
                 file_path: if fp.is_empty() { None } else { Some(fp) },
                 line_range: None,
@@ -689,6 +695,7 @@ pub(super) fn format_tool_step(
             Some(FormattedStepMeta {
                 verb: "Created".to_string(),
                 summary: file_basename(&fp),
+                command_line: None,
                 detail: None,
                 file_path: if fp.is_empty() { None } else { Some(fp) },
                 line_range: None,
@@ -700,6 +707,7 @@ pub(super) fn format_tool_step(
             Some(FormattedStepMeta {
                 verb: "Searched".to_string(),
                 summary: format!("web: {}", truncate_chars(&q, 72)),
+                command_line: Some(truncate_chars(&q, 240)),
                 detail: None,
                 file_path: None,
                 line_range: None,
@@ -712,6 +720,7 @@ pub(super) fn format_tool_step(
             Some(FormattedStepMeta {
                 verb: "Searched".to_string(),
                 summary: truncate_chars(&q, 72),
+                command_line: Some(truncate_chars(&q, 240)),
                 detail: None,
                 file_path: None,
                 line_range: None,
@@ -724,6 +733,7 @@ pub(super) fn format_tool_step(
             Some(FormattedStepMeta {
                 verb: "Subagent".to_string(),
                 summary: truncate_chars(&role, 64),
+                command_line: None,
                 detail: None,
                 file_path: None,
                 line_range: None,
@@ -735,6 +745,7 @@ pub(super) fn format_tool_step(
             Some(FormattedStepMeta {
                 verb: "Task".to_string(),
                 summary: format!("background: {act}"),
+                command_line: None,
                 detail: None,
                 file_path: None,
                 line_range: None,
@@ -748,6 +759,7 @@ pub(super) fn format_tool_step(
             Some(FormattedStepMeta {
                 verb: "Asked".to_string(),
                 summary,
+                command_line: None,
                 detail: None,
                 file_path: None,
                 line_range: None,
@@ -757,6 +769,7 @@ pub(super) fn format_tool_step(
         other => Some(FormattedStepMeta {
             verb: "Called".to_string(),
             summary: other.replace('_', " "),
+            command_line: None,
             detail: None,
             file_path: None,
             line_range: None,
@@ -806,23 +819,18 @@ pub(super) fn auto_summarize_group_steps(steps: &[SessionStep]) -> String {
 }
 
 pub(super) fn extract_latest_thinking_paragraph(raw: &str) -> Option<String> {
-    let paragraphs: Vec<&str> = raw
-        .split("\n\n")
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .collect();
-    let chosen = paragraphs.last().copied().unwrap_or_else(|| raw.trim());
-    let clean = chosen
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    if clean.is_empty() {
-        None
-    } else {
-        Some(truncate_chars(&clean, 380))
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
     }
+    Some(truncate_chars(trimmed, 2_400))
+}
+
+pub(super) fn diff_timestamps_ms(start_rfc3339: &str, end_rfc3339: &str) -> Option<u64> {
+    let s = chrono::DateTime::parse_from_rfc3339(start_rfc3339).ok()?;
+    let e = chrono::DateTime::parse_from_rfc3339(end_rfc3339).ok()?;
+    let ms = (e - s).num_milliseconds();
+    (ms >= 0).then_some(ms as u64)
 }
 
 pub(super) fn clean_assistant_output(raw: &str) -> Option<String> {

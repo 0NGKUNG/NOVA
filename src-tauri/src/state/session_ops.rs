@@ -879,3 +879,69 @@ pub(super) fn mutate_queued_messages(
         other => Err(format!("Unknown queue action: {other}")),
     }
 }
+
+impl AppCore {
+    /// Safely reads a Markdown or text artifact file associated with a tracked session or Antigravity brain folder.
+    pub fn read_session_artifact(
+        &self,
+        conversation_id: Option<&str>,
+        file_path: &str,
+    ) -> Result<String, String> {
+        let trimmed = file_path.trim();
+        if trimmed.is_empty() {
+            return Err("Artifact file path is empty".to_string());
+        }
+        let target_path = std::path::Path::new(trimmed);
+        let canonical_target = std::fs::canonicalize(target_path)
+            .map_err(|_| "Artifact file does not exist on disk".to_string())?;
+        if !canonical_target.is_file() {
+            return Err("Path is not a regular file".to_string());
+        }
+
+        let norm_target = super::normalize_path_key(&canonical_target.to_string_lossy());
+        let is_brain_artifact = norm_target.contains("/.gemini/antigravity/brain/")
+            || norm_target.contains("/.gemini/antigravity-cli/brain/");
+
+        let authorized = is_brain_artifact || {
+            let g = self.inner.lock().unwrap();
+            g.sessions.iter().any(|s| {
+                if let Some(cid) = conversation_id.filter(|c| !c.trim().is_empty()) {
+                    if s.conversation_id != cid && s.cli_conversation_id.as_deref() != Some(cid) {
+                        return false;
+                    }
+                }
+                let ws_canon = std::fs::canonicalize(&s.workspace_path)
+                    .map(|p| super::normalize_path_key(&p.to_string_lossy()))
+                    .unwrap_or_else(|_| super::normalize_path_key(&s.workspace_path));
+                if !ws_canon.is_empty() && norm_target.starts_with(&format!("{ws_canon}/")) {
+                    return true;
+                }
+                s.artifacts
+                    .iter()
+                    .chain(s.turns.iter().flat_map(|t| t.artifacts.iter()))
+                    .any(|a| {
+                        std::fs::canonicalize(&a.path)
+                            .map(|p| super::normalize_path_key(&p.to_string_lossy()) == norm_target)
+                            .unwrap_or_else(|_| super::normalize_path_key(&a.path) == norm_target)
+                    })
+            })
+        };
+
+        if !authorized {
+            return Err(
+                "File is outside tracked session workspaces and Antigravity artifact directories"
+                    .to_string(),
+            );
+        }
+
+        let meta = std::fs::metadata(&canonical_target).map_err(|e| e.to_string())?;
+        if meta.len() > 512_000 {
+            return Err(
+                "Artifact exceeds 512 KB inline preview limit; open in IDE instead".to_string(),
+            );
+        }
+
+        std::fs::read_to_string(&canonical_target)
+            .map_err(|e| format!("Failed reading artifact text: {e}"))
+    }
+}

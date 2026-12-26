@@ -76,77 +76,20 @@ pub(super) struct AgentWorkspaceSkillsQuery {
 }
 
 pub(super) async fn api_agent_workspace_skills(
-    State(core): State<AppCore>,
     Query(q): Query<AgentWorkspaceSkillsQuery>,
 ) -> impl IntoResponse {
-    let provider = match AgentProvider::parse(q.provider.as_deref()) {
-        Ok(p) => p,
-        Err(e) => {
-            return err_response(StatusCode::BAD_REQUEST, e)
-        }
-    };
+    if let Err(e) = AgentProvider::parse(q.provider.as_deref()) {
+        return err_response(StatusCode::BAD_REQUEST, e);
+    }
     let ws = q.workspace_path.unwrap_or_default().trim().to_string();
-    let settings = core.inner.lock().unwrap().settings.clone();
-    let (skills, custom_agents) = tokio::task::spawn_blocking(move || match provider {
-        AgentProvider::Agy => {
-            let skills = if ws.is_empty() {
-                crate::agy_admin::preload_installed_agy_skills()
-            } else {
-                collect_workspace_agy_skills(std::path::Path::new(&ws))
-            };
-            let agents = crate::agents::adapter_for(AgentProvider::Agy).custom_agents();
-            (skills, agents)
-        }
-        AgentProvider::CodexCli => {
-            let home = crate::agents::codex_cli::resolve_active_codex_home(&settings);
-            let mut skills = Vec::new();
-            let mut agents = Vec::new();
-            let mut seen_skills = std::collections::BTreeSet::new();
-            let ws_arg = (!ws.is_empty()).then_some(ws.as_str());
-            if let Ok(ov) = crate::codex_admin::inspect(home.as_deref(), ws_arg) {
-                for entry in ov.skills {
-                    let raw_name = entry
-                        .customization_name
-                        .unwrap_or(entry.name)
-                        .trim_end_matches(".md")
-                        .to_string();
-                    let slash = if raw_name.starts_with('/') {
-                        raw_name
-                    } else {
-                        format!("/{raw_name}")
-                    };
-                    if seen_skills.insert(slash.clone()) {
-                        skills.push(crate::models::SlashCommandItem {
-                            name: slash,
-                            description: format!("Codex skill ({})", entry.scope),
-                        });
-                    }
-                }
-                for entry in ov.agents {
-                    let a = entry
-                        .customization_name
-                        .unwrap_or(entry.name)
-                        .trim_end_matches(".md")
-                        .to_string();
-                    if !a.is_empty() && !agents.contains(&a) {
-                        agents.push(a);
-                    }
-                }
-            }
-            (skills, agents)
-        }
-        AgentProvider::ClaudeCli => {
-            let dir = crate::agents::claude_cli::resolve_active_claude_config_dir(&settings);
-            let ws_arg = (!ws.is_empty()).then_some(ws.as_str());
-            let ws_path = (!ws.is_empty()).then(|| std::path::PathBuf::from(&ws));
-            let skills =
-                crate::claude_admin::collect_workspace_skills(dir.as_deref(), ws_arg);
-            let agents = crate::agents::claude_cli::custom_agents_in(
-                dir.as_deref(),
-                ws_path.as_deref(),
-            );
-            (skills, agents)
-        }
+    let (skills, custom_agents) = tokio::task::spawn_blocking(move || {
+        let skills = if ws.is_empty() {
+            crate::agy_admin::preload_installed_agy_skills()
+        } else {
+            collect_workspace_agy_skills(std::path::Path::new(&ws))
+        };
+        let agents = crate::agents::adapter_for(AgentProvider::Agy).custom_agents();
+        (skills, agents)
     })
     .await
     .unwrap_or_default();
@@ -154,6 +97,37 @@ pub(super) async fn api_agent_workspace_skills(
         StatusCode::OK,
         Json(json!({ "ok": true, "skills": skills, "customAgents": custom_agents })),
     )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AgentUsageReq {
+    #[serde(default)]
+    pub(super) force: bool,
+    #[serde(default)]
+    pub(super) background: bool,
+}
+
+pub(super) async fn api_refresh_agent_usage(Json(req): Json<AgentUsageReq>) -> impl IntoResponse {
+    if req.background && crate::agents::agy::is_agy_auth_paused() {
+        return err_response(
+            StatusCode::BAD_GATEWAY,
+            "Antigravity sign-in required — sign in via `agy login`.",
+        );
+    }
+    if !req.background && req.force {
+        crate::agents::agy::clear_agy_auth_required();
+    }
+    match crate::agents::read_usage_cached(AgentProvider::Agy, req.force).await {
+        Ok(usage) => {
+            let updated_at = usage.updated_at.clone();
+            (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "usage": usage, "updatedAt": updated_at })),
+            )
+        }
+        Err(error) => err_response(StatusCode::BAD_GATEWAY, error),
+    }
 }
 
 pub(super) async fn api_agy_workspace_skills(Query(q): Query<AgyAdminQuery>) -> impl IntoResponse {

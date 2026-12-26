@@ -2,23 +2,6 @@ use super::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AgentAccountProfile {
-    pub id: String,
-    pub label: String,
-    #[serde(default)]
-    pub codex_home: Option<String>,
-    #[serde(default)]
-    pub claude_config_dir: Option<String>,
-    #[serde(default)]
-    pub email: Option<String>,
-    #[serde(default)]
-    pub plan_type: Option<String>,
-    #[serde(default)]
-    pub workspace_name: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct AgentDefaultConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -32,8 +15,6 @@ pub struct AgentDefaultConfig {
     #[serde(default)]
     pub default_permission: Option<String>,
     #[serde(default)]
-    pub default_service_tier: Option<String>,
-    #[serde(default)]
     pub orchestrator_planner: Option<String>,
     #[serde(default)]
     pub orchestrator_executor: Option<String>,
@@ -44,8 +25,6 @@ pub struct AgentDefaultConfig {
     #[serde(default)]
     pub last_used_permission: Option<String>,
     #[serde(default)]
-    pub last_used_service_tier: Option<String>,
-    #[serde(default)]
     pub last_used_orchestrator_planner: Option<String>,
     #[serde(default)]
     pub last_used_orchestrator_executor: Option<String>,
@@ -53,12 +32,6 @@ pub struct AgentDefaultConfig {
     pub sandbox_enabled: bool,
     #[serde(default)]
     pub custom_agent: Option<String>,
-    #[serde(default)]
-    pub active_account_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_account_label: Option<String>,
-    #[serde(default)]
-    pub accounts: Vec<AgentAccountProfile>,
 }
 
 impl Default for AgentDefaultConfig {
@@ -69,20 +42,15 @@ impl Default for AgentDefaultConfig {
             default_model: None,
             default_effort: None,
             default_permission: None,
-            default_service_tier: None,
             orchestrator_planner: None,
             orchestrator_executor: None,
             last_used_model: None,
             last_used_effort: None,
             last_used_permission: None,
-            last_used_service_tier: None,
             last_used_orchestrator_planner: None,
             last_used_orchestrator_executor: None,
             sandbox_enabled: false,
             custom_agent: None,
-            active_account_id: None,
-            default_account_label: None,
-            accounts: Vec::new(),
         }
     }
 }
@@ -139,18 +107,9 @@ pub struct NovaSettings {
     /// Clock & Calendar time display format: "24h" (default) | "12h"
     #[serde(default = "default_time_format")]
     pub time_format: String,
-    /// Exclude NOVA Island from screen sharing and desktop captures (WDA_EXCLUDEFROMCAPTURE).
+    /// Exclude NOVA Island from screen sharing and desktop captures.
     #[serde(default)]
     pub hide_in_screen_shares: bool,
-    /// Prevent Windows sleep while an Agent or Dev script is running.
-    #[serde(default)]
-    pub auto_keep_awake: bool,
-    /// Automatically capture copied text and images into the Shelf tab.
-    #[serde(default = "default_true")]
-    pub shelf_clipboard_monitor: bool,
-    /// Clear selected Shelf items automatically after copying, sending, or dragging them out.
-    #[serde(default = "default_true")]
-    pub shelf_auto_clear_selection: bool,
     /// Everyday Chat tab configuration (never stores API keys)
     #[serde(default)]
     pub chat: ChatSettings,
@@ -178,9 +137,6 @@ impl Default for NovaSettings {
             focus_long_break_minutes: default_focus_long_break_minutes(),
             time_format: default_time_format(),
             hide_in_screen_shares: false,
-            auto_keep_awake: false,
-            shelf_clipboard_monitor: true,
-            shelf_auto_clear_selection: true,
             chat: ChatSettings::default(),
         }
     }

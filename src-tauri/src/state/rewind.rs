@@ -417,13 +417,11 @@ pub fn build_rewind_context_prompt(
 }
 
 fn is_rewindable_cli_session(sess: &AgentSession) -> bool {
-    matches!(
-        sess.runtime_provider,
-        Some(AgentProvider::Agy | AgentProvider::CodexCli | AgentProvider::ClaudeCli)
-    ) || matches!(
-        sess.agent.to_ascii_lowercase().as_str(),
-        "agy" | "antigravity" | "codex" | "codex_cli" | "claude" | "claude_code" | "claude_cli"
-    )
+    matches!(sess.runtime_provider, Some(AgentProvider::Agy))
+        || matches!(
+            sess.agent.to_ascii_lowercase().as_str(),
+            "agy" | "antigravity"
+        )
 }
 
 fn effective_turns_for_session(sess: &AgentSession) -> Vec<SessionTurn> {
@@ -896,6 +894,9 @@ mod tests {
                 title: "Reading".into(),
                 explicit_focus: false,
                 pre_text: None,
+                thinking: None,
+                thinking_duration_ms: None,
+                thinking_tokens: None,
                 started_at: String::new(),
                 ended_at: None,
                 steps: Vec::new(),
@@ -974,8 +975,6 @@ mod tests {
         };
 
         assert!(is_rewindable_cli_session(&base_session(Some(AgentProvider::Agy), "agy")));
-        assert!(is_rewindable_cli_session(&base_session(Some(AgentProvider::CodexCli), "codex_cli")));
-        assert!(is_rewindable_cli_session(&base_session(Some(AgentProvider::ClaudeCli), "claude_cli")));
         assert!(!is_rewindable_cli_session(&base_session(None, "Antigravity App")));
     }
 }
