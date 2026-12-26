@@ -23,8 +23,8 @@ pub fn has_generic_credential_target(target_name: &str) -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn has_generic_credential_target(_target_name: &str) -> bool {
-    true
+pub fn has_generic_credential_target(target_name: &str) -> bool {
+    target_name == "gemini:antigravity"
 }
 
 /// Checks whether Antigravity CLI currently has non-interactive authentication
