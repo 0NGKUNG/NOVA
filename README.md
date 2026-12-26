@@ -1,44 +1,45 @@
 # NOVA
 
-A lightweight Windows desktop companion and Dynamic Island for managing AI coding agents, quick chat, clipboard/file staging, calendar, focus timer, and local dev tools. Built with **Tauri v2 (Rust)**, **React 19**, and **TypeScript**.
+A modular Linux desktop companion and Dynamic Island built for **Arch Linux + Hyprland** with **Quickshell (QML/JS)**, a **pure Rust** headless backend (`nova-daemon` + `nova-hook`), and a hardened C system monitor (`nova-sysmon`).
 
-## Features
+## Repository Layout
 
-- **Dynamic Island** — Sits at the top center of your screen and expands on hover or click. Supports pinning, auto-hide in fullscreen apps, hiding from screen shares, and auto keep-awake.
-- **Agents** — Manage Antigravity (`agy`), Codex (`codex`), and Claude Code (`claude`) from one place. Includes multi-account profiles, live tool approvals (`nova-hook.exe`), inline diffs, turn rewind, message queue, past CLI history, and isolated Git worktrees.
-- **Chat** — Fast multi-provider chat (Gemini, Anthropic, OpenAI, Groq, OpenRouter, Ollama/LM Studio, or local CLI relay) with image and file attachments.
-- **Shelf** — Clipboard history and file drop tray with click-to-select batch actions, Quick-View preview, send to Agents or Chat, and native Windows drag-out.
-- **Calendar & Focus** — Repeating events with reminders, a Pomodoro focus timer, and a unified notifications inbox.
-- **Dev** — View and run project scripts, inspect open ports, control Docker containers, check Git status/diffs/worktrees, and track GitHub Actions.
-- **Tools & Security** — Vision Snip screen capture, Settings Hub, and a local-only server on port `47920` with token authentication.
-
-## Requirements
-
-- **Windows 10 / 11** with Microsoft Edge WebView2 (included on Windows 11)
-- **Rust** (stable toolchain with `cargo`) and **Visual Studio C++ Build Tools**
-- **Node.js 20+** and `npm`
-- **Optional CLIs**: `agy`, `codex`, or `claude` for Agents; `git`, `docker`, and `gh` for Dev tools
-
-## Commands
-
-```powershell
-# Install frontend dependencies
-npm install
-
-# Run in dev mode
-npm run tauri dev
-
-# Run checks and tests
-npx tsc --noEmit
-npm test
-cargo test --workspace
-
-# Build production binaries
-npm run build
-cargo build --release -p nova-hook
-cargo build --release -p nova
-
-# Run desktop app (or headless server only on :47920)
-.\target\release\nova.exe
-.\target\release\nova.exe --headless
+```text
+NOVA/
+├── Cargo.toml                  # Pure Rust workspace
+├── Makefile                    # Unified build, lint, link & smoke commands
+├── crates/
+│   ├── nova-daemon/            # Tokio + Axum headless daemon (port 47920)
+│   └── nova-hook/              # Fast fail-open hook relay for coding agents
+├── shell/                      # Quickshell UI (symlinked from ~/.config/quickshell/nova)
+│   ├── shell.qml
+│   ├── config/
+│   ├── services/
+│   ├── modules/
+│   └── scripts/                # nova-sysmon.c and helper scripts
+├── scripts/                    # CLI helpers (nova-voice, nova-voice-demo)
+└── systemd/
+    └── nova-daemon.service     # Portable systemd user unit template
 ```
+
+## Quick Commands
+
+```bash
+make build-sysmon    # Compile hardened shell/scripts/nova-sysmon
+make check-binary    # Verify PIE, Full RELRO, and NX on nova-sysmon
+make check-daemon    # cargo check --workspace
+make test-daemon     # cargo test --workspace
+make build-daemon    # cargo build --release --workspace
+make dev-link        # Symlink ~/.config/quickshell/nova -> ./shell
+make install-bins    # Install release nova-daemon & nova-hook to ~/.local/share/nova/bin
+make lint            # Run Python/Bash syntax checks, clutter check & health metrics
+make smoke           # Validate sysmon JSON, symlink target & live Quickshell IPC
+```
+
+## Setup
+
+1. Build binaries: `make all`
+2. Link Quickshell config: `make dev-link`
+3. Install daemon binaries: `make install-bins`
+4. Copy `systemd/nova-daemon.service` to `~/.config/systemd/user/` and enable with `systemctl --user enable --now nova-daemon.service`
+5. Launch shell: `qs -c nova -n -d`
