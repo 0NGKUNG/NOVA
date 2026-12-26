@@ -5,92 +5,11 @@ import "../config"
 import "."
 
 // Extracted IPC handler & state snapshot serializer for Hyprland keybindings.
-IpcHandler {
-    id: ipc
+// Wrapped in a plain QtObject so helper methods and properties are not exposed as IPC slots.
+QtObject {
+    id: root
 
     property var islandLoader: null
-
-    target: "island"
-
-    function toggle(mode: string): string {
-        IslandState.toggleMode(mode);
-        return IslandState.open ? "open" : "closed";
-    }
-
-    function open(mode: string): string {
-        IslandState.openMode(mode);
-        return "open";
-    }
-
-    function close(): string {
-        IslandState.close();
-        return "closed";
-    }
-
-    function osd(kind: string): string {
-        if (kind === "brightness") {
-            SystemState.triggerBrightnessOsd();
-        } else {
-            IslandState.showTransient(kind, 1400);
-        }
-        return "ok";
-    }
-
-    function topbar(): string {
-        Config.enableTopBar = !Config.enableTopBar;
-        return Config.enableTopBar ? "shown" : "hidden";
-    }
-
-    function focus(): string {
-        if (IslandState.open) {
-            if (ipc.islandLoader && ipc.islandLoader.item) ipc.islandLoader.item.focusNotch();
-            return "focused";
-        }
-        IslandState.openMode(IslandState.activeTab || "search");
-        return "opened";
-    }
-
-    function prompt(action: string): string {
-        if (action === "accept") {
-            if (!IslandState.open && !SystemState.fullscreenActive && PromptController.hasUrgentPrompt) {
-                return PromptController.handlePromptAction(action);
-            }
-            return focus();
-        }
-        return PromptController.handlePromptAction(action);
-    }
-
-    function debug_focus(): string {
-        const win = ipc.islandLoader ? ipc.islandLoader.item : null;
-        const af = win ? win.focusedItem : null;
-        return JSON.stringify({
-            open: IslandState.open,
-            activeTab: IslandState.activeTab,
-            navZone: IslandState.navZone,
-            windowActive: !!(win && win.windowActive),
-            focusStage: win ? win._focusStage : "none",
-            activeFocusItem: af ? String(af) : "null"
-        });
-    }
-
-    function debug_agent_panel(kind: string): string {
-        IslandState.openMode("agents");
-        IslandState.initialQuery = kind ? ("agent:" + kind) : "";
-        return "ok";
-    }
-
-    function step(delta: int): string {
-        IslandState.stepMainTab(delta);
-        return ipc.buildNotchSnapshot(IslandState.activeTab);
-    }
-
-    function state(page: string): string {
-        return ipc.buildNotchSnapshot(page);
-    }
-
-    function snapshot(): string {
-        return ipc.buildNotchSnapshot("current");
-    }
 
     function clipText(val, maxLen) {
         const s = String(val === undefined || val === null ? "" : val).replace(/\s+/g, " ").trim();
@@ -107,7 +26,7 @@ IpcHandler {
             const doneMap = it.doneDates || {};
             out.push({
                 id: String(it.id || ""),
-                title: ipc.clipText(it.title || "", 100),
+                title: root.clipText(it.title || "", 100),
                 date: it.date ? String(it.date) : null,
                 start: String(it.start || ""),
                 end: String(it.end || ""),
@@ -140,7 +59,7 @@ IpcHandler {
                 if (!s || !s.createdByNova) continue;
                 sessions.push({
                     id: String(s.conversationId || ""),
-                    title: ipc.clipText(s.title || s.prompt || s.name || "", 100),
+                    title: root.clipText(s.title || s.prompt || s.name || "", 100),
                     workspace: String(s.workspacePath || ""),
                     status: String(s.status || ""),
                     bgRunning: !!s.bgRunning
@@ -154,7 +73,7 @@ IpcHandler {
                 const q0 = (q && Array.isArray(q.questions) && q.questions.length > 0) ? q.questions[0] : null;
                 return {
                     workspace: String((q && q.workspaceName) || ""),
-                    question: ipc.clipText(q0 ? (q0.question || "") : "", 160)
+                    question: root.clipText(q0 ? (q0.question || "") : "", 160)
                 };
             });
             return {
@@ -169,7 +88,7 @@ IpcHandler {
             const msgs = (th && Array.isArray(th.messages)) ? th.messages : [];
             const tail = msgs.slice(Math.max(0, msgs.length - 6)).map(m => ({
                 role: String((m && m.role) || ""),
-                content: ipc.clipText((m && m.content) || "", 240)
+                content: root.clipText((m && m.content) || "", 240)
             }));
             return {
                 provider: String(NovaDaemon.chatProvider || ""),
@@ -177,7 +96,7 @@ IpcHandler {
                 voiceState: String(NovaDaemon.voiceState || "idle"),
                 voiceLiveModel: String(NovaDaemon.voiceLiveModelName || ""),
                 threadCount: (NovaDaemon.chatThreads || []).length,
-                activeThreadTitle: ipc.clipText(th ? th.title : "", 80),
+                activeThreadTitle: root.clipText(th ? th.title : "", 80),
                 activeThreadModel: th && th.model ? String(th.model) : null,
                 recentMessages: tail
             };
@@ -189,9 +108,9 @@ IpcHandler {
                 const n = nlist[i];
                 if (!n) continue;
                 notifs.push({
-                    app: ipc.clipText(n.appName || "", 40),
-                    summary: ipc.clipText(n.summary || "", 120),
-                    body: ipc.clipText(n.body || "", 180)
+                    app: root.clipText(n.appName || "", 40),
+                    summary: root.clipText(n.summary || "", 120),
+                    body: root.clipText(n.body || "", 180)
                 });
             }
             const pl = MediaViz.activePlayer;
@@ -219,10 +138,10 @@ IpcHandler {
                 media: pl ? {
                     playing: !!pl.isPlaying,
                     app: String(pl.identity || ""),
-                    title: ipc.clipText(pl.trackTitle || "", 100),
-                    artist: ipc.clipText(pl.trackArtist || "", 80)
+                    title: root.clipText(pl.trackTitle || "", 100),
+                    artist: root.clipText(pl.trackArtist || "", 80)
                 } : null,
-                calendar: ipc.buildCalendarSummary(10)
+                calendar: root.buildCalendarSummary(10)
             };
         }
         if (page === "apps" || page === "tasks") {
@@ -260,7 +179,7 @@ IpcHandler {
                 remainingText: String(NovaDaemon.focusTimeText || ""),
                 remainingSec: NovaDaemon.focusRemainingSec,
                 totalSec: NovaDaemon.focusTotalSec,
-                tasks: ipc.buildCalendarSummary(12)
+                tasks: root.buildCalendarSummary(12)
             };
         }
         if (page === "clip" || page === "shelf") {
@@ -273,7 +192,7 @@ IpcHandler {
                     id: String(it.id || ""),
                     isImage: !!it.isImage,
                     pinned: !!it.pinned,
-                    preview: ipc.clipText(it.preview || "", 160)
+                    preview: root.clipText(it.preview || "", 160)
                 });
             }
             return { count: clist.length, items: items };
@@ -293,18 +212,102 @@ IpcHandler {
         if (page === "all") {
             base.requestedPage = "all";
             base.pages = {
-                search: ipc.buildNotchPageContent("search"),
-                agents: ipc.buildNotchPageContent("agents"),
-                chat: ipc.buildNotchPageContent("chat"),
-                system: ipc.buildNotchPageContent("system"),
-                apps: ipc.buildNotchPageContent("apps"),
-                focus: ipc.buildNotchPageContent("focus"),
-                clip: ipc.buildNotchPageContent("clip")
+                search: root.buildNotchPageContent("search"),
+                agents: root.buildNotchPageContent("agents"),
+                chat: root.buildNotchPageContent("chat"),
+                system: root.buildNotchPageContent("system"),
+                apps: root.buildNotchPageContent("apps"),
+                focus: root.buildNotchPageContent("focus"),
+                clip: root.buildNotchPageContent("clip")
             };
             return JSON.stringify(base);
         }
         base.requestedPage = page;
-        base.content = ipc.buildNotchPageContent(page);
+        base.content = root.buildNotchPageContent(page);
         return JSON.stringify(base);
+    }
+
+    property IpcHandler handler: IpcHandler {
+        target: "island"
+
+        function toggle(mode: string): string {
+            IslandState.toggleMode(mode);
+            return IslandState.open ? "open" : "closed";
+        }
+
+        function open(mode: string): string {
+            IslandState.openMode(mode);
+            return "open";
+        }
+
+        function close(): string {
+            IslandState.close();
+            return "closed";
+        }
+
+        function osd(kind: string): string {
+            if (kind === "brightness") {
+                SystemState.triggerBrightnessOsd();
+            } else {
+                IslandState.showTransient(kind, 1400);
+            }
+            return "ok";
+        }
+
+        function topbar(): string {
+            Config.enableTopBar = !Config.enableTopBar;
+            return Config.enableTopBar ? "shown" : "hidden";
+        }
+
+        function focus(): string {
+            if (IslandState.open) {
+                if (root.islandLoader && root.islandLoader.item) root.islandLoader.item.focusNotch();
+                return "focused";
+            }
+            IslandState.openMode(IslandState.activeTab || "search");
+            return "opened";
+        }
+
+        function prompt(action: string): string {
+            if (action === "accept") {
+                if (!IslandState.open && !SystemState.fullscreenActive && PromptController.hasUrgentPrompt) {
+                    return PromptController.handlePromptAction(action);
+                }
+                return focus();
+            }
+            return PromptController.handlePromptAction(action);
+        }
+
+        function debug_focus(): string {
+            const win = root.islandLoader ? root.islandLoader.item : null;
+            const af = win ? win.focusedItem : null;
+            return JSON.stringify({
+                open: IslandState.open,
+                activeTab: IslandState.activeTab,
+                navZone: IslandState.navZone,
+                windowActive: !!(win && win.windowActive),
+                focusStage: win ? win._focusStage : "none",
+                activeFocusItem: af ? String(af) : "null"
+            });
+        }
+
+        function debug_agent_panel(kind: string): string {
+            IslandState.openMode("agents");
+            IslandState.initialQuery = kind ? ("agent:" + kind) : "";
+            return "ok";
+        }
+
+        function step(delta: int): string {
+            IslandState.stepMainTab(delta);
+            return root.buildNotchSnapshot(IslandState.activeTab);
+        }
+
+        function state(page: string): string {
+            return root.buildNotchSnapshot(page);
+        }
+
+        function snapshot(): string {
+            return root.buildNotchSnapshot("current");
+        }
     }
 }

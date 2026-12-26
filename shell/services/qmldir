@@ -1,6 +1,11 @@
 singleton StateUtils 1.0 StateUtils.qml
 singleton HyprlandService 1.0 HyprlandService.qml
 singleton PromptController 1.0 PromptController.qml
+singleton DesktopService 1.0 DesktopService.qml
+singleton AudioService 1.0 AudioService.qml
+singleton NetworkService 1.0 NetworkService.qml
+singleton BluetoothService 1.0 BluetoothService.qml
+singleton PowerDisplayService 1.0 PowerDisplayService.qml
 singleton SystemState 1.0 SystemState.qml
 singleton IslandState 1.0 IslandState.qml
 singleton SearchService 1.0 SearchService.qml
@@ -12,4 +17,5 @@ singleton MediaViz 1.0 MediaViz.qml
 singleton HolidayService 1.0 HolidayService.qml
 singleton LyricsService 1.0 LyricsService.qml
 singleton MediaArtService 1.0 MediaArtService.qml
+ShellCoordinator 1.0 ShellCoordinator.qml
 IslandIpc 1.0 IslandIpc.qml
