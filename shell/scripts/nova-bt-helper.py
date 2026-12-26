@@ -3,6 +3,10 @@
 NOVA Bluetooth helper — reliable BlueZ D-Bus Agent1 pairing, trusting,
 connecting, disconnecting, and forgetting without needing blueman-applet.
 
+Security:
+- Agent1 is scoped strictly to the target device path being paired/connected.
+- Adapter Pairable is always reset to False on exit (including SIGTERM/SIGINT).
+
 Usage:
   nova-bt-helper.py --check
   nova-bt-helper.py pair <MAC>
@@ -13,6 +17,7 @@ Usage:
 
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -22,12 +27,18 @@ import dbus.mainloop.glib
 import dbus.service
 from gi.repository import GLib
 
+from _nova_common import log_err
+
 AGENT_IFACE = "org.bluez.Agent1"
 AGENT_MGR_IFACE = "org.bluez.AgentManager1"
 ADAPTER_IFACE = "org.bluez.Adapter1"
 DEVICE_IFACE = "org.bluez.Device1"
 PROPS_IFACE = "org.freedesktop.DBus.Properties"
 OBJ_MGR_IFACE = "org.freedesktop.DBus.ObjectManager"
+
+
+class BtRejectedError(dbus.DBusException):
+    _dbus_error_name = "org.bluez.Error.Rejected"
 
 
 def emit(prefix: str, msg: str) -> None:
@@ -40,13 +51,15 @@ def norm_mac(raw: str) -> str:
 
 def notify(title: str, body: str) -> None:
     try:
-        subprocess.Popen(
-            ["notify-send", "-a", "NOVA Bluetooth", title, body],
+        subprocess.run(
+            ["notify-send", "-a", "NOVA Bluetooth", "--", title, body],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            timeout=3,
+            check=False,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        log_err(f"notify-send failed: {exc}")
 
 
 def map_bt_error(err: Exception, fallback: str = "Bluetooth operation failed") -> str:
@@ -105,18 +118,25 @@ def device_display_name(bus: dbus.SystemBus, dev_path: str) -> str:
             val = props.Get(DEVICE_IFACE, key)
             if val:
                 return str(val)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_err(f"device_display_name failed for {dev_path}: {exc}")
     return "Bluetooth device"
 
 
 class NovaBtAgent(dbus.service.Object):
-    """Temporary BlueZ Agent1 registered only during active pair/connect calls."""
+    """Temporary BlueZ Agent1 scoped strictly to `expected_dev_path`."""
 
-    def __init__(self, bus: dbus.SystemBus, path: str):
+    def __init__(self, bus: dbus.SystemBus, path: str, expected_dev_path: str = ""):
         super().__init__(bus, path)
         self.bus = bus
         self.path = path
+        self.expected_dev_path = expected_dev_path
+
+    def _check_expected(self, device) -> None:
+        dev_str = str(device)
+        if not self.expected_dev_path or dev_str != self.expected_dev_path:
+            log_err(f"Rejected unexpected BT device {dev_str} (expected {self.expected_dev_path})")
+            raise BtRejectedError("Device does not match active pairing target")
 
     @dbus.service.method(AGENT_IFACE, in_signature="", out_signature="")
     def Release(self):
@@ -124,34 +144,41 @@ class NovaBtAgent(dbus.service.Object):
 
     @dbus.service.method(AGENT_IFACE, in_signature="os", out_signature="")
     def AuthorizeService(self, device, uuid):
+        self._check_expected(device)
         return None
 
     @dbus.service.method(AGENT_IFACE, in_signature="o", out_signature="s")
     def RequestPinCode(self, device):
+        self._check_expected(device)
         return "0000"
 
     @dbus.service.method(AGENT_IFACE, in_signature="o", out_signature="u")
     def RequestPasskey(self, device):
+        self._check_expected(device)
         return dbus.UInt32(0)
 
     @dbus.service.method(AGENT_IFACE, in_signature="ouq", out_signature="")
     def DisplayPasskey(self, device, passkey, entered):
+        self._check_expected(device)
         name = device_display_name(self.bus, str(device))
         notify("Pairing Passkey", f"Enter {int(passkey):06d} on {name}")
 
     @dbus.service.method(AGENT_IFACE, in_signature="os", out_signature="")
     def DisplayPinCode(self, device, pincode):
+        self._check_expected(device)
         name = device_display_name(self.bus, str(device))
         notify("Pairing PIN", f"Enter PIN {pincode} on {name}")
 
     @dbus.service.method(AGENT_IFACE, in_signature="ou", out_signature="")
     def RequestConfirmation(self, device, passkey):
+        self._check_expected(device)
         name = device_display_name(self.bus, str(device))
         notify("Bluetooth Pairing", f"Confirming {int(passkey):06d} with {name}")
         return None
 
     @dbus.service.method(AGENT_IFACE, in_signature="o", out_signature="")
     def RequestAuthorization(self, device):
+        self._check_expected(device)
         return None
 
     @dbus.service.method(AGENT_IFACE, in_signature="", out_signature="")
@@ -179,27 +206,37 @@ def find_adapter_and_device(bus: dbus.SystemBus, target_mac: str = ""):
     return adapter_path, device_path
 
 
-def register_agent(bus: dbus.SystemBus):
+def register_agent(bus: dbus.SystemBus, expected_dev_path: str = ""):
     agent_path = f"/org/nova/bt_agent_{os.getpid()}"
-    agent = NovaBtAgent(bus, agent_path)
+    agent = NovaBtAgent(bus, agent_path, expected_dev_path=expected_dev_path)
     mgr = dbus.Interface(bus.get_object("org.bluez", "/org/bluez"), AGENT_MGR_IFACE)
     mgr.RegisterAgent(agent_path, "DisplayYesNo")
     try:
         mgr.RequestDefaultAgent(agent_path)
-    except dbus.DBusException:
-        pass
+    except dbus.DBusException as exc:
+        log_err(f"RequestDefaultAgent warning: {exc}")
     return mgr, agent, agent_path
 
 
 def unregister_agent(mgr, agent, agent_path: str) -> None:
     try:
         mgr.UnregisterAgent(agent_path)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_err(f"UnregisterAgent failed: {exc}")
     try:
         agent.remove_from_connection()
-    except Exception:
-        pass
+    except Exception as exc:
+        log_err(f"remove_from_connection failed: {exc}")
+
+
+def set_adapter_pairable(bus: dbus.SystemBus, adapter_path: str, pairable: bool, timeout_s: int = 60) -> None:
+    try:
+        props = dbus.Interface(bus.get_object("org.bluez", adapter_path), PROPS_IFACE)
+        if pairable:
+            props.Set(ADAPTER_IFACE, "PairableTimeout", dbus.UInt32(timeout_s))
+        props.Set(ADAPTER_IFACE, "Pairable", dbus.Boolean(pairable))
+    except dbus.DBusException as exc:
+        log_err(f"set_adapter_pairable({pairable}) failed: {exc}")
 
 
 def ensure_adapter_ready(bus: dbus.SystemBus, adapter_path: str, pairable: bool = False) -> None:
@@ -208,11 +245,7 @@ def ensure_adapter_ready(bus: dbus.SystemBus, adapter_path: str, pairable: bool 
         props.Set(ADAPTER_IFACE, "Powered", dbus.Boolean(True))
         time.sleep(0.35)
     if pairable:
-        try:
-            props.Set(ADAPTER_IFACE, "PairableTimeout", dbus.UInt32(180))
-            props.Set(ADAPTER_IFACE, "Pairable", dbus.Boolean(True))
-        except dbus.DBusException:
-            pass
+        set_adapter_pairable(bus, adapter_path, True, timeout_s=60)
 
 
 def stop_discovery_if_running(bus: dbus.SystemBus, adapter_path: str) -> None:
@@ -222,8 +255,8 @@ def stop_discovery_if_running(bus: dbus.SystemBus, adapter_path: str) -> None:
             adapter = dbus.Interface(bus.get_object("org.bluez", adapter_path), ADAPTER_IFACE)
             adapter.StopDiscovery()
             time.sleep(0.25)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_err(f"stop_discovery_if_running failed: {exc}")
 
 
 def run_async_pair_and_connect(bus: dbus.SystemBus, dev_path: str, do_pair: bool) -> int:
@@ -231,7 +264,15 @@ def run_async_pair_and_connect(bus: dbus.SystemBus, dev_path: str, do_pair: bool
     dev_iface = dbus.Interface(dev_obj, DEVICE_IFACE)
     dev_props = dbus.Interface(dev_obj, PROPS_IFACE)
     loop = GLib.MainLoop()
-    state = {"rc": 0, "done": False, "retried": False, "timer_id": None}
+    state = {"rc": 0, "done": False, "retried": False, "timer_id": None, "pairing": False}
+
+    def cancel_pairing_quietly() -> None:
+        if state["pairing"]:
+            state["pairing"] = False
+            try:
+                dev_iface.CancelPairing()
+            except Exception as exc:
+                log_err(f"CancelPairing warning: {exc}")
 
     def finish(rc: int, prefix: str, msg: str) -> None:
         if state["done"]:
@@ -240,22 +281,31 @@ def run_async_pair_and_connect(bus: dbus.SystemBus, dev_path: str, do_pair: bool
         if state["timer_id"] is not None:
             try:
                 GLib.source_remove(state["timer_id"])
-            except Exception:
-                pass
+            except Exception as exc:
+                log_err(f"source_remove warning: {exc}")
             state["timer_id"] = None
         state["rc"] = rc
         emit(prefix, msg)
         loop.quit()
 
-    def reset_timeout(seconds: int, message: str) -> None:
+    def on_signal(_sig, _frame) -> None:
+        cancel_pairing_quietly()
+        GLib.idle_add(lambda: (finish(1, "ERROR", "Pairing canceled"), False)[1])
+
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGINT, on_signal)
+
+    def reset_timeout(seconds: int, message: str, cancel_pair: bool = False) -> None:
         if state["timer_id"] is not None:
             try:
                 GLib.source_remove(state["timer_id"])
-            except Exception:
-                pass
+            except Exception as exc:
+                log_err(f"source_remove warning: {exc}")
 
         def on_timeout():
             state["timer_id"] = None
+            if cancel_pair:
+                cancel_pairing_quietly()
             finish(1, "ERROR", message)
             return False
 
@@ -297,8 +347,8 @@ def run_async_pair_and_connect(bus: dbus.SystemBus, dev_path: str, do_pair: bool
         emit("STATUS", "Trusting…")
         try:
             dev_props.Set(DEVICE_IFACE, "Trusted", dbus.Boolean(True))
-        except Exception:
-            pass
+        except Exception as exc:
+            log_err(f"Trusted=True warning: {exc}")
 
         def after_delay():
             do_connect()
@@ -308,12 +358,15 @@ def run_async_pair_and_connect(bus: dbus.SystemBus, dev_path: str, do_pair: bool
 
     def start_pair() -> None:
         emit("STATUS", "Pairing…")
-        reset_timeout(30, "Pairing timed out — put device in pairing mode")
+        state["pairing"] = True
+        reset_timeout(30, "Pairing timed out — put device in pairing mode", cancel_pair=True)
 
         def on_pair_ok():
+            state["pairing"] = False
             trust_then_connect()
 
         def on_pair_err(err):
+            state["pairing"] = False
             low = str(err).lower()
             if isinstance(err, dbus.DBusException):
                 low += " " + (err.get_dbus_name() or "").lower()
@@ -332,8 +385,8 @@ def run_async_pair_and_connect(bus: dbus.SystemBus, dev_path: str, do_pair: bool
         already_paired = False
         try:
             already_paired = bool(dev_props.Get(DEVICE_IFACE, "Paired"))
-        except Exception:
-            pass
+        except Exception as exc:
+            log_err(f"Paired check warning: {exc}")
         if already_paired:
             GLib.idle_add(lambda: (trust_then_connect(), False)[1])
         else:
@@ -352,7 +405,7 @@ def cmd_check() -> int:
     if not adapter_path:
         emit("ERROR", "No Bluetooth adapter found")
         return 1
-    mgr, agent, agent_path = register_agent(bus)
+    mgr, agent, agent_path = register_agent(bus, expected_dev_path="")
     try:
         emit("OK", "ready")
         return 0
@@ -423,16 +476,21 @@ def main() -> int:
     mgr = None
     agent = None
     agent_path = ""
+    enabled_pairable = False
     try:
-        ensure_adapter_ready(bus, adapter_path, pairable=(action == "pair"))
+        enabled_pairable = (action == "pair")
+        ensure_adapter_ready(bus, adapter_path, pairable=enabled_pairable)
         if action == "pair":
             stop_discovery_if_running(bus, adapter_path)
-        mgr, agent, agent_path = register_agent(bus)
-        return run_async_pair_and_connect(bus, dev_path, do_pair=(action == "pair"))
+        mgr, agent, agent_path = register_agent(bus, expected_dev_path=dev_path)
+        return run_async_pair_and_connect(bus, dev_path, do_pair=enabled_pairable)
     except Exception as exc:
+        log_err(f"bt action {action} failed: {exc}")
         emit("ERROR", map_bt_error(exc))
         return 1
     finally:
+        if enabled_pairable:
+            set_adapter_pairable(bus, adapter_path, False)
         if mgr is not None and agent is not None:
             unregister_agent(mgr, agent, agent_path)
 

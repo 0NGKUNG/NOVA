@@ -14,11 +14,34 @@ Outputs 24 comma-separated integers (0..1000) per line.
 import ctypes
 import math
 import os
+import select
 import signal
 import subprocess
 import sys
 
-import numpy as np
+# Limit BLAS thread pool before importing numpy for a tiny 2048-pt FFT
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+
+_running = True
+
+
+def _stop(_signum, _frame):
+    global _running
+    _running = False
+
+
+def _set_self_pdeathsig():
+    """Ensure this process terminates cleanly if Quickshell exits unexpectedly."""
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        libc.prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+        libc.prctl.restype = ctypes.c_int
+        libc.prctl(1, signal.SIGTERM, 0, 0, 0)  # PR_SET_PDEATHSIG = 1
+    except Exception:
+        pass
+
 
 SAMPLE_RATE = 48000
 FFT_SIZE = 2048
@@ -35,26 +58,21 @@ ALPHA_UP = 0.445
 ALPHA_DOWN = 0.15
 FLUX_MAX = 0.0175
 
-_running = True
-
-
-def _stop(_signum, _frame):
-    global _running
-    _running = False
-
-
-def _set_pdeathsig():
-    try:
-        ctypes.CDLL("libc.so.6").prctl(1, signal.SIGTERM)
-    except Exception:
-        pass
-
 
 def _read_exact(fd, nbytes):
     chunks = []
     remaining = nbytes
     while remaining > 0 and _running:
-        chunk = os.read(fd, remaining)
+        try:
+            rlist, _, _ = select.select([fd], [], [], 0.15)
+        except InterruptedError:
+            continue
+        if not rlist:
+            continue
+        try:
+            chunk = os.read(fd, remaining)
+        except InterruptedError:
+            continue
         if not chunk:
             return None
         chunks.append(chunk)
@@ -64,41 +82,12 @@ def _read_exact(fd, nbytes):
     return b"".join(chunks)
 
 
-def _make_asym_window(size, peak):
-    t = np.linspace(0.0, 1.0, size, dtype=np.float32)
-    return np.where(
-        t <= peak,
-        0.5 * (1.0 - np.cos(np.pi * t / peak)),
-        0.5 * (1.0 + np.cos(np.pi * (t - peak) / (1.0 - peak))),
-    ).astype(np.float32)
-
-
-def _build_bands(freqs, f_min, f_max, tilt_exp):
-    edges = np.geomspace(f_min, f_max, HALF_BANDS + 1)
-    bands = []
-    tilts = []
-    max_bin = len(freqs)
-    for i in range(HALF_BANDS):
-        lo = int(np.searchsorted(freqs, edges[i], side="left"))
-        hi = int(np.searchsorted(freqs, edges[i + 1], side="left"))
-        if lo >= max_bin:
-            lo = max_bin - 1
-        if hi <= lo:
-            hi = min(max_bin, lo + 1)
-        f_center = math.sqrt(edges[i] * edges[i + 1])
-        bands.append((lo, hi))
-        tilts.append((f_center / 180.0) ** tilt_exp)
-    return bands, tilts
-
-
 def main():
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
+    _set_self_pdeathsig()
 
-    window = _make_asym_window(FFT_SIZE, WINDOW_PEAK)
-    freqs = np.fft.rfftfreq(FFT_N, d=1.0 / SAMPLE_RATE)
-    bands, tilts = _build_bands(freqs, F_MIN, F_MAX, TILT_EXP)
-
+    # Spawn parec before importing numpy so fork never hits OpenBLAS mutexes
     proc = subprocess.Popen(
         [
             "parec",
@@ -113,8 +102,38 @@ def main():
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         bufsize=0,
-        preexec_fn=_set_pdeathsig,
     )
+
+    import numpy as np
+
+    def make_asym_window(size, peak):
+        t = np.linspace(0.0, 1.0, size, dtype=np.float32)
+        return np.where(
+            t <= peak,
+            0.5 * (1.0 - np.cos(np.pi * t / peak)),
+            0.5 * (1.0 + np.cos(np.pi * (t - peak) / (1.0 - peak))),
+        ).astype(np.float32)
+
+    def build_bands(freqs, f_min, f_max, tilt_exp):
+        edges = np.geomspace(f_min, f_max, HALF_BANDS + 1)
+        bands = []
+        tilts = []
+        max_bin = len(freqs)
+        for i in range(HALF_BANDS):
+            lo = int(np.searchsorted(freqs, edges[i], side="left"))
+            hi = int(np.searchsorted(freqs, edges[i + 1], side="left"))
+            if lo >= max_bin:
+                lo = max_bin - 1
+            if hi <= lo:
+                hi = min(max_bin, lo + 1)
+            f_center = math.sqrt(edges[i] * edges[i + 1])
+            bands.append((lo, hi))
+            tilts.append((f_center / 180.0) ** tilt_exp)
+        return bands, tilts
+
+    window = make_asym_window(FFT_SIZE, WINDOW_PEAK)
+    freqs = np.fft.rfftfreq(FFT_N, d=1.0 / SAMPLE_RATE)
+    bands, tilts = build_bands(freqs, F_MIN, F_MAX, TILT_EXP)
 
     hop_bytes = HOP_SAMPLES * 2 * 2  # stereo s16le
     ring_l = np.zeros(FFT_SIZE, dtype=np.float32)
@@ -122,6 +141,7 @@ def main():
     smooth = [0.0] * NUM_BANDS
     bed_dbs = [-60.0] * NUM_BANDS
     ref_db = -18.0
+    silent_zero_frames = 0
     fd = proc.stdout.fileno() if proc.stdout is not None else -1
 
     def emit():
@@ -147,14 +167,24 @@ def main():
 
             rms = float(np.sqrt(0.5 * (np.mean(hop_l * hop_l) + np.mean(hop_r * hop_r))))
             if rms < 1e-4:
+                all_zero = True
                 for i in range(NUM_BANDS):
                     smooth[i] *= 0.83
                     if smooth[i] < 0.5:
                         smooth[i] = 0.0
+                    else:
+                        all_zero = False
                     bed_dbs[i] += 0.20 * (-60.0 - bed_dbs[i])
-                emit()
+                if all_zero:
+                    silent_zero_frames += 1
+                    if silent_zero_frames <= 2:
+                        emit()
+                else:
+                    silent_zero_frames = 0
+                    emit()
                 continue
 
+            silent_zero_frames = 0
             spec_l = np.abs(np.fft.rfft(ring_l * window, n=FFT_N)) * (2.0 / FFT_SIZE)
             spec_r = np.abs(np.fft.rfft(ring_r * window, n=FFT_N)) * (2.0 / FFT_SIZE)
 
@@ -169,7 +199,6 @@ def main():
                 mag_r = (0.55 * float(np.max(sl_r)) + 0.45 * float(np.sqrt(np.mean(sl_r * sl_r)))) * tilts[b]
                 db_r = 20.0 * math.log10(mag_r + 1e-7)
 
-                # Center-out stereo mirror: bass at center (11, 12), treble at wings (0, 23)
                 dbs[HALF_BANDS - 1 - b] = db_l
                 dbs[HALF_BANDS + b] = db_r
 
@@ -219,6 +248,7 @@ def main():
         except Exception:
             try:
                 proc.kill()
+                proc.wait(timeout=0.5)
             except Exception:
                 pass
 
