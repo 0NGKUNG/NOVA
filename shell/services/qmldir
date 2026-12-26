@@ -9,6 +9,14 @@ singleton PowerDisplayService 1.0 PowerDisplayService.qml
 singleton SystemState 1.0 SystemState.qml
 singleton IslandState 1.0 IslandState.qml
 singleton SearchService 1.0 SearchService.qml
+singleton DaemonClient 1.0 DaemonClient.qml
+singleton FocusService 1.0 FocusService.qml
+singleton CalendarService 1.0 CalendarService.qml
+singleton MissionControlService 1.0 MissionControlService.qml
+singleton AgyAuthUsageService 1.0 AgyAuthUsageService.qml
+singleton ChatService 1.0 ChatService.qml
+singleton VoiceService 1.0 VoiceService.qml
+singleton AgentService 1.0 AgentService.qml
 singleton NovaDaemon 1.0 NovaDaemon.qml
 singleton NotifService 1.0 NotifService.qml
 singleton ClipboardService 1.0 ClipboardService.qml
