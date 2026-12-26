@@ -98,7 +98,10 @@ ShellRoot {
         }
     }
 
-    // 3. IPC handler & state snapshotter
+    // 3. Cross-service coordinator (hardware signals -> UI state)
+    ShellCoordinator {}
+
+    // 4. IPC handler & state snapshotter
     IslandIpc {
         islandLoader: islandLoader
     }
