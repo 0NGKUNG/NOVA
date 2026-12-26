@@ -1,0 +1,310 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import "../config"
+import "."
+
+// Extracted IPC handler & state snapshot serializer for Hyprland keybindings.
+IpcHandler {
+    id: ipc
+
+    property var islandLoader: null
+
+    target: "island"
+
+    function toggle(mode: string): string {
+        IslandState.toggleMode(mode);
+        return IslandState.open ? "open" : "closed";
+    }
+
+    function open(mode: string): string {
+        IslandState.openMode(mode);
+        return "open";
+    }
+
+    function close(): string {
+        IslandState.close();
+        return "closed";
+    }
+
+    function osd(kind: string): string {
+        if (kind === "brightness") {
+            SystemState.triggerBrightnessOsd();
+        } else {
+            IslandState.showTransient(kind, 1400);
+        }
+        return "ok";
+    }
+
+    function topbar(): string {
+        Config.enableTopBar = !Config.enableTopBar;
+        return Config.enableTopBar ? "shown" : "hidden";
+    }
+
+    function focus(): string {
+        if (IslandState.open) {
+            if (ipc.islandLoader && ipc.islandLoader.item) ipc.islandLoader.item.focusNotch();
+            return "focused";
+        }
+        IslandState.openMode(IslandState.activeTab || "search");
+        return "opened";
+    }
+
+    function prompt(action: string): string {
+        if (action === "accept") {
+            if (!IslandState.open && !SystemState.fullscreenActive && PromptController.hasUrgentPrompt) {
+                return PromptController.handlePromptAction(action);
+            }
+            return focus();
+        }
+        return PromptController.handlePromptAction(action);
+    }
+
+    function debug_focus(): string {
+        const win = ipc.islandLoader ? ipc.islandLoader.item : null;
+        const af = win ? win.focusedItem : null;
+        return JSON.stringify({
+            open: IslandState.open,
+            activeTab: IslandState.activeTab,
+            navZone: IslandState.navZone,
+            windowActive: !!(win && win.windowActive),
+            focusStage: win ? win._focusStage : "none",
+            activeFocusItem: af ? String(af) : "null"
+        });
+    }
+
+    function debug_agent_panel(kind: string): string {
+        IslandState.openMode("agents");
+        IslandState.initialQuery = kind ? ("agent:" + kind) : "";
+        return "ok";
+    }
+
+    function step(delta: int): string {
+        IslandState.stepMainTab(delta);
+        return ipc.buildNotchSnapshot(IslandState.activeTab);
+    }
+
+    function state(page: string): string {
+        return ipc.buildNotchSnapshot(page);
+    }
+
+    function snapshot(): string {
+        return ipc.buildNotchSnapshot("current");
+    }
+
+    function clipText(val, maxLen) {
+        const s = String(val === undefined || val === null ? "" : val).replace(/\s+/g, " ").trim();
+        return s.length > maxLen ? (s.slice(0, maxLen) + "…") : s;
+    }
+
+    function buildCalendarSummary(limit) {
+        const items = NovaDaemon.calendarItems || [];
+        const today = NovaDaemon.todayDateString();
+        const out = [];
+        for (let i = 0; i < items.length && out.length < limit; i++) {
+            const it = items[i];
+            if (!it) continue;
+            const doneMap = it.doneDates || {};
+            out.push({
+                id: String(it.id || ""),
+                title: ipc.clipText(it.title || "", 100),
+                date: it.date ? String(it.date) : null,
+                start: String(it.start || ""),
+                end: String(it.end || ""),
+                tag: String(it.tag || ""),
+                doneToday: !!doneMap[today]
+            });
+        }
+        return { total: items.length, today: today, items: out };
+    }
+
+    function buildNotchPageContent(page) {
+        if (page === "search" || page === "windows") {
+            const cmds = SearchService.commands || [];
+            const cmdTitles = [];
+            for (let i = 0; i < cmds.length && cmdTitles.length < 12; i++) {
+                if (cmds[i] && cmds[i].title) cmdTitles.push(String(cmds[i].title));
+            }
+            return {
+                query: String(IslandState.initialQuery || ""),
+                commandCount: cmds.length,
+                commands: cmdTitles,
+                hasUrgentPrompt: !!PromptController.hasUrgentPrompt
+            };
+        }
+        if (page === "agents") {
+            const list = NovaDaemon.sessions || [];
+            const sessions = [];
+            for (let i = 0; i < list.length && sessions.length < 8; i++) {
+                const s = list[i];
+                if (!s || !s.createdByNova) continue;
+                sessions.push({
+                    id: String(s.conversationId || ""),
+                    title: ipc.clipText(s.title || s.prompt || s.name || "", 100),
+                    workspace: String(s.workspacePath || ""),
+                    status: String(s.status || ""),
+                    bgRunning: !!s.bgRunning
+                });
+            }
+            const apprs = (NovaDaemon.pendingApprovals || []).slice(0, 5).map(a => ({
+                tool: String((a && a.toolName) || "Tool"),
+                workspace: String((a && a.workspaceName) || "")
+            }));
+            const qs = (NovaDaemon.pendingQuestions || []).slice(0, 5).map(q => {
+                const q0 = (q && Array.isArray(q.questions) && q.questions.length > 0) ? q.questions[0] : null;
+                return {
+                    workspace: String((q && q.workspaceName) || ""),
+                    question: ipc.clipText(q0 ? (q0.question || "") : "", 160)
+                };
+            });
+            return {
+                activeSessionCount: NovaDaemon.activeSessionCount,
+                sessions: sessions,
+                pendingApprovals: apprs,
+                pendingQuestions: qs
+            };
+        }
+        if (page === "chat") {
+            const th = NovaDaemon.activeThread;
+            const msgs = (th && Array.isArray(th.messages)) ? th.messages : [];
+            const tail = msgs.slice(Math.max(0, msgs.length - 6)).map(m => ({
+                role: String((m && m.role) || ""),
+                content: ipc.clipText((m && m.content) || "", 240)
+            }));
+            return {
+                provider: String(NovaDaemon.chatProvider || ""),
+                streaming: !!NovaDaemon.chatStreaming,
+                voiceState: String(NovaDaemon.voiceState || "idle"),
+                voiceLiveModel: String(NovaDaemon.voiceLiveModelName || ""),
+                threadCount: (NovaDaemon.chatThreads || []).length,
+                activeThreadTitle: ipc.clipText(th ? th.title : "", 80),
+                activeThreadModel: th && th.model ? String(th.model) : null,
+                recentMessages: tail
+            };
+        }
+        if (page === "system" || page === "notifs" || page === "power") {
+            const nlist = NotifService.notifications || [];
+            const notifs = [];
+            for (let i = 0; i < nlist.length && notifs.length < 8; i++) {
+                const n = nlist[i];
+                if (!n) continue;
+                notifs.push({
+                    app: ipc.clipText(n.appName || "", 40),
+                    summary: ipc.clipText(n.summary || "", 120),
+                    body: ipc.clipText(n.body || "", 180)
+                });
+            }
+            const pl = MediaViz.activePlayer;
+            return {
+                time: String(SystemState.timeText || ""),
+                date: String(SystemState.dateText || ""),
+                keyboardLayout: String(SystemState.keyboardLayout || ""),
+                batteryPercent: SystemState.batteryPercent,
+                batteryCharging: !!SystemState.batteryCharging,
+                powerSaverActive: !!SystemState.powerSaverActive,
+                volumePercent: SystemState.volumePercent,
+                audioMuted: !!SystemState.audioMuted,
+                micMuted: !!SystemState.micMuted,
+                brightnessPercent: SystemState.brightnessPercent,
+                wifiEnabled: !!SystemState.wifiEnabled,
+                wifiSsid: String(SystemState.wifiSsid || ""),
+                btEnabled: !!SystemState.btEnabled,
+                btConnectedName: String(SystemState.btConnectedName || ""),
+                nightLightEnabled: !!SystemState.nightLightEnabled,
+                stayAwakeEnabled: !!SystemState.stayAwakeEnabled,
+                displayCastMode: String(SystemState.displayCastMode || ""),
+                dnd: !!NotifService.dnd,
+                notifCount: NotifService.count,
+                notifications: notifs,
+                media: pl ? {
+                    playing: !!pl.isPlaying,
+                    app: String(pl.identity || ""),
+                    title: ipc.clipText(pl.trackTitle || "", 100),
+                    artist: ipc.clipText(pl.trackArtist || "", 80)
+                } : null,
+                calendar: ipc.buildCalendarSummary(10)
+            };
+        }
+        if (page === "apps" || page === "tasks") {
+            const plist = TaskMonitor.processes || [];
+            const byCpu = plist.slice().sort((a, b) => Number((b && b.cpu) || 0) - Number((a && a.cpu) || 0));
+            const topProcs = [];
+            for (let i = 0; i < byCpu.length && topProcs.length < 8; i++) {
+                const p = byCpu[i];
+                if (!p) continue;
+                topProcs.push({
+                    pid: p.pid,
+                    name: String(p.comm || ""),
+                    cpuPct: Number(p.cpu || 0),
+                    ramMb: Math.round(Number(p.rssKb || 0) / 1024),
+                    gpuPct: Number(p.gpu || 0)
+                });
+            }
+            return {
+                telemetryActive: plist.length > 0,
+                cpuPct: Math.round(Number(TaskMonitor.cpuPct || 0) * 10) / 10,
+                ramUsedGb: Math.round(Number(TaskMonitor.ramUsedGb || 0) * 100) / 100,
+                ramTotalGb: Math.round(Number(TaskMonitor.ramTotalGb || 0) * 100) / 100,
+                ramPct: Math.round(Number(TaskMonitor.ramPct || 0) * 10) / 10,
+                gpuPct: Math.round(Number(TaskMonitor.gpuPct || 0) * 10) / 10,
+                tempC: TaskMonitor.tempC,
+                batWatts: Math.round(Number(TaskMonitor.batWatts || 0) * 10) / 10,
+                procsTotal: TaskMonitor.procsTotal,
+                topProcesses: topProcs
+            };
+        }
+        if (page === "focus") {
+            return {
+                mode: String(NovaDaemon.focusMode || "focus"),
+                running: !!NovaDaemon.focusRunning,
+                remainingText: String(NovaDaemon.focusTimeText || ""),
+                remainingSec: NovaDaemon.focusRemainingSec,
+                totalSec: NovaDaemon.focusTotalSec,
+                tasks: ipc.buildCalendarSummary(12)
+            };
+        }
+        if (page === "clip" || page === "shelf") {
+            const clist = ClipboardService.items || [];
+            const items = [];
+            for (let i = 0; i < clist.length && items.length < 10; i++) {
+                const it = clist[i];
+                if (!it) continue;
+                items.push({
+                    id: String(it.id || ""),
+                    isImage: !!it.isImage,
+                    pinned: !!it.pinned,
+                    preview: ipc.clipText(it.preview || "", 160)
+                });
+            }
+            return { count: clist.length, items: items };
+        }
+        return {};
+    }
+
+    function buildNotchSnapshot(rawPage) {
+        const req = String(rawPage || "").trim().toLowerCase();
+        const page = (req === "" || req === "current") ? String(IslandState.activeTab || "search") : req;
+        const base = {
+            open: !!IslandState.open,
+            activeTab: String(IslandState.activeTab || "search"),
+            systemSubTab: String(IslandState.systemSubTab || "controls"),
+            availablePages: ["search", "windows", "agents", "chat", "system", "notifs", "power", "apps", "focus", "clip"]
+        };
+        if (page === "all") {
+            base.requestedPage = "all";
+            base.pages = {
+                search: ipc.buildNotchPageContent("search"),
+                agents: ipc.buildNotchPageContent("agents"),
+                chat: ipc.buildNotchPageContent("chat"),
+                system: ipc.buildNotchPageContent("system"),
+                apps: ipc.buildNotchPageContent("apps"),
+                focus: ipc.buildNotchPageContent("focus"),
+                clip: ipc.buildNotchPageContent("clip")
+            };
+            return JSON.stringify(base);
+        }
+        base.requestedPage = page;
+        base.content = ipc.buildNotchPageContent(page);
+        return JSON.stringify(base);
+    }
+}
