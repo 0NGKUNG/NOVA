@@ -151,6 +151,7 @@ Singleton {
         syncFullscreenState();
         refreshBrightness();
         refreshNightLight();
+        refreshPowerSaver();
         refreshChargeLimit();
         refreshAutoRotate();
         refreshAudioSinks();
@@ -562,7 +563,17 @@ Singleton {
     }
 
     function setBtDiscovering(enabled) {
-        if (btAdapter) btAdapter.discovering = !!(enabled && btAdapter.enabled);
+        if (btAdapter) {
+            const on = !!(enabled && btAdapter.enabled);
+            btAdapter.discovering = on;
+            if (!on) btAdapter.pairable = false;
+        }
+    }
+
+    onBtPanelOpenChanged: {
+        if (!root.btPanelOpen && btAdapter) {
+            btAdapter.pairable = false;
+        }
     }
 
     function requestBtScan() {
@@ -602,6 +613,11 @@ Singleton {
         onExited: (code, status) => {
             root.btBusyAddress = "";
             root.btBusyAction = "";
+            if (btAdapter) btAdapter.pairable = false;
+            if (code !== 0 && root.btStatusError.length === 0) {
+                root.btStatusError = "Bluetooth operation failed";
+                btErrClearTimer.restart();
+            }
             root.btRefreshTick += 1;
         }
     }
@@ -1056,6 +1072,12 @@ Singleton {
                 if (s.length > 0) root.defaultSinkName = s;
             }
         }
+        onExited: {
+            if (!audioSinksProc.running) {
+                root._audioSinksBuf = "";
+                audioSinksProc.running = true;
+            }
+        }
     }
 
     Process {
@@ -1124,9 +1146,12 @@ Singleton {
     }
 
     function refreshAudioSinks() {
-        root._audioSinksBuf = "";
-        if (!defaultSinkProc.running) defaultSinkProc.running = true;
-        if (!audioSinksProc.running) audioSinksProc.running = true;
+        if (!defaultSinkProc.running) {
+            defaultSinkProc.running = true;
+        } else if (!audioSinksProc.running) {
+            root._audioSinksBuf = "";
+            audioSinksProc.running = true;
+        }
     }
 
     function setDefaultAudioSink(sinkName) {
@@ -1214,14 +1239,18 @@ Singleton {
     }
 
     function refreshDisplays() {
-        root._displaysBuf = "";
-        if (!displaysProc.running) displaysProc.running = true;
+        if (!displaysProc.running) {
+            root._displaysBuf = "";
+            displaysProc.running = true;
+        }
     }
 
     function setDisplayCastMode(mode) {
         const m = String(mode || "laptop");
         const intName = root.internalMonitorName || "eDP-1";
         const extName = root.externalMonitorName;
+        if (!/^[A-Za-z0-9._-]+$/.test(intName)) return;
+        if (extName && !/^[A-Za-z0-9._-]+$/.test(extName)) return;
         const intMode = root.powerSaverActive ? "2880x1800@48" : "2880x1800@120";
         if (!extName && m !== "laptop") return;
 

@@ -33,14 +33,19 @@ Item {
         rewindKeyHost.forceActiveFocus();
     }
 
+    property int _previewSeq: 0
+
     function loadPreview(idx) {
         if (!rewindDrawer.conversationId || idx < 0 || idx >= rewindDrawer.turns.length) {
+            rewindDrawer._previewSeq += 1;
+            rewindDrawer.previewLoading = false;
             rewindDrawer.preview = null;
             return;
         }
+        const seq = ++rewindDrawer._previewSeq;
         rewindDrawer.previewLoading = true;
         NovaDaemon.previewSessionRewind(rewindDrawer.conversationId, idx, res => {
-            if (!rewindDrawer || !rewindDrawer._alive) return;
+            if (!rewindDrawer || !rewindDrawer._alive || seq !== rewindDrawer._previewSeq) return;
             rewindDrawer.previewLoading = false;
             if (res && res.ok && res.preview) {
                 rewindDrawer.preview = res.preview;
@@ -52,7 +57,7 @@ Item {
     }
 
     function executeRewind() {
-        if (rewindDrawer.executing || !rewindDrawer.conversationId || rewindDrawer.turns.length === 0) return;
+        if (rewindDrawer.executing || rewindDrawer.previewLoading || !rewindDrawer.conversationId || rewindDrawer.turns.length === 0) return;
         const idx = Math.max(0, Math.min(rewindDrawer.turns.length - 1, rewindDrawer.selectedIndex));
         const doCode = rewindDrawer.canRevertCode && rewindDrawer.revertCode;
         rewindDrawer.executing = true;

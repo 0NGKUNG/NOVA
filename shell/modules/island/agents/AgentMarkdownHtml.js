@@ -16,10 +16,7 @@ function isSafeUrl(url) {
     const u = String(url || "").trim().toLowerCase();
     return u.indexOf("https://") === 0
         || u.indexOf("http://") === 0
-        || u.indexOf("file://") === 0
-        || u.indexOf("mailto:") === 0
-        || u.indexOf("conversation://") === 0
-        || u.indexOf("#") === 0;
+        || u.indexOf("mailto:") === 0;
 }
 
 function formatInline(raw, strongColor) {
@@ -38,13 +35,17 @@ function formatInline(raw, strongColor) {
     // 2. Escape remaining HTML entities
     s = escapeHtml(s);
 
-    // 3. Convert Markdown links BEFORE restoring code tokens so [`file.rs`](url) renders soft blue
+    // 3. Convert Markdown links and stash HTML anchors BEFORE emphasis regexes
+    // so URLs containing `_` or `*` cannot be corrupted by <i>/<b>/<s> injection.
+    const linkTokens = [];
     s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function(_, label, href) {
         const restoredLabel = label.replace(/\u0000C(\d+)\u0000/g, function(__, i) {
             return "<span style=\"font-family:'JetBrainsMono Nerd Font'; font-size:11px; color:#7da8f0;\">" + codeTokens[Number(i)] + "</span>";
         });
         if (!isSafeUrl(href)) return restoredLabel;
-        return "<a href=\"" + href + "\" style=\"color:#7da8f0; text-decoration:none;\">" + restoredLabel + "</a>";
+        const idx = linkTokens.length;
+        linkTokens.push("<a href=\"" + href + "\" style=\"color:#7da8f0; text-decoration:none;\">" + restoredLabel + "</a>");
+        return "\u0000L" + idx + "\u0000";
     });
 
     // 4. Bold (**text**)
@@ -59,7 +60,10 @@ function formatInline(raw, strongColor) {
     // 7. Word-boundary italic (_text_) — never italicize snake_case_identifiers
     s = s.replace(/(^|[\s(\["'])_([^_\n]+?)_(?=$|[\s.,;:!?)\]"'])/g, "$1<i>$2</i>");
 
-    // 8. Restore remaining inline code tokens
+    // 8. Restore stashed link tokens and remaining inline code tokens
+    s = s.replace(/\u0000L(\d+)\u0000/g, function(_, i) {
+        return linkTokens[Number(i)];
+    });
     s = s.replace(/\u0000C(\d+)\u0000/g, function(_, i) {
         return "<span style=\"font-family:'JetBrainsMono Nerd Font'; font-size:11px; color:#9db4e6; background-color:#1d2030;\">&nbsp;" + codeTokens[Number(i)] + "&nbsp;</span>";
     });

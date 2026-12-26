@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import "."
+import "../utils/MathEval.js" as MathEval
 
 // Unified Search provider: Apps, @ Windows, = Calculator, > System Commands
 Singleton {
@@ -22,7 +23,7 @@ Singleton {
             subtitle: "Save to ~/Pictures/capture & copy image",
             glyph: "󰹑",
             badge: "CMD",
-            cmd: ["bash", "-c", "dir=~/Pictures/capture; mkdir -p \"$dir\"; region=$(slurp) || exit 0; f=\"$dir/shot_$(date +%Y%m%d_%H%M%S).png\"; grim -g \"$region\" \"$f\" && { printf \"%s\" \"$f\" > /tmp/last_capture_path; wl-copy --type image/png < \"$f\"; }"]
+            cmd: ["bash", "-c", "dir=\"$HOME/Pictures/capture\"; mkdir -p \"$dir\"; rdir=\"${XDG_RUNTIME_DIR:-/tmp}/nova\"; mkdir -p -m 700 \"$rdir\"; region=$(slurp) || exit 0; f=\"$dir/shot_$(date +%Y%m%d_%H%M%S).png\"; grim -g \"$region\" \"$f\" && { printf '%s' \"$f\" > \"$rdir/last_capture_path\"; wl-copy --type image/png < \"$f\"; }"]
         },
         {
             title: "Screenshot Full",
@@ -131,28 +132,20 @@ Singleton {
                 payload: ""
             }];
         }
-        try {
-            const jsExpr = cleaned.replace(/\^/g, "**");
-            const fn = new Function(
-                '"use strict"; const {abs,ceil,floor,round,sqrt,pow,sin,cos,tan,log,min,max,PI:pi,E:e} = Math; return (' + jsExpr + ');'
-            );
-            const res = fn();
-            if (typeof res === "number" && isFinite(res)) {
-                const formatted = Number.isInteger(res)
-                    ? String(res)
-                    : parseFloat(res.toFixed(8)).toString();
-                return [{
-                    kind: "calc",
-                    title: "= " + formatted,
-                    subtitle: "Press Enter to copy result to clipboard",
-                    icon: "",
-                    glyph: "󰃬",
-                    badge: "COPY",
-                    payload: formatted
-                }];
-            }
-        } catch (e) {
-            // Incomplete while typing
+        const res = MathEval.evaluate(cleaned);
+        if (typeof res === "number" && isFinite(res)) {
+            const formatted = Number.isInteger(res)
+                ? String(res)
+                : parseFloat(res.toFixed(8)).toString();
+            return [{
+                kind: "calc",
+                title: "= " + formatted,
+                subtitle: "Press Enter to copy result to clipboard",
+                icon: "",
+                glyph: "󰃬",
+                badge: "COPY",
+                payload: formatted
+            }];
         }
         return [{
             kind: "calc",
@@ -356,7 +349,8 @@ Singleton {
     function normalizeAddr(raw) {
         const s = String(raw || "").trim();
         if (!s) return "";
-        return s.indexOf("0x") === 0 ? s : ("0x" + s);
+        const withPrefix = s.indexOf("0x") === 0 ? s : ("0x" + s);
+        return /^0x[0-9a-fA-F]+$/.test(withPrefix) ? withPrefix : "";
     }
 
     function addressOfToplevel(tl) {
@@ -739,7 +733,19 @@ Singleton {
         if (item.kind === "app") {
             const entry = item.payload;
             if (entry.runInTerminal && entry.command && entry.command.length > 0) {
-                Quickshell.execDetached(["kitty", "-e"].concat(entry.command));
+                const args = [];
+                for (let i = 0; i < entry.command.length; i++) {
+                    const tok = String(entry.command[i] || "").replace(/%%|(%[fFuUdDnNickvm])/g, (m, code) => code ? "" : "%");
+                    if (tok.length > 0) args.push(tok);
+                }
+                if (args.length > 0) {
+                    const launch = ["kitty"];
+                    if (entry.workingDirectory && String(entry.workingDirectory).length > 0) {
+                        launch.push("--directory", String(entry.workingDirectory));
+                    }
+                    launch.push("-e");
+                    Quickshell.execDetached(launch.concat(args));
+                }
             } else {
                 entry.execute();
             }

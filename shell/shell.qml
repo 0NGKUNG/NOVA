@@ -64,7 +64,11 @@ ShellRoot {
     }
 
     readonly property bool islandWanted: Config.enableBuiltinIsland && (!SystemState.fullscreenActive || IslandState.open)
-    property bool islandMounted: islandWanted
+    property bool islandMounted: true
+
+    Component.onCompleted: {
+        root.islandMounted = root.islandWanted;
+    }
 
     onIslandWantedChanged: {
         if (root.islandWanted) {

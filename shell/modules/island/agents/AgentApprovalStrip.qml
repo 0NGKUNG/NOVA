@@ -16,6 +16,58 @@ Rectangle {
     readonly property bool isApproval: !!strip.sessionApproval
     readonly property bool isQuestion: !strip.isApproval && !!strip.sessionQuestion
 
+    property string resolvingId: ""
+    property int questionIndex: 0
+    property var collectedAnswers: []
+
+    readonly property string _currentApprovalId: strip.sessionApproval ? String(strip.sessionApproval.id || "") : ""
+    readonly property string _currentQuestionId: strip.sessionQuestion ? String(strip.sessionQuestion.id || "") : ""
+
+    on_CurrentApprovalIdChanged: strip.resolvingId = ""
+    on_CurrentQuestionIdChanged: {
+        strip.resolvingId = "";
+        strip.questionIndex = 0;
+        strip.collectedAnswers = [];
+        if (qAnswerInput) qAnswerInput.text = "";
+    }
+
+    function _resolveApprovalOnce(decision, scope) {
+        if (!strip.sessionApproval) return;
+        const aid = String(strip.sessionApproval.id || "");
+        if (!aid || strip.resolvingId === aid) return;
+        strip.resolvingId = aid;
+        NovaDaemon.resolveApproval(aid, decision, scope);
+    }
+
+    function _submitQuestionAnswer(answerText) {
+        if (!strip.sessionQuestion) return;
+        const qid = String(strip.sessionQuestion.id || "");
+        if (!qid || strip.resolvingId === qid) return;
+        const qs = qCol.questionsList;
+        const nextAnswers = strip.collectedAnswers.slice();
+        nextAnswers.push(String(answerText || ""));
+        if (strip.questionIndex + 1 < qs.length) {
+            strip.collectedAnswers = nextAnswers;
+            strip.questionIndex += 1;
+            qAnswerInput.text = "";
+            return;
+        }
+        strip.resolvingId = qid;
+        NovaDaemon.resolveQuestion(qid, nextAnswers, false);
+        qAnswerInput.text = "";
+        strip.controller.focusComposer("");
+    }
+
+    function _skipQuestionOnce() {
+        if (!strip.sessionQuestion) return;
+        const qid = String(strip.sessionQuestion.id || "");
+        if (!qid || strip.resolvingId === qid) return;
+        strip.resolvingId = qid;
+        NovaDaemon.resolveQuestion(qid, [], true);
+        qAnswerInput.text = "";
+        strip.controller.focusComposer("");
+    }
+
     visible: strip.isApproval || strip.isQuestion
     implicitHeight: !strip.visible
         ? 0
@@ -125,25 +177,32 @@ Rectangle {
             Layout.fillWidth: true
             radius: 7
             color: "#4d080810"
-            implicitHeight: Math.min(48, Math.max(26, apprCmdTxt.implicitHeight + 10))
+            implicitHeight: Math.min(110, Math.max(26, apprCmdTxt.implicitHeight + 10))
             clip: true
 
-            Text {
-                id: apprCmdTxt
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
+            Flickable {
+                anchors.fill: parent
                 anchors.leftMargin: 9
                 anchors.rightMargin: 9
-                text: strip.sessionApproval
-                    ? String(strip.sessionApproval.commandLine || strip.sessionApproval.targetFile || "Requires confirmation")
-                    : ""
-                color: U.C.textBody
-                font.family: Theme.fontIcon
-                font.pixelSize: 10
-                maximumLineCount: 2
-                wrapMode: Text.WrapAnywhere
-                elide: Text.ElideRight
+                anchors.topMargin: 5
+                anchors.bottomMargin: 5
+                contentWidth: width
+                contentHeight: apprCmdTxt.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                Text {
+                    id: apprCmdTxt
+                    width: parent.width
+                    text: strip.sessionApproval
+                        ? String(strip.sessionApproval.commandLine || strip.sessionApproval.targetFile || "Requires confirmation")
+                        : ""
+                    textFormat: Text.PlainText
+                    color: U.C.textBody
+                    font.family: Theme.fontIcon
+                    font.pixelSize: 10
+                    wrapMode: Text.WrapAnywhere
+                }
             }
         }
 
@@ -170,7 +229,8 @@ Rectangle {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: if (strip.sessionApproval) NovaDaemon.resolveApproval(strip.sessionApproval.id, "allow", null)
+                    enabled: strip.resolvingId !== strip._currentApprovalId
+                    onClicked: strip._resolveApprovalOnce("allow", null)
                 }
             }
 
@@ -193,7 +253,8 @@ Rectangle {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: if (strip.sessionApproval) NovaDaemon.resolveApproval(strip.sessionApproval.id, "allow", "session")
+                    enabled: strip.resolvingId !== strip._currentApprovalId
+                    onClicked: strip._resolveApprovalOnce("allow", "session")
                 }
             }
 
@@ -216,7 +277,8 @@ Rectangle {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: if (strip.sessionApproval) NovaDaemon.resolveApproval(strip.sessionApproval.id, "ask", null)
+                    enabled: strip.resolvingId !== strip._currentApprovalId
+                    onClicked: strip._resolveApprovalOnce("ask", null)
                 }
             }
 
@@ -241,7 +303,8 @@ Rectangle {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: if (strip.sessionApproval) NovaDaemon.resolveApproval(strip.sessionApproval.id, "deny", null)
+                    enabled: strip.resolvingId !== strip._currentApprovalId
+                    onClicked: strip._resolveApprovalOnce("deny", null)
                 }
             }
         }
@@ -262,7 +325,10 @@ Rectangle {
         readonly property var questionsList: (strip.sessionQuestion && strip.sessionQuestion.questions)
             ? NovaDaemon.asList(strip.sessionQuestion.questions)
             : []
-        readonly property var firstQ: qCol.questionsList.length > 0 ? qCol.questionsList[0] : null
+        readonly property int safeQIndex: qCol.questionsList.length > 0
+            ? Math.max(0, Math.min(qCol.questionsList.length - 1, strip.questionIndex))
+            : 0
+        readonly property var firstQ: qCol.questionsList.length > 0 ? qCol.questionsList[qCol.safeQIndex] : null
         readonly property var optionsList: (qCol.firstQ && qCol.firstQ.options)
             ? NovaDaemon.asList(qCol.firstQ.options).slice(0, 6)
             : []
@@ -311,7 +377,7 @@ Rectangle {
                 Text {
                     id: qCountTxt
                     anchors.centerIn: parent
-                    text: "1/" + qCol.questionsList.length
+                    text: (qCol.safeQIndex + 1) + "/" + qCol.questionsList.length
                     color: Theme.textSubtext0
                     font.family: Theme.fontIcon
                     font.pixelSize: 9
@@ -417,12 +483,8 @@ Rectangle {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (strip.sessionQuestion) {
-                                NovaDaemon.resolveQuestion(strip.sessionQuestion.id, [optRow.parsed.raw], false);
-                                strip.controller.focusComposer("");
-                            }
-                        }
+                        enabled: strip.resolvingId !== strip._currentQuestionId
+                        onClicked: strip._submitQuestionAnswer(optRow.parsed.raw)
                     }
                 }
             }
@@ -459,9 +521,7 @@ Rectangle {
                     Keys.onReturnPressed: event => {
                         event.accepted = true;
                         if (strip.sessionQuestion && text.trim().length > 0) {
-                            NovaDaemon.resolveQuestion(strip.sessionQuestion.id, [text.trim()], false);
-                            text = "";
-                            strip.controller.focusComposer("");
+                            strip._submitQuestionAnswer(text.trim());
                         }
                     }
                 }
@@ -472,8 +532,8 @@ Rectangle {
                     verticalAlignment: Text.AlignVCenter
                     visible: qAnswerInput.text.length === 0
                     text: qCol.optionsList.length > 0
-                        ? "Other answer… (Alt+R focus · ↵ send)"
-                        : "Type answer… (Alt+R focus · ↵ send)"
+                        ? "Other answer… (↵ send)"
+                        : "Type answer… (↵ send)"
                     color: Theme.textDim
                     font.family: Theme.fontUI
                     font.pixelSize: 11
@@ -505,11 +565,10 @@ Rectangle {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
+                    enabled: strip.resolvingId !== strip._currentQuestionId
                     onClicked: {
                         if (strip.sessionQuestion && qAnswerInput.text.trim().length > 0) {
-                            NovaDaemon.resolveQuestion(strip.sessionQuestion.id, [qAnswerInput.text.trim()], false);
-                            qAnswerInput.text = "";
-                            strip.controller.focusComposer("");
+                            strip._submitQuestionAnswer(qAnswerInput.text.trim());
                         }
                     }
                 }
@@ -536,10 +595,8 @@ Rectangle {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        if (strip.sessionQuestion) NovaDaemon.resolveQuestion(strip.sessionQuestion.id, [], true);
-                        strip.controller.focusComposer("");
-                    }
+                    enabled: strip.resolvingId !== strip._currentQuestionId
+                    onClicked: strip._skipQuestionOnce()
                 }
             }
         }

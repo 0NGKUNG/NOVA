@@ -61,6 +61,7 @@ Rectangle {
             Text {
                 Layout.fillWidth: true
                 text: utilCard.payload ? String(utilCard.payload.title || "") : ""
+                textFormat: Text.PlainText
                 color: Theme.textPrimary
                 font.family: utilCard.isShell ? Theme.fontIcon : Theme.fontUI
                 font.pixelSize: 10
@@ -168,6 +169,7 @@ Rectangle {
                     visible: !utilCard.isLoading && utilCard.errText.length > 0
                     Layout.fillWidth: true
                     text: utilCard.errText
+                    textFormat: Text.PlainText
                     color: Theme.red
                     font.family: Theme.fontIcon
                     font.pixelSize: 10

@@ -27,7 +27,6 @@ ColumnLayout {
             fileDrawer.loading = false;
             if (res && res.ok) {
                 fileDrawer.files = NovaDaemon.asList(res.files);
-                fileDrawer.selectedIndex = 0;
             } else {
                 fileDrawer.files = [];
             }

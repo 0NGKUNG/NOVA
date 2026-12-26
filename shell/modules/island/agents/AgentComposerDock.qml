@@ -709,8 +709,9 @@ Item {
             // Send / Queue / Stop button
             Rectangle {
                 id: actionBtn
-                readonly property bool showStop: dock.isSessionLive && composerInput.text.trim().length === 0
-                readonly property bool canSend: composerInput.text.trim().length > 0
+                readonly property bool hasPayload: composerInput.text.trim().length > 0 || NovaDaemon.asList(dock.pendingImages).length > 0
+                readonly property bool showStop: dock.isSessionLive && !actionBtn.hasPayload
+                readonly property bool canSend: actionBtn.hasPayload
 
                 Layout.alignment: Qt.AlignVCenter
                 implicitWidth: actionLbl.implicitWidth + 16

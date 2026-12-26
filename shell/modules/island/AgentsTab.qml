@@ -63,24 +63,24 @@ Item {
     readonly property var sessionApproval: {
         const list = NovaDaemon.asList(NovaDaemon.pendingApprovals);
         if (list.length === 0) return null;
-        if (!root.session) return list[0];
+        if (!root.session) return null;
         for (let i = 0; i < list.length; i++) {
             const a = list[i];
             if (a && (a.conversationId === root.session.conversationId || a.conversationId === root.session.cliConversationId)) return a;
         }
-        return list[0];
+        return null;
     }
 
     readonly property var sessionQuestion: {
         if (root.sessionApproval) return null;
         const list = NovaDaemon.asList(NovaDaemon.pendingQuestions);
         if (list.length === 0) return null;
-        if (!root.session) return list[0];
+        if (!root.session) return null;
         for (let i = 0; i < list.length; i++) {
             const q = list[i];
             if (q && (q.conversationId === root.session.conversationId || q.conversationId === root.session.cliConversationId)) return q;
         }
-        return list[0];
+        return null;
     }
 
     readonly property var activeModelObj: NovaDaemon.activeModelObject()
@@ -342,7 +342,7 @@ Item {
         }
         if (id === "projects") {
             if (arg && (arg.indexOf("/") === 0 || arg.indexOf("~") === 0)) {
-                const expanded = arg.replace(/^~/, "/home/user");
+                const expanded = arg.replace(/^~(?=$|\/)/, Quickshell.env("HOME") || "/tmp");
                 NovaDaemon.addWorkspace(expanded);
                 root.showCliToast("Project: " + U.basename(expanded));
                 root.focusComposer("");
@@ -374,7 +374,7 @@ Item {
         }
         if (id === "add-dir") {
             if (arg) {
-                const expanded = arg.replace(/^~/, "/home/user");
+                const expanded = arg.replace(/^~(?=$|\/)/, Quickshell.env("HOME") || "/tmp");
                 if (NovaDaemon.addExtraDir(expanded)) root.showCliToast("Added dir: " + U.basename(expanded));
                 root.focusComposer("");
                 return;
@@ -750,9 +750,9 @@ Item {
         // Quick approval hotkeys when composer empty
         if (root.sessionApproval && inputItem && inputItem.text.length === 0) {
             const aid = root.sessionApproval.id;
-            if (event.key === Qt.Key_Y) { NovaDaemon.resolveApproval(aid, "allow_once", ""); event.accepted = true; return; }
-            if (event.key === Qt.Key_A) { NovaDaemon.resolveApproval(aid, "allow_session", ""); event.accepted = true; return; }
-            if (event.key === Qt.Key_N) { NovaDaemon.resolveApproval(aid, "deny", ""); event.accepted = true; return; }
+            if (event.key === Qt.Key_Y) { NovaDaemon.resolveApproval(aid, "allow", null); event.accepted = true; return; }
+            if (event.key === Qt.Key_A) { NovaDaemon.resolveApproval(aid, "allow", "session"); event.accepted = true; return; }
+            if (event.key === Qt.Key_N) { NovaDaemon.resolveApproval(aid, "deny", null); event.accepted = true; return; }
         }
 
         // Enter sends (Shift+Enter inserts newline)

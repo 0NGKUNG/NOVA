@@ -234,6 +234,7 @@ ColumnLayout {
                 SequentialAnimation on opacity {
                     running: card.visible && card.isLive
                     loops: Animation.Infinite
+                    onRunningChanged: if (!running && parent) parent.opacity = 1.0
                     NumberAnimation { from: 1.0; to: 0.30; duration: 680; easing.type: Easing.InOutSine }
                     NumberAnimation { from: 0.30; to: 1.0; duration: 680; easing.type: Easing.InOutSine }
                 }
@@ -407,8 +408,8 @@ ColumnLayout {
                     font.italic: true
                     lineHeight: 1.42
                     wrapMode: Text.WordWrap
-                    maximumLineCount: card.thinkingExpanded ? 0 : (card.isLive ? 4 : 6)
-                    elide: Text.ElideRight
+                    maximumLineCount: card.thinkingExpanded ? 1000000 : (card.isLive ? 4 : 6)
+                    elide: card.thinkingExpanded ? Text.ElideNone : Text.ElideRight
                 }
             }
 
@@ -691,6 +692,7 @@ ColumnLayout {
                                             SequentialAnimation on opacity {
                                                 running: stepItem.visible && stepItem.isStepRunning
                                                 loops: Animation.Infinite
+                                                onRunningChanged: if (!running && parent) parent.opacity = 1.0
                                                 NumberAnimation { from: 1.0; to: 0.25; duration: 600; easing.type: Easing.InOutSine }
                                                 NumberAnimation { from: 0.25; to: 1.0; duration: 600; easing.type: Easing.InOutSine }
                                             }
@@ -701,7 +703,7 @@ ColumnLayout {
                                             Layout.fillWidth: true
                                             textFormat: Text.StyledText
                                             text: "<font color=\"" + U.verbColor(stepItem.verb) + "\"><b>"
-                                                + stepItem.toolLbl
+                                                + String(stepItem.toolLbl || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
                                                 + "</b></font><font color=\"#5d6582\">(</font><font color=\"#a8b0cb\">"
                                                 + stepItem.argPreview.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
                                                 + "</font><font color=\"#5d6582\">)</font>"

@@ -28,11 +28,11 @@ Singleton {
 
     readonly property bool playing: !!(activePlayer && activePlayer.isPlaying)
     property bool _pauseLatch: false
-    readonly property bool wanted: !root._pauseLatch && playing && (!IslandState.open || IslandState.activeTab === "system")
+    readonly property bool wanted: !root._pauseLatch && playing && !SystemState.fullscreenActive && (!IslandState.open || IslandState.activeTab === "system")
 
     Timer {
         id: pauseLatchTimer
-        interval: 350
+        interval: 600
         repeat: false
         onTriggered: root._pauseLatch = false
     }
@@ -89,9 +89,27 @@ Singleton {
         }
     }
 
+    property int _restartAttempts: 0
+
+    Timer {
+        id: vizRestartTimer
+        interval: 1000
+        repeat: false
+        onTriggered: {
+            if (root.wanted && !vizProc.running) {
+                vizProc.running = true;
+            }
+        }
+    }
+
+    Component.onCompleted: {
+        vizProc.running = root.wanted;
+    }
+
     onWantedChanged: {
         if (root.wanted) {
             meltAnim.stop();
+            vizRestartTimer.stop();
             if (root.meltScale < 0.999) {
                 const s = root.meltScale;
                 const scaled = [];
@@ -101,23 +119,37 @@ Singleton {
                 root.bars = scaled;
                 root.meltScale = 1.0;
             }
-        } else if ((!IslandState.open || IslandState.activeTab === "system") && root.activePlayer !== null && root.meltScale > 0.005) {
-            meltAnim.from = root.meltScale;
-            meltAnim.restart();
+            if (!vizProc.running) vizProc.running = true;
         } else {
-            meltAnim.stop();
-            root.meltScale = 0.0;
-            root._zero();
+            vizRestartTimer.stop();
+            root._restartAttempts = 0;
+            if (vizProc.running) vizProc.running = false;
+            if ((!IslandState.open || IslandState.activeTab === "system") && !SystemState.fullscreenActive && root.activePlayer !== null && root.meltScale > 0.005) {
+                meltAnim.from = root.meltScale;
+                meltAnim.restart();
+            } else {
+                meltAnim.stop();
+                root.meltScale = 0.0;
+                root._zero();
+            }
         }
     }
 
     Process {
         id: vizProc
-        running: root.wanted
+        running: false
         command: ["python3", Quickshell.env("HOME") + "/.config/quickshell/nova/scripts/nova-viz.py"]
+        onExited: (code, status) => {
+            if (root.wanted && root._restartAttempts < 5) {
+                root._restartAttempts += 1;
+                vizRestartTimer.interval = Math.min(8000, 1000 * root._restartAttempts);
+                vizRestartTimer.restart();
+            }
+        }
         stdout: SplitParser {
             onRead: data => {
                 if (!root.wanted) return;
+                root._restartAttempts = 0;
                 const raw = String(data || "").trim();
                 if (!raw) return;
                 const parts = raw.split(",");
