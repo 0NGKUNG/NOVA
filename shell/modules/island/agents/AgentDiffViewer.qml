@@ -102,6 +102,7 @@ Rectangle {
                         anchors.leftMargin: 6
                         anchors.verticalCenter: parent.verticalCenter
                         text: String(modelData || " ")
+                        textFormat: Text.PlainText
                         color: viewer.lineFg(parent.kind)
                         font.family: Theme.fontIcon
                         font.pixelSize: 10

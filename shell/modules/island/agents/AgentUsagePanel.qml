@@ -400,7 +400,12 @@ Item {
                         anchors.margins: -3
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: Quickshell.execDetached(["xdg-open", NovaDaemon.agyAuthUrl])
+                        onClicked: {
+                            const url = String(NovaDaemon.agyAuthUrl || "").trim();
+                            if (/^https?:\/\//i.test(url)) {
+                                Quickshell.execDetached(["xdg-open", url]);
+                            }
+                        }
                     }
                 }
 

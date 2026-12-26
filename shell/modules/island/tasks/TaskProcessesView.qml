@@ -1456,6 +1456,7 @@ Item {
             property string targetState: ""
             property bool targetIsTray: false
             property bool prioOpen: false
+            property string confirmAction: "" // "" | "term" | "kill"
 
             opacity: visible ? 1.0 : 0.0
             scale: visible ? 1.0 : 0.96
@@ -1470,6 +1471,7 @@ Item {
                 targetState = state || "";
                 targetIsTray = !!isTray;
                 prioOpen = false;
+                confirmAction = "";
                 anchorX = mx + 6;
                 anchorY = my + 6;
                 visible = true;
@@ -1478,6 +1480,7 @@ Item {
             function close() {
                 visible = false;
                 prioOpen = false;
+                confirmAction = "";
             }
 
             ColumnLayout {
@@ -1744,13 +1747,13 @@ Item {
                     color: "#16ffffff"
                 }
 
-                // End task (SIGTERM)
+                // End task (SIGTERM — 2-click confirmation)
                 Rectangle {
-                    visible: ctxMenu.targetPid > 0
+                    visible: ctxMenu.targetPid > 1
                     Layout.fillWidth: true
                     height: 28
                     radius: 7
-                    color: endCtxMouse.containsMouse ? "#28f38ba8" : "transparent"
+                    color: (endCtxMouse.containsMouse || ctxMenu.confirmAction === "term") ? "#28f38ba8" : "transparent"
                     Behavior on color { ColorAnimation { duration: 90 } }
                     RowLayout {
                         anchors.fill: parent
@@ -1766,8 +1769,8 @@ Item {
                             font.pixelSize: 12
                         }
                         Text {
-                            text: "End task"
-                            color: endCtxMouse.containsMouse ? Theme.red : Theme.textPrimary
+                            text: ctxMenu.confirmAction === "term" ? "Click again to end task" : "End task"
+                            color: (endCtxMouse.containsMouse || ctxMenu.confirmAction === "term") ? Theme.red : Theme.textPrimary
                             font.family: Theme.fontUI
                             font.pixelSize: 11
                             font.weight: Font.Medium
@@ -1777,12 +1780,12 @@ Item {
                             implicitWidth: termTag.implicitWidth + 8
                             implicitHeight: 16
                             radius: 4
-                            color: endCtxMouse.containsMouse ? "#28f38ba8" : "#12ffffff"
+                            color: (endCtxMouse.containsMouse || ctxMenu.confirmAction === "term") ? "#28f38ba8" : "#12ffffff"
                             Text {
                                 id: termTag
                                 anchors.centerIn: parent
-                                text: "TERM"
-                                color: endCtxMouse.containsMouse ? Theme.red : Theme.textMuted
+                                text: ctxMenu.confirmAction === "term" ? "CONFIRM" : "TERM"
+                                color: (endCtxMouse.containsMouse || ctxMenu.confirmAction === "term") ? Theme.red : Theme.textMuted
                                 font.family: Theme.fontIcon
                                 font.pixelSize: 8
                             }
@@ -1791,17 +1794,24 @@ Item {
                     MouseArea {
                         id: endCtxMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                         onEntered: ctxMenu.prioOpen = false
-                        onClicked: { view.tm.endTaskImmediate(ctxMenu.targetPid, "TERM"); ctxMenu.close(); }
+                        onClicked: {
+                            if (ctxMenu.confirmAction !== "term") {
+                                ctxMenu.confirmAction = "term";
+                                return;
+                            }
+                            view.tm.endTaskImmediate(ctxMenu.targetPid, "TERM");
+                            ctxMenu.close();
+                        }
                     }
                 }
 
-                // End process tree (SIGKILL)
+                // End process tree (SIGKILL — 2-click confirmation)
                 Rectangle {
-                    visible: ctxMenu.targetPid > 0
+                    visible: ctxMenu.targetPid > 1
                     Layout.fillWidth: true
                     height: 28
                     radius: 7
-                    color: treeCtxMouse.containsMouse ? "#34f38ba8" : "transparent"
+                    color: (treeCtxMouse.containsMouse || ctxMenu.confirmAction === "kill") ? "#34f38ba8" : "transparent"
                     Behavior on color { ColorAnimation { duration: 90 } }
                     RowLayout {
                         anchors.fill: parent
@@ -1817,8 +1827,8 @@ Item {
                             font.pixelSize: 12
                         }
                         Text {
-                            text: "End process tree"
-                            color: treeCtxMouse.containsMouse ? Theme.red : Theme.textPrimary
+                            text: ctxMenu.confirmAction === "kill" ? "Click again to force kill" : "End process tree"
+                            color: (treeCtxMouse.containsMouse || ctxMenu.confirmAction === "kill") ? Theme.red : Theme.textPrimary
                             font.family: Theme.fontUI
                             font.pixelSize: 11
                             font.weight: Font.Medium
@@ -1828,12 +1838,12 @@ Item {
                             implicitWidth: killTag.implicitWidth + 8
                             implicitHeight: 16
                             radius: 4
-                            color: treeCtxMouse.containsMouse ? "#32f38ba8" : "#12ffffff"
+                            color: (treeCtxMouse.containsMouse || ctxMenu.confirmAction === "kill") ? "#32f38ba8" : "#12ffffff"
                             Text {
                                 id: killTag
                                 anchors.centerIn: parent
-                                text: "KILL"
-                                color: treeCtxMouse.containsMouse ? Theme.red : Theme.textMuted
+                                text: ctxMenu.confirmAction === "kill" ? "CONFIRM" : "KILL"
+                                color: (treeCtxMouse.containsMouse || ctxMenu.confirmAction === "kill") ? Theme.red : Theme.textMuted
                                 font.family: Theme.fontIcon
                                 font.pixelSize: 8
                             }
@@ -1843,6 +1853,10 @@ Item {
                         id: treeCtxMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                         onEntered: ctxMenu.prioOpen = false
                         onClicked: {
+                            if (ctxMenu.confirmAction !== "kill") {
+                                ctxMenu.confirmAction = "kill";
+                                return;
+                            }
                             const pids = view.tm.appTreePids[ctxMenu.targetKey];
                             if (Array.isArray(pids) && pids.length > 0) view.tm.endTreeImmediate(pids);
                             else view.tm.endTaskImmediate(ctxMenu.targetPid, "KILL");

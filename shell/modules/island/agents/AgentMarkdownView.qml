@@ -89,7 +89,11 @@ ColumnLayout {
                 lineHeight: mdView.bodyLineHeight
                 wrapMode: Text.WordWrap
                 linkColor: U.C.link
-                onLinkActivated: link => Quickshell.execDetached(["xdg-open", link])
+                onLinkActivated: link => {
+                    if (/^(https?:\/\/|mailto:)/i.test(String(link || "").trim())) {
+                        Quickshell.execDetached(["xdg-open", String(link).trim()]);
+                    }
+                }
 
                 HoverHandler {
                     cursorShape: txtBlock.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor

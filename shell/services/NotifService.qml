@@ -14,6 +14,13 @@ Singleton {
     property var activeToast: null
     property bool toastHovered: false
 
+    onFullscreenSuppressedChanged: {
+        if (root.fullscreenSuppressed) {
+            root.activeToast = null;
+            toastTimer.stop();
+        }
+    }
+
     NotificationServer {
         id: server
         keepOnReload: true
@@ -35,9 +42,14 @@ Singleton {
                 }
             });
             if (!root.dnd && !root.fullscreenSuppressed) {
-                root.activeToast = n;
-                toastTimer.interval = (n.urgency === NotificationUrgency.Critical) ? 8000 : 4500;
-                toastTimer.restart();
+                const keepCritical = root.activeToast
+                    && root.activeToast.urgency === NotificationUrgency.Critical
+                    && n.urgency !== NotificationUrgency.Critical;
+                if (!keepCritical) {
+                    root.activeToast = n;
+                    toastTimer.interval = (n.urgency === NotificationUrgency.Critical) ? 8000 : 4500;
+                    toastTimer.restart();
+                }
             }
         }
     }

@@ -68,7 +68,8 @@ Singleton {
     function stepMainTab(delta) {
         let idx = tabOrder.indexOf(activeTab);
         if (idx < 0) idx = 0;
-        const nextIdx = (idx + delta + tabOrder.length) % tabOrder.length;
+        const len = tabOrder.length;
+        const nextIdx = ((idx + delta) % len + len) % len;
         const nextTab = tabOrder[nextIdx];
         activeTab = nextTab;
         navZone = "main";
@@ -77,6 +78,7 @@ Singleton {
         questionFocused = false;
         mode = "expanded";
         open = true;
+        openSerial += 1;
         clearTransient();
     }
 

@@ -53,6 +53,7 @@ Singleton {
     property string agyAuthError: ""
     property string agyAuthStatus: ""
     property bool _loginCancelled: false
+    property int _loginAttemptId: 0
     property bool _reopenAfterLogin: false
     property var _loginCallback: null
     property var _logoutCallback: null
@@ -206,7 +207,7 @@ Singleton {
             pushWs(customWorkspaces[i], basenameOf(customWorkspaces[i]));
         }
         if (out.length === 0) {
-            pushWs("/home/ongkung", "ongkung");
+            pushWs(root._defaultHome(), basenameOf(root._defaultHome()) || "home");
         }
         return out;
     }
@@ -214,7 +215,7 @@ Singleton {
     readonly property string effectiveWorkspacePath: {
         if (activeWorkspacePath && activeWorkspacePath.length > 0) return activeWorkspacePath;
         if (allWorkspaces.length > 0) return allWorkspaces[0].path;
-        return "/home/ongkung";
+        return root._defaultHome();
     }
 
     readonly property var workspaceSessions: {
@@ -415,14 +416,20 @@ Singleton {
     }
 
 
+    function _defaultHome() {
+        return Quickshell.env("HOME") || "/tmp";
+    }
+
+    // Tracks exponential backoff for stream reconnects
+    property int _reconnectAttempts: 0
+
     Timer {
         id: reconnectTimer
-        interval: 2500
+        interval: 1500
         onTriggered: {
             if (!streamProc.running) {
-                if (root.ipcToken.length > 0) {
-                    streamProc.running = true;
-                } else {
+                if (!tokenLoader.running) {
+                    tokenLoader.collected = "";
                     tokenLoader.running = true;
                 }
             }
@@ -506,7 +513,7 @@ Singleton {
     // Signs out of AGY cleanly and clears cached quota
     Process {
         id: agyLogoutProc
-        command: ["sh", "-c", "agy logout 2>&1 && rm -f \"$HOME/.cache/nova-agy-usage.json\""]
+        command: ["sh", "-c", "rm -f \"$HOME/.cache/nova-agy-usage.json\" && exec agy logout 2>&1"]
         running: false
 
         property string collected: ""
@@ -545,9 +552,10 @@ Singleton {
     // Signs in / switches Google account using native `agy login` (supports unified Google sessions)
     Process {
         id: agyLoginProc
-        command: ["sh", "-c", "agy login 2>&1"]
+        command: ["sh", "-c", "exec agy login 2>&1"]
         running: false
 
+        property int attemptId: 0
         property string collected: ""
 
         stdout: SplitParser {
@@ -564,6 +572,7 @@ Singleton {
         onExited: (code, status) => {
             const raw = agyLoginProc.collected || "";
             agyLoginProc.collected = "";
+            if (agyLoginProc.attemptId !== root._loginAttemptId) return;
             const wasCancelled = root._loginCancelled;
             const shouldReopen = root._reopenAfterLogin;
             const cb = root._loginCallback;
@@ -650,7 +659,7 @@ Singleton {
     function _saveHiddenSessionIds() {
         Quickshell.execDetached([
             "sh", "-c",
-            "mkdir -p \"$HOME/.local/share/nova\" && printf '%s' \"$1\" > \"$HOME/.local/share/nova/hidden_agent_tabs.json.tmp\" && mv \"$HOME/.local/share/nova/hidden_agent_tabs.json.tmp\" \"$HOME/.local/share/nova/hidden_agent_tabs.json\"",
+            "mkdir -p \"$HOME/.local/share/nova\" && printf '%s' \"$1\" > \"$HOME/.local/share/nova/hidden_agent_tabs.json.tmp.$$\" && mv \"$HOME/.local/share/nova/hidden_agent_tabs.json.tmp.$$\" \"$HOME/.local/share/nova/hidden_agent_tabs.json\"",
             "_",
             JSON.stringify(root.hiddenSessionIds || ({}))
         ]);
@@ -698,7 +707,7 @@ Singleton {
     function _saveHiddenChatTabIds() {
         Quickshell.execDetached([
             "sh", "-c",
-            "mkdir -p \"$HOME/.local/share/nova\" && printf '%s' \"$1\" > \"$HOME/.local/share/nova/hidden_chat_tabs.json.tmp\" && mv \"$HOME/.local/share/nova/hidden_chat_tabs.json.tmp\" \"$HOME/.local/share/nova/hidden_chat_tabs.json\"",
+            "mkdir -p \"$HOME/.local/share/nova\" && printf '%s' \"$1\" > \"$HOME/.local/share/nova/hidden_chat_tabs.json.tmp.$$\" && mv \"$HOME/.local/share/nova/hidden_chat_tabs.json.tmp.$$\" \"$HOME/.local/share/nova/hidden_chat_tabs.json\"",
             "_",
             JSON.stringify(root.hiddenChatTabIds || ({}))
         ]);
@@ -791,7 +800,7 @@ Singleton {
         id: streamProc
         command: [
             "sh", "-c",
-            "tok=$(tr -d '\\r\\n' < \"$HOME/.local/share/nova/ipc.token\" 2>/dev/null); [ -n \"$tok\" ] || exit 1; printf 'header = \"X-Nova-Token: %s\"\\n' \"$tok\" | exec curl -sN --no-buffer -K - 'http://127.0.0.1:47920/api/events?compact=1'"
+            "tok=$(tr -d '\\r\\n' < \"$HOME/.local/share/nova/ipc.token\" 2>/dev/null); [ -n \"$tok\" ] || exit 1; printf 'header = \"X-Nova-Token: %s\"\\n' \"$tok\" | exec curl -sN --no-buffer --connect-timeout 5 --keepalive-time 15 -K - 'http://127.0.0.1:47920/api/events?compact=1'"
         ]
         running: false
 
@@ -801,6 +810,17 @@ Singleton {
 
         onExited: (code, status) => {
             root.connected = false;
+            root.chatStreaming = false;
+            root.chatRunId = "";
+            root.chatStreamBuffer = "";
+            root.chatStreamReasoning = "";
+            root.voiceState = "idle";
+            root.voiceLiveSpeaker = "";
+            root.voiceLiveBands = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+            root.voiceLiveThreadId = "";
+            root._reconnectAttempts = Math.min(root._reconnectAttempts + 1, 5);
+            const backoffs = [1500, 3000, 6000, 15000, 30000];
+            reconnectTimer.interval = backoffs[Math.min(root._reconnectAttempts - 1, backoffs.length - 1)];
             reconnectTimer.restart();
         }
     }
@@ -817,6 +837,7 @@ Singleton {
         if (!ev || !ev.type) return;
 
         root.connected = true;
+        root._reconnectAttempts = 0;
 
         if (ev.type === "ping") {
             return;
@@ -882,11 +903,17 @@ Singleton {
                 root.chatStreamReasoning = "";
                 root.chatError = "";
             } else if (kind === "delta") {
+                if (!root.chatStreaming) return;
+                if (ev.runId && root.chatRunId && ev.runId !== root.chatRunId) return;
                 root.chatStreamBuffer += (ev.delta || "");
             } else if (kind === "reasoning") {
+                if (!root.chatStreaming) return;
+                if (ev.runId && root.chatRunId && ev.runId !== root.chatRunId) return;
                 if (root.chatStreamReasoning.length > 0) root.chatStreamReasoning += "\n";
                 root.chatStreamReasoning += (ev.text || "");
             } else if (kind === "done") {
+                if (!root.chatStreaming) return;
+                if (ev.runId && root.chatRunId && ev.runId !== root.chatRunId) return;
                 const finalContent = ev.content !== undefined && ev.content !== null
                     ? String(ev.content)
                     : root.chatStreamBuffer;
@@ -897,7 +924,7 @@ Singleton {
                     content: finalContent,
                     reasoning: finalReasoning,
                     attachments: [],
-                    provider: root.chatProvider,
+                    provider: ev.provider || root.chatProvider,
                     model: ev.model || null,
                     createdAt: new Date().toISOString(),
                     error: null
@@ -909,6 +936,7 @@ Singleton {
                 root.chatStreamReasoning = "";
                 root.saveChatThreads();
             } else if (kind === "error") {
+                if (ev.runId && root.chatRunId && ev.runId !== root.chatRunId) return;
                 root.chatStreaming = false;
                 root.chatRunId = "";
                 root.chatError = ev.error || "Chat request failed";
@@ -1022,17 +1050,38 @@ Singleton {
         }
     }
 
-    function apiRequest(method, path, payload, onOk, onErr) {
+    function apiRequest(method, path, payload, onOk, onErr, _retriedAuth) {
         if (!ipcToken) {
             if (onErr) onErr("Daemon token not ready");
             return;
         }
         const xhr = new XMLHttpRequest();
         xhr.open(method, root.baseUrl + path, true);
+        xhr.timeout = 20000;
         xhr.setRequestHeader("X-Nova-Token", root.ipcToken);
         xhr.setRequestHeader("Content-Type", "application/json");
+        xhr.ontimeout = function() {
+            if (onErr) onErr("Request timed out");
+        };
+        xhr.onerror = function() {
+            if (onErr) onErr("Network error communicating with daemon");
+        };
         xhr.onreadystatechange = function() {
             if (xhr.readyState !== XMLHttpRequest.DONE) return;
+            if (xhr.status === 0) return; // handled by ontimeout / onerror
+            if (xhr.status === 401 && !_retriedAuth) {
+                if (!tokenLoader.running) {
+                    tokenLoader.collected = "";
+                    tokenLoader.running = true;
+                }
+                const retryTimer = Qt.createQmlObject('import QtQuick; Timer { interval: 350; repeat: false }', root);
+                retryTimer.triggered.connect(() => {
+                    retryTimer.destroy();
+                    root.apiRequest(method, path, payload, onOk, onErr, true);
+                });
+                retryTimer.start();
+                return;
+            }
             let parsed = null;
             try {
                 if (xhr.responseText && xhr.responseText.trim().length > 0) {
@@ -1232,7 +1281,7 @@ Singleton {
         try {
             Quickshell.execDetached([
                 "sh", "-c",
-                "mkdir -p \"$HOME/.cache\" && printf '%s' \"$1\" > \"$HOME/.cache/nova-agy-model-efforts.json.tmp\" && mv \"$HOME/.cache/nova-agy-model-efforts.json.tmp\" \"$HOME/.cache/nova-agy-model-efforts.json\"",
+                "mkdir -p \"$HOME/.cache\" && printf '%s' \"$1\" > \"$HOME/.cache/nova-agy-model-efforts.json.tmp.$$\" && mv \"$HOME/.cache/nova-agy-model-efforts.json.tmp.$$\" \"$HOME/.cache/nova-agy-model-efforts.json\"",
                 "_", JSON.stringify(root.savedModelEfforts || {})
             ]);
         } catch (e) {}
@@ -1392,7 +1441,7 @@ Singleton {
         const clean = (promptText || "").trim();
         if (!clean) return;
         root.pushPromptHistory(clean);
-        const ws = root.effectiveWorkspacePath || "/home/ongkung";
+        const ws = root.effectiveWorkspacePath || root._defaultHome();
         const targetConvId = (!root.isNewAgentChat && root.selectedSession)
             ? root.selectedSession.conversationId
             : "";
@@ -1444,7 +1493,7 @@ Singleton {
 
     // ---- Extended AGY CLI & Session Tool Wrappers ----
     function searchWorkspaceFiles(query, onDone) {
-        const ws = encodeURIComponent(root.effectiveWorkspacePath || "/home/ongkung");
+        const ws = encodeURIComponent(root.effectiveWorkspacePath || root._defaultHome());
         const q = encodeURIComponent(String(query || ""));
         apiRequest("GET", "/api/workspace/files?workspacePath=" + ws + "&q=" + q + "&limit=24", null,
             res => { if (onDone) onDone(res); },
@@ -1459,7 +1508,7 @@ Singleton {
 
     function execWorkspaceCommand(command, onDone) {
         apiRequest("POST", "/api/workspace/exec", {
-            workspacePath: root.effectiveWorkspacePath || "/home/ongkung",
+            workspacePath: root.effectiveWorkspacePath || root._defaultHome(),
             command: String(command || "")
         },
             res => { if (onDone) onDone(res); },
@@ -1472,7 +1521,7 @@ Singleton {
             : "";
         const body = {
             question: String(question || ""),
-            workspacePath: root.effectiveWorkspacePath || "/home/ongkung"
+            workspacePath: root.effectiveWorkspacePath || root._defaultHome()
         };
         if (convId) body.conversationId = convId;
         apiRequest("POST", "/api/agy/btw", body,
@@ -1540,7 +1589,7 @@ Singleton {
     function openInEditor(filePath, line, onDone) {
         const body = {
             filePath: String(filePath || ""),
-            workspacePath: root.effectiveWorkspacePath || "/home/ongkung"
+            workspacePath: root.effectiveWorkspacePath || root._defaultHome()
         };
         if (line && Number(line) > 0) body.line = Number(line);
         apiRequest("POST", "/api/workspace/open-editor", body,
@@ -1549,7 +1598,7 @@ Singleton {
     }
 
     function fetchAgyAdmin(onDone) {
-        const ws = encodeURIComponent(root.effectiveWorkspacePath || "/home/ongkung");
+        const ws = encodeURIComponent(root.effectiveWorkspacePath || root._defaultHome());
         apiRequest("GET", "/api/agy/admin?workspacePath=" + ws, null,
             res => { if (onDone) onDone(res); },
             err => { if (onDone) onDone({ ok: false, error: err }); });
@@ -1565,7 +1614,7 @@ Singleton {
         apiRequest("POST", "/api/agy/plugin/toggle", {
             name: String(name || ""),
             enable: !!enable,
-            workspacePath: root.effectiveWorkspacePath || "/home/ongkung"
+            workspacePath: root.effectiveWorkspacePath || root._defaultHome()
         },
             res => { if (onDone) onDone(res); },
             err => { if (onDone) onDone({ ok: false, error: err }); });
@@ -1613,7 +1662,7 @@ Singleton {
         try {
             Quickshell.execDetached([
                 "sh", "-c",
-                "mkdir -p \"$HOME/.cache\" && printf '%s' \"$1\" > \"$HOME/.cache/nova-agy-usage.json.tmp\" && mv \"$HOME/.cache/nova-agy-usage.json.tmp\" \"$HOME/.cache/nova-agy-usage.json\"",
+                "mkdir -p \"$HOME/.cache\" && printf '%s' \"$1\" > \"$HOME/.cache/nova-agy-usage.json.tmp.$$\" && mv \"$HOME/.cache/nova-agy-usage.json.tmp.$$\" \"$HOME/.cache/nova-agy-usage.json\"",
                 "_", JSON.stringify(usageObj)
             ]);
         } catch (e) {}
@@ -1639,6 +1688,8 @@ Singleton {
 
     function startAgyLogin(cb) {
         if (root.agyAuthBusy || agyLoginProc.running) return;
+        root._loginAttemptId += 1;
+        agyLoginProc.attemptId = root._loginAttemptId;
         root.agyAuthBusy = true;
         root.agyAuthLoggingIn = true;
         root._loginCancelled = false;
@@ -1655,14 +1706,18 @@ Singleton {
     }
 
     function cancelAgyLogin(cb) {
+        root._loginAttemptId += 1;
         root._loginCancelled = true;
         root._reopenAfterLogin = false;
+        const oldCb = root._loginCallback;
+        root._loginCallback = null;
         root.agyAuthBusy = false;
         root.agyAuthLoggingIn = false;
         root.agyAuthUrl = "";
         root.agyAuthError = "";
         root.agyAuthStatus = "";
         if (agyLoginProc.running) agyLoginProc.running = false;
+        if (oldCb) oldCb({ ok: false, cancelled: true });
         if (cb) cb({ ok: true });
     }
 
@@ -1692,7 +1747,7 @@ Singleton {
         const body = {
             provider: "agy",
             sessionId: sessionId,
-            workspacePath: workspacePath || root.effectiveWorkspacePath || "/home/ongkung",
+            workspacePath: workspacePath || root.effectiveWorkspacePath || root._defaultHome(),
             title: title || null
         };
         apiRequest("POST", "/api/agent/sessions/open", body, res => {
@@ -1717,7 +1772,7 @@ Singleton {
         const body = {
             provider: "agy",
             sessionId: sessionId,
-            workspacePath: workspacePath || root.effectiveWorkspacePath || "/home/ongkung"
+            workspacePath: workspacePath || root.effectiveWorkspacePath || root._defaultHome()
         };
         apiRequest("POST", "/api/agent/sessions/fork", body, res => {
             const copy = Object.assign({}, root.hiddenSessionIds);

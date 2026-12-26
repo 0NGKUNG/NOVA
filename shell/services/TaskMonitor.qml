@@ -112,8 +112,10 @@ Singleton {
         if (!root.activeOpen) idleStopTimer.restart();
     }
 
+    property bool _procReady: false
+
     function sendQuick() {
-        if (!sysmonProc.running || SystemState.fullscreenActive) return;
+        if (!sysmonProc.running || !root._procReady || SystemState.fullscreenActive) return;
         sysmonProc.write("QUICK\n");
     }
 
@@ -123,6 +125,7 @@ Singleton {
             sysmonProc.running = true;
             return;
         }
+        if (!root._procReady) return;
         const useNoGpu = !forceGpu && root.sampleIntervalMs <= 500 && (root._fastTickCount % 2 === 1);
         root._fastTickCount += 1;
         const roots = rootWindowPidsArg();
@@ -172,11 +175,11 @@ Singleton {
         root.netTxBps = numOr(obj.netTxBps, 0);
         root.wifiSignalPct = Math.round(numOr(obj.wifiSignalPct, 0));
 
-        root.gpuPct = numOr(obj.gpuPct, 0);
-        root.gpuCurMhz = Math.round(numOr(obj.gpuCurMhz, 0));
-        root.gpuMaxMhz = Math.round(numOr(obj.gpuMaxMhz, 0));
+        if (obj.gpuPct !== undefined) root.gpuPct = numOr(obj.gpuPct, root.gpuPct);
+        if (obj.gpuCurMhz !== undefined) root.gpuCurMhz = Math.round(numOr(obj.gpuCurMhz, root.gpuCurMhz));
+        if (obj.gpuMaxMhz !== undefined) root.gpuMaxMhz = Math.round(numOr(obj.gpuMaxMhz, root.gpuMaxMhz));
         if (!isQuick && obj.gpuVramKb !== undefined) {
-            root.gpuVramKb = numOr(obj.gpuVramKb, 0);
+            root.gpuVramKb = numOr(obj.gpuVramKb, root.gpuVramKb);
         }
 
         root.batPct = Math.round(numOr(obj.batPct, -1));
@@ -244,6 +247,7 @@ Singleton {
         command: [root.sysmonBin]
 
         onStarted: {
+            root._procReady = true;
             if (!root.staticInfo || !root.staticInfo.hostModel) {
                 sysmonProc.write("STATIC\n");
             }
@@ -253,6 +257,10 @@ Singleton {
                 root.sendQuick();
             }
             warmupTimer.restart();
+        }
+
+        onExited: {
+            root._procReady = false;
         }
 
         stdout: SplitParser {
@@ -307,6 +315,8 @@ Singleton {
     onActiveOpenChanged: {
         if (!root.activeOpen) {
             warmupTimer.stop();
+            root.inspectedPid = 0;
+            root.listMoving = false;
             idleStopTimer.restart();
         } else {
             idleStopTimer.stop();

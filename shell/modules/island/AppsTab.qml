@@ -26,13 +26,12 @@ Item {
     property bool groupBgOpen: true
     property bool expandedAppsReady: false
     property var expandedAppPids: ({})
-    property bool paused: TaskMonitor.paused
-    property bool listMoving: TaskMonitor.listMoving
+    property alias paused: TaskMonitor.paused
+    property alias listMoving: TaskMonitor.listMoving
     property int sampleIntervalMs: TaskMonitor.sampleIntervalMs
     property string confirmKillKey: ""
 
-    onPausedChanged: TaskMonitor.paused = root.paused
-    onListMovingChanged: TaskMonitor.listMoving = root.listMoving
+
 
     // Selection & inspector
     property string selectedRowKey: ""
@@ -483,10 +482,9 @@ Item {
                     if (!pr || !pr.pid) continue;
                     const cm = String(pr.comm || "").toLowerCase();
                     const exact = (cm === idKey || cm === titleKey);
-                    const related = (!exact && idKey.length >= 4 && cm.indexOf(idKey) === 0);
-                    if (exact || related) {
+                    if (exact) {
                         matchedPids.push(pr.pid);
-                        if (exact && mainPid === 0) {
+                        if (mainPid === 0) {
                             mainPid = pr.pid;
                             mainState = pr.state || "S";
                         }
@@ -1127,8 +1125,8 @@ Item {
                     MouseArea {
                         id: pauseMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            root.paused = !root.paused;
-                            if (!root.paused) root.sendSample();
+                            TaskMonitor.paused = !TaskMonitor.paused;
+                            if (!TaskMonitor.paused) root.sendSample();
                         }
                     }
                 }

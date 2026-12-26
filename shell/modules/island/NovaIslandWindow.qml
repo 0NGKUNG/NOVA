@@ -107,6 +107,7 @@ PanelWindow {
 
     Component.onCompleted: {
         win._readyForLiquid = true;
+        win._focusStage = win.wantsKeyboardFocus ? (win.questionInputActive ? "exclusive" : "ondemand") : "none";
         if (win.hiddenForFullscreen) {
             win.liquidW = 0.0;
             win.liquidH = 0.0;
@@ -132,7 +133,7 @@ PanelWindow {
     readonly property bool closingFocusRelease: !win.wantsKeyboardFocus && win._focusStage === "ondemand"
     readonly property bool windowActive: !!(backdrop.Window.window && backdrop.Window.window.active)
     readonly property var focusedItem: backdrop.Window.window ? backdrop.Window.window.activeFocusItem : null
-    property string _focusStage: wantsKeyboardFocus ? (win.questionInputActive ? "exclusive" : "ondemand") : "none" // "none" | "ondemand" | "exclusive"
+    property string _focusStage: "none" // "none" | "ondemand" | "exclusive"
 
     HyprlandFocusGrab {
         id: openFocusGrab
@@ -273,7 +274,7 @@ PanelWindow {
             property real prevClearX: 0
             property real prevClearW: 0
 
-            width: Math.min(parent.width, 720)
+            width: Math.min(parent.width, Math.ceil(win.effW + win.baseEarW * 4 + 16))
             height: Math.max(48, Math.ceil(win.baseBotR + win.baseEarH + 10))
 
             function repaintCompact() {
@@ -297,11 +298,7 @@ PanelWindow {
 
             onPaint: {
                 const ctx = getContext("2d");
-                if (prevClearW > 0) {
-                    ctx.clearRect(prevClearX, 0, prevClearW, height);
-                } else {
-                    ctx.clearRect(0, 0, width, height);
-                }
+                ctx.clearRect(0, 0, width, height);
 
                 const H = win.effH;
                 if (H < 0.25) {
