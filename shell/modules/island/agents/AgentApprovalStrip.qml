@@ -1,0 +1,547 @@
+import QtQuick
+import QtQuick.Layouts
+import "../../../config"
+import "../../../services"
+import "AgentThemeUtils.js" as U
+
+// Keyboard-first inline Approval & Question card strip matching Agent (Obsidian Instrument)
+// & System (Frosted Glass + left accent bar) visual language.
+Rectangle {
+    id: strip
+
+    required property var controller
+    required property var sessionApproval
+    required property var sessionQuestion
+
+    readonly property bool isApproval: !!strip.sessionApproval
+    readonly property bool isQuestion: !strip.isApproval && !!strip.sessionQuestion
+
+    visible: strip.isApproval || strip.isQuestion
+    implicitHeight: !strip.visible
+        ? 0
+        : (strip.isApproval ? (approvalCol.implicitHeight + 18) : (qCol.implicitHeight + 18))
+    radius: 10
+    clip: true
+    color: strip.isApproval ? "#18f9e2af" : "#1689b4fa"
+
+    function riskColor(level) {
+        const l = String(level || "").toLowerCase();
+        if (l === "critical" || l === "high") return Theme.red;
+        if (l === "medium") return Theme.yellow;
+        if (l === "low" || l === "safe") return Theme.green;
+        return Theme.accent;
+    }
+
+    function parseOption(raw) {
+        const s = String(raw || "").trim();
+        const m = s.match(/^\(recommended\)\s*(.+)$/i);
+        if (m) return { text: m[1].trim(), recommended: true, raw: s };
+        return { text: s, recommended: false, raw: s };
+    }
+
+    // Thin left semantic accent bar (matches SystemTab notifications & AgentFeedView)
+    Rectangle {
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: 5
+        anchors.topMargin: 6
+        anchors.bottomMargin: 6
+        width: 2
+        radius: 1
+        color: strip.isApproval
+            ? strip.riskColor(strip.sessionApproval && strip.sessionApproval.risk ? strip.sessionApproval.risk.level : "medium")
+            : Theme.accent
+    }
+
+    // ── 1. Approval UI ──
+    ColumnLayout {
+        id: approvalCol
+        visible: strip.isApproval
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.topMargin: 9
+        anchors.leftMargin: 15
+        anchors.rightMargin: 10
+        spacing: 7
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            Rectangle {
+                width: 20
+                height: 20
+                radius: 6
+                color: "#24f9e2af"
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "󰒃"
+                    color: strip.sessionApproval && strip.sessionApproval.risk
+                        ? strip.riskColor(strip.sessionApproval.risk.level)
+                        : Theme.yellow
+                    font.family: Theme.fontIcon
+                    font.pixelSize: 11
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: strip.sessionApproval
+                    ? ((strip.sessionApproval.toolName || "Tool") + " · " + (strip.sessionApproval.workspaceName || "workspace"))
+                    : ""
+                color: "#e6ebf8"
+                font.family: Theme.fontUI
+                font.pixelSize: 12
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+            }
+
+            Rectangle {
+                implicitWidth: riskTxt.implicitWidth + 10
+                implicitHeight: 18
+                radius: 5
+                color: "#26080810"
+
+                Text {
+                    id: riskTxt
+                    anchors.centerIn: parent
+                    text: strip.sessionApproval && strip.sessionApproval.risk
+                        ? String(strip.sessionApproval.risk.level || "medium").toUpperCase()
+                        : "RISK"
+                    color: strip.sessionApproval && strip.sessionApproval.risk
+                        ? strip.riskColor(strip.sessionApproval.risk.level)
+                        : Theme.yellow
+                    font.family: Theme.fontIcon
+                    font.pixelSize: 9
+                    font.weight: Font.DemiBold
+                }
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            radius: 7
+            color: "#4d080810"
+            implicitHeight: Math.min(48, Math.max(26, apprCmdTxt.implicitHeight + 10))
+            clip: true
+
+            Text {
+                id: apprCmdTxt
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 9
+                anchors.rightMargin: 9
+                text: strip.sessionApproval
+                    ? String(strip.sessionApproval.commandLine || strip.sessionApproval.targetFile || "Requires confirmation")
+                    : ""
+                color: U.C.textBody
+                font.family: Theme.fontIcon
+                font.pixelSize: 10
+                maximumLineCount: 2
+                wrapMode: Text.WrapAnywhere
+                elide: Text.ElideRight
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 6
+
+            Rectangle {
+                implicitWidth: a1Txt.implicitWidth + 14
+                implicitHeight: 24
+                radius: 7
+                color: a1Mouse.containsMouse ? "#3ea6e3a1" : "#24a6e3a1"
+                Text {
+                    id: a1Txt
+                    anchors.centerIn: parent
+                    text: "Allow [y]"
+                    color: Theme.green
+                    font.family: Theme.fontUI
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                }
+                MouseArea {
+                    id: a1Mouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: if (strip.sessionApproval) NovaDaemon.resolveApproval(strip.sessionApproval.id, "allow", null)
+                }
+            }
+
+            Rectangle {
+                implicitWidth: a2Txt.implicitWidth + 14
+                implicitHeight: 24
+                radius: 7
+                color: a2Mouse.containsMouse ? Theme.islandPillHover : Theme.surfaceCard
+                Text {
+                    id: a2Txt
+                    anchors.centerIn: parent
+                    text: "Session [a]"
+                    color: Theme.accent
+                    font.family: Theme.fontUI
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
+                }
+                MouseArea {
+                    id: a2Mouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: if (strip.sessionApproval) NovaDaemon.resolveApproval(strip.sessionApproval.id, "allow", "session")
+                }
+            }
+
+            Rectangle {
+                implicitWidth: cliBtnTxt.implicitWidth + 14
+                implicitHeight: 24
+                radius: 7
+                color: cliBtnMouse.containsMouse ? Theme.glassPillHover : "transparent"
+                Text {
+                    id: cliBtnTxt
+                    anchors.centerIn: parent
+                    text: "In CLI"
+                    color: cliBtnMouse.containsMouse ? Theme.textPrimary : Theme.textSubtext0
+                    font.family: Theme.fontUI
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
+                }
+                MouseArea {
+                    id: cliBtnMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: if (strip.sessionApproval) NovaDaemon.resolveApproval(strip.sessionApproval.id, "ask", null)
+                }
+            }
+
+            Item { Layout.fillWidth: true }
+
+            Rectangle {
+                implicitWidth: dTxt.implicitWidth + 14
+                implicitHeight: 24
+                radius: 7
+                color: dMouse.containsMouse ? "#3ef38ba8" : "#24f38ba8"
+                Text {
+                    id: dTxt
+                    anchors.centerIn: parent
+                    text: "Deny [n]"
+                    color: Theme.red
+                    font.family: Theme.fontUI
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                }
+                MouseArea {
+                    id: dMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: if (strip.sessionApproval) NovaDaemon.resolveApproval(strip.sessionApproval.id, "deny", null)
+                }
+            }
+        }
+    }
+
+    // ── 2. Question UI (stacked options, zero horizontal clipping) ──
+    ColumnLayout {
+        id: qCol
+        visible: strip.isQuestion
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.topMargin: 9
+        anchors.leftMargin: 15
+        anchors.rightMargin: 10
+        spacing: 7
+
+        readonly property var questionsList: (strip.sessionQuestion && strip.sessionQuestion.questions)
+            ? NovaDaemon.asList(strip.sessionQuestion.questions)
+            : []
+        readonly property var firstQ: qCol.questionsList.length > 0 ? qCol.questionsList[0] : null
+        readonly property var optionsList: (qCol.firstQ && qCol.firstQ.options)
+            ? NovaDaemon.asList(qCol.firstQ.options).slice(0, 6)
+            : []
+
+        // Header: icon badge + wrapped question + subtle shortcut hint
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            Rectangle {
+                Layout.alignment: Qt.AlignTop
+                width: 20
+                height: 20
+                radius: 6
+                color: "#2689b4fa"
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "󰘥"
+                    color: Theme.accent
+                    font.family: Theme.fontIcon
+                    font.pixelSize: 11
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
+                text: qCol.firstQ ? String(qCol.firstQ.question || "Agent question") : "Agent question"
+                color: "#e6ebf8"
+                font.family: Theme.fontUI
+                font.pixelSize: 12
+                font.weight: Font.Medium
+                lineHeight: 1.36
+                wrapMode: Text.WordWrap
+            }
+
+            Rectangle {
+                visible: qCol.questionsList.length > 1
+                Layout.alignment: Qt.AlignTop
+                height: 18
+                radius: 5
+                implicitWidth: qCountTxt.implicitWidth + 10
+                color: "#26080810"
+
+                Text {
+                    id: qCountTxt
+                    anchors.centerIn: parent
+                    text: "1/" + qCol.questionsList.length
+                    color: Theme.textSubtext0
+                    font.family: Theme.fontIcon
+                    font.pixelSize: 9
+                }
+            }
+
+            Text {
+                visible: qCol.optionsList.length > 0
+                Layout.alignment: Qt.AlignTop
+                Layout.topMargin: 3
+                text: "click or type"
+                color: Theme.textDim
+                font.family: Theme.fontIcon
+                font.pixelSize: 9
+            }
+        }
+
+        // Stacked vertical option rows (full width, word-wrapped, zero clipping)
+        ColumnLayout {
+            visible: qCol.optionsList.length > 0
+            Layout.fillWidth: true
+            spacing: 4
+
+            Repeater {
+                model: qCol.optionsList
+                delegate: Rectangle {
+                    id: optRow
+                    required property var modelData
+                    required property int index
+                    readonly property var parsed: strip.parseOption(optRow.modelData)
+
+                    Layout.fillWidth: true
+                    implicitHeight: Math.max(28, optRowInner.implicitHeight + 10)
+                    radius: 7
+                    color: optMouse.containsMouse
+                        ? "#2c89b4fa"
+                        : (optRow.parsed.recommended ? "#1e89b4fa" : "#12ffffff")
+
+                    Behavior on color { ColorAnimation { duration: 110 } }
+
+                    RowLayout {
+                        id: optRowInner
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 6
+                        anchors.rightMargin: 10
+                        spacing: 8
+
+                        // Keycap index chip
+                        Rectangle {
+                            Layout.alignment: Qt.AlignTop
+                            width: 19
+                            height: 19
+                            radius: 5
+                            color: optMouse.containsMouse ? "#3889b4fa" : "#2289b4fa"
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: String(optRow.index + 1)
+                                color: optMouse.containsMouse ? "#f2f5ff" : Theme.accent
+                                font.family: Theme.fontIcon
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                            }
+                        }
+
+                        // Clean wrapped option label
+                        Text {
+                            Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignVCenter
+                            text: optRow.parsed.text
+                            color: optMouse.containsMouse ? "#f2f5ff" : "#dce3f5"
+                            font.family: Theme.fontUI
+                            font.pixelSize: 11
+                            lineHeight: 1.32
+                            wrapMode: Text.WordWrap
+                        }
+
+                        // Subtle Recommended pill
+                        Rectangle {
+                            visible: optRow.parsed.recommended
+                            Layout.alignment: Qt.AlignVCenter
+                            height: 17
+                            radius: 4
+                            implicitWidth: recTxt.implicitWidth + 10
+                            color: "#20a6e3a1"
+
+                            Text {
+                                id: recTxt
+                                anchors.centerIn: parent
+                                text: "Recommended"
+                                color: "#8fd492"
+                                font.family: Theme.fontUI
+                                font.pixelSize: 9
+                                font.weight: Font.Medium
+                            }
+                        }
+                    }
+
+                    MouseArea {
+                        id: optMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (strip.sessionQuestion) {
+                                NovaDaemon.resolveQuestion(strip.sessionQuestion.id, [optRow.parsed.raw], false);
+                                strip.controller.focusComposer("");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Custom answer row (mirrors AgentSearchDrawer / AgentComposerDock)
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 6
+
+            Rectangle {
+                Layout.fillWidth: true
+                height: 28
+                radius: 7
+                color: "#4d080810"
+
+                TextInput {
+                    id: qAnswerInput
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    verticalAlignment: TextInput.AlignVCenter
+                    color: Theme.textPrimary
+                    selectionColor: "#5589b4fa"
+                    selectedTextColor: Theme.textPrimary
+                    font.family: Theme.fontUI
+                    font.pixelSize: 11
+                    clip: true
+
+                    Keys.onEscapePressed: event => {
+                        event.accepted = true;
+                        strip.controller.focusComposer("");
+                    }
+                    Keys.onReturnPressed: event => {
+                        event.accepted = true;
+                        if (strip.sessionQuestion && text.trim().length > 0) {
+                            NovaDaemon.resolveQuestion(strip.sessionQuestion.id, [text.trim()], false);
+                            text = "";
+                            strip.controller.focusComposer("");
+                        }
+                    }
+                }
+
+                Text {
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    verticalAlignment: Text.AlignVCenter
+                    visible: qAnswerInput.text.length === 0
+                    text: qCol.optionsList.length > 0
+                        ? "Other answer… (Alt+R focus · ↵ send)"
+                        : "Type answer… (Alt+R focus · ↵ send)"
+                    color: Theme.textDim
+                    font.family: Theme.fontUI
+                    font.pixelSize: 11
+                }
+            }
+
+            // Adaptive Send button (ghost when empty, frosted pill when ready)
+            Rectangle {
+                readonly property bool canSend: qAnswerInput.text.trim().length > 0
+                implicitWidth: qSnd.implicitWidth + 16
+                implicitHeight: 28
+                radius: 7
+                color: canSend
+                    ? (qSndMouse.containsMouse ? Theme.islandPillHover : Theme.islandPill)
+                    : (qSndMouse.containsMouse ? Theme.glassPillHover : "transparent")
+
+                Text {
+                    id: qSnd
+                    anchors.centerIn: parent
+                    text: "Send"
+                    color: parent.canSend ? Theme.textPrimary : Theme.textMuted
+                    font.family: Theme.fontUI
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                }
+
+                MouseArea {
+                    id: qSndMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (strip.sessionQuestion && qAnswerInput.text.trim().length > 0) {
+                            NovaDaemon.resolveQuestion(strip.sessionQuestion.id, [qAnswerInput.text.trim()], false);
+                            qAnswerInput.text = "";
+                            strip.controller.focusComposer("");
+                        }
+                    }
+                }
+            }
+
+            // Quiet Skip button
+            Rectangle {
+                implicitWidth: qSkp.implicitWidth + 14
+                implicitHeight: 28
+                radius: 7
+                color: qSkpMouse.containsMouse ? Theme.glassPillHover : "transparent"
+
+                Text {
+                    id: qSkp
+                    anchors.centerIn: parent
+                    text: "Skip"
+                    color: qSkpMouse.containsMouse ? Theme.textPrimary : Theme.textMuted
+                    font.family: Theme.fontUI
+                    font.pixelSize: 11
+                }
+
+                MouseArea {
+                    id: qSkpMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (strip.sessionQuestion) NovaDaemon.resolveQuestion(strip.sessionQuestion.id, [], true);
+                        strip.controller.focusComposer("");
+                    }
+                }
+            }
+        }
+    }
+}

@@ -2,21 +2,15 @@ name: NOVA CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, nova-shell-v2]
   pull_request:
 
 jobs:
   verify:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -34,20 +28,11 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Typecheck frontend
-        run: npx tsc --noEmit
-
-      - name: Build frontend bundle
-        run: npm run build
-
-      - name: Build release nova-hook relay
-        run: cargo build --release -p nova-hook
+      - name: Check Rust workspace
+        run: cargo check --workspace
 
       - name: Run Rust workspace tests
         run: cargo test --workspace
 
-      - name: Run Node integration tests
-        run: npm test
+      - name: Build & verify hardened sysmon and lint shell
+        run: make build-sysmon check-binary lint

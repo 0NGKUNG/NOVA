@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["hook", "src-tauri"]
+members = ["crates/nova-hook", "crates/nova-daemon"]
 
 [workspace.package]
 version = "1.0.0"

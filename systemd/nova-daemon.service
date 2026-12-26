@@ -1,0 +1,13 @@
+[Unit]
+Description=NOVA Core Daemon (Rust/Axum Headless Backend)
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/share/nova/bin/nova-daemon
+Environment="PATH=%h/.local/bin:%h/.gemini/antigravity-cli/bin:/usr/local/bin:/usr/bin"
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
