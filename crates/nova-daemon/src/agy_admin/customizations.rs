@@ -589,6 +589,10 @@ pub fn validate_customization_path(
     if raw.is_empty() {
         return Err("File path cannot be empty".into());
     }
+    #[cfg(not(windows))]
+    if raw.contains('\\') {
+        return Err("Backslashes are not permitted in customization paths.".into());
+    }
     let candidate = normalize_path_lexical(Path::new(raw))?;
     let resolved = canonicalize_preserving_tail(&candidate);
 

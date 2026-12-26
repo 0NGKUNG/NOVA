@@ -15,16 +15,22 @@ pub fn sanitize_custom_chat_title(raw: &str) -> Option<String> {
     Some(trimmed.chars().take(120).collect())
 }
 
+fn cross_platform_basename(raw: &str) -> String {
+    raw.trim()
+        .trim_end_matches(['\\', '/'])
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .to_string()
+}
+
 pub fn workspace_display_name(cwd: &str) -> String {
-    let trimmed = cwd.trim().trim_end_matches(['\\', '/']);
-    if trimmed.is_empty() {
-        return String::new();
+    let base = cross_platform_basename(cwd);
+    if !base.is_empty() {
+        base
+    } else {
+        cwd.trim().to_string()
     }
-    Path::new(trimmed)
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| trimmed.to_string())
 }
 
 pub fn sort_past_cli_sessions(sessions: &mut [PastCliSession]) {
@@ -97,11 +103,12 @@ fn strip_nova_prompt_wrappers(s: &str) -> String {
         let suffix = &owned[att_idx + "\n\n[Attached Screenshot: `".len()..];
         if let Some((path_part, rest)) = suffix.split_once('`') {
             if rest.contains("inspect this image file") && rest.trim_end().ends_with(']') {
-                let base = Path::new(path_part)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .filter(|n| !n.is_empty())
-                    .unwrap_or_else(|| "snip.png".to_string());
+                let base = cross_platform_basename(path_part);
+                let base = if base.is_empty() {
+                    "snip.png".to_string()
+                } else {
+                    base
+                };
                 owned.truncate(att_idx);
                 owned.push_str(&format!("\n\n📎 Attached screenshot: `{base}`"));
             }
@@ -116,9 +123,8 @@ fn strip_nova_prompt_wrappers(s: &str) -> String {
                 .filter_map(|l| {
                     let (_, after) = l.split_once('`')?;
                     let (p, _) = after.split_once('`')?;
-                    Path::new(p)
-                        .file_name()
-                        .map(|n| format!("`{}`", n.to_string_lossy()))
+                    let b = cross_platform_basename(p);
+                    (!b.is_empty()).then(|| format!("`{b}`"))
                 })
                 .collect();
             if !names.is_empty() {
@@ -131,11 +137,12 @@ fn strip_nova_prompt_wrappers(s: &str) -> String {
     {
         if let Some(rest) = owned.strip_prefix("Inspect the attached screenshot at `") {
             if let Some((path_part, _)) = rest.split_once('`') {
-                let base = Path::new(path_part)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .filter(|n| !n.is_empty())
-                    .unwrap_or_else(|| "snip.png".to_string());
+                let base = cross_platform_basename(path_part);
+                let base = if base.is_empty() {
+                    "snip.png".to_string()
+                } else {
+                    base
+                };
                 owned = format!(
                     "📎 Inspect attached screenshot (`{base}`) and fix any visual or UI issue"
                 );
@@ -149,9 +156,8 @@ fn strip_nova_prompt_wrappers(s: &str) -> String {
             .filter_map(|l| {
                 let (_, after) = l.split_once('`')?;
                 let (p, _) = after.split_once('`')?;
-                Path::new(p)
-                    .file_name()
-                    .map(|n| format!("`{}`", n.to_string_lossy()))
+                let b = cross_platform_basename(p);
+                (!b.is_empty()).then(|| format!("`{b}`"))
             })
             .collect();
         if !names.is_empty() {
@@ -465,11 +471,8 @@ pub(super) fn extract_artifact_metadata(
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .or_else(|| arg_string(args, &["Path", "TargetFile", "file_path"]))?;
-    let file_name = Path::new(&fp)
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| fp.clone());
+    let base = cross_platform_basename(&fp);
+    let file_name = if base.is_empty() { fp.clone() } else { base };
 
     let summary = meta
         .get("Summary")

@@ -542,6 +542,8 @@ mod tests {
 
         let traversal = format!("{}\\.agents\\..\\outside.txt", tmp.display());
         assert!(validate_customization_path(&traversal, Some(&ws_str), false).is_err());
+        let posix_traversal = format!("{}/.agents/../outside.txt", tmp.display());
+        assert!(validate_customization_path(&posix_traversal, Some(&ws_str), false).is_err());
 
         let outside = env::temp_dir().join("outside-secret.txt");
         assert!(
