@@ -3,22 +3,22 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../config"
+import "."
 
-// Dedicated Wayland Clipboard Manager backed by cliphist + persistent pinned text & image snippets
+// Dedicated Wayland Clipboard Manager backed by cliphist + FileView-persisted pins
 Singleton {
     id: root
 
     property var items: []
     property var pins: []
-    readonly property string homeDir: Quickshell.env("HOME") || ""
-    readonly property string thumbDir: (Quickshell.env("XDG_RUNTIME_DIR") || ("/tmp/nova-runtime")) + "/nova/clip-thumbs"
+    readonly property string homeDir: Config.homeDir
+    readonly property string thumbDir: Config.runtimeDir + "/clip-thumbs"
     property string statusMsg: ""
     property bool loading: false
     property var cachedThumbIds: ({})
     property int _pinCounter: 0
     property int _clearEpoch: 0
-    property var _saveQueuePending: false
-    property var _pendingTextPin: null
 
     Timer {
         id: statusTimer
@@ -59,45 +59,21 @@ Singleton {
         }
     }
 
-    // Load pinned text/image snippets from ~/.local/share/nova/clip-pins.json
-    Process {
-        id: pinsLoader
-        command: [
-            "python3", "-c",
-            "import json,os; p=os.path.join(os.path.expanduser('~'),'.local','share','nova','clip-pins.json'); " +
-            "pins=json.load(open(p,'r',encoding='utf-8')) if os.path.isfile(p) else []; " +
-            "print(json.dumps(pins if isinstance(pins, list) else []))"
-        ]
-        running: true
-        property string raw: ""
-
-        stdout: SplitParser {
-            onRead: data => {
-                pinsLoader.raw += data;
-            }
-        }
-
-        onExited: (code, status) => {
-            try {
-                const parsed = JSON.parse(pinsLoader.raw.trim() || "[]");
-                if (Array.isArray(parsed)) root.pins = parsed;
-            } catch (e) {
-                console.warn("ClipboardService: invalid clip-pins.json", e);
-                root.pins = [];
-            }
-            pinsLoader.raw = "";
+    // Native FileView persistence (replaces 2 startup/save python3 subprocesses)
+    FileView {
+        id: pinsFile
+        path: Config.dataDir + "/clip-pins.json"
+        preload: true
+        atomicWrites: true
+        printErrors: false
+        onLoaded: {
+            const parsed = StateUtils.parseJsonSafe(pinsFile.text(), []);
+            root.pins = Array.isArray(parsed) ? parsed : [];
             if (!root.loading) root.refresh();
         }
-    }
-
-    Process {
-        id: pinsSaver
-        running: false
-        onExited: {
-            if (root._saveQueuePending) {
-                root._saveQueuePending = false;
-                root.savePins();
-            }
+        onLoadFailed: {
+            root.pins = [];
+            if (!root.loading) root.refresh();
         }
     }
 
@@ -149,19 +125,7 @@ Singleton {
     }
 
     function savePins() {
-        if (pinsSaver.running) {
-            root._saveQueuePending = true;
-            return;
-        }
-        pinsSaver.command = [
-            "python3", "-c",
-            "import os,sys,tempfile; p=os.path.join(os.path.expanduser('~'),'.local','share','nova','clip-pins.json'); " +
-            "d=os.path.dirname(p); os.makedirs(d, exist_ok=True); " +
-            "fd,tmp=tempfile.mkstemp(dir=d, prefix='.clip-pins.', suffix='.tmp'); " +
-            "os.write(fd, sys.argv[1].encode('utf-8')); os.close(fd); os.replace(tmp, p)",
-            JSON.stringify(root.pins)
-        ];
-        pinsSaver.running = true;
+        pinsFile.setText(JSON.stringify(root.pins));
     }
 
     // Fetch cliphist history (top 50 entries)

@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Wayland
 import "../../config"
 
@@ -7,7 +8,11 @@ import "../../config"
 PanelWindow {
     id: win
 
+    readonly property var _monitor: Hyprland.monitorFor(win.screen)
+    readonly property bool monitorFullscreen: !!(win._monitor && win._monitor.activeWorkspace && win._monitor.activeWorkspace.hasFullscreen)
+
     color: "transparent"
+    visible: !win.monitorFullscreen
 
     WlrLayershell.namespace: "nova-bar"
     WlrLayershell.layer: WlrLayer.Top
@@ -25,7 +30,7 @@ PanelWindow {
     }
 
     implicitHeight: Config.barHeight
-    exclusiveZone: Config.barHeight
+    exclusiveZone: win.monitorFullscreen ? 0 : Config.barHeight
 
     Rectangle {
         id: barSurface
