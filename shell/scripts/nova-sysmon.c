@@ -13,6 +13,7 @@
 #include <linux/sock_diag.h>
 #include <linux/tcp.h>
 #include <netinet/in.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -20,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -39,8 +41,9 @@ typedef struct {
 static void buf_init(Buf *b, size_t cap) {
     b->cap = cap < 1024 ? 1024 : cap;
     b->data = (char *)malloc(b->cap);
+    if (!b->data) exit(1);
     b->len = 0;
-    if (b->data) b->data[0] = '\0';
+    b->data[0] = '\0';
 }
 
 static void buf_free(Buf *b) {
@@ -51,9 +54,17 @@ static void buf_free(Buf *b) {
 }
 
 static void buf_reserve(Buf *b, size_t extra) {
-    if (b->len + extra + 1 <= b->cap) return;
-    size_t ncap = b->cap * 2;
-    while (ncap < b->len + extra + 1) ncap *= 2;
+    if (extra > SIZE_MAX - 1 || b->len > SIZE_MAX - (extra + 1)) exit(1);
+    size_t need = b->len + extra + 1;
+    if (need <= b->cap) return;
+    size_t ncap = b->cap ? b->cap : 1024;
+    while (ncap < need) {
+        if (ncap > SIZE_MAX / 2) {
+            ncap = need;
+            break;
+        }
+        ncap *= 2;
+    }
     char *nd = (char *)realloc(b->data, ncap);
     if (!nd) exit(1);
     b->data = nd;
@@ -90,17 +101,34 @@ static void buf_printf(Buf *b, const char *fmt, ...) {
 static void buf_json_str(Buf *b, const char *s) {
     buf_raw(b, "\"", 1);
     if (s) {
-        for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        const unsigned char *p = (const unsigned char *)s;
+        while (*p) {
             unsigned char c = *p;
-            if (c == '"') buf_raw(b, "\\\"", 2);
-            else if (c == '\\') buf_raw(b, "\\\\", 2);
-            else if (c == '\b') buf_raw(b, "\\b", 2);
-            else if (c == '\f') buf_raw(b, "\\f", 2);
-            else if (c == '\n') buf_raw(b, "\\n", 2);
-            else if (c == '\r') buf_raw(b, "\\r", 2);
-            else if (c == '\t') buf_raw(b, "\\t", 2);
-            else if (c < 0x20) buf_printf(b, "\\u%04x", (unsigned)c);
-            else buf_raw(b, (const char *)p, 1);
+            if (c == '"') { buf_raw(b, "\\\"", 2); p++; }
+            else if (c == '\\') { buf_raw(b, "\\\\", 2); p++; }
+            else if (c == '\b') { buf_raw(b, "\\b", 2); p++; }
+            else if (c == '\f') { buf_raw(b, "\\f", 2); p++; }
+            else if (c == '\n') { buf_raw(b, "\\n", 2); p++; }
+            else if (c == '\r') { buf_raw(b, "\\r", 2); p++; }
+            else if (c == '\t') { buf_raw(b, "\\t", 2); p++; }
+            else if (c < 0x20 || c == 0x7F) { buf_printf(b, "\\u%04x", (unsigned)c); p++; }
+            else if (c < 0x80) { buf_raw(b, (const char *)p, 1); p++; }
+            else if (c >= 0xC2 && c <= 0xDF && (p[1] & 0xC0) == 0x80) {
+                buf_raw(b, (const char *)p, 2); p += 2;
+            } else if (c >= 0xE0 && c <= 0xEF
+                       && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80
+                       && !(c == 0xE0 && p[1] < 0xA0)
+                       && !(c == 0xED && p[1] >= 0xA0)) {
+                buf_raw(b, (const char *)p, 3); p += 3;
+            } else if (c >= 0xF0 && c <= 0xF4
+                       && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80 && (p[3] & 0xC0) == 0x80
+                       && !(c == 0xF0 && p[1] < 0x90)
+                       && !(c == 0xF4 && p[1] >= 0x90)) {
+                buf_raw(b, (const char *)p, 4); p += 4;
+            } else {
+                buf_raw(b, "\\ufffd", 6);
+                p++;
+            }
         }
     }
     buf_raw(b, "\"", 1);
@@ -109,9 +137,10 @@ static void buf_json_str(Buf *b, const char *s) {
 /* ---------------- Small file helpers ---------------- */
 
 static ssize_t read_file_small(const char *path, char *out, size_t max_len) {
+    if (!out || max_len == 0) return -1;
     FILE *f = fopen(path, "r");
     if (!f) {
-        if (max_len > 0) out[0] = '\0';
+        out[0] = '\0';
         return -1;
     }
     size_t n = fread(out, 1, max_len - 1, f);
@@ -294,6 +323,7 @@ typedef struct {
     char comm[64];
     int threads;
     uint64_t ticks;
+    uint64_t starttime;
     uint64_t rss_kb;
     uint64_t rbytes;
     uint64_t wbytes;
@@ -314,6 +344,7 @@ typedef struct {
 typedef struct {
     int pid;
     uint64_t ticks;
+    uint64_t starttime;
     uint64_t rbytes;
     uint64_t wbytes;
     bool has_io;
@@ -339,6 +370,9 @@ static int g_num_cpus = 1;
 
 static bool g_has_prev_sample = false;
 static double g_prev_time = 0.0;
+static bool g_has_prev_gpu = false;
+static double g_prev_gpu_time = 0.0;
+static double g_prev_sock_time = 0.0;
 
 static uint64_t g_prev_cpu_tot = 0;
 static uint64_t g_prev_cpu_idle = 0;
@@ -432,7 +466,6 @@ static int cmp_proc_rank(const void *a, const void *b) {
     return (pa->pid > pb->pid) - (pa->pid < pb->pid);
 }
 
-static int cmp_idx_ptr_arr_sort_procs_ref_len = 0;
 static const ProcRec *g_sort_procs_ref = NULL;
 static int cmp_child_idx(const void *a, const void *b) {
     const ProcRec *pa = &g_sort_procs_ref[*(const int *)a];
@@ -593,6 +626,12 @@ static void probe_sysfs_paths(void) {
 
     /* Open persistent NETLINK_SOCK_DIAG socket for rootless TCP byte counters */
     g_nl_fd = socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC, NETLINK_SOCK_DIAG);
+    if (g_nl_fd >= 0) {
+        struct timeval tv;
+        tv.tv_sec = 0;
+        tv.tv_usec = 500000; /* 500ms recv timeout prevents permanent hangs */
+        setsockopt(g_nl_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    }
 }
 
 /* ---------------- STATIC Command ---------------- */
@@ -941,9 +980,12 @@ static void dump_tcp_family(uint8_t family) {
 
     char rbuf[16384];
     size_t min_info = offsetof(struct tcp_info, tcpi_bytes_sent) + sizeof(uint64_t);
+    int eintr_retries = 0;
     for (;;) {
         ssize_t n = recv(g_nl_fd, rbuf, sizeof(rbuf), 0);
+        if (n < 0 && errno == EINTR && eintr_retries++ < 4) continue;
         if (n <= 0) break;
+        eintr_retries = 0;
         bool done = false;
         int len = (int)n;
         for (struct nlmsghdr *h = (struct nlmsghdr *)rbuf; NLMSG_OK(h, (unsigned int)len); h = NLMSG_NEXT(h, len)) {
@@ -972,9 +1014,13 @@ static void dump_tcp_family(uint8_t family) {
                  RTA_OK(attr, rlen);
                  attr = RTA_NEXT(attr, rlen)) {
                 if (attr->rta_type == INET_DIAG_INFO && (size_t)RTA_PAYLOAD(attr) >= min_info) {
-                    const struct tcp_info *ti = (const struct tcp_info *)RTA_DATA(attr);
-                    rx = (uint64_t)ti->tcpi_bytes_received;
-                    tx = (uint64_t)ti->tcpi_bytes_sent;
+                    struct tcp_info ti;
+                    memset(&ti, 0, sizeof(ti));
+                    size_t copy_len = (size_t)RTA_PAYLOAD(attr);
+                    if (copy_len > sizeof(ti)) copy_len = sizeof(ti);
+                    memcpy(&ti, RTA_DATA(attr), copy_len);
+                    rx = (uint64_t)ti.tcpi_bytes_received;
+                    tx = (uint64_t)ti.tcpi_bytes_sent;
                     got_info = true;
                     break;
                 }
@@ -1438,7 +1484,11 @@ static void emit_sample(const char *roots_arg, bool scan_gpu) {
     double dt_sec = (g_has_prev_sample && now > g_prev_time) ? (now - g_prev_time) : 1.0;
     if (dt_sec < 0.05) dt_sec = 0.05;
     double dt_ms = dt_sec * 1000.0;
-    double dt_ns = dt_sec * 1e9;
+    double gpu_dt_sec = (g_has_prev_gpu && now > g_prev_gpu_time) ? (now - g_prev_gpu_time) : dt_sec;
+    if (gpu_dt_sec < 0.05) gpu_dt_sec = 0.05;
+    double dt_ns = gpu_dt_sec * 1e9;
+    double sock_dt_sec = (g_has_prev_socks && now > g_prev_sock_time) ? (now - g_prev_sock_time) : dt_sec;
+    if (sock_dt_sec < 0.05) sock_dt_sec = 0.05;
 
     /* 1. /proc/stat CPU & cores */
     double cpu_pct = 0.0;
@@ -1654,7 +1704,7 @@ static void emit_sample(const char *roots_arg, bool scan_gpu) {
     if (g_gpu_max_path[0] && read_i64_file(g_gpu_max_path, &mv) && mv > 0) gpu_max_mhz = (int)mv;
 
     /* 8. Scan /proc/<pid> (dump TCP sockets first when scan_gpu == true) */
-    if (scan_gpu) dump_tcp_sockets(dt_sec);
+    if (scan_gpu) dump_tcp_sockets(sock_dt_sec);
     gcvec_clear(&g_cur_clients);
     size_t pcap = 512, plen = 0;
     ProcRec *procs = (ProcRec *)malloc(pcap * sizeof(ProcRec));
@@ -1691,10 +1741,11 @@ static void emit_sample(const char *roots_arg, bool scan_gpu) {
             memcpy(pr->comm, lp + 1, clen);
             pr->comm[clen] = '\0';
 
-            /* Fields after ") ": state(3) ppid(4) ... utime(14) stime(15) ... num_threads(20) ... rss(24) */
+            /* Fields after ") ": state(3) ppid(4) ... utime(14) stime(15) ... num_threads(20) ... starttime(22) ... rss(24) */
+            if (rp[1] != ' ' || rp[2] == '\0') continue;
             char state = 'S';
             int ppid = 0, threads = 1;
-            uint64_t utime = 0, stime = 0;
+            uint64_t utime = 0, stime = 0, starttime = 0;
             int64_t rss_pages = 0;
             char *tok = rp + 2;
             int field = 3;
@@ -1708,6 +1759,7 @@ static void emit_sample(const char *roots_arg, bool scan_gpu) {
                 else if (field == 14) utime = strtoull(tok, NULL, 10);
                 else if (field == 15) stime = strtoull(tok, NULL, 10);
                 else if (field == 20) threads = atoi(tok);
+                else if (field == 22) starttime = strtoull(tok, NULL, 10);
                 else if (field == 24) rss_pages = strtoll(tok, NULL, 10);
                 tok = end;
                 field++;
@@ -1716,6 +1768,7 @@ static void emit_sample(const char *roots_arg, bool scan_gpu) {
             pr->ppid = ppid;
             pr->threads = threads > 0 ? threads : 1;
             pr->ticks = utime + stime;
+            pr->starttime = starttime;
             pr->rss_kb = (rss_pages > 0) ? ((uint64_t)rss_pages * (uint64_t)g_page_kb) : 0;
             threads_total += pr->threads;
 
@@ -1734,9 +1787,9 @@ static void emit_sample(const char *roots_arg, bool scan_gpu) {
                 if (scan_gpu) scan_proc_fds(pr, true, g_cur_socks.len > 0);
             }
 
-            /* Delta vs previous sample */
+            /* Delta vs previous sample (verify starttime to guard against PID reuse) */
             const PrevProc *prev = find_prev_proc(pid);
-            if (g_has_prev_sample && prev) {
+            if (g_has_prev_sample && prev && prev->starttime == pr->starttime) {
                 if (pr->ticks >= prev->ticks) {
                     double d_ticks = (double)(pr->ticks - prev->ticks);
                     double p_cpu = (d_ticks * 100.0) / ((double)g_clk_tck * dt_sec * (double)g_num_cpus);
@@ -1768,7 +1821,7 @@ static void emit_sample(const char *roots_arg, bool scan_gpu) {
             GpuClient *cur = &g_cur_clients.items[i];
             gpu_total_vram_kb += cur->vram_kb;
             cur->pct = 0.0;
-            if (!g_has_prev_sample) continue;
+            if (!g_has_prev_gpu) continue;
             GpuClient *prev = gcvec_find(&g_prev_clients, cur->cid);
             if (!prev) continue;
             if (cur->is_xe) {
@@ -1841,6 +1894,7 @@ static void emit_sample(const char *roots_arg, bool scan_gpu) {
     for (size_t i = 0; i < plen; i++) {
         new_prev[i].pid = procs[i].pid;
         new_prev[i].ticks = procs[i].ticks;
+        new_prev[i].starttime = procs[i].starttime;
         new_prev[i].rbytes = procs[i].rbytes;
         new_prev[i].wbytes = procs[i].wbytes;
         new_prev[i].has_io = procs[i].has_io;
@@ -1867,6 +1921,8 @@ static void emit_sample(const char *roots_arg, bool scan_gpu) {
         GpuClientVec tmp_gc = g_prev_clients;
         g_prev_clients = g_cur_clients;
         g_cur_clients = tmp_gc;
+        g_prev_gpu_time = now;
+        g_has_prev_gpu = true;
     }
 
     g_prev_time = now;
@@ -1910,6 +1966,7 @@ static void emit_sample(const char *roots_arg, bool scan_gpu) {
         int *desc = (int *)malloc(plen * sizeof(int));
         uint64_t *tree_cids = (uint64_t *)malloc(256 * sizeof(uint64_t));
         uint32_t *tree_socks = (uint32_t *)malloc(512 * sizeof(uint32_t));
+        if (!head || !next || !seen || !stack || !desc || !tree_cids || !tree_socks) exit(1);
         for (size_t i = 0; i < plen; i++) { head[i] = -1; next[i] = -1; }
         for (size_t i = 0; i < plen; i++) {
             int ppid = procs[i].ppid;
@@ -2018,8 +2075,6 @@ static void emit_sample(const char *roots_arg, bool scan_gpu) {
                 if (procs[desc[m]].rss_kb > 0) desc[nkids++] = desc[m];
             }
             g_sort_procs_ref = procs;
-            cmp_idx_ptr_arr_sort_procs_ref_len = nkids;
-            (void)cmp_idx_ptr_arr_sort_procs_ref_len;
             if (nkids > 1) qsort(desc, (size_t)nkids, sizeof(int), cmp_child_idx);
             int limit = nkids > 14 ? 14 : nkids;
             for (int m = 0; m < limit; m++) {
@@ -2071,6 +2126,7 @@ static void emit_sample(const char *roots_arg, bool scan_gpu) {
         SockVec tmp_s = g_prev_socks;
         g_prev_socks = g_cur_socks;
         g_cur_socks = tmp_s;
+        g_prev_sock_time = now;
         g_has_prev_socks = true;
     }
 
@@ -2196,6 +2252,8 @@ static void emit_inspect(int pid) {
 }
 
 int main(void) {
+    prctl(PR_SET_PDEATHSIG, SIGTERM);
+    signal(SIGPIPE, SIG_IGN);
     probe_sysfs_paths();
     setvbuf(stdout, NULL, _IOFBF, 65536);
 

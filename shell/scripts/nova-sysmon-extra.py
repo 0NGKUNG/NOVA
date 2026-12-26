@@ -3,7 +3,7 @@
 - connections
 - services <user|system>
 - startup
-- service-action <start|stop|restart|enable|disable> <unit>
+- service-action <start|stop|restart|enable|disable> <unit> [user|system]
 """
 
 import json
@@ -12,8 +12,11 @@ import re
 import subprocess
 import sys
 
-UNIT_RE = re.compile(r"^[A-Za-z0-9@._:-]+\.service$")
+from _nova_common import c_locale_env, log_err
+
+UNIT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9@._:-]*\.service$")
 ALLOWED_ACTIONS = {"start", "stop", "restart", "enable", "disable"}
+ALLOWED_SCOPES = {"user", "system"}
 PROC_RE = re.compile(r'"([^"]+)",pid=(\d+)')
 
 
@@ -27,7 +30,11 @@ def cmd_connections():
     seen = set()
     try:
         out = subprocess.check_output(
-            ["ss", "-tunapH"], text=True, stderr=subprocess.DEVNULL, timeout=4
+            ["ss", "-tunapH"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=4,
+            env=c_locale_env(),
         )
         for line in out.splitlines():
             cols = line.split()
@@ -60,8 +67,8 @@ def cmd_connections():
                 "proc": proc,
                 "pid": pid,
             })
-    except Exception:
-        pass
+    except Exception as exc:
+        log_err(f"ss failed: {exc}")
 
     rank = {"LISTEN": 0, "ESTAB": 1, "SYN-SENT": 2, "TIME-WAIT": 3}
     items.sort(key=lambda x: (rank.get(x["state"], 4), x["port"], x["proc"].lower()))
@@ -69,8 +76,10 @@ def cmd_connections():
 
 
 def cmd_services(scope):
-    is_user = scope != "system"
+    clean_scope = scope if scope in ALLOWED_SCOPES else "user"
+    is_user = clean_scope != "system"
     base = ["systemctl"] + (["--user"] if is_user else [])
+    env = c_locale_env()
     items = []
     active_units = []
     try:
@@ -79,6 +88,7 @@ def cmd_services(scope):
             text=True,
             stderr=subprocess.DEVNULL,
             timeout=5,
+            env=env,
         )
         for line in out.splitlines():
             line = line.strip()
@@ -89,7 +99,7 @@ def cmd_services(scope):
                 continue
             unit, _load, active, sub = parts[0], parts[1], parts[2], parts[3]
             desc = parts[4] if len(parts) > 4 else ""
-            if not unit.endswith(".service"):
+            if not UNIT_RE.match(unit):
                 continue
             if active == "active":
                 active_units.append(unit)
@@ -102,47 +112,52 @@ def cmd_services(scope):
                 "pid": 0,
                 "memKb": 0,
             })
-    except Exception:
-        pass
+    except Exception as exc:
+        log_err(f"systemctl list-units ({clean_scope}) failed: {exc}")
 
     if active_units:
         meta = {}
-        try:
-            sout = subprocess.check_output(
-                base + ["show", "--property=Id,MainPID,MemoryCurrent"] + active_units[:80],
-                text=True,
-                stderr=subprocess.DEVNULL,
-                timeout=4,
-            )
-            cur = {}
-            for raw in sout.splitlines() + [""]:
-                if not raw.strip():
-                    uid = cur.get("Id")
-                    if uid:
-                        meta[uid] = cur
-                    cur = {}
-                    continue
-                if "=" in raw:
-                    k, v = raw.split("=", 1)
-                    cur[k] = v
-            for it in items:
-                m = meta.get(it["unit"])
-                if not m:
-                    continue
-                try:
-                    pid = int(m.get("MainPID", "0") or 0)
-                    it["pid"] = pid if pid > 0 else 0
-                except ValueError:
-                    pass
-                mem_s = m.get("MemoryCurrent", "")
-                if mem_s.isdigit():
-                    it["memKb"] = int(mem_s) // 1024
-        except Exception:
-            pass
+        chunk_size = 80
+        for idx in range(0, len(active_units), chunk_size):
+            chunk = active_units[idx:idx + chunk_size]
+            try:
+                sout = subprocess.check_output(
+                    base + ["show", "--property=Id,MainPID,MemoryCurrent", "--"] + chunk,
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                    timeout=4,
+                    env=env,
+                )
+                cur = {}
+                for raw in sout.splitlines() + [""]:
+                    if not raw.strip():
+                        uid = cur.get("Id")
+                        if uid:
+                            meta[uid] = cur
+                        cur = {}
+                        continue
+                    if "=" in raw:
+                        k, v = raw.split("=", 1)
+                        cur[k] = v
+            except Exception as exc:
+                log_err(f"systemctl show batch failed: {exc}")
+
+        for it in items:
+            m = meta.get(it["unit"])
+            if not m:
+                continue
+            try:
+                pid = int(m.get("MainPID", "0") or 0)
+                it["pid"] = pid if pid > 0 else 0
+            except ValueError:
+                pass
+            mem_s = m.get("MemoryCurrent", "")
+            if mem_s.isdigit():
+                it["memKb"] = int(mem_s) // 1024
 
     state_rank = {"failed": 0, "active": 1, "activating": 2, "inactive": 3}
     items.sort(key=lambda x: (state_rank.get(x["active"], 4), x["unit"].lower()))
-    emit({"type": "services", "scope": "user" if is_user else "system", "items": items})
+    emit({"type": "services", "scope": clean_scope, "items": items})
 
 
 def parse_desktop_entry(path):
@@ -170,16 +185,19 @@ def parse_desktop_entry(path):
                     hidden = True
                 elif k == "X-GNOME-Autostart-enabled" and v.lower() == "false":
                     hidden = True
-    except OSError:
+    except OSError as exc:
+        log_err(f"parse_desktop_entry failed for {path}: {exc}")
         return None
     return {"name": name, "exec": exec_cmd, "hidden": hidden}
 
 
 def cmd_startup():
     items = []
+    env = c_locale_env()
 
     # 1. Hyprland autostart commands inside hyprland.start
-    hypr_cfg = os.path.expanduser("~/.config/hypr/hyprland.lua")
+    xdg_cfg = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    hypr_cfg = os.path.join(xdg_cfg, "hypr", "hyprland.lua")
     if os.path.isfile(hypr_cfg):
         try:
             with open(hypr_cfg, "r", encoding="utf-8", errors="ignore") as f:
@@ -200,8 +218,8 @@ def cmd_startup():
                         "toggleable": False,
                         "unit": "",
                     })
-        except OSError:
-            pass
+        except OSError as exc:
+            log_err(f"hyprland.lua read failed: {exc}")
 
     # 2. Enabled systemd --user services
     user_enabled = []
@@ -211,13 +229,14 @@ def cmd_startup():
             text=True,
             stderr=subprocess.DEVNULL,
             timeout=4,
+            env=env,
         )
         for line in out.splitlines():
             parts = line.split()
-            if parts and parts[0].endswith(".service"):
+            if parts and UNIT_RE.match(parts[0]):
                 user_enabled.append(parts[0])
-    except Exception:
-        pass
+    except Exception as exc:
+        log_err(f"systemctl list-unit-files failed: {exc}")
 
     active_map = {}
     if user_enabled:
@@ -227,13 +246,14 @@ def cmd_startup():
                 text=True,
                 stderr=subprocess.DEVNULL,
                 timeout=4,
+                env=env,
             )
             for line in sout.splitlines():
                 parts = line.split(None, 4)
                 if len(parts) >= 4:
                     active_map[parts[0]] = parts[2]
-        except Exception:
-            pass
+        except Exception as exc:
+            log_err(f"systemctl list-units failed: {exc}")
 
     for unit in sorted(set(user_enabled)):
         items.append({
@@ -249,7 +269,7 @@ def cmd_startup():
 
     # 3. XDG Autostart entries (user overrides /etc)
     xdg = {}
-    for dpath in ("/etc/xdg/autostart", os.path.expanduser("~/.config/autostart")):
+    for dpath in ("/etc/xdg/autostart", os.path.join(xdg_cfg, "autostart")):
         if not os.path.isdir(dpath):
             continue
         try:
@@ -259,8 +279,8 @@ def cmd_startup():
                 ent = parse_desktop_entry(os.path.join(dpath, fn))
                 if ent is not None:
                     xdg[fn] = ent
-        except OSError:
-            pass
+        except OSError as exc:
+            log_err(f"autostart dir read failed for {dpath}: {exc}")
 
     for fn in sorted(xdg.keys()):
         ent = xdg[fn]
@@ -278,23 +298,27 @@ def cmd_startup():
     emit({"type": "startup", "items": items})
 
 
-def cmd_service_action(action, unit):
-    if action not in ALLOWED_ACTIONS or not UNIT_RE.match(unit):
-        emit({"type": "action", "ok": False, "error": "Invalid action or unit name"})
+def cmd_service_action(action, unit, scope="user"):
+    clean_scope = scope if scope in ALLOWED_SCOPES else ""
+    if action not in ALLOWED_ACTIONS or not UNIT_RE.match(unit) or not clean_scope:
+        emit({"type": "action", "ok": False, "error": "Invalid action, unit name, or scope"})
         return
+    base = ["systemctl"] + (["--user"] if clean_scope == "user" else [])
     try:
         res = subprocess.run(
-            ["systemctl", "--user", action, unit],
+            base + [action, "--", unit],
             capture_output=True,
             text=True,
             timeout=6,
+            env=c_locale_env(),
         )
         if res.returncode == 0:
-            emit({"type": "action", "ok": True, "action": action, "unit": unit})
+            emit({"type": "action", "ok": True, "action": action, "unit": unit, "scope": clean_scope})
         else:
             err = (res.stderr or res.stdout or "Command failed").strip().splitlines()
             emit({"type": "action", "ok": False, "error": err[0] if err else "Failed"})
     except Exception as exc:
+        log_err(f"service-action {action} {unit} failed: {exc}")
         emit({"type": "action", "ok": False, "error": str(exc)})
 
 
@@ -311,7 +335,8 @@ def main():
     elif cmd == "startup":
         cmd_startup()
     elif cmd == "service-action" and len(args) >= 3:
-        cmd_service_action(args[1], args[2])
+        scope = args[3] if len(args) >= 4 else "user"
+        cmd_service_action(args[1], args[2], scope)
     else:
         emit({"type": "error", "error": "Unknown command"})
 
