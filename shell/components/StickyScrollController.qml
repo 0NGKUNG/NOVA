@@ -1,0 +1,52 @@
+import QtQuick
+
+// Reusable sticky-scroll state helper for streaming Chat & Agent feeds.
+QtObject {
+    id: ctrl
+
+    property var flickable: null
+    property bool pinnedToBottom: true
+    property int threshold: 36
+
+    function maxContentY() {
+        if (!ctrl.flickable) return 0;
+        return Math.max(0, ctrl.flickable.contentHeight - ctrl.flickable.height);
+    }
+
+    function isNearBottom() {
+        if (!ctrl.flickable) return true;
+        return (ctrl.maxContentY() - ctrl.flickable.contentY) <= ctrl.threshold;
+    }
+
+    function updatePinnedFromScroll() {
+        ctrl.pinnedToBottom = ctrl.isNearBottom();
+    }
+
+    function jumpToBottom() {
+        if (!ctrl.flickable) return;
+        ctrl.pinnedToBottom = true;
+        ctrl.flickable.contentY = ctrl.maxContentY();
+    }
+
+    function followIfPinned() {
+        if (ctrl.pinnedToBottom) ctrl.jumpToBottom();
+    }
+
+    function scrollBy(dy) {
+        if (!ctrl.flickable) return;
+        const next = Math.max(0, Math.min(ctrl.maxContentY(), ctrl.flickable.contentY + dy));
+        ctrl.flickable.contentY = next;
+        ctrl.updatePinnedFromScroll();
+    }
+
+    function scrollPage(dir) {
+        if (!ctrl.flickable) return;
+        ctrl.scrollBy(dir * Math.max(80, ctrl.flickable.height * 0.85));
+    }
+
+    function scrollToTop() {
+        if (!ctrl.flickable) return;
+        ctrl.flickable.contentY = 0;
+        ctrl.pinnedToBottom = false;
+    }
+}

@@ -80,14 +80,36 @@ function formatCompactTokens(n) {
     return String(Math.round(v));
 }
 
+function effortIndex(efforts, cur) {
+    const list = (efforts && typeof efforts.length === "number") ? efforts : [];
+    const norm = function(v) {
+        const s = String(v || "").toLowerCase();
+        return s === "med" ? "medium" : s;
+    };
+    const target = norm(cur);
+    for (let i = 0; i < list.length; i++) {
+        if (norm(list[i]) === target) return i;
+    }
+    return -1;
+}
+
+function expandHome(raw, homeDir) {
+    const s = String(raw || "");
+    const h = String(homeDir || "");
+    if (!h) return s;
+    return s.replace(/^~(?=$|\/)/, h);
+}
+
 function formatDurationMs(ms) {
     const v = Number(ms);
     if (!v || isNaN(v) || v < 0) return "";
     if (v < 1000) return Math.round(v) + "ms";
     const s = v / 1000;
-    if (s < 60) return (s < 10 ? s.toFixed(1) : Math.round(s)) + "s";
-    const m = Math.floor(s / 60);
-    const rem = Math.round(s % 60);
+    if (s < 9.95) return s.toFixed(1) + "s";
+    const rounded = Math.round(s);
+    if (rounded < 60) return rounded + "s";
+    const m = Math.floor(rounded / 60);
+    const rem = rounded % 60;
     return rem > 0 ? (m + "m " + rem + "s") : (m + "m");
 }
 
