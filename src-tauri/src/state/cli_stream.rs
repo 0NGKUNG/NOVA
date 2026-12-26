@@ -15,6 +15,9 @@ pub(super) fn ensure_stream_focus_group<'a>(sess: &'a mut AgentSession, now: &st
             title: "Working on task".into(),
             explicit_focus: false,
             pre_text: None,
+            thinking: None,
+            thinking_duration_ms: None,
+            thinking_tokens: None,
             started_at: now.to_string(),
             ended_at: None,
             steps: Vec::new(),
@@ -64,6 +67,7 @@ pub(super) fn apply_stream_tool_start(
         event: "StreamToolStart".into(),
         tool_name: Some(tool_name.clone()),
         summary: truncate_chars(&summary, 180),
+        command_line: if tool_name == "run_command" { Some(truncate_chars(&summary, 480)) } else { None },
         detail,
         verb,
         file_path,
@@ -72,6 +76,9 @@ pub(super) fn apply_stream_tool_start(
         added_lines: None,
         removed_lines: None,
         unified_diff: None,
+        exit_code: None,
+        started_at: Some(now.to_string()),
+        completed_at: None,
         status: "running".into(),
         timestamp: now.to_string(),
     };
@@ -171,6 +178,7 @@ pub(super) fn apply_stream_tool_complete(
             event: "StreamToolComplete".into(),
             tool_name: Some(tool_name.clone()),
             summary: truncate_chars(&summary, 180),
+            command_line: None,
             detail,
             verb: if tool_name == "edit_file" {
                 "Edited".into()
@@ -183,6 +191,9 @@ pub(super) fn apply_stream_tool_complete(
             added_lines: None,
             removed_lines: None,
             unified_diff: None,
+            exit_code: None,
+            started_at: Some(now.to_string()),
+            completed_at: Some(now.to_string()),
             status,
             timestamp: now.to_string(),
         };
@@ -232,6 +243,7 @@ pub(super) fn apply_stream_file_edit(
         event: "StreamFileEdit".into(),
         tool_name: Some("edit_file".into()),
         summary: label,
+        command_line: None,
         detail: None,
         verb: "Edited".into(),
         file_path: Some(file_path),
@@ -240,6 +252,9 @@ pub(super) fn apply_stream_file_edit(
         added_lines: Some(added_lines),
         removed_lines: Some(removed_lines),
         unified_diff: Some(unified_diff),
+        exit_code: None,
+        started_at: Some(now.to_string()),
+        completed_at: Some(now.to_string()),
         status: "done".into(),
         timestamp: now.to_string(),
     };

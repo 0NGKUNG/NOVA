@@ -402,15 +402,6 @@ pub struct AgyAdminOverview {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CodexModelOption {
-    pub id: String,
-    pub name: String,
-    pub supported_efforts: Vec<String>,
-    pub default_effort: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct AgentUsageWindow {
     pub id: String,
     pub name: String,
@@ -428,21 +419,5 @@ pub struct AgentUsageWindow {
 pub struct AgentUsageSnapshot {
     pub provider: crate::agents::AgentProvider,
     pub windows: Vec<AgentUsageWindow>,
-    pub updated_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentAccountUsageEntry {
-    pub id: String,
-    pub label: String,
-    pub is_default: bool,
-    pub is_active: bool,
-    pub signed_in: bool,
-    pub email: Option<String>,
-    pub plan_type: Option<String>,
-    pub workspace_name: Option<String>,
-    pub usage: Option<AgentUsageSnapshot>,
-    pub error: Option<String>,
     pub updated_at: String,
 }

@@ -104,6 +104,8 @@ pub struct ChatMessage {
     #[serde(default)]
     pub reasoning: Option<String>,
     #[serde(default)]
+    pub transcript: Option<String>,
+    #[serde(default)]
     pub attachments: Vec<ChatAttachment>,
     #[serde(default)]
     pub provider: Option<String>,

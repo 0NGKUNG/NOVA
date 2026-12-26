@@ -1,10 +1,10 @@
 mod launch;
 mod attachments;
-mod win_capture;
+mod clipboard;
 mod workspace_exec;
 pub use launch::*;
 pub use attachments::*;
-pub use win_capture::*;
+pub use clipboard::*;
 pub use workspace_exec::*;
 
 use crate::fs_utils::nova_data_dir;
@@ -57,13 +57,5 @@ mod tests {
         assert_eq!(parsed.0, "application/pdf");
 
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn recognizes_snipping_overlay_classes_and_clipboard_seq_is_safe() {
-        assert!(is_snipping_overlay_class("ScreenClippingHost"));
-        assert!(is_snipping_overlay_class("SnippingToolWindow"));
-        assert!(!is_snipping_overlay_class("Chrome_WidgetWin_1"));
-        let _seq = clipboard_sequence_number();
     }
 }

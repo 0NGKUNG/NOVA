@@ -1,6 +1,8 @@
+pub mod memory;
 mod storage;
 mod sse;
 mod providers;
+pub mod voice;
 pub use storage::*;
 pub use sse::*;
 pub use providers::*;
@@ -215,17 +217,7 @@ pub fn start_chat_turn(core: AppCore, req: ChatSendRequest) -> Result<ChatSendSt
     match provider.as_str() {
         "cli_agy" => {
             if adapter_for(AgentProvider::Agy).resolve_cli_path().is_none() {
-                return Err("Antigravity CLI (agy.exe) was not found.".to_string());
-            }
-        }
-        "cli_codex" => {
-            if adapter_for(AgentProvider::CodexCli).resolve_cli_path().is_none() {
-                return Err("Codex CLI (codex.exe) was not found.".to_string());
-            }
-        }
-        "cli_claude" => {
-            if adapter_for(AgentProvider::ClaudeCli).resolve_cli_path().is_none() {
-                return Err("Claude Code CLI (claude.exe) was not found.".to_string());
+                return Err("Antigravity CLI (agy) was not found.".to_string());
             }
         }
         "gemini" | "openai" | "anthropic" | "groq" | "openrouter" => {
@@ -364,7 +356,7 @@ async fn run_cli_relay_turn(
         ..
     } = params;
     let core = *core;
-    let settings = *settings;
+    let _settings = *settings;
     let req = *req;
     let provider = *provider;
     let model = *model;
@@ -372,13 +364,7 @@ async fn run_cli_relay_turn(
     let run_id = *run_id;
     let thread_id = *thread_id;
     let message_id = *message_id;
-    let agent_provider = if provider == "cli_codex" {
-        AgentProvider::CodexCli
-    } else if provider == "cli_claude" {
-        AgentProvider::ClaudeCli
-    } else {
-        AgentProvider::Agy
-    };
+    let agent_provider = AgentProvider::Agy;
     let adapter = adapter_for(agent_provider);
     let cli_path = adapter
         .resolve_cli_path()
@@ -442,17 +428,7 @@ async fn run_cli_relay_turn(
     );
     let formatted_prompt = adapter.format_prompt_with_images(&composed_text, &image_paths);
     let sandbox_dir = chat_sandbox_dir();
-    let account_home = if matches!(agent_provider, AgentProvider::CodexCli | AgentProvider::ClaudeCli) {
-        crate::agents::resolve_active_account_home(agent_provider, settings)
-    } else {
-        None
-    };
-
-    let (permission_preset, sandbox_mode, approval_policy) = match agent_provider {
-        AgentProvider::Agy => (Some("auto"), None, None),
-        AgentProvider::CodexCli => (Some("review"), Some("read-only"), Some("on-request")),
-        AgentProvider::ClaudeCli => (Some("default"), None, None),
-    };
+    let (permission_preset, sandbox_mode, approval_policy) = (Some("auto"), None, None);
 
     let mut child = adapter.spawn_turn(
         &cli_path,
@@ -471,8 +447,6 @@ async fn run_cli_relay_turn(
             approval_policy,
             images: &image_paths,
             persistent_stream: false,
-            account_home: account_home.as_deref(),
-            service_tier: None,
             orchestrator_planner: None,
             orchestrator_executor: None,
             remote_agent: false,
@@ -769,6 +743,7 @@ mod tests {
                     role: "user".to_string(),
                     content: "Hi".to_string(),
                     reasoning: None,
+                    transcript: None,
                     attachments: Vec::new(),
                     provider: None,
                     model: None,
@@ -780,6 +755,7 @@ mod tests {
                     role: "assistant".to_string(),
                     content: "Hello!".to_string(),
                     reasoning: None,
+                    transcript: None,
                     attachments: Vec::new(),
                     provider: None,
                     model: None,

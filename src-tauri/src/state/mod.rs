@@ -12,8 +12,6 @@ pub mod warm_pool;
 
 pub mod dispatch;
 
-pub mod embed;
-
 mod formatting;
 
 mod git_utils;
@@ -28,15 +26,13 @@ pub use acp_dispatch::{AcpSessionWorker, ApprovalWaiter};
 
 pub use dispatch::{DispatchPromptParams, WarmAgyWorker};
 
-pub use embed::EmbedTicketEntry;
-
 pub use formatting::{
     detect_git_branch_for_dir, sanitize_custom_chat_title, sort_past_cli_sessions,
     workspace_display_name,
 };
 
 use formatting::{
-    auto_summarize_group_steps, clean_assistant_output, clean_user_prompt,
+    auto_summarize_group_steps, clean_assistant_output, clean_user_prompt, diff_timestamps_ms,
     extract_artifact_metadata, extract_focus_phrase, extract_latest_thinking_paragraph,
     extract_plan_steps, extract_question_items, format_tool_step, humanize_model_name,
     merge_question_exchange, parse_question_result_answers, truncate_chars,
@@ -103,7 +99,6 @@ pub struct InnerState {
     pub warm_workers: HashMap<String, WarmAgyWorker>,
     pub acp_workers: HashMap<String, AcpSessionWorker>,
     pub pending_id_aliases: HashMap<String, String>,
-    pub embed_tickets: HashMap<String, EmbedTicketEntry>,
     pub approval_rules: Vec<ApprovalRule>,
     pub chat_metadata: std::collections::BTreeMap<String, ChatHistoryMeta>,
     pub ipc_token: String,
@@ -115,16 +110,11 @@ struct SnapshotCache {
     recent_workspaces: Option<(Vec<String>, Vec<WorkspaceEntry>, Instant)>,
 }
 
-pub type UiLivenessFn = Arc<dyn Fn() -> oneshot::Receiver<()> + Send + Sync>;
-
 #[derive(Clone)]
 pub struct AppCore {
     pub inner: Arc<Mutex<InnerState>>,
     pub events_tx: broadcast::Sender<Value>,
-    pub ui_liveness: Arc<Mutex<Option<UiLivenessFn>>>,
     snapshot_cache: Arc<Mutex<SnapshotCache>>,
-    pub dev_tasks: Arc<Mutex<HashMap<String, Arc<Mutex<crate::dev_tools::DevTaskLive>>>>>,
-    pub hw_sys: Arc<Mutex<sysinfo::System>>,
 }
 
 fn ensure_token_file(filename: &str) -> String {
@@ -157,10 +147,6 @@ impl AppCore {
         let ipc_token = ensure_token_file("ipc.token");
         let (events_tx, _) = broadcast::channel(128);
 
-        let mut hw_sys_init = sysinfo::System::new();
-        hw_sys_init.refresh_cpu_usage();
-        hw_sys_init.refresh_memory();
-
         let core = Self {
             inner: Arc::new(Mutex::new(InnerState {
                 settings: persisted.settings,
@@ -174,16 +160,12 @@ impl AppCore {
                 warm_workers: HashMap::new(),
                 acp_workers: HashMap::new(),
                 pending_id_aliases: HashMap::new(),
-                embed_tickets: HashMap::new(),
                 approval_rules: persisted.approval_rules,
                 chat_metadata: persisted.chat_metadata,
                 ipc_token,
             })),
             events_tx,
-            ui_liveness: Arc::new(Mutex::new(None)),
             snapshot_cache: Arc::new(Mutex::new(SnapshotCache::default())),
-            dev_tasks: Arc::new(Mutex::new(HashMap::new())),
-            hw_sys: Arc::new(Mutex::new(hw_sys_init)),
         };
 
         core.persist();
@@ -430,24 +412,6 @@ impl AppCore {
         let agy_cli_available = agents
             .iter()
             .any(|a| a.id == AgentProvider::Agy && a.available);
-        let codex_desc = agents.iter().find(|a| a.id == AgentProvider::CodexCli);
-        let codex_cli_available = codex_desc.is_some_and(|a| a.available);
-        let codex_models = codex_desc
-            .map(|a| {
-                a.models
-                    .iter()
-                    .map(|m| crate::models::CodexModelOption {
-                        id: m.id.clone(),
-                        name: m.name.clone(),
-                        supported_efforts: m.supported_efforts.clone(),
-                        default_effort: m
-                            .default_effort
-                            .clone()
-                            .unwrap_or_else(|| "medium".to_string()),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
         for s in &mut sessions_out {
             dedup_and_merge_focus_groups(&mut s.focus_groups);
             dedup_session_diffs(&mut s.diffs);
@@ -464,8 +428,6 @@ impl AppCore {
             recent_workspaces,
             agents,
             agy_cli_available,
-            codex_cli_available,
-            codex_models,
         }
     }
 
@@ -503,24 +465,9 @@ impl AppCore {
                 .ok_or_else(|| "Session not found".to_string())?;
             let provider = sess.runtime_provider.unwrap_or(AgentProvider::Agy);
             let adapter = crate::agents::adapter_for(provider);
-            let normalized = if provider == AgentProvider::Agy {
-                crate::agents::agy::normalize_permission_preset(Some(raw_preset)).to_string()
-            } else {
-                if !adapter
-                    .permission_presets()
-                    .iter()
-                    .any(|p| p.id == raw_preset)
-                {
-                    return Err(format!("Unsupported permission preset: {raw_preset}"));
-                }
-                raw_preset.to_string()
-            };
+            let normalized =
+                crate::agents::agy::normalize_permission_preset(Some(raw_preset)).to_string();
             sess.runtime_permission_preset = Some(normalized.clone());
-            if provider == AgentProvider::CodexCli {
-                let (sb, ap) = crate::agents::codex_cli::resolve_permission_preset(&normalized);
-                sess.runtime_sandbox = Some(sb.to_string());
-                sess.runtime_approval = Some(ap.to_string());
-            }
             let target_cid = sess.conversation_id.clone();
             let cfg = g
                 .settings
@@ -528,7 +475,7 @@ impl AppCore {
                 .entry(adapter.id().to_string())
                 .or_default();
             cfg.last_used_permission = Some(normalized.clone());
-            (provider == AgentProvider::Agy).then_some((target_cid, normalized))
+            Some((target_cid, normalized))
         };
         if let Some((target_cid, normalized)) = live_acp_update {
             self.apply_live_acp_mode_change(&target_cid, &normalized);
@@ -640,6 +587,7 @@ mod tests {
                 .to_string(),
             ),
             summary: summary.to_string(),
+            command_line: None,
             detail: None,
             verb: verb.to_string(),
             file_path: None,
@@ -648,6 +596,9 @@ mod tests {
             added_lines: None,
             removed_lines: None,
             unified_diff: None,
+            exit_code: None,
+            started_at: None,
+            completed_at: None,
             status: status.to_string(),
             timestamp: "2026-11-25T07:51:30Z".to_string(),
         };
@@ -659,6 +610,9 @@ mod tests {
                 title: title.to_string(),
                 explicit_focus: true,
                 pre_text: None,
+                thinking: None,
+                thinking_duration_ms: None,
+                thinking_tokens: None,
                 started_at: "2026-11-25T07:51:30Z".to_string(),
                 ended_at: Some("2026-11-25T07:52:05Z".to_string()),
                 steps: vec![
@@ -714,6 +668,9 @@ mod tests {
                 title: title.to_string(),
                 explicit_focus: true,
                 pre_text: None,
+                thinking: None,
+                thinking_duration_ms: None,
+                thinking_tokens: None,
                 started_at: "2026-11-25T07:52:05Z".to_string(),
                 ended_at: None,
                 steps: vec![
@@ -934,6 +891,9 @@ mod tests {
                 title: "Reading files".into(),
                 explicit_focus: true,
                 pre_text: None,
+                thinking: None,
+                thinking_duration_ms: None,
+                thinking_tokens: None,
                 started_at: "2026-11-25T07:51:01Z".into(),
                 ended_at: None,
                 steps: Vec::new(),
@@ -1059,85 +1019,24 @@ mod tests {
     }
 
     #[test]
-    fn embed_runtime_normalizes_file_uris_and_injects_theme_and_resize_bridge() {
-        use super::embed::{inject_nova_embed_runtime, normalize_embed_file_path};
-
-        assert_eq!(
-            normalize_embed_file_path(
-                "file:///C:/Users/dev/.gemini/antigravity-cli/brain/123/my%20widget.html#top"
-            ),
-            "C:/Users/dev/.gemini/antigravity-cli/brain/123/my widget.html"
-        );
-        assert_eq!(
-            normalize_embed_file_path("file:///home/dev/.gemini/antigravity/brain/1/demo.html"),
-            "/home/dev/.gemini/antigravity/brain/1/demo.html"
-        );
-
-        let raw = "<!DOCTYPE html><html><head><title>Demo</title></head><body class=\"bg-transparent\"><div>Hello</div></body></html>";
-        let out = inject_nova_embed_runtime(raw, "nova-emb-42", true);
-        assert!(out.contains("id=\"nova-agent-embed-vars\""));
-        assert!(out.contains("--card:"));
-        assert!(out.contains("--foreground:"));
-        assert!(out.contains("nova-agent-embed-resize"));
-        assert!(out.contains("\"nova-emb-42\""));
-        let style_idx = out.find("nova-agent-embed-vars").unwrap();
-        let title_idx = out.find("<title>Demo</title>").unwrap();
-        let script_idx = out.find("nova-agent-embed-bridge").unwrap();
-        let body_end_idx = out.rfind("</body>").unwrap();
-        assert!(
-            style_idx < title_idx,
-            "theme defaults must precede widget head tags"
-        );
-        assert!(
-            script_idx < body_end_idx,
-            "resize bridge must precede </body>"
-        );
-    }
-
-    #[test]
     fn agent_adapters_isolate_image_prompts_and_emit_typed_stream_events() {
-        use crate::agents::{adapter_for, AgentProvider, AgentStreamEvent};
+        use crate::agents::{adapter_for, AgentProvider};
         use std::path::PathBuf;
 
-        let img = vec![PathBuf::from(r"C:\temp\shot.png")];
-
+        let img = vec![PathBuf::from("/tmp/shot.png")];
         let agy = adapter_for(AgentProvider::Agy);
         let agy_prompt = agy.format_prompt_with_images("Fix header", &img);
         assert!(
             agy_prompt.contains("read_file"),
             "AGY must include read_file hint"
         );
-
-        let codex = adapter_for(AgentProvider::CodexCli);
-        let codex_prompt = codex.format_prompt_with_images("Fix header", &img);
-        assert_eq!(
-            codex_prompt, "Fix header",
-            "Codex CLI uses native --image flags and must never receive AGY read_file prompt text"
-        );
-
-        let cmd_start = codex
-            .parse_stream_line(r#"{"type":"item.started","item":{"id":"cmd_1","type":"command_execution","command":"cargo test"}}"#)
-            .expect("must parse command start");
-        assert!(matches!(
-            cmd_start,
-            AgentStreamEvent::ToolStarted { ref tool_name, .. } if tool_name == "run_command"
-        ));
-
-        let cmd_done = codex
-            .parse_stream_line(r#"{"type":"item.completed","item":{"id":"cmd_1","type":"command_execution","command":"cargo test","exit_code":0,"aggregated_output":"ok"}}"#)
-            .expect("must parse command completion");
-        assert!(matches!(
-            cmd_done,
-            AgentStreamEvent::ToolCompleted { ref status, .. } if status == "done"
-        ));
     }
 
     #[test]
     fn agent_registry_descriptors_expose_all_registered_agents() {
         let descriptors = crate::agents::build_agent_descriptors();
+        assert_eq!(descriptors.len(), 1);
         assert!(descriptors.iter().any(|d| d.id == AgentProvider::Agy));
-        assert!(descriptors.iter().any(|d| d.id == AgentProvider::CodexCli));
-        assert!(descriptors.iter().any(|d| d.id == AgentProvider::ClaudeCli));
         let agy = descriptors
             .iter()
             .find(|d| d.id == AgentProvider::Agy)
@@ -1322,72 +1221,6 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
             err_ev,
             AgentStreamEvent::ErrorMessage { ref message } if message == "Rate limit hit"
         ));
-    }
-
-    #[test]
-    fn codex_service_tiers_parse_and_resolve_accurately() {
-        use crate::agents::codex_cli;
-
-        let bundled = br#"{
-            "models": [
-                {
-                    "slug": "gpt-6.2-sol",
-                    "display_name": "GPT-6.2-Sol",
-                    "description": "Fast, go-to model",
-                    "visibility": "list",
-                    "default_reasoning_level": "medium",
-                    "supported_reasoning_levels": [
-                        { "effort": "low" },
-                        { "effort": "medium" },
-                        { "effort": "high" },
-                        { "effort": "xhigh" },
-                        { "effort": "max" },
-                        { "effort": "ultra" }
-                    ],
-                    "default_service_tier": null,
-                    "service_tiers": [
-                        {
-                            "id": "priority",
-                            "name": "Fast",
-                            "description": "2x speed, increased usage"
-                        }
-                    ]
-                }
-            ]
-        }"#;
-
-        let models = codex_cli::parse_codex_bundled_models(bundled);
-        assert_eq!(models.len(), 1);
-        assert_eq!(
-            models[0].supported_efforts,
-            vec!["low", "medium", "high", "xhigh", "max", "ultra"]
-        );
-        assert_eq!(models[0].service_tiers.len(), 1);
-        assert_eq!(models[0].service_tiers[0].id, "priority");
-        assert_eq!(models[0].service_tiers[0].name, "Fast");
-        assert_eq!(
-            models[0].service_tiers[0].description.as_deref(),
-            Some("2x speed, increased usage")
-        );
-
-        assert_eq!(
-            codex_cli::resolve_codex_service_tier(Some("priority")),
-            Some("priority")
-        );
-        assert_eq!(
-            codex_cli::resolve_codex_service_tier(Some("fast")),
-            Some("priority")
-        );
-        assert_eq!(
-            codex_cli::resolve_codex_service_tier(Some("flex")),
-            Some("flex")
-        );
-        assert_eq!(
-            codex_cli::resolve_codex_service_tier(Some("standard")),
-            None
-        );
-        assert_eq!(codex_cli::resolve_codex_service_tier(Some("")), None);
-        assert_eq!(codex_cli::resolve_codex_service_tier(None), None);
     }
 
     #[test]

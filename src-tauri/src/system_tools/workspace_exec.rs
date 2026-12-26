@@ -108,7 +108,7 @@ pub struct InlineShellResult {
     pub timed_out: bool,
 }
 
-/// Runs a quick inline `!cmd` PowerShell command silently in `workspace_path` with a 20s cap.
+/// Runs a quick inline `!cmd` shell command silently in `workspace_path` with a 20s cap.
 pub async fn exec_workspace_shell_command(
     workspace_path: &str,
     command: &str,
@@ -123,9 +123,9 @@ pub async fn exec_workspace_shell_command(
     }
 
     let started = std::time::Instant::now();
-    let mut cmd = crate::agents::silent_tokio_command("powershell.exe");
+    let mut cmd = crate::agents::silent_tokio_command("bash");
     cmd.current_dir(dir)
-        .args(["-NoProfile", "-NonInteractive", "-Command", clean_cmd])
+        .args(["-lc", clean_cmd])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
