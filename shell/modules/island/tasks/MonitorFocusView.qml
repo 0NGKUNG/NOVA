@@ -461,20 +461,34 @@ RowLayout {
                         font.weight: Font.Medium
                     }
 
-                    Text {
+                    Row {
                         visible: focusRoot.metric === "disk"
-                        text: "● Read   ● Write"
-                        color: Theme.textMuted
-                        font.family: Theme.fontUI
-                        font.pixelSize: 9
+                        spacing: 8
+                        Row {
+                            spacing: 4
+                            Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 6; height: 6; radius: 3; color: Theme.cyan }
+                            Text { anchors.verticalCenter: parent.verticalCenter; text: "Read"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9 }
+                        }
+                        Row {
+                            spacing: 4
+                            Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 6; height: 6; radius: 3; color: Theme.yellow }
+                            Text { anchors.verticalCenter: parent.verticalCenter; text: "Write"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9 }
+                        }
                     }
 
-                    Text {
+                    Row {
                         visible: focusRoot.metric === "network"
-                        text: "● Down   ● Up"
-                        color: Theme.textMuted
-                        font.family: Theme.fontUI
-                        font.pixelSize: 9
+                        spacing: 8
+                        Row {
+                            spacing: 4
+                            Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 6; height: 6; radius: 3; color: Theme.green }
+                            Text { anchors.verticalCenter: parent.verticalCenter; text: "Down"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9 }
+                        }
+                        Row {
+                            spacing: 4
+                            Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 6; height: 6; radius: 3; color: Theme.accent }
+                            Text { anchors.verticalCenter: parent.verticalCenter; text: "Up"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9 }
+                        }
                     }
                 }
 
@@ -549,17 +563,17 @@ RowLayout {
                     font.pixelSize: 8
                 }
 
-                // Floating Glass Tooltip on hover / follow-moment pin (borderless)
+                // Floating White Glass Tooltip on hover / follow-moment pin (borderless)
                 Rectangle {
                     id: tipCard
                     visible: focusRoot.isInspecting && !!focusRoot.snapInfo.entry
                     z: 10
                     y: 28
                     x: focusRoot.tooltipXForIdx(focusRoot.activeIdx, mainChart.width, width) + 6
-                    width: Math.max(104, tipCol.implicitWidth + 20)
+                    width: Math.max(108, tipCol.implicitWidth + 20)
                     height: tipCol.implicitHeight + 12
                     radius: 8
-                    color: Theme.surfaceOverlay
+                    color: Theme.alpha(Theme.textWhite, 0.94)
                     clip: true
 
                     Rectangle {
@@ -581,10 +595,18 @@ RowLayout {
                         Row {
                             spacing: 6
 
+                            Rectangle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 6
+                                height: 6
+                                radius: 3
+                                color: focusRoot.accentCol
+                            }
+
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: focusRoot.formatEntryValue(focusRoot.snapInfo.entry)
-                                color: focusRoot.accentCol
+                                color: Theme.textOnAccent
                                 font.family: Theme.fontUI
                                 font.pixelSize: 12
                                 font.weight: Font.Bold
@@ -596,12 +618,12 @@ RowLayout {
                                 width: folTxt.implicitWidth + 8
                                 height: 14
                                 radius: 4
-                                color: Theme.alpha(focusRoot.accentCol, 0.20)
+                                color: Theme.alpha(Theme.textOnAccent, 0.12)
                                 Text {
                                     id: folTxt
                                     anchors.centerIn: parent
                                     text: "Pinned"
-                                    color: focusRoot.accentCol
+                                    color: Theme.textOnAccent
                                     font.family: Theme.fontUI
                                     font.pixelSize: 7
                                     font.weight: Font.Bold
@@ -612,7 +634,7 @@ RowLayout {
                         Text {
                             text: String((focusRoot.snapInfo.entry && focusRoot.snapInfo.entry.timeLabel) || "")
                                 + (focusRoot.isPinned ? "" : " · Click to pin")
-                            color: Theme.textMuted
+                            color: Theme.alpha(Theme.textOnAccent, 0.65)
                             font.family: Theme.fontUI
                             font.pixelSize: 8
                         }
