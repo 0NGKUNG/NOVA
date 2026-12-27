@@ -1,5 +1,6 @@
 mod hypr;
 mod notch;
+mod notch_actions;
 mod schema;
 mod system;
 
@@ -53,6 +54,9 @@ pub fn execute_live_tool(core: &crate::state::AppCore, call: &LiveFunctionCall) 
         }
         "control_notch" => notch::exec_control_notch(call),
         "get_notch_state" => notch::exec_get_notch_state(call),
+        "notch_system" | "notch_focus" | "notch_calendar" | "notch_monitor" | "notch_utility" => {
+            notch_actions::exec_notch_action_tool(call)
+        }
         "list_workspaces" | "switch_workspace" | "close_window" | "close_tab" => {
             hypr::exec_hypr_tool(core, call)
         }

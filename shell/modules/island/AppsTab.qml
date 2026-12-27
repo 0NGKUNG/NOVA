@@ -459,15 +459,31 @@ Item {
         return false;
     }
 
+    function applyExternalMonitorCommand() {
+        root.focusedMetric = IslandState.monitorFocusMetric || "";
+        const extFilter = String(IslandState.monitorFilterText || "");
+        if (extFilter !== root.filterText) {
+            if (procView && typeof procView.setSearchText === "function") {
+                procView.setSearchText(extFilter);
+            } else {
+                root.filterText = extFilter;
+            }
+        }
+    }
+
     Component.onCompleted: {
         Hyprland.refreshToplevels();
         TaskMonitor.ensureRunning();
+        root.applyExternalMonitorCommand();
         root.syncUnifiedModel();
         toplevelSyncTimer.restart();
     }
 
     Connections {
         target: IslandState
+        function onMonitorCommandSerialChanged() {
+            root.applyExternalMonitorCommand();
+        }
         function onOpenSerialChanged() {
             if (IslandState.activeTab === "apps") {
                 root.confirmKillKey = "";

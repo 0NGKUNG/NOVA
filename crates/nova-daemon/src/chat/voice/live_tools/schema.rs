@@ -34,6 +34,11 @@ pub fn live_tool_system_hint() -> &'static str {
         "start_recording (switches live chat into audio recording; confirm in 1 short sentence), ",
         "control_notch (expand/collapse NOVA notch or switch pages: search, windows, agents, chat, system, calendar, notifs, power, apps, focus, clip; returns compact status — call get_notch_state only when you need to read page contents), ",
         "get_notch_state (read the currently open notch page, any specific page, or 'all', plus recent page changes the user made), ",
+        "notch_system (brightness, volume/mute/mic/sink, wifi, bluetooth, night_light, stay_awake, power_saver, charge_limit, auto_rotate, dnd, clear_notifs, display_mode, topbar, keyboard_layout), ",
+        "notch_focus (start/pause/toggle/reset/set_mode/status Pomodoro timer), ",
+        "notch_calendar (list/add/toggle_done/delete events & special BD/Anni dates), ",
+        "notch_monitor (summary, focus_metric cpu/memory/disk/network/gpu/overview, set_range 3m-24h, filter, pause/resume, nvme_smart, signal_process — ask before killing a process), ",
+        "notch_utility (clip_list/copy/pin/delete/clear, calc, search_query/run, approve/deny/skip_question, new_chat/new_agent/switch_chat — ALWAYS ask user before clip_clear), ",
         "nova_knowledge (look up NOVA's own wiki, architecture, notch features, shortcuts, or recent git changes), ",
         "remember_fact/forget_memory (shared memory), set_volume (volume/mute), open_app (desktop apps), ",
         "open_url (websites/YouTube search), media_control (play/pause/skip), stop_session (hang up). ",
@@ -299,6 +304,105 @@ pub fn live_function_declarations() -> Vec<Value> {
                         "description": "Optional page to inspect: current (default), all, search, windows, agents, chat, system, calendar, notifs, power, apps, focus, clip."
                     }
                 }
+            }
+        }),
+        json!({
+            "name": "notch_system",
+            "behavior": "BLOCKING",
+            "description": "Control NOVA System tab quick settings: brightness, volume, mute, mic_mute, audio_sink, wifi, bluetooth, night_light, stay_awake, power_saver, charge_limit, auto_rotate, dnd, clear_notifs, display_mode, topbar, keyboard_layout.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "enum": ["brightness", "volume", "mute", "mic_mute", "audio_sink", "wifi", "bluetooth", "night_light", "stay_awake", "power_saver", "charge_limit", "auto_rotate", "dnd", "clear_notifs", "display_mode", "topbar", "keyboard_layout"]
+                    },
+                    "value": { "type": "NUMBER", "description": "Target percent for brightness (5-100) or volume (0-150)." },
+                    "delta": { "type": "NUMBER", "description": "Relative step for brightness or volume." },
+                    "deltaK": { "type": "NUMBER", "description": "Kelvin adjustment for night_light." },
+                    "enabled": { "type": "BOOLEAN", "description": "Explicit on/off state for toggles; omit to toggle." },
+                    "mode": { "type": "STRING", "enum": ["extend", "mirror", "external", "laptop"] },
+                    "name": { "type": "STRING", "description": "Audio sink name substring for audio_sink (omit to list)." }
+                },
+                "required": ["action"]
+            }
+        }),
+        json!({
+            "name": "notch_focus",
+            "behavior": "BLOCKING",
+            "description": "Control NOVA Focus Pomodoro timer (start, pause, toggle, reset, set_mode, status).",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": { "type": "STRING", "enum": ["start", "pause", "toggle", "reset", "set_mode", "status"] },
+                    "mode": { "type": "STRING", "enum": ["focus", "short", "long"] },
+                    "open": { "type": "BOOLEAN", "description": "Set true to also open the Focus tab." }
+                },
+                "required": ["action"]
+            }
+        }),
+        json!({
+            "name": "notch_calendar",
+            "behavior": "BLOCKING",
+            "description": "List, add, toggle done, or delete NOVA Calendar events, tasks, and yearly special dates (BD/Anni).",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": { "type": "STRING", "enum": ["list", "add", "toggle_done", "delete"] },
+                    "id": { "type": "STRING" },
+                    "title": { "type": "STRING" },
+                    "date": { "type": "STRING", "description": "YYYY-MM-DD (defaults to today for add)." },
+                    "start": { "type": "STRING", "description": "Optional HH:MM." },
+                    "end": { "type": "STRING", "description": "Optional HH:MM." },
+                    "tag": { "type": "STRING" },
+                    "note": { "type": "STRING", "description": "Optional note or birth/start year for special dates." },
+                    "special": { "type": "BOOLEAN", "description": "True for yearly birthday/anniversary." },
+                    "icon": { "type": "STRING", "enum": ["bd", "anni", ""], "description": "Custom Catppuccin icon token for special dates." },
+                    "limit": { "type": "INTEGER" }
+                },
+                "required": ["action"]
+            }
+        }),
+        json!({
+            "name": "notch_monitor",
+            "behavior": "BLOCKING",
+            "description": "Inspect and control NOVA Monitor (CPU/RAM/GPU/Disk/Network stats, focus chart, 3m-24h history range, filter processes, pause/resume, NVMe SMART health, or send TERM/STOP/CONT to a non-protected user process).",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": { "type": "STRING", "enum": ["summary", "focus_metric", "set_range", "filter", "pause", "resume", "nvme_smart", "signal_process"] },
+                    "metric": { "type": "STRING", "enum": ["cpu", "memory", "disk", "network", "gpu", "overview"] },
+                    "range": { "type": "STRING", "enum": ["3m", "15m", "1h", "24h"] },
+                    "query": { "type": "STRING", "description": "Process name/PID filter." },
+                    "pid": { "type": "INTEGER" },
+                    "name": { "type": "STRING" },
+                    "signal": { "type": "STRING", "enum": ["term", "stop", "cont"] }
+                },
+                "required": ["action"]
+            }
+        }),
+        json!({
+            "name": "notch_utility",
+            "behavior": "BLOCKING",
+            "description": "Control NOVA Clipboard (list/search/copy/pin/delete/clear), Search (calc/query/run), and Agent/Chat quick actions (approve/deny/skip_question/new_chat/new_agent/switch_chat). ALWAYS ask permission before clip_clear and pass confirm=true only after approval.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "enum": ["clip_list", "clip_search", "clip_copy", "clip_pin", "clip_delete", "clip_clear", "calc", "search_query", "search_run", "approve", "deny", "skip_question", "new_chat", "new_agent", "switch_chat"]
+                    },
+                    "query": { "type": "STRING" },
+                    "filter": { "type": "STRING", "enum": ["all", "pinned", "images", "text"] },
+                    "index": { "type": "INTEGER", "description": "0-based clipboard item index." },
+                    "id": { "type": "STRING" },
+                    "title": { "type": "STRING" },
+                    "expression": { "type": "STRING", "description": "Math expression for calc." },
+                    "limit": { "type": "INTEGER" },
+                    "open": { "type": "BOOLEAN" },
+                    "confirm": { "type": "BOOLEAN", "description": "Required true for clip_clear after user confirms." }
+                },
+                "required": ["action"]
             }
         }),
         json!({
