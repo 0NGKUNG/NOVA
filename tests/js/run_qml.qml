@@ -4,6 +4,8 @@ import "../../shell/utils/CalendarLogic.js" as CalendarLogic
 import "../../shell/modules/island/agents/AgentMarkdownHtml.js" as AgentMarkdownHtml
 import "../../shell/modules/island/agents/AgentThemeUtils.js" as AgentThemeUtils
 import "../../shell/config/ConfigLoader.js" as ConfigLoader
+import "../../shell/modules/island/tasks/TaskModelBuilder.js" as TaskModelBuilder
+import "../../shell/modules/island/agents/AgentKeyRouter.js" as AgentKeyRouter
 import "suite.js" as Suite
 
 // Headless Qt 6 V4 JS unit test runner:
@@ -15,7 +17,9 @@ QtObject {
             CalendarLogic: CalendarLogic,
             AgentMarkdownHtml: AgentMarkdownHtml,
             AgentThemeUtils: AgentThemeUtils,
-            ConfigLoader: ConfigLoader
+            ConfigLoader: ConfigLoader,
+            TaskModelBuilder: TaskModelBuilder,
+            AgentKeyRouter: AgentKeyRouter
         });
         for (var i = 0; i < res.failures.length; i++) {
             console.error(res.failures[i]);

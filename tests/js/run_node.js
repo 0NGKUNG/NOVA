@@ -67,6 +67,22 @@ const mods = {
         "isLoopbackUrl",
         "expandHome",
         "mergeConfig"
+    ]),
+    TaskModelBuilder: loadPragmaModule("shell/modules/island/tasks/TaskModelBuilder.js", [
+        "numOr",
+        "formatCpu",
+        "formatRam",
+        "formatRateShort",
+        "formatRateOrZero",
+        "formatUptime",
+        "makeRow",
+        "sameRow",
+        "cmpRows",
+        "buildUnifiedRows"
+    ]),
+    AgentKeyRouter: loadPragmaModule("shell/modules/island/agents/AgentKeyRouter.js", [
+        "routeComposerKey",
+        "parseInitialQuery"
     ])
 };
 

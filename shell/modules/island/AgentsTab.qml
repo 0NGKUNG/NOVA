@@ -6,6 +6,7 @@ import "../../services"
 import "agents"
 import "agents/AgentSlashCatalog.js" as SlashCatalog
 import "agents/AgentThemeUtils.js" as U
+import "agents/AgentKeyRouter.js" as KeyRouter
 
 // Modular AGY Agent Cockpit coordinator:
 //   - Slim controller (~500L) delegating UI to lazy-loaded drawers & pure JS helpers.
@@ -554,105 +555,93 @@ Item {
         return true;
     }
 
-    function handleComposerKey(event, inputItem) {
-        // Ctrl+1..9 switches chat tabs inside the workspace
-        if ((event.modifiers & Qt.ControlModifier) && !(event.modifiers & Qt.AltModifier)) {
-            const aIdx = event.key - Qt.Key_1;
-            if (aIdx >= 0 && aIdx < 9) {
-                const sessions = AgentService.asList(AgentService.workspaceSessions);
-                if (aIdx < sessions.length) root.selectChatById(sessions[aIdx].conversationId);
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_V) {
-                root.handlePaste(inputItem);
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_O) {
-                root.showSteps = !root.showSteps;
-                root.showCliToast("Steps " + (root.showSteps ? "shown" : "hidden"));
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_N) {
-                root.startNewChat();
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_W) {
-                if (root.session) {
-                    AgentService.closeAgentSessionTab(root.session.conversationId);
-                    root.showCliToast("Closed chat");
-                }
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_C && root.session && root.isSessionLive && (!inputItem || inputItem.selectedText.length === 0)) {
-                AgentService.stopSession(root.session.conversationId);
-                root.showCliToast("Stopping agent…");
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_Up) {
-                feedView.scrollBy(-96);
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_Down) {
-                feedView.scrollBy(96);
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_PageUp) {
-                feedView.scrollPage(-1);
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_PageDown) {
-                feedView.scrollPage(1);
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_Home) {
-                feedView.scrollToTop();
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
-                const sessions = AgentService.asList(AgentService.workspaceSessions);
-                if (sessions.length > 0) {
-                    const delta = event.key === Qt.Key_Right ? 1 : -1;
-                    let cur = -1;
-                    if (!AgentService.isNewAgentChat && root.session) {
-                        for (let i = 0; i < sessions.length; i++) {
-                            if (sessions[i] && sessions[i].conversationId === root.session.conversationId) {
-                                cur = i;
-                                break;
-                            }
-                        }
-                    }
-                    const next = cur < 0
-                        ? (delta > 0 ? 0 : sessions.length - 1)
-                        : (cur + delta + sessions.length) % sessions.length;
-                    root.selectChatById(sessions[next].conversationId);
-                }
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_End) {
-                feedView.scrollToBottom();
-                event.accepted = true;
-                return;
-            }
-        }
+    function _normalizeQtKey(qtKey) {
+        if (qtKey >= Qt.Key_1 && qtKey <= Qt.Key_9) return String(qtKey - Qt.Key_0);
+        if (qtKey === Qt.Key_V) return "v";
+        if (qtKey === Qt.Key_O) return "o";
+        if (qtKey === Qt.Key_N) return "n";
+        if (qtKey === Qt.Key_W) return "w";
+        if (qtKey === Qt.Key_C) return "c";
+        if (qtKey === Qt.Key_Y) return "y";
+        if (qtKey === Qt.Key_A) return "a";
+        if (qtKey === Qt.Key_Up) return "Up";
+        if (qtKey === Qt.Key_Down) return "Down";
+        if (qtKey === Qt.Key_Left) return "Left";
+        if (qtKey === Qt.Key_Right) return "Right";
+        if (qtKey === Qt.Key_PageUp) return "PageUp";
+        if (qtKey === Qt.Key_PageDown) return "PageDown";
+        if (qtKey === Qt.Key_Home) return "Home";
+        if (qtKey === Qt.Key_End) return "End";
+        if (qtKey === Qt.Key_Tab) return "Tab";
+        if (qtKey === Qt.Key_Backtab) return "Backtab";
+        if (qtKey === Qt.Key_Escape) return "Escape";
+        if (qtKey === Qt.Key_Return || qtKey === Qt.Key_Enter) return "Return";
+        return "";
+    }
 
-        // Alt+Up / Alt+Down recalls prompt history like a terminal shell
-        if ((event.modifiers & Qt.AltModifier) && !(event.modifiers & Qt.ControlModifier)
-            && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
+    function handleComposerKey(event, inputItem) {
+        const res = KeyRouter.routeComposerKey({
+            key: root._normalizeQtKey(event.key),
+            ctrl: !!(event.modifiers & Qt.ControlModifier),
+            alt: !!(event.modifiers & Qt.AltModifier),
+            shift: !!(event.modifiers & Qt.ShiftModifier),
+            hasSelection: !!(inputItem && inputItem.selectedText.length > 0),
+            hasInputText: !!(inputItem && inputItem.text.length > 0),
+            cursorPosition: inputItem ? inputItem.cursorPosition : 0,
+            fileMenuOpen: root.fileMenuOpen,
+            slashMenuOpen: root.slashMenuOpen,
+            hasSessionApproval: !!root.sessionApproval,
+            isSessionLive: root.isSessionLive,
+            hasSession: !!root.session
+        });
+        if (!res.accepted) return;
+        event.accepted = true;
+
+        const a = res.action;
+        if (a === "select_session_index") {
+            const sessions = AgentService.asList(AgentService.workspaceSessions);
+            if (res.arg < sessions.length) root.selectChatById(sessions[res.arg].conversationId);
+        } else if (a === "paste") {
+            root.handlePaste(inputItem);
+        } else if (a === "toggle_steps") {
+            root.showSteps = !root.showSteps;
+            root.showCliToast("Steps " + (root.showSteps ? "shown" : "hidden"));
+        } else if (a === "new_chat") {
+            root.startNewChat();
+        } else if (a === "close_chat") {
+            if (root.session) {
+                AgentService.closeAgentSessionTab(root.session.conversationId);
+                root.showCliToast("Closed chat");
+            }
+        } else if (a === "stop_session") {
+            AgentService.stopSession(root.session.conversationId);
+            root.showCliToast("Stopping agent…");
+        } else if (a === "scroll_by") {
+            feedView.scrollBy(res.arg);
+        } else if (a === "scroll_page") {
+            feedView.scrollPage(res.arg);
+        } else if (a === "scroll_top") {
+            feedView.scrollToTop();
+        } else if (a === "scroll_bottom") {
+            feedView.scrollToBottom();
+        } else if (a === "cycle_session") {
+            const sessions = AgentService.asList(AgentService.workspaceSessions);
+            if (sessions.length > 0) {
+                let cur = -1;
+                if (!AgentService.isNewAgentChat && root.session) {
+                    for (let i = 0; i < sessions.length; i++) {
+                        if (sessions[i] && sessions[i].conversationId === root.session.conversationId) { cur = i; break; }
+                    }
+                }
+                const next = cur < 0
+                    ? (res.arg > 0 ? 0 : sessions.length - 1)
+                    : (cur + res.arg + sessions.length) % sessions.length;
+                root.selectChatById(sessions[next].conversationId);
+            }
+        } else if (a === "history_prev" || a === "history_next") {
             const hist = root.effectivePromptHistory();
             if (hist.length > 0) {
-                if (event.key === Qt.Key_Up) {
+                if (a === "history_prev") {
                     if (root.historyCursor === -1) {
                         root.historyDraft = composerDock.inputText;
                         root.historyCursor = hist.length - 1;
@@ -670,155 +659,84 @@ Item {
                     }
                 }
             }
-            event.accepted = true;
-            return;
-        }
-
-        // Alt+1..8 switches main Island tabs
-        if ((event.modifiers & Qt.AltModifier) && !(event.modifiers & Qt.ControlModifier)) {
-            const num = event.key - Qt.Key_1;
-            if (num >= 0 && num < 8 && typeof IslandState !== "undefined") {
-                IslandState.selectTabIndex(num);
-                event.accepted = true;
-                return;
-            }
-        }
-
-        // Shift+Tab cycles permission mode
-        if (event.key === Qt.Key_Backtab || (event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier))) {
+        } else if (a === "select_island_tab") {
+            if (typeof IslandState !== "undefined") IslandState.selectTabIndex(res.arg);
+        } else if (a === "cycle_permission") {
             AgentService.cyclePermission();
             root.showCliToast("Mode → " + root.activePermissionLabel);
-            event.accepted = true;
-            return;
-        }
-
-        // Escape inside composer
-        if (event.key === Qt.Key_Escape) {
+        } else if (a === "escape") {
             root.handleEscape();
-            event.accepted = true;
-            return;
-        }
-
-        // @file picker keyboard navigation
-        if (root.fileMenuOpen) {
+        } else if (a === "file_move") {
             const files = popovers.filePickerItems();
-            if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
-                if (files.length > 0) {
-                    root.fileSelectedIndex = Math.max(0, Math.min(files.length - 1, root.fileSelectedIndex + (event.key === Qt.Key_Down ? 1 : -1)));
-                }
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_Tab || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                if (files.length > 0 && root.fileSelectedIndex < files.length) {
-                    root.insertFileMention(files[root.fileSelectedIndex]);
-                } else {
-                    root.fileMenuOpen = false;
-                }
-                event.accepted = true;
-                return;
-            }
-        }
-
-        // Slash palette keyboard navigation
-        if (root.slashMenuOpen) {
+            if (files.length > 0) root.fileSelectedIndex = Math.max(0, Math.min(files.length - 1, root.fileSelectedIndex + res.arg));
+        } else if (a === "file_accept") {
+            const files = popovers.filePickerItems();
+            if (files.length > 0 && root.fileSelectedIndex < files.length) root.insertFileMention(files[root.fileSelectedIndex]);
+            else root.fileMenuOpen = false;
+        } else if (a === "slash_move") {
             const items = root.filteredSlashItems;
-            if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
-                if (items.length > 0) {
-                    root.slashSelectedIndex = Math.max(0, Math.min(items.length - 1, root.slashSelectedIndex + (event.key === Qt.Key_Down ? 1 : -1)));
-                }
-                event.accepted = true;
-                return;
+            if (items.length > 0) root.slashSelectedIndex = Math.max(0, Math.min(items.length - 1, root.slashSelectedIndex + res.arg));
+        } else if (a === "slash_complete") {
+            const items = root.filteredSlashItems;
+            if (items.length > 0 && root.slashSelectedIndex < items.length) {
+                root.setComposerText("/" + items[root.slashSelectedIndex].id + " ");
+                root.slashMenuOpen = false;
             }
-            if (event.key === Qt.Key_Tab) {
-                if (items.length > 0 && root.slashSelectedIndex < items.length) {
-                    root.setComposerText("/" + items[root.slashSelectedIndex].id + " ");
-                    root.slashMenuOpen = false;
-                }
-                event.accepted = true;
-                return;
+        } else if (a === "slash_execute") {
+            const items = root.filteredSlashItems;
+            if (items.length > 0 && root.slashSelectedIndex < items.length) {
+                root.executeSlashItem(items[root.slashSelectedIndex], "");
             }
-            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                if (items.length > 0 && root.slashSelectedIndex < items.length) {
-                    root.executeSlashItem(items[root.slashSelectedIndex], "");
-                }
-                event.accepted = true;
-                return;
-            }
-        }
-
-        // Quick approval hotkeys when composer empty
-        if (root.sessionApproval && inputItem && inputItem.text.length === 0) {
-            const aid = root.sessionApproval.id;
-            if (event.key === Qt.Key_Y) { MissionControlService.resolveApproval(aid, "allow", null); event.accepted = true; return; }
-            if (event.key === Qt.Key_A) { MissionControlService.resolveApproval(aid, "allow", "session"); event.accepted = true; return; }
-            if (event.key === Qt.Key_N) { MissionControlService.resolveApproval(aid, "deny", null); event.accepted = true; return; }
-        }
-
-        // Enter sends (Shift+Enter inserts newline)
-        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-            if (event.modifiers & Qt.ShiftModifier) return;
+        } else if (a === "approval_allow") {
+            MissionControlService.resolveApproval(root.sessionApproval.id, "allow", null);
+        } else if (a === "approval_allow_session") {
+            MissionControlService.resolveApproval(root.sessionApproval.id, "allow", "session");
+        } else if (a === "approval_deny") {
+            MissionControlService.resolveApproval(root.sessionApproval.id, "deny", null);
+        } else if (a === "submit") {
             root.submitComposer();
-            event.accepted = true;
-            return;
-        }
-
-        // Up arrow at start of empty composer jumps to context bar
-        if (event.key === Qt.Key_Up && (!inputItem || inputItem.cursorPosition === 0)) {
+        } else if (a === "focus_sub_bar") {
             IslandState.navZone = "sub";
-            event.accepted = true;
-            return;
         }
     }
 
     function applyInitialQuery() {
-        const q = String(IslandState.initialQuery || "").trim();
-        if (q.indexOf("agent:") !== 0) return;
-        const spec = q.slice(6);
+        const parsed = KeyRouter.parseInitialQuery(IslandState.initialQuery);
+        if (!parsed) return;
         IslandState.initialQuery = "";
 
-        if (spec === "model") { root.openPopover("model"); return; }
-        if (spec.indexOf("model:") === 0) {
-            const parts = spec.split(":");
+        if (parsed.kind === "model") { root.openPopover("model"); return; }
+        if (parsed.kind === "model_select") {
             root.openPopover("model");
-            if (parts.length >= 2) {
-                const idx = parseInt(parts[1], 10);
+            if (parsed.arg) {
+                const idx = parseInt(parsed.arg, 10);
                 if (!isNaN(idx) && idx >= 0 && idx < AgentService.agyModels.length) {
                     root.modelSelectedIndex = idx;
                     AgentService.selectModel(AgentService.agyModels[idx].id);
                 }
             }
-            if (parts.length >= 3) {
-                const z = parseInt(parts[2], 10);
+            if (parsed.subArg) {
+                const z = parseInt(parsed.subArg, 10);
                 if (!isNaN(z)) root.modelFocusZone = z;
             }
             return;
         }
-        if (spec === "effort") { root.openPopover("effort"); return; }
-        if (spec.indexOf("effort:") === 0) {
-            AgentService.setEffort(spec.slice(7));
+        if (parsed.kind === "effort") { root.openPopover("effort"); return; }
+        if (parsed.kind === "effort_set") {
+            AgentService.setEffort(parsed.arg);
             root.openPopover("effort");
             return;
         }
-        if (spec === "usage") { root.openPopover("usage"); return; }
-        if (spec === "project") { root.openPopover("project"); return; }
-        if (spec === "resume" || spec === "history") { root.openPopover("resume"); return; }
-        if (spec === "diff") { root.openPopover("diff"); return; }
-        if (spec === "rewind") { root.openRewind(-1); return; }
-        if (spec === "tasks" || spec === "rename" || spec === "agents" || spec === "add_dir" || spec === "artifact") {
-            root.openPopover(spec);
-            return;
-        }
-        if (spec.indexOf("admin:") === 0) { root.openAdmin(spec.slice(6)); return; }
-        if (spec === "admin") { root.openAdmin("mcp"); return; }
-        if (spec.indexOf("slash:") === 0) {
+        if (parsed.kind === "popover") { root.openPopover(parsed.arg); return; }
+        if (parsed.kind === "admin") { root.openAdmin(parsed.arg); return; }
+        if (parsed.kind === "slash") {
             root.closePopover();
             root._suppressTextTriggers = false;
-            composerDock.setInputText("/" + spec.slice(6));
-            root.onComposerTextChanged("/" + spec.slice(6));
+            composerDock.setInputText("/" + parsed.arg);
+            root.onComposerTextChanged("/" + parsed.arg);
             return;
         }
-        if (spec === "restore_orch") {
+        if (parsed.kind === "restore_orch") {
             for (let i = 0; i < AgentService.agyModels.length; i++) {
                 if (AgentService.agyModels[i] && AgentService.agyModels[i].orchestrator) {
                     AgentService.selectModel(AgentService.agyModels[i].id);
@@ -828,8 +746,8 @@ Item {
             root.closePopover();
             return;
         }
-        if (spec === "new") { root.startNewChat(); return; }
-        if (spec === "restore_session") {
+        if (parsed.kind === "new") { root.startNewChat(); return; }
+        if (parsed.kind === "restore_session") {
             AgentService.isNewAgentChat = false;
             root.closePopover();
             Qt.callLater(() => feedView.scrollToBottom());
