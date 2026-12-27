@@ -656,7 +656,11 @@ void emit_sample(const char *roots_arg, bool scan_gpu) {
     buf_init(&b, 32768);
     buf_str(&b, "{\"type\":\"sample\"");
     buf_append_scalars(&b, &sc, gpu_pct, gpu_total_vram_kb, true);
-    buf_printf(&b, ",\"threadsTotal\":%d,\"procsTotal\":%zu", threads_total, plen);
+    size_t user_procs = 0;
+    for (size_t i = 0; i < plen; i++) {
+        if (procs[i].rss_kb > 0) user_procs++;
+    }
+    buf_printf(&b, ",\"threadsTotal\":%d,\"procsTotal\":%zu", threads_total, user_procs);
     buf_append_core_pcts(&b, &sc);
     double eng_video = g_last_gpu_eng[1] + g_last_gpu_eng[2];
     if (eng_video > 100.0) eng_video = 100.0;
