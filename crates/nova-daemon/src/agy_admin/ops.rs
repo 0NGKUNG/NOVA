@@ -108,8 +108,8 @@ pub async fn run_agy_conversations_action(
     dry_run: bool,
     ids: &[String],
 ) -> Result<(String, AgyConversationStorageOverview), String> {
-    let cli = agy::resolve_cli_path()
-        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+    let cli =
+        agy::resolve_cli_path().ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
 
     let mut cli_args: Vec<String> = vec!["conversations".into()];
     match action {
@@ -209,8 +209,8 @@ pub async fn delete_agy_conversations(
     if unique_ids.is_empty() {
         return Err("At least one conversation ID is required.".into());
     }
-    let cli = agy::resolve_cli_path()
-        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+    let cli =
+        agy::resolve_cli_path().ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
 
     let mut deleted = Vec::new();
     let mut failed = Vec::new();
@@ -244,8 +244,8 @@ pub async fn manage_agy_remote_control(
     instance_name: Option<&str>,
     session_scoped: bool,
 ) -> Result<(String, AgyRemoteControlStatus), String> {
-    let cli = agy::resolve_cli_path()
-        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+    let cli =
+        agy::resolve_cli_path().ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
     let mut cli_args: Vec<String> = vec!["remote-control".into()];
     match action {
         "start" => {
@@ -273,8 +273,8 @@ pub async fn manage_agy_remote_control(
 }
 
 pub async fn read_agy_changelog() -> Result<String, String> {
-    let cli = agy::resolve_cli_path()
-        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+    let cli =
+        agy::resolve_cli_path().ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
     let out = run_agy_subcommand(&cli, &["changelog"], 12).await?;
     if out.chars().count() > 14_000 {
         let truncated: String = out.chars().take(14_000).collect();
@@ -285,8 +285,8 @@ pub async fn read_agy_changelog() -> Result<String, String> {
 }
 
 pub async fn run_agy_install() -> Result<String, String> {
-    let cli = agy::resolve_cli_path()
-        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+    let cli =
+        agy::resolve_cli_path().ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
     run_agy_subcommand(&cli, &["install"], 30).await
 }
 
@@ -300,7 +300,9 @@ pub fn validate_mic_serve_addr(addr: &str) -> Result<String, String> {
     };
     let host_lower = host.trim().to_ascii_lowercase();
     if host_lower != "127.0.0.1" && host_lower != "localhost" {
-        return Err("Mic-serve address must bind strictly to loopback (`127.0.0.1` or `localhost`)".into());
+        return Err(
+            "Mic-serve address must bind strictly to loopback (`127.0.0.1` or `localhost`)".into(),
+        );
     }
     let port: u16 = port_str
         .trim()
@@ -348,8 +350,8 @@ pub fn get_agy_mic_serve_status() -> AgyMicServeStatus {
 
 pub fn start_agy_mic_serve(addr: Option<&str>) -> Result<AgyMicServeStatus, String> {
     let clean_addr = validate_mic_serve_addr(addr.unwrap_or(""))?;
-    let cli = agy::resolve_cli_path()
-        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+    let cli =
+        agy::resolve_cli_path().ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
 
     let mut guard = managed_mic_serve_store().lock().unwrap();
     if let Some(ref mut existing) = *guard {
@@ -414,8 +416,8 @@ pub async fn ask_agy_btw(
     if clean_q.is_empty() {
         return Err("Question cannot be empty".into());
     }
-    let cli = agy::resolve_cli_path()
-        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+    let cli =
+        agy::resolve_cli_path().ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
 
     let mut cmd = silent_tokio_command(cli);
     agy::apply_no_browser_tokio_env(&mut cmd);
@@ -456,11 +458,21 @@ pub async fn ask_agy_btw(
     }
     if let Ok(val) = serde_json::from_str::<Value>(&stdout) {
         for key in ["response", "result", "text", "content"] {
-            if let Some(s) = val.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(s) = val
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 return Ok(s.to_string());
             }
         }
-        if let Some(s) = val.pointer("/command/data/response").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(s) = val
+            .pointer("/command/data/response")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             return Ok(s.to_string());
         }
     }
@@ -473,7 +485,10 @@ pub async fn ask_agy_btw(
 
 pub fn refresh_cached_custom_agents_from_cli() {
     if let Some(cli_path) = agy::resolve_cli_path() {
-        if let Ok(out) = crate::agents::silent_std_command(&cli_path).arg("agents").output() {
+        if let Ok(out) = crate::agents::silent_std_command(&cli_path)
+            .arg("agents")
+            .output()
+        {
             if out.status.success() {
                 let raw = String::from_utf8_lossy(&out.stdout);
                 let list: Vec<String> = raw
@@ -492,8 +507,8 @@ pub fn refresh_cached_custom_agents_from_cli() {
 
 /// Runs `agy.exe update` and refreshes the cached CLI version.
 pub async fn run_agy_cli_update() -> Result<(String, Option<String>), String> {
-    let cli = agy::resolve_cli_path()
-        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+    let cli =
+        agy::resolve_cli_path().ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
     let out = run_agy_subcommand(&cli, &["update"], 90).await?;
     let mut new_ver = cached_cli_version();
     if let Ok(v_out) = run_agy_subcommand(&cli, &["--version"], 8).await {

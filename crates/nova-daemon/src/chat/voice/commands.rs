@@ -55,7 +55,7 @@ pub enum JarvisCommand {
 fn normalize_spoken_command(raw: &str) -> String {
     raw.trim()
         .trim_start_matches('/')
-        .trim_end_matches(|c: char| matches!(c, '.' | '!' | '?' | ',' | '。'))
+        .trim_end_matches(['.', '!', '?', ',', '。'])
         .trim()
         .to_string()
 }
@@ -155,9 +155,7 @@ fn strip_polite_wrappers(raw: &str) -> String {
     for _ in 0..4 {
         let mut next_s: Option<String> = None;
         {
-            let trimmed = s
-                .trim()
-                .trim_end_matches(|c: char| matches!(c, '.' | '!' | '?' | ',' | '。'));
+            let trimmed = s.trim().trim_end_matches(['.', '!', '?', ',', '。']);
             let lower = trimmed.to_ascii_lowercase();
 
             for p in LEADING_EN {
@@ -276,13 +274,19 @@ fn parse_natural_record_phrase(text: &str) -> Option<JarvisCommand> {
             "note-record"
         };
         let mut title_tail = tail;
-        for lead in ["meeting", "minutes", "lecture", "note", "notes", "idea", "ideas", "draft", "memo", "outline", "this", "my", "the", "a", "for", "of", "about"] {
+        for lead in [
+            "meeting", "minutes", "lecture", "note", "notes", "idea", "ideas", "draft", "memo",
+            "outline", "this", "my", "the", "a", "for", "of", "about",
+        ] {
             let cur_low = title_tail.to_ascii_lowercase();
             if cur_low == lead {
                 title_tail = "";
                 break;
             }
-            if let Some(after) = cur_low.strip_prefix(lead).filter(|a| a.starts_with(char::is_whitespace)) {
+            if let Some(after) = cur_low
+                .strip_prefix(lead)
+                .filter(|a| a.starts_with(char::is_whitespace))
+            {
                 title_tail = title_tail[title_tail.len() - after.len()..].trim();
             }
         }
@@ -319,19 +323,42 @@ fn parse_natural_record_phrase(text: &str) -> Option<JarvisCommand> {
         if let Some(mut tail) = text.strip_prefix(prefix) {
             tail = tail.trim();
             // Avoid hijacking generic words starting with "อัด" like "อัดแน่น" or "อัดอั้น".
-            if prefix == "อัด" && !tail.is_empty() && !tail.starts_with("ประชุม") && !tail.starts_with("เลคเชอร์") && !tail.starts_with("คาบ") && !tail.starts_with("ไอเดีย") && !tail.starts_with("โน้ต") {
+            if prefix == "อัด"
+                && !tail.is_empty()
+                && !tail.starts_with("ประชุม")
+                && !tail.starts_with("เลคเชอร์")
+                && !tail.starts_with("คาบ")
+                && !tail.starts_with("ไอเดีย")
+                && !tail.starts_with("โน้ต")
+            {
                 continue;
             }
             let mode_id = forced_mode.unwrap_or_else(|| {
-                if tail.contains("ประชุม") || tail.to_ascii_lowercase().contains("meeting") {
+                if tail.contains("ประชุม") || tail.to_ascii_lowercase().contains("meeting")
+                {
                     "meeting-note"
-                } else if tail.contains("ไอเดีย") || tail.contains("ร่าง") || tail.to_ascii_lowercase().contains("idea") || tail.to_ascii_lowercase().contains("draft") {
+                } else if tail.contains("ไอเดีย")
+                    || tail.contains("ร่าง")
+                    || tail.to_ascii_lowercase().contains("idea")
+                    || tail.to_ascii_lowercase().contains("draft")
+                {
                     "idea-summary"
                 } else {
                     "note-record"
                 }
             });
-            for kw in ["การประชุม", "ประชุม", "เลคเชอร์", "คาบเรียน", "คาบ", "ไอเดีย", "เรื่อง", "ของ", "นี้", "ไว้"] {
+            for kw in [
+                "การประชุม",
+                "ประชุม",
+                "เลคเชอร์",
+                "คาบเรียน",
+                "คาบ",
+                "ไอเดีย",
+                "เรื่อง",
+                "ของ",
+                "นี้",
+                "ไว้",
+            ] {
                 if let Some(after) = tail.strip_prefix(kw) {
                     tail = after.trim();
                 }
@@ -482,16 +509,16 @@ pub fn parse_jarvis_command(raw: &str) -> JarvisCommand {
     }
 
     if head == "toggle" {
-        let mode_id = non_empty(rest_raw).and_then(|r| {
-            find_voice_mode(&r).map(|m| m.id)
-        });
+        let mode_id = non_empty(rest_raw).and_then(|r| find_voice_mode(&r).map(|m| m.id));
         return JarvisCommand::Toggle { mode_id };
     }
 
     if head == "autospeak" || head == "auto-speak" {
         match rest_raw.to_ascii_lowercase().as_str() {
             "on" | "true" | "1" | "enable" => return JarvisCommand::SetAutoSpeak { enabled: true },
-            "off" | "false" | "0" | "disable" => return JarvisCommand::SetAutoSpeak { enabled: false },
+            "off" | "false" | "0" | "disable" => {
+                return JarvisCommand::SetAutoSpeak { enabled: false }
+            }
             _ => return JarvisCommand::Status,
         }
     }
@@ -538,7 +565,10 @@ pub fn parse_jarvis_command(raw: &str) -> JarvisCommand {
             dispatch_command: false,
         };
     }
-    if matches!(head.as_str(), "draft" | "idea" | "idea-summary" | "memo" | "outline") {
+    if matches!(
+        head.as_str(),
+        "draft" | "idea" | "idea-summary" | "memo" | "outline"
+    ) {
         return JarvisCommand::StartRecord {
             mode_id: "idea-summary".to_string(),
             title: non_empty(rest_raw),
@@ -594,9 +624,7 @@ pub fn parse_jarvis_command(raw: &str) -> JarvisCommand {
             let after = lower.strip_prefix("live translate").unwrap_or("");
             clean[clean.len() - after.len()..].trim()
         };
-        let target = rest
-            .split_whitespace()
-            .find_map(parse_target_lang_alias);
+        let target = rest.split_whitespace().find_map(parse_target_lang_alias);
         return JarvisCommand::StartLive {
             mode_id: "translate".to_string(),
             topic: None,
@@ -605,7 +633,10 @@ pub fn parse_jarvis_command(raw: &str) -> JarvisCommand {
     }
 
     // Custom user-defined mode ID invoked directly (e.g. "/standup" or "standup")
-    if !rest_raw.contains('\n') && find_voice_mode(&head).is_some() && !matches!(head.as_str(), "note" | "ideas") {
+    if !rest_raw.contains('\n')
+        && find_voice_mode(&head).is_some()
+        && !matches!(head.as_str(), "note" | "ideas")
+    {
         if let Some(m) = find_voice_mode(&head) {
             if !m.built_in {
                 return match m.kind {
@@ -779,13 +810,19 @@ fn parse_record_target(tail: &str) -> JarvisCommand {
             title: non_empty(rest),
             dispatch_command: false,
         }
-    } else if matches!(lower_first.as_str(), "idea" | "ideas" | "draft" | "memo" | "idea-summary") {
+    } else if matches!(
+        lower_first.as_str(),
+        "idea" | "ideas" | "draft" | "memo" | "idea-summary"
+    ) {
         JarvisCommand::StartRecord {
             mode_id: "idea-summary".to_string(),
             title: non_empty(rest),
             dispatch_command: false,
         }
-    } else if matches!(lower_first.as_str(), "lecture" | "note" | "notes" | "note-record") {
+    } else if matches!(
+        lower_first.as_str(),
+        "lecture" | "note" | "notes" | "note-record"
+    ) {
         JarvisCommand::StartRecord {
             mode_id: "note-record".to_string(),
             title: non_empty(rest),
@@ -835,9 +872,7 @@ pub fn execute_jarvis_command<'a>(
     input: &'a str,
     thread_id: Option<String>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, String>> + Send + 'a>> {
-    Box::pin(async move {
-        execute_jarvis_command_inner(core, input, thread_id).await
-    })
+    Box::pin(async move { execute_jarvis_command_inner(core, input, thread_id).await })
 }
 
 async fn execute_jarvis_command_inner(
@@ -873,19 +908,27 @@ async fn execute_jarvis_command_inner(
                 serde_json::from_value(status["state"].clone()).unwrap_or(VoiceStateKind::Idle);
             match state {
                 VoiceStateKind::Recording => {
-                    let res = stop_and_process_recording(core, VoiceRecordStopRequest::default())
-                        .await?;
-                    Ok(json!({ "ok": true, "command": "stop", "stopped": "recording", "result": res }))
+                    let res =
+                        stop_and_process_recording(core, VoiceRecordStopRequest::default()).await?;
+                    Ok(
+                        json!({ "ok": true, "command": "stop", "stopped": "recording", "result": res }),
+                    )
                 }
                 VoiceStateKind::LiveTalk | VoiceStateKind::LiveTranslate => {
                     let stopped = stop_live_session(&core);
-                    Ok(json!({ "ok": true, "command": "stop", "stopped": "live", "didStop": stopped }))
+                    Ok(
+                        json!({ "ok": true, "command": "stop", "stopped": "live", "didStop": stopped }),
+                    )
                 }
                 VoiceStateKind::Speaking => {
                     let stopped = stop_tts(&core);
-                    Ok(json!({ "ok": true, "command": "stop", "stopped": "tts", "didStop": stopped }))
+                    Ok(
+                        json!({ "ok": true, "command": "stop", "stopped": "tts", "didStop": stopped }),
+                    )
                 }
-                _ => Ok(json!({ "ok": true, "command": "stop", "stopped": Value::Null, "message": "Nothing is currently active." })),
+                _ => Ok(
+                    json!({ "ok": true, "command": "stop", "stopped": Value::Null, "message": "Nothing is currently active." }),
+                ),
             }
         }
         JarvisCommand::Cancel => {

@@ -9,12 +9,10 @@
 //! - Streaming thoughts, text, tool steps, unified diffs, plans, and native image blocks
 
 use super::{
-    auto_summarize_group_steps, clean_user_prompt,
-    dedup_and_merge_focus_groups, diff_timestamps_ms, extract_artifact_metadata,
-    extract_focus_phrase, extract_plan_steps, format_tool_step, humanize_model_name,
-    normalize_path_key,
-    snapshot_logs_into_latest_turn, truncate_chars,
-    upsert_session_artifact, AppCore,
+    auto_summarize_group_steps, clean_user_prompt, dedup_and_merge_focus_groups,
+    diff_timestamps_ms, extract_artifact_metadata, extract_focus_phrase, extract_plan_steps,
+    format_tool_step, humanize_model_name, normalize_path_key, snapshot_logs_into_latest_turn,
+    truncate_chars, upsert_session_artifact, AppCore,
 };
 use crate::agents::acp::{
     extract_config_allowed_values, extract_config_current_value, pick_permission_option_id,
@@ -23,9 +21,8 @@ use crate::agents::acp::{
 };
 use crate::agents::{agy, AgentProvider};
 use crate::models::{
-    AgentSession, FileDiffPreview, FocusGroup,
-    HookRelayResponse, PendingApproval, PlanStepItem, SessionStep, SessionTurn,
-    SlashCommandItem, SubagentNode,
+    AgentSession, FileDiffPreview, FocusGroup, HookRelayResponse, PendingApproval, PlanStepItem,
+    SessionStep, SessionTurn, SlashCommandItem, SubagentNode,
 };
 use crate::risk::{assess_tool_risk, build_file_diff_preview, render_line_diff};
 use crate::system_tools::kill_owned_child_tree;
@@ -283,11 +280,7 @@ impl AppCore {
             let mut g = self.inner.lock().unwrap();
             let provider_key = req.provider.id().to_string();
             g.settings.last_used_agent_provider = Some(provider_key.clone());
-            let cfg = g
-                .settings
-                .agent_configs
-                .entry(provider_key)
-                .or_default();
+            let cfg = g.settings.agent_configs.entry(provider_key).or_default();
             cfg.last_used_model = Some(req.model.clone().unwrap_or_default());
             cfg.last_used_effort = Some(req.effort.clone().unwrap_or_default());
             cfg.last_used_permission = Some(req.permission_preset.clone());
@@ -1077,7 +1070,8 @@ impl AppCore {
                                 }
                                 g_th.push_str(&text);
                                 grp.thinking = Some(truncate_chars(&g_th, 4_000));
-                                grp.thinking_duration_ms = diff_timestamps_ms(&grp.started_at, &now);
+                                grp.thinking_duration_ms =
+                                    diff_timestamps_ms(&grp.started_at, &now);
                                 sess.phase = "thinking".into();
                                 sess.updated_at = now;
                                 accepted = true;
@@ -1292,8 +1286,8 @@ impl AppCore {
                                 let is_cmd = command_line.is_some()
                                     || kind.as_deref() == Some("execute")
                                     || matches!(tool_name.as_str(), "run_command" | "Bash");
-                                let completed_ts = matches!(norm_status, "done" | "error")
-                                    .then(|| now.clone());
+                                let completed_ts =
+                                    matches!(norm_status, "done" | "error").then(|| now.clone());
 
                                 // Freeze thinking duration on the active FocusGroup when the first tool starts
                                 if let Some(last_fg) = sess.focus_groups.last_mut() {
@@ -1710,7 +1704,6 @@ impl AppCore {
 
         self.broadcast_snapshot(Some("approval_needed"));
     }
-
 
     /// Gracefully recycles all idle warm `agy` ACP and legacy stream workers (e.g. after
     /// switching Google accounts or changing MCP/plugin config) without interrupting active turns.

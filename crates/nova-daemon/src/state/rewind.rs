@@ -9,9 +9,7 @@
 //!   workspace, reverts are scoped strictly to files touched by the undone turns.
 
 use super::git_utils::{find_git_repo_root, resolve_git_path, TempIndexGuard};
-use super::{
-    normalize_path_key, snapshot_logs_into_latest_turn, truncate_chars, AppCore,
-};
+use super::{normalize_path_key, snapshot_logs_into_latest_turn, truncate_chars, AppCore};
 use crate::agents::{silent_std_command, AgentProvider};
 use crate::models::{
     AgentSession, FileDiffPreview, SessionRewindPreview, SessionRewindResult, SessionTurn,
@@ -34,7 +32,8 @@ fn write_shadow_tree(repo_root: &Path) -> Result<String, String> {
     let tmp_idx = std::env::temp_dir().join(format!("nova-git-idx-{}", uuid::Uuid::new_v4()));
     let _guard = TempIndexGuard(tmp_idx.clone());
 
-    let real_index = resolve_git_path(repo_root, "index").unwrap_or_else(|| repo_root.join(".git").join("index"));
+    let real_index = resolve_git_path(repo_root, "index")
+        .unwrap_or_else(|| repo_root.join(".git").join("index"));
     if real_index.is_file() {
         let _ = fs::copy(&real_index, &tmp_idx);
     } else {
@@ -91,7 +90,10 @@ pub fn capture_turn_checkpoint(workspace: &Path) -> Option<TurnCheckpoint> {
                 .lines()
                 .filter_map(|line| {
                     let entry = line.get(3..)?.trim();
-                    let rel = entry.rsplit_once(" -> ").map(|(_, new_p)| new_p).unwrap_or(entry);
+                    let rel = entry
+                        .rsplit_once(" -> ")
+                        .map(|(_, new_p)| new_p)
+                        .unwrap_or(entry);
                     (!rel.is_empty()).then(|| rel.replace('\\', "/"))
                 })
                 .take(500)
@@ -475,7 +477,9 @@ fn compute_rewind_plan_locked(
         .ok_or_else(|| "Conversation not found".to_string())?;
 
     if !is_rewindable_cli_session(sess) {
-        return Err("Undo to this point supports Antigravity, Codex, and Claude Code CLI sessions.".into());
+        return Err(
+            "Undo to this point supports Antigravity, Codex, and Claude Code CLI sessions.".into(),
+        );
     }
     if sess.status == "active" || sess.status == "waiting_approval" {
         return Err("Wait for the active turn to finish (or stop it) before rewinding.".into());
@@ -491,7 +495,10 @@ fn compute_rewind_plan_locked(
     let undone_turns = &turns[turn_index..];
     let dropped_turns_count = undone_turns.len();
     let include_live_diffs = !uses_explicit_turns
-        || undone_turns.iter().last().is_some_and(|t| t.diffs.is_empty());
+        || undone_turns
+            .iter()
+            .last()
+            .is_some_and(|t| t.diffs.is_empty());
 
     let mut code_revert_method = "none".to_string();
     let mut files_to_revert = Vec::new();
@@ -628,7 +635,11 @@ impl AppCore {
 
         // 2. Optionally revert files on disk outside state lock
         let (reverted_files, deleted_files, skipped_files) = if revert_code {
-            match (plan.preview.code_revert_method.as_str(), plan.repo_root.as_deref(), plan.checkpoint_tree.as_deref()) {
+            match (
+                plan.preview.code_revert_method.as_str(),
+                plan.repo_root.as_deref(),
+                plan.checkpoint_tree.as_deref(),
+            ) {
                 ("git_checkpoint", Some(repo), Some(tree)) => restore_files_from_git_tree(
                     repo,
                     tree,
@@ -721,7 +732,8 @@ impl AppCore {
             sess.status = "idle".to_string();
             sess.phase = "done".to_string();
             sess.updated_at = now;
-            sess.rewind_context_prompt = build_rewind_context_prompt(&sess.workspace_name, &sess.turns);
+            sess.rewind_context_prompt =
+                build_rewind_context_prompt(&sess.workspace_name, &sess.turns);
         }
 
         for pid in pids_to_kill {
@@ -761,7 +773,8 @@ mod tests {
     use crate::models::FocusGroup;
 
     #[test]
-    fn git_shadow_checkpoint_captures_and_restores_modified_and_added_files_without_touching_real_index() {
+    fn git_shadow_checkpoint_captures_and_restores_modified_and_added_files_without_touching_real_index(
+    ) {
         let tmp = std::env::temp_dir().join(format!("nova-rewind-git-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&tmp).unwrap();
 
@@ -803,16 +816,23 @@ mod tests {
         assert_eq!(to_rev, vec!["app.txt".to_string()]);
         assert_eq!(to_del, vec!["new_file.txt".to_string()]);
 
-        let (reverted, deleted, skipped) = restore_files_from_git_tree(&tmp, &tree, &to_rev, &to_del);
+        let (reverted, deleted, skipped) =
+            restore_files_from_git_tree(&tmp, &tree, &to_rev, &to_del);
         assert_eq!(reverted, vec!["app.txt".to_string()]);
         assert_eq!(deleted, vec!["new_file.txt".to_string()]);
         assert!(skipped.is_empty());
-        assert_eq!(fs::read_to_string(tmp.join("app.txt")).unwrap(), "v1 original\n");
+        assert_eq!(
+            fs::read_to_string(tmp.join("app.txt")).unwrap(),
+            "v1 original\n"
+        );
         assert!(!tmp.join("new_file.txt").exists());
 
         // Real git staged index change must still be staged cleanly
         let status = git_ok(&["status", "--porcelain"]);
-        assert!(status.contains("M  staged_keep.txt"), "status was: {status}");
+        assert!(
+            status.contains("M  staged_keep.txt"),
+            "status was: {status}"
+        );
 
         let _ = fs::remove_dir_all(&tmp);
     }
@@ -974,7 +994,13 @@ mod tests {
             worktree: None,
         };
 
-        assert!(is_rewindable_cli_session(&base_session(Some(AgentProvider::Agy), "agy")));
-        assert!(!is_rewindable_cli_session(&base_session(None, "Antigravity App")));
+        assert!(is_rewindable_cli_session(&base_session(
+            Some(AgentProvider::Agy),
+            "agy"
+        )));
+        assert!(!is_rewindable_cli_session(&base_session(
+            None,
+            "Antigravity App"
+        )));
     }
 }

@@ -175,9 +175,15 @@ pub(super) async fn api_session_rewind_preview(
     let idx = req.turn_index;
     let res = tokio::task::spawn_blocking(move || core.preview_session_rewind(&cid, idx)).await;
     match res {
-        Ok(Ok(preview)) => (StatusCode::OK, Json(json!({ "ok": true, "preview": preview }))),
+        Ok(Ok(preview)) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "preview": preview })),
+        ),
         Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
-        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, format!("Rewind preview failed: {e}")),
+        Err(e) => err_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Rewind preview failed: {e}"),
+        ),
     }
 }
 
@@ -200,9 +206,15 @@ pub(super) async fn api_session_rewind(
     let res =
         tokio::task::spawn_blocking(move || core.rewind_session_to_turn(&cid, idx, revert)).await;
     match res {
-        Ok(Ok(result)) => (StatusCode::OK, Json(json!({ "ok": true, "result": result }))),
+        Ok(Ok(result)) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "result": result })),
+        ),
         Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
-        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, format!("Session rewind failed: {e}")),
+        Err(e) => err_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Session rewind failed: {e}"),
+        ),
     }
 }
 

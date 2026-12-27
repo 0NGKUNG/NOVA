@@ -1,6 +1,6 @@
+pub(crate) mod agents;
 pub(crate) mod agy_admin;
 pub(crate) mod agy_hooks;
-pub(crate) mod agents;
 pub(crate) mod chat;
 pub(crate) mod fs_utils;
 pub(crate) mod models;

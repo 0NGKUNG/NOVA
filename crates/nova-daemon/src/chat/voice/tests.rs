@@ -46,7 +46,10 @@ fn parses_jarvis_commands_including_natural_and_thai_phrases() {
     assert_eq!(parse_jarvis_command("Stop."), JarvisCommand::Stop);
     assert_eq!(parse_jarvis_command("หยุด"), JarvisCommand::Stop);
     assert_eq!(parse_jarvis_command("cancel"), JarvisCommand::Cancel);
-    assert_eq!(parse_jarvis_command("read"), JarvisCommand::Speak { text: None });
+    assert_eq!(
+        parse_jarvis_command("read"),
+        JarvisCommand::Speak { text: None }
+    );
     assert_eq!(
         parse_jarvis_command("speak Hello NOVA"),
         JarvisCommand::Speak {
@@ -151,11 +154,17 @@ fn parses_jarvis_commands_including_natural_and_thai_phrases() {
             target_language_code: Some("en".to_string()),
         }
     );
-    assert_eq!(parse_jarvis_command("that's all, thanks"), JarvisCommand::Stop);
+    assert_eq!(
+        parse_jarvis_command("that's all, thanks"),
+        JarvisCommand::Stop
+    );
     assert_eq!(parse_jarvis_command("hang up please"), JarvisCommand::Stop);
     assert_eq!(parse_jarvis_command("พอแล้วค่ะ"), JarvisCommand::Stop);
     assert_eq!(parse_jarvis_command("ปิดสายได้เลย"), JarvisCommand::Stop);
-    assert_eq!(parse_jarvis_command("ยกเลิกอัดเสียงหน่อย"), JarvisCommand::Cancel);
+    assert_eq!(
+        parse_jarvis_command("ยกเลิกอัดเสียงหน่อย"),
+        JarvisCommand::Cancel
+    );
     assert_eq!(parse_jarvis_command("never mind"), JarvisCommand::Cancel);
 
     // Non-command questions must still go to Chat
@@ -186,7 +195,10 @@ fn builds_transcribe_tts_and_live_payloads_matching_v1beta_schemas() {
     );
     assert_eq!(smart["model"], DEFAULT_TRANSCRIBE_MODEL);
     assert_eq!(smart["background"], true);
-    assert_eq!(smart["generation_config"]["transcription_config"]["mode"], "smart");
+    assert_eq!(
+        smart["generation_config"]["transcription_config"]["mode"],
+        "smart"
+    );
     assert_eq!(
         smart["generation_config"]["transcription_config"]["custom_vocabulary"],
         json!(["Hyprland", "NOVA"])
@@ -210,15 +222,17 @@ fn builds_transcribe_tts_and_live_payloads_matching_v1beta_schemas() {
     let tts = build_tts_body(DEFAULT_TTS_MODEL, "สวัสดีครับ", "Kore", Some("calm"));
     assert_eq!(tts["model"], DEFAULT_TTS_MODEL);
     assert_eq!(tts["response_format"]["type"], "audio");
-    assert_eq!(tts["generation_config"]["speech_config"][0]["voice"], "Kore");
+    assert_eq!(
+        tts["generation_config"]["speech_config"][0]["voice"],
+        "Kore"
+    );
     assert_eq!(
         tts["input"][0]["content"][0]["annotations"][0]["type"],
         "speech_metadata"
     );
 
     let quiz_mode = find_voice_mode("quiz").expect("quiz built-in exists");
-    let quiz_tok =
-        build_ephemeral_token_body(&quiz_mode, Some("Graphs"), None, None, 20).unwrap();
+    let quiz_tok = build_ephemeral_token_body(&quiz_mode, Some("Graphs"), None, None, 20).unwrap();
     assert_eq!(quiz_tok["uses"], 1);
     assert_eq!(
         quiz_tok["bidiGenerateContentSetup"]["model"],
@@ -234,8 +248,7 @@ fn builds_transcribe_tts_and_live_payloads_matching_v1beta_schemas() {
     );
 
     let trans_mode = find_voice_mode("translate").expect("translate built-in exists");
-    let trans_setup =
-        build_live_setup_object(&trans_mode, None, Some("th"), Some("Kore")).unwrap();
+    let trans_setup = build_live_setup_object(&trans_mode, None, Some("th"), Some("Kore")).unwrap();
     assert_eq!(trans_setup["model"], "models/gemini-4-live-translate");
     // speechConfig must be a sibling of translationConfig inside generationConfig
     assert_eq!(
@@ -246,7 +259,8 @@ fn builds_transcribe_tts_and_live_payloads_matching_v1beta_schemas() {
         .get("speechConfig")
         .is_none());
     assert_eq!(
-        trans_setup["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"],
+        trans_setup["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]
+            ["voiceName"],
         "Kore"
     );
 }
@@ -260,7 +274,10 @@ fn extracts_text_audio_and_live_server_messages() {
             { "type": "model_output", "content": [{ "type": "text", "text": "Line 2" }] }
         ]
     });
-    assert_eq!(extract_interaction_output_text(&text_resp), "Line 1\nLine 2");
+    assert_eq!(
+        extract_interaction_output_text(&text_resp),
+        "Line 1\nLine 2"
+    );
 
     let audio_resp = json!({
         "steps": [
@@ -298,7 +315,9 @@ fn extracts_text_audio_and_live_server_messages() {
     assert!(evs.contains(&ParsedLiveEvent::InputTranscript("Hi ".to_string())));
     assert!(evs.contains(&ParsedLiveEvent::OutputTranscript("Hello!".to_string())));
     assert!(evs.contains(&ParsedLiveEvent::TurnComplete));
-    assert!(evs.iter().any(|e| matches!(e, ParsedLiveEvent::Usage(u) if u["totalTokenCount"] == 1500)));
+    assert!(evs
+        .iter()
+        .any(|e| matches!(e, ParsedLiveEvent::Usage(u) if u["totalTokenCount"] == 1500)));
 }
 
 #[test]
@@ -321,7 +340,7 @@ fn parses_wav_duration_including_extra_chunks_and_validates_ids() {
     wav.extend_from_slice(&16u16.to_le_bytes()); // bits
     wav.extend_from_slice(b"data");
     wav.extend_from_slice(&64000u32.to_le_bytes());
-    wav.extend(std::iter::repeat(0u8).take(64000));
+    wav.extend(std::iter::repeat_n(0u8, 64000));
 
     let dur = parse_wav_duration_bytes(&wav).expect("valid wav duration");
     assert!((dur - 2.0).abs() < 0.001);
@@ -341,7 +360,10 @@ fn parses_wav_duration_including_extra_chunks_and_validates_ids() {
     let lvl = compute_pcm16_level(&[loud[0], loud[1], loud[0], loud[1]]);
     assert!(lvl > 0.5 && lvl <= 1.0);
     let hiss = 250i16.to_le_bytes(); // quiet room hiss below noise floor
-    assert_eq!(compute_pcm16_level(&[hiss[0], hiss[1], hiss[0], hiss[1]]), 0.0);
+    assert_eq!(
+        compute_pcm16_level(&[hiss[0], hiss[1], hiss[0], hiss[1]]),
+        0.0
+    );
     assert_eq!(
         pick_clean_mic_from_pactl("61\talsa_input.mic\tPipeWire\n70\tnova_voice_clean\tPipeWire\n"),
         Some("nova_voice_clean".to_string())
@@ -351,7 +373,9 @@ fn parses_wav_duration_including_extra_chunks_and_validates_ids() {
         Some("rnnoise_source".to_string())
     );
     assert_eq!(
-        pick_echo_cancel_sink_from_pactl("42\tnova_voice_echo_ref\tPipeWire\n72\talsa_output.speaker\tPipeWire\n"),
+        pick_echo_cancel_sink_from_pactl(
+            "42\tnova_voice_echo_ref\tPipeWire\n72\talsa_output.speaker\tPipeWire\n"
+        ),
         Some("nova_voice_echo_ref".to_string())
     );
     assert_eq!(
@@ -359,11 +383,12 @@ fn parses_wav_duration_including_extra_chunks_and_validates_ids() {
         None
     );
     // Silence returns all-zero spectrum bands (bars stay flat on idle).
-    assert_eq!(compute_pcm16_bands(&[0u8; 1024], 16000.0), [0u16; LIVE_BAND_COUNT]);
+    assert_eq!(
+        compute_pcm16_bands(&[0u8; 1024], 16000.0),
+        [0u16; LIVE_BAND_COUNT]
+    );
     assert_eq!(compute_pcm16_rms(&[0u8; 1024]), 0.0);
-    let loud_pcm: Vec<u8> = (0..160)
-        .flat_map(|_| (12000i16).to_le_bytes())
-        .collect();
+    let loud_pcm: Vec<u8> = (0..160).flat_map(|_| (12000i16).to_le_bytes()).collect();
     assert!(compute_pcm16_rms(&loud_pcm) > 0.35);
     // Pure low tone (187 Hz) drives center-inner bass bands much higher than outer treble bands.
     let mut low_pcm = Vec::with_capacity(1024);
@@ -380,7 +405,10 @@ fn parses_wav_duration_including_extra_chunks_and_validates_ids() {
         high_pcm.extend_from_slice(&((s * 16000.0) as i16).to_le_bytes());
     }
     let high_bands = compute_pcm16_bands(&high_pcm, 16000.0);
-    assert!(high_bands[0] > high_bands[8] + 200, "high_bands={high_bands:?}");
+    assert!(
+        high_bands[0] > high_bands[8] + 200,
+        "high_bands={high_bands:?}"
+    );
     let wrapped = wrap_pcm16_as_wav(&[0u8; 48000], 24000);
     assert!((parse_wav_duration_bytes(&wrapped).unwrap() - 1.0).abs() < 0.001);
     assert!(find_voice_mode("live").is_some());
@@ -405,7 +433,10 @@ fn parses_wav_duration_including_extra_chunks_and_validates_ids() {
     );
     let live_mode = find_voice_mode("live").expect("live built-in exists");
     let live_setup = build_live_setup_object(&live_mode, None, None, None).unwrap();
-    assert_eq!(live_setup["contextWindowCompression"]["triggerTokens"], 12000);
+    assert_eq!(
+        live_setup["contextWindowCompression"]["triggerTokens"],
+        12000
+    );
     assert_eq!(
         live_setup["contextWindowCompression"]["slidingWindow"]["targetTokens"],
         4000
@@ -426,7 +457,10 @@ fn parses_wav_duration_including_extra_chunks_and_validates_ids() {
     assert!(decls.iter().any(|d| d["name"] == "get_notch_state"));
     assert!(decls.iter().any(|d| d["name"] == "stop_session"));
     assert_eq!(normalize_notch_page("", false).unwrap(), "current");
-    assert_eq!(normalize_notch_page("notifications", false).unwrap(), "notifs");
+    assert_eq!(
+        normalize_notch_page("notifications", false).unwrap(),
+        "notifs"
+    );
     assert_eq!(normalize_notch_page("calendar", false).unwrap(), "calendar");
     assert_eq!(normalize_notch_page("clipboard", false).unwrap(), "clip");
     assert_eq!(normalize_notch_page("tasks", false).unwrap(), "apps");
@@ -453,13 +487,34 @@ fn parses_wav_duration_including_extra_chunks_and_validates_ids() {
         "hl.dsp.send_shortcut({ mods = \"CTRL\", key = \"w\", window = \"address:0xabc123\" })"
     );
     assert!(build_hypr_close_lua(Some("0x1); os.execute('x')")).is_err());
-    assert_eq!(resolve_workspace_target(&json!({ "workspace": 3 })).unwrap(), "3");
-    assert_eq!(resolve_workspace_target(&json!({ "direction": "next" })).unwrap(), "e+1");
-    assert_eq!(resolve_workspace_target(&json!({ "direction": "previous" })).unwrap(), "e-1");
-    assert_eq!(build_hypr_workspace_lua("3", false), "hl.dsp.focus({ workspace = 3 })");
-    assert_eq!(build_hypr_workspace_lua("e+1", false), "hl.dsp.focus({ workspace = \"e+1\" })");
-    assert_eq!(build_hypr_workspace_lua("2", true), "hl.dsp.window.move({ workspace = 2 })");
-    assert_eq!(compute_free_workspaces(&[1, 2, 3]), vec![4, 5, 6, 7, 8, 9, 10]);
+    assert_eq!(
+        resolve_workspace_target(&json!({ "workspace": 3 })).unwrap(),
+        "3"
+    );
+    assert_eq!(
+        resolve_workspace_target(&json!({ "direction": "next" })).unwrap(),
+        "e+1"
+    );
+    assert_eq!(
+        resolve_workspace_target(&json!({ "direction": "previous" })).unwrap(),
+        "e-1"
+    );
+    assert_eq!(
+        build_hypr_workspace_lua("3", false),
+        "hl.dsp.focus({ workspace = 3 })"
+    );
+    assert_eq!(
+        build_hypr_workspace_lua("e+1", false),
+        "hl.dsp.focus({ workspace = \"e+1\" })"
+    );
+    assert_eq!(
+        build_hypr_workspace_lua("2", true),
+        "hl.dsp.window.move({ workspace = 2 })"
+    );
+    assert_eq!(
+        compute_free_workspaces(&[1, 2, 3]),
+        vec![4, 5, 6, 7, 8, 9, 10]
+    );
     assert!(resolve_workspace_target(&json!({ "workspace": 99 })).is_err());
     assert_eq!(
         build_open_target_url(&json!({ "site": "youtube" })).unwrap(),
@@ -474,9 +529,15 @@ fn parses_wav_duration_including_extra_chunks_and_validates_ids() {
     let trans_setup = build_live_setup_object(&trans_mode, None, Some("th"), None).unwrap();
     assert!(trans_setup.get("tools").is_none());
     assert!(resolve_safe_app_binary("rm -rf /").is_none());
-    assert!(crate::chat::storage::is_valid_secret_provider("gemini_free"));
+    assert!(crate::chat::storage::is_valid_secret_provider(
+        "gemini_free"
+    ));
     assert!(is_gemini_quota_error("HTTP 429 Too Many Requests"));
     assert!(is_gemini_quota_error("RESOURCE_EXHAUSTED: quota exceeded"));
-    assert!(is_gemini_quota_error("Live session rejected during setup: WS 1008 quota"));
-    assert!(!is_gemini_quota_error("API key not valid. Please pass a valid API key."));
+    assert!(is_gemini_quota_error(
+        "Live session rejected during setup: WS 1008 quota"
+    ));
+    assert!(!is_gemini_quota_error(
+        "API key not valid. Please pass a valid API key."
+    ));
 }

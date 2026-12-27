@@ -2,8 +2,8 @@ use super::modes::{
     validate_language_code, VoiceModePreset, DEFAULT_LIVE_MODEL, DEFAULT_LIVE_TRANSLATE_MODEL,
     DEFAULT_TRANSCRIBE_MODEL, DEFAULT_TTS_MODEL, DEFAULT_TTS_VOICE,
 };
-use crate::chat::storage::load_secrets_map;
 use crate::chat::sse::extract_api_error_message;
+use crate::chat::storage::load_secrets_map;
 use base64::Engine;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -304,6 +304,7 @@ pub fn extract_interaction_output_text(resp: &Value) -> String {
 }
 
 /// Transcribes a single audio file (must be ≤15 min when `diarization` is true).
+#[allow(clippy::too_many_arguments)]
 pub async fn transcribe_audio_file(
     client: &reqwest::Client,
     api_key: &str,
@@ -421,7 +422,9 @@ pub async fn transcribe_audio_file(
                 return Err(format!("Transcription failed: {err}"));
             }
             if status != "completed" {
-                return Err(format!("Transcription did not complete (status: {status})."));
+                return Err(format!(
+                    "Transcription did not complete (status: {status})."
+                ));
             }
         }
 
@@ -693,7 +696,8 @@ pub async fn create_live_ephemeral_token(
     voice: Option<&str>,
     expire_minutes: i64,
 ) -> Result<Value, String> {
-    let body = build_ephemeral_token_body(mode, topic, target_language_code, voice, expire_minutes)?;
+    let body =
+        build_ephemeral_token_body(mode, topic, target_language_code, voice, expire_minutes)?;
     let resp = client
         .post(format!("{GEMINI_API_BASE}/v1beta/auth_tokens"))
         .header("x-goog-api-key", api_key)

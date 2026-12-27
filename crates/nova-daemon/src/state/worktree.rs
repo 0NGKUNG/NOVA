@@ -29,7 +29,10 @@ fn normalize_path_str(raw: &str) -> String {
         .strip_prefix(r"\\?\")
         .or_else(|| trimmed.strip_prefix("//?/"))
         .unwrap_or(trimmed);
-    let unified = stripped.replace('\\', "/").trim_end_matches('/').to_string();
+    let unified = stripped
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_string();
     if cfg!(windows) {
         unified.to_lowercase()
     } else {
@@ -58,8 +61,7 @@ pub fn is_nova_worktree_path(path: &str) -> bool {
     let root = nova_worktrees_root();
     let cand = normalize_path_str(path);
     let root_norm = normalize_path_str(&root.to_string_lossy());
-    if !root_norm.is_empty() && (cand == root_norm || cand.starts_with(&format!("{root_norm}/")))
-    {
+    if !root_norm.is_empty() && (cand == root_norm || cand.starts_with(&format!("{root_norm}/"))) {
         return true;
     }
     cand.contains("/nova/worktrees/")
@@ -211,7 +213,10 @@ pub fn create_session_worktree_in(
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|b| !b.is_empty() && b != "HEAD");
 
-    let rel_subdir = match (fs::canonicalize(workspace_dir), fs::canonicalize(&repo_root)) {
+    let rel_subdir = match (
+        fs::canonicalize(workspace_dir),
+        fs::canonicalize(&repo_root),
+    ) {
         (Ok(ws_canon), Ok(repo_canon)) => ws_canon
             .strip_prefix(&repo_canon)
             .ok()
@@ -224,7 +229,12 @@ pub fn create_session_worktree_in(
     let ref_check = silent_std_command("git")
         .arg("-C")
         .arg(&repo_root)
-        .args(["show-ref", "--verify", "--quiet", &format!("refs/heads/{branch}")])
+        .args([
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ])
         .output();
     if ref_check.is_ok_and(|o| o.status.success()) {
         let suffix = &uuid::Uuid::new_v4().simple().to_string()[..4];
@@ -397,11 +407,20 @@ pub(crate) fn inspect_worktree_diff_for_info(
     let commits_ahead = silent_std_command("git")
         .arg("-C")
         .arg(&wt_root)
-        .args(["rev-list", "--count", &format!("{}..HEAD", info.base_commit)])
+        .args([
+            "rev-list",
+            "--count",
+            &format!("{}..HEAD", info.base_commit),
+        ])
         .output()
         .ok()
         .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<usize>().ok())
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .parse::<usize>()
+                .ok()
+        })
         .unwrap_or(0);
 
     let dirty_files = silent_std_command("git")
@@ -497,14 +516,18 @@ fn git_has_identity(dir: &Path) -> bool {
         .args(["config", "user.name"])
         .output()
         .ok()
-        .is_some_and(|o| o.status.success() && !String::from_utf8_lossy(&o.stdout).trim().is_empty());
+        .is_some_and(|o| {
+            o.status.success() && !String::from_utf8_lossy(&o.stdout).trim().is_empty()
+        });
     let email_ok = silent_std_command("git")
         .arg("-C")
         .arg(dir)
         .args(["config", "user.email"])
         .output()
         .ok()
-        .is_some_and(|o| o.status.success() && !String::from_utf8_lossy(&o.stdout).trim().is_empty());
+        .is_some_and(|o| {
+            o.status.success() && !String::from_utf8_lossy(&o.stdout).trim().is_empty()
+        });
     name_ok && email_ok
 }
 
@@ -512,7 +535,12 @@ fn git_commit_with_fallback(dir: &Path, message: &str) -> Result<(), String> {
     let mut cmd = silent_std_command("git");
     cmd.arg("-C").arg(dir);
     if !git_has_identity(dir) {
-        cmd.args(["-c", "user.name=NOVA Worktree", "-c", "user.email=nova@local"]);
+        cmd.args([
+            "-c",
+            "user.name=NOVA Worktree",
+            "-c",
+            "user.email=nova@local",
+        ]);
     }
     let out = cmd
         .args(["commit", "-m", message])
@@ -558,7 +586,9 @@ pub(crate) fn merge_worktree_core(
             .output()
             .map_err(|e| format!("Failed building worktree patch: {e}"))?;
         if !patch_out.status.success() {
-            return Err(String::from_utf8_lossy(&patch_out.stderr).trim().to_string());
+            return Err(String::from_utf8_lossy(&patch_out.stderr)
+                .trim()
+                .to_string());
         }
         if patch_out.stdout.is_empty() {
             summary_msg = format!("No file changes in worktree {}.", info.branch);
@@ -581,7 +611,9 @@ pub(crate) fn merge_worktree_core(
                 .wait_with_output()
                 .map_err(|e| format!("Failed waiting for git apply: {e}"))?;
             if !apply_out.status.success() {
-                let err = String::from_utf8_lossy(&apply_out.stderr).trim().to_string();
+                let err = String::from_utf8_lossy(&apply_out.stderr)
+                    .trim()
+                    .to_string();
                 return Err(format!(
                     "Could not cleanly apply worktree patch (worktree preserved): {err}"
                 ));
@@ -636,8 +668,12 @@ pub(crate) fn merge_worktree_core(
                 .arg(repo_root)
                 .args(["reset", "--merge"])
                 .output();
-            let err = String::from_utf8_lossy(&merge_out.stderr).trim().to_string();
-            let out_s = String::from_utf8_lossy(&merge_out.stdout).trim().to_string();
+            let err = String::from_utf8_lossy(&merge_out.stderr)
+                .trim()
+                .to_string();
+            let out_s = String::from_utf8_lossy(&merge_out.stdout)
+                .trim()
+                .to_string();
             let detail = if err.is_empty() { out_s } else { err };
             return Err(format!(
                 "Squash merge hit conflicts (worktree preserved): {detail}"
@@ -734,13 +770,8 @@ impl AppCore {
             let _ = kill_owned_child_tree(p);
         }
 
-        let message = merge_worktree_core(
-            &info,
-            mode,
-            commit_message,
-            cleanup,
-            &nova_worktrees_root(),
-        )?;
+        let message =
+            merge_worktree_core(&info, mode, commit_message, cleanup, &nova_worktrees_root())?;
 
         {
             let mut g = self.inner.lock().unwrap();
@@ -868,10 +899,10 @@ mod tests {
     #[test]
     fn create_and_diff_session_worktree_isolates_edits_from_main_repo() {
         let repo = init_temp_git_repo("isolate");
-        let wt_base = repo.parent().unwrap().join(format!(
-            "nova-wt-base-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
+        let wt_base = repo
+            .parent()
+            .unwrap()
+            .join(format!("nova-wt-base-{}", uuid::Uuid::new_v4().simple()));
         fs::create_dir_all(&wt_base).unwrap();
 
         let wt1 = create_session_worktree_in(&repo, Some("feat/agent one"), &wt_base).unwrap();
@@ -889,13 +920,22 @@ mod tests {
         fs::write(wt1_path.join("README.md"), "hello\nfrom wt1\n").unwrap();
         fs::write(wt1_path.join("new_file.txt"), "brand new\n").unwrap();
 
-        assert_eq!(fs::read_to_string(repo.join("README.md")).unwrap(), "hello\n");
+        assert_eq!(
+            fs::read_to_string(repo.join("README.md")).unwrap(),
+            "hello\n"
+        );
         assert!(!repo.join("new_file.txt").exists());
 
         let diff = inspect_worktree_diff_for_info("conv-1", &wt1).unwrap();
         assert_eq!(diff.files.len(), 2);
-        assert!(diff.files.iter().any(|f| f.path == "README.md" && f.status == "modified"));
-        assert!(diff.files.iter().any(|f| f.path == "new_file.txt" && f.status == "added"));
+        assert!(diff
+            .files
+            .iter()
+            .any(|f| f.path == "README.md" && f.status == "modified"));
+        assert!(diff
+            .files
+            .iter()
+            .any(|f| f.path == "new_file.txt" && f.status == "added"));
         assert!(diff.unified_diff.contains("from wt1"));
         assert!(diff.unified_diff.contains("brand new"));
 
@@ -908,15 +948,19 @@ mod tests {
     #[test]
     fn merge_apply_squash_and_discard_worktree_lifecycle() {
         let repo = init_temp_git_repo("lifecycle");
-        let wt_base = repo.parent().unwrap().join(format!(
-            "nova-wt-life-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
+        let wt_base = repo
+            .parent()
+            .unwrap()
+            .join(format!("nova-wt-life-{}", uuid::Uuid::new_v4().simple()));
         fs::create_dir_all(&wt_base).unwrap();
 
         // 1. Apply mode brings edits back into main working tree and cleans worktree
         let wt_apply = create_session_worktree_in(&repo, Some("wt-apply"), &wt_base).unwrap();
-        fs::write(Path::new(&wt_apply.worktree_path).join("applied.txt"), "applied line\n").unwrap();
+        fs::write(
+            Path::new(&wt_apply.worktree_path).join("applied.txt"),
+            "applied line\n",
+        )
+        .unwrap();
         merge_worktree_core(&wt_apply, "apply", None, true, &wt_base).unwrap();
         assert_eq!(
             fs::read_to_string(repo.join("applied.txt"))
@@ -973,10 +1017,10 @@ mod tests {
     #[test]
     fn cleanup_worktree_enforces_containment_inside_nova_root() {
         let repo = init_temp_git_repo("contain");
-        let wt_base = repo.parent().unwrap().join(format!(
-            "nova-wt-safe-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
+        let wt_base = repo
+            .parent()
+            .unwrap()
+            .join(format!("nova-wt-safe-{}", uuid::Uuid::new_v4().simple()));
         fs::create_dir_all(&wt_base).unwrap();
 
         let outside_info = SessionWorktreeInfo {

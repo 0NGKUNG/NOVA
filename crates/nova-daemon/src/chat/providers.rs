@@ -18,7 +18,8 @@ pub(super) fn parse_pdf_data_url(data_url: &str) -> Option<String> {
 }
 
 pub(super) fn attachment_is_image(att: &ChatAttachment) -> bool {
-    att.kind.as_deref().unwrap_or("image") == "image" && parse_image_data_url(&att.data_url).is_some()
+    att.kind.as_deref().unwrap_or("image") == "image"
+        && parse_image_data_url(&att.data_url).is_some()
 }
 
 pub(super) fn format_text_file_attachment(att: &ChatAttachment) -> Option<String> {
@@ -67,7 +68,9 @@ pub fn normalize_legacy_model_id(provider: &str, model: &str) -> String {
 
     let mapped = match normalized_provider.as_str() {
         "gemini" => match lower.as_str() {
-            "gemini-2.5-flash" | "gemini-2.0-flash" | "gemini-1.5-flash" => Some("gemini-3.8-flash"),
+            "gemini-2.5-flash" | "gemini-2.0-flash" | "gemini-1.5-flash" => {
+                Some("gemini-3.8-flash")
+            }
             "gemini-2.5-flash-lite" | "gemini-2.0-flash-lite" => Some("gemini-3.5-flash-lite"),
             "gemini-2.5-pro" | "gemini-1.5-pro" => Some("gemini-4-neon"),
             _ => None,
@@ -148,7 +151,10 @@ pub(super) fn resolve_provider_model(
     }
 }
 
-pub(super) fn resolve_ollama_base_url(requested_base_url: Option<&str>, settings: &NovaSettings) -> Result<String, String> {
+pub(super) fn resolve_ollama_base_url(
+    requested_base_url: Option<&str>,
+    settings: &NovaSettings,
+) -> Result<String, String> {
     let raw = requested_base_url
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -165,7 +171,10 @@ pub(super) fn resolve_ollama_base_url(requested_base_url: Option<&str>, settings
     validate_http_base_url(raw)
 }
 
-pub(super) fn resolve_effective_system_prompt(settings: &NovaSettings, persona_id: Option<&str>) -> String {
+pub(super) fn resolve_effective_system_prompt(
+    settings: &NovaSettings,
+    persona_id: Option<&str>,
+) -> String {
     let pid = persona_id
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -177,7 +186,13 @@ pub(super) fn resolve_effective_system_prompt(settings: &NovaSettings, persona_i
         .find(|p| p.id == pid)
         .map(|p| p.system_prompt.trim().to_string())
         .or_else(|| super::voice::resolve_voice_mode_prompt(pid))
-        .or_else(|| settings.chat.personas.first().map(|p| p.system_prompt.trim().to_string()))
+        .or_else(|| {
+            settings
+                .chat
+                .personas
+                .first()
+                .map(|p| p.system_prompt.trim().to_string())
+        })
         .unwrap_or_default();
     let custom_prompt = settings.chat.system_prompt.trim();
 
@@ -185,7 +200,9 @@ pub(super) fn resolve_effective_system_prompt(settings: &NovaSettings, persona_i
         (true, true) => String::new(),
         (false, true) => persona_prompt,
         (true, false) => custom_prompt.to_string(),
-        (false, false) => format!("{persona_prompt}\n\nAdditional user instructions:\n{custom_prompt}"),
+        (false, false) => {
+            format!("{persona_prompt}\n\nAdditional user instructions:\n{custom_prompt}")
+        }
     };
     super::memory::append_memory_prompt(&base)
 }
@@ -204,9 +221,7 @@ pub(super) struct ProviderTurnParams<'a> {
     pub(super) child_pid: Arc<Mutex<Option<u32>>>,
 }
 
-pub(super) async fn run_chat_provider_turn(
-    params: &ProviderTurnParams<'_>,
-) -> CliRelayOutcome {
+pub(super) async fn run_chat_provider_turn(params: &ProviderTurnParams<'_>) -> CliRelayOutcome {
     if params.provider == "cli_agy" {
         return run_cli_relay_turn(params).await;
     }
@@ -220,7 +235,9 @@ pub(super) async fn run_chat_provider_turn(
 
     match params.provider {
         "gemini" => {
-            let model_id = params.model.unwrap_or_else(|| default_model_for_provider("gemini"));
+            let model_id = params
+                .model
+                .unwrap_or_else(|| default_model_for_provider("gemini"));
             run_gemini_sse(&client, params, &api_key, model_id)
                 .await
                 .map(|(c, r)| (c, r, Some(model_id.to_string()), None))
@@ -254,7 +271,10 @@ pub(super) async fn run_chat_provider_turn(
     }
 }
 
-pub(super) fn build_gemini_interaction_content(text: &str, attachments: &[ChatAttachment]) -> Vec<Value> {
+pub(super) fn build_gemini_interaction_content(
+    text: &str,
+    attachments: &[ChatAttachment],
+) -> Vec<Value> {
     let mut content = Vec::new();
     if !text.trim().is_empty() {
         content.push(json!({ "type": "text", "text": text }));
@@ -373,11 +393,16 @@ pub(super) async fn run_anthropic_sse(
     for msg in &params.req.messages {
         let blocks = build_anthropic_content_blocks(&msg.content, &msg.attachments);
         if !blocks.is_empty() {
-            let role = if msg.role == "assistant" { "assistant" } else { "user" };
+            let role = if msg.role == "assistant" {
+                "assistant"
+            } else {
+                "user"
+            };
             messages.push(json!({ "role": role, "content": blocks }));
         }
     }
-    let current_blocks = build_anthropic_content_blocks(&params.req.prompt, &params.req.attachments);
+    let current_blocks =
+        build_anthropic_content_blocks(&params.req.prompt, &params.req.attachments);
     messages.push(json!({ "role": "user", "content": current_blocks }));
 
     let mut body = json!({
@@ -403,7 +428,11 @@ pub(super) async fn run_anthropic_sse(
     if !resp.status().is_success() {
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
-        return Err(extract_api_error_message("Anthropic", status.as_u16(), &text));
+        return Err(extract_api_error_message(
+            "Anthropic",
+            status.as_u16(),
+            &text,
+        ));
     }
 
     stream_sse_response(
@@ -417,7 +446,10 @@ pub(super) async fn run_anthropic_sse(
     .await
 }
 
-pub(super) fn build_anthropic_content_blocks(text: &str, attachments: &[ChatAttachment]) -> Vec<Value> {
+pub(super) fn build_anthropic_content_blocks(
+    text: &str,
+    attachments: &[ChatAttachment],
+) -> Vec<Value> {
     let mut blocks = Vec::new();
     for att in attachments {
         if attachment_is_image(att) {
@@ -483,7 +515,11 @@ pub(super) async fn run_openai_compat_sse(
         messages.push(json!({ "role": "system", "content": params.system_prompt }));
     }
     for msg in &params.req.messages {
-        let role = if msg.role == "assistant" { "assistant" } else { "user" };
+        let role = if msg.role == "assistant" {
+            "assistant"
+        } else {
+            "user"
+        };
         let content = build_openai_message_content(&msg.content, &msg.attachments);
         messages.push(json!({ "role": role, "content": content }));
     }
@@ -517,7 +553,11 @@ pub(super) async fn run_openai_compat_sse(
     if !resp.status().is_success() {
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
-        return Err(extract_api_error_message(params.provider, status.as_u16(), &text));
+        return Err(extract_api_error_message(
+            params.provider,
+            status.as_u16(),
+            &text,
+        ));
     }
 
     stream_sse_response(
@@ -679,7 +719,10 @@ pub async fn test_chat_provider(
             if !api_key.trim().is_empty() {
                 req = req.bearer_auth(api_key.trim());
             }
-            let resp = req.send().await.map_err(|e| format!("Connection failed: {e}"))?;
+            let resp = req
+                .send()
+                .await
+                .map_err(|e| format!("Connection failed: {e}"))?;
             if !resp.status().is_success() {
                 let st = resp.status().as_u16();
                 let txt = resp.text().await.unwrap_or_default();

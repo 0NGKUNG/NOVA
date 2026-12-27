@@ -109,5 +109,5 @@ print(f"nova-sysmon: OK ({len(lines)} valid JSON lines)")'
 	@target=$$(readlink -f "$(QS_LINK)" 2>/dev/null || true); \
 	test "$$target" = "$(CURDIR)/$(SHELL_DIR)" && echo "symlink: OK ($$target)" || (echo "ERROR: $(QS_LINK) -> $$target (expected $(CURDIR)/$(SHELL_DIR))"; exit 1)
 	@echo "=== Live Quickshell IPC check ==="
-	@pgrep -af 'qs -c nova' >/dev/null && echo "qs -c nova running: OK" || (echo "qs -c nova not running"; exit 1)
+	@qs list -c nova 2>/dev/null | grep -q 'Process ID:' && echo "qs -c nova running: OK" || (echo "qs -c nova not running"; exit 1)
 	@qs -c nova ipc call island snapshot >/dev/null && echo "ipc call island snapshot: OK" || (qs -c nova ipc show >/dev/null && echo "ipc show: OK")

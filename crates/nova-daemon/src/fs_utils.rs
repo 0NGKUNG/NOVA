@@ -61,6 +61,7 @@ pub fn normalize_path_key(p: &str) -> String {
 }
 
 /// Canonicalizes `path`, re-appending components that do not exist yet.
+#[allow(dead_code)] // Retained utility for future path-validation flows
 pub fn canonicalize_with_missing_tail(path: &Path) -> PathBuf {
     if let Ok(p) = fs::canonicalize(path) {
         return p;
@@ -80,6 +81,7 @@ pub fn canonicalize_with_missing_tail(path: &Path) -> PathBuf {
     out
 }
 
+#[allow(dead_code)] // Retained utility for future path-validation flows
 pub fn path_inside(path: &Path, root: &Path) -> bool {
     let candidate = canonicalize_with_missing_tail(path);
     let root = canonicalize_with_missing_tail(root);
@@ -87,6 +89,7 @@ pub fn path_inside(path: &Path, root: &Path) -> bool {
 }
 
 /// Copies `path` to `<name>.nova-backup-<timestamp>` and keeps only the newest `keep` backups.
+#[allow(dead_code)] // Retained utility for future safe-write flows
 pub fn backup_and_prune(path: &Path, keep: usize) -> Result<(), String> {
     if !path.is_file() {
         return Ok(());

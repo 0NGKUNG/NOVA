@@ -53,7 +53,11 @@ pub(super) fn sanitize_login_error(raw: &str) -> String {
 
 pub(super) fn extract_email_from_login_output(raw: &str) -> Option<String> {
     for token in raw.split(|c: char| {
-        c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | ',' | ';')
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | ',' | ';'
+            )
     }) {
         let candidate = token.trim_matches(|c: char| matches!(c, '.' | ':' | '!'));
         if candidate.len() < 5 || candidate.len() > 120 || candidate.contains("://") {
@@ -103,8 +107,8 @@ pub struct AgyLoginCompleteOutcome {
 /// opens the Google Sign-In URL in the default browser, and keeps the child waiting for the
 /// authorization code or callback URL from the user.
 pub async fn start_agy_acp_login() -> Result<AgyLoginStartOutcome, String> {
-    let cli = agy::resolve_cli_path()
-        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+    let cli =
+        agy::resolve_cli_path().ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
 
     // Clean up any previous abandoned login process first
     cancel_agy_acp_login().await;

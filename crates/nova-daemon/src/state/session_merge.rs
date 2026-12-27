@@ -21,7 +21,11 @@ pub(super) fn steps_represent_same_action(a: &SessionStep, b: &SessionStep) -> b
     true
 }
 
-pub(super) fn step_matches_meta(st: &SessionStep, tool_name: &str, meta: &FormattedStepMeta) -> bool {
+pub(super) fn step_matches_meta(
+    st: &SessionStep,
+    tool_name: &str,
+    meta: &FormattedStepMeta,
+) -> bool {
     let same_tool = match st.tool_name.as_deref() {
         Some(t) if !t.is_empty() && !tool_name.is_empty() => t == tool_name,
         _ => true,
@@ -145,8 +149,8 @@ pub(super) fn dedup_and_merge_focus_groups(groups: &mut Vec<FocusGroup>) {
         // Do not merge across a new mid-turn prose or thinking block once `prev` already has steps,
         // so chronological interleaving (`Thought -> steps -> Thought -> next steps`) stays intact.
         let should_merge_with_prev = merged.last().is_some_and(|prev| {
-            let can_combine = prev.steps.is_empty()
-                || (grp.pre_text.is_none() && grp.thinking.is_none());
+            let can_combine =
+                prev.steps.is_empty() || (grp.pre_text.is_none() && grp.thinking.is_none());
             can_combine
                 && (prev.title.trim().eq_ignore_ascii_case(grp.title.trim())
                     || (!prev.explicit_focus && prev.steps.is_empty()))
@@ -315,11 +319,11 @@ pub(super) fn apply_insights_to_session(
             changed = true;
         }
     }
-    if (ins.latest_output.is_some() || !sess.bg_running)
-        && sess.latest_output != ins.latest_output {
-            sess.latest_output = ins.latest_output;
-            changed = true;
-        }
+    if (ins.latest_output.is_some() || !sess.bg_running) && sess.latest_output != ins.latest_output
+    {
+        sess.latest_output = ins.latest_output;
+        changed = true;
+    }
     if sess.status == "active" || sess.status == "waiting_approval" {
         if (ins.mid_process_note.is_some() || !sess.bg_running)
             && sess.mid_process_note != ins.mid_process_note

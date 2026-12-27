@@ -62,7 +62,8 @@ fn split_top_level_segments(input: &str) -> Vec<&str> {
 }
 
 fn normalize_executable_head(raw: &str) -> String {
-    let clean = raw.trim_matches(|c: char| matches!(c, '(' | ')' | '{' | '}' | '&' | '@' | '\'' | '"'));
+    let clean =
+        raw.trim_matches(|c: char| matches!(c, '(' | ')' | '{' | '}' | '&' | '@' | '\'' | '"'));
     let base = clean.rsplit(['/', '\\']).next().unwrap_or(clean);
     base.strip_suffix(".exe").unwrap_or(base).to_string()
 }
@@ -85,10 +86,10 @@ fn push_command_segments(lower: &str, out: &mut Vec<(String, String)>, depth: u8
     for sub in split_top_level_segments(lower) {
         let mut tokens = sub.split_whitespace().peekable();
         while let Some(&tok) = tokens.peek() {
-            let clean = tok.trim_matches(|c: char| matches!(c, '(' | ')' | '{' | '}' | '&' | '@' | '\'' | '"'));
-            if clean.is_empty()
-                || clean == "&"
-                || (clean.contains('=') && !clean.starts_with('-'))
+            let clean = tok.trim_matches(|c: char| {
+                matches!(c, '(' | ')' | '{' | '}' | '&' | '@' | '\'' | '"')
+            });
+            if clean.is_empty() || clean == "&" || (clean.contains('=') && !clean.starts_with('-'))
             {
                 tokens.next();
                 continue;
@@ -207,7 +208,17 @@ fn systemctl_subcommand(rest: &str) -> Option<&str> {
         }
         if matches!(
             t,
-            "-h" | "--host" | "-m" | "--machine" | "-t" | "--type" | "-p" | "--property" | "-n" | "--lines" | "-s" | "--signal"
+            "-h" | "--host"
+                | "-m"
+                | "--machine"
+                | "-t"
+                | "--type"
+                | "-p"
+                | "--property"
+                | "-n"
+                | "--lines"
+                | "-s"
+                | "--signal"
         ) {
             i += 2;
             continue;
@@ -258,33 +269,33 @@ fn is_safe_segment(head: &str, rest: &str) -> bool {
     match head {
         "ls" | "dir" | "pwd" | "cat" | "head" | "tail" | "grep" | "egrep" | "fgrep" | "rg"
         | "ag" | "fd" | "which" | "where" | "where.exe" | "type" | "stat" | "file" | "wc"
-        | "uname" | "echo" | "printf" | "write-output" | "sort" | "uniq" | "cut" | "tr"
-        | "awk" | "column" | "nl" | "rev" | "tac" | "basename" | "dirname" | "realpath"
-        | "readlink" | "date" | "id" | "whoami" | "hostname" | "uptime" | "df" | "du"
-        | "free" | "ps" | "pgrep" | "lscpu" | "lsblk" | "lsusb" | "lspci" | "ss" | "ip"
-        | "true" | "false" | "test" | "[" | "xdg-settings" | "xdg-mime" | "journalctl"
-        | "jq" | "yq" | "bat" | "tree" | "less" | "more" | "strings" | "hexdump" | "xxd"
-        | "sha256sum" | "md5sum" | "b2sum" | "cmp" | "diff" | "get-childitem"
-        | "get-content" | "get-item" | "get-command" | "select-string" | "test-path" => true,
-        "find" => {
-            !rest.split_whitespace().any(|t| {
-                matches!(t, "-delete" | "-exec" | "-execdir" | "-ok" | "-okdir")
-            })
-        }
-        "sed" => {
-            !rest.split_whitespace().any(|t| {
-                t == "-i" || t == "--in-place" || t.starts_with("-i") || t.starts_with("--in-place=")
-            })
-        }
+        | "uname" | "echo" | "printf" | "write-output" | "sort" | "uniq" | "cut" | "tr" | "awk"
+        | "column" | "nl" | "rev" | "tac" | "basename" | "dirname" | "realpath" | "readlink"
+        | "date" | "id" | "whoami" | "hostname" | "uptime" | "df" | "du" | "free" | "ps"
+        | "pgrep" | "lscpu" | "lsblk" | "lsusb" | "lspci" | "ss" | "ip" | "true" | "false"
+        | "test" | "[" | "xdg-settings" | "xdg-mime" | "journalctl" | "jq" | "yq" | "bat"
+        | "tree" | "less" | "more" | "strings" | "hexdump" | "xxd" | "sha256sum" | "md5sum"
+        | "b2sum" | "cmp" | "diff" | "get-childitem" | "get-content" | "get-item"
+        | "get-command" | "select-string" | "test-path" => true,
+        "find" => !rest
+            .split_whitespace()
+            .any(|t| matches!(t, "-delete" | "-exec" | "-execdir" | "-ok" | "-okdir")),
+        "sed" => !rest.split_whitespace().any(|t| {
+            t == "-i" || t == "--in-place" || t.starts_with("-i") || t.starts_with("--in-place=")
+        }),
         "systemctl" => is_systemctl_readonly(rest),
         "git" => match first {
             "status" | "diff" | "log" | "show" | "rev-parse" | "ls-files" | "describe" => true,
-            "branch" => !rest.split_whitespace().skip(1).any(|t| {
-                matches!(t, "-d" | "-m" | "-c" | "--delete" | "--move" | "--copy")
-            }),
+            "branch" => !rest
+                .split_whitespace()
+                .skip(1)
+                .any(|t| matches!(t, "-d" | "-m" | "-c" | "--delete" | "--move" | "--copy")),
             _ => false,
         },
-        "cargo" => matches!(first, "check" | "test" | "clippy" | "metadata" | "tree" | "-v" | "--version"),
+        "cargo" => matches!(
+            first,
+            "check" | "test" | "clippy" | "metadata" | "tree" | "-v" | "--version"
+        ),
         "npm" | "pnpm" | "yarn" => {
             matches!(first, "test" | "-v" | "--version")
                 || (first == "run" && matches!(second, "test" | "build"))
@@ -336,17 +347,26 @@ pub fn assess_tool_risk(
 
         // Critical / destructive multi-word patterns
         let critical_markers = [
-            ("remove-item -recurse -force", "Recursive force deletion in PowerShell"),
+            (
+                "remove-item -recurse -force",
+                "Recursive force deletion in PowerShell",
+            ),
             ("del /f /s /q", "Recursive silent file deletion"),
             ("format-volume", "Disk volume format command detected"),
             ("clear-disk", "Disk wipe command (`Clear-Disk`) detected"),
             ("git push --force", "Force-push rewrites remote Git history"),
             ("git push -f", "Force-push rewrites remote Git history"),
             ("git reset --hard", "Hard reset discards uncommitted work"),
-            ("git clean -fd", "Deletes untracked workspace files permanently"),
+            (
+                "git clean -fd",
+                "Deletes untracked workspace files permanently",
+            ),
             ("drop database", "Destructive database drop statement"),
             ("drop table", "Destructive table drop statement"),
-            ("invoke-expression", "Dynamic script execution (`Invoke-Expression`)"),
+            (
+                "invoke-expression",
+                "Dynamic script execution (`Invoke-Expression`)",
+            ),
             ("reg delete", "Windows Registry deletion"),
         ];
 
@@ -370,7 +390,9 @@ pub fn assess_tool_risk(
             if matches!(bin, "format" | "format.com")
                 && rest.split_whitespace().any(|arg| {
                     let a = arg.trim_matches(|c: char| c == '"' || c == '\'');
-                    a.len() == 2 && a.ends_with(':') && a.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                    a.len() == 2
+                        && a.ends_with(':')
+                        && a.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
                 })
             {
                 score = score.max(95);
@@ -608,7 +630,9 @@ pub fn assess_tool_risk(
                 || lower_fp.contains("id_rsa")
             {
                 score = 82;
-                reasons.push(format!("Modifies sensitive config or credential file: {fp}"));
+                reasons.push(format!(
+                    "Modifies sensitive config or credential file: {fp}"
+                ));
                 tags.push("sensitive-file".to_string());
             } else {
                 reasons.push(format!("Edits workspace file: {fp}"));
@@ -682,9 +706,12 @@ pub fn build_file_diff_preview(
     target_file: Option<&str>,
     tool_args: &Value,
 ) -> Option<FileDiffPreview> {
-    let resolved_path = target_file
-        .map(|s| s.to_string())
-        .or_else(|| unwrap_str_arg(tool_args, &["Path", "TargetFile", "file_path", "AbsolutePath"]))?;
+    let resolved_path = target_file.map(|s| s.to_string()).or_else(|| {
+        unwrap_str_arg(
+            tool_args,
+            &["Path", "TargetFile", "file_path", "AbsolutePath"],
+        )
+    })?;
     let path_str = resolved_path.trim();
     if path_str.is_empty() {
         return None;
@@ -696,9 +723,11 @@ pub fn build_file_diff_preview(
     let mut dp = match tool_name {
         "edit_file" | "Edit" | "replace_file_content" => {
             let target = unwrap_str_arg(tool_args, &["Target", "TargetContent", "old_string"])?;
-            let replacement =
-                unwrap_str_arg(tool_args, &["Replacement", "ReplacementContent", "new_string"])
-                    .unwrap_or_default();
+            let replacement = unwrap_str_arg(
+                tool_args,
+                &["Replacement", "ReplacementContent", "new_string"],
+            )
+            .unwrap_or_default();
             if target.len() <= 64_000 && replacement.len() <= 64_000 {
                 undo_pair = Some((target.clone(), replacement.clone()));
             }
@@ -784,10 +813,7 @@ pub fn render_line_diff(file_path: &str, old_text: &str, new_text: &str) -> File
 
     let mut old_end = old_lines.len();
     let mut new_end = new_lines.len();
-    while old_end > prefix
-        && new_end > prefix
-        && old_lines[old_end - 1] == new_lines[new_end - 1]
-    {
+    while old_end > prefix && new_end > prefix && old_lines[old_end - 1] == new_lines[new_end - 1] {
         old_end -= 1;
         new_end -= 1;
     }
@@ -865,7 +891,11 @@ mod tests {
             Some("agy.exe --dangerously-skip-permissions --output-format stream-json -p \"hi\""),
             None,
         );
-        assert!(flag_cmd.score < 50, "unexpected high score: {}", flag_cmd.score);
+        assert!(
+            flag_cmd.score < 50,
+            "unexpected high score: {}",
+            flag_cmd.score
+        );
         assert!(!flag_cmd.reasons.iter().any(|r| r.contains("Disk format")));
 
         // Real disk format command MUST still trigger critical
@@ -891,20 +921,44 @@ mod tests {
 
         // Substring false positives MUST NOT trigger high/medium risk
         let git_add = assess_tool_risk("run_command", Some("git add src/risk.rs"), None);
-        assert!(git_add.score < 60, "git add hit false positive: {}", git_add.score);
+        assert!(
+            git_add.score < 60,
+            "git add hit false positive: {}",
+            git_add.score
+        );
 
         let grep_sudo = assess_tool_risk("run_command", Some(r#"grep -n "sudo " README.md"#), None);
-        assert_eq!(grep_sudo.level, "safe", "grep sudo score={}", grep_sudo.score);
+        assert_eq!(
+            grep_sudo.level, "safe",
+            "grep sudo score={}",
+            grep_sudo.score
+        );
 
         let grep_rm = assess_tool_risk("run_command", Some(r#"grep -n "rm " src/risk.rs"#), None);
         assert_eq!(grep_rm.level, "safe", "grep rm score={}", grep_rm.score);
 
         // Read-only vs mutating systemctl
-        let sc_status = assess_tool_risk("run_command", Some("systemctl --user status nova-daemon.service"), None);
-        assert_eq!(sc_status.level, "safe", "systemctl status score={}", sc_status.score);
+        let sc_status = assess_tool_risk(
+            "run_command",
+            Some("systemctl --user status nova-daemon.service"),
+            None,
+        );
+        assert_eq!(
+            sc_status.level, "safe",
+            "systemctl status score={}",
+            sc_status.score
+        );
 
-        let sc_restart = assess_tool_risk("run_command", Some("systemctl --user restart nova-daemon.service"), None);
-        assert_eq!(sc_restart.level, "high", "systemctl restart score={}", sc_restart.score);
+        let sc_restart = assess_tool_risk(
+            "run_command",
+            Some("systemctl --user restart nova-daemon.service"),
+            None,
+        );
+        assert_eq!(
+            sc_restart.level, "high",
+            "systemctl restart score={}",
+            sc_restart.score
+        );
         assert!(sc_restart.score >= 60);
 
         // git push, rm -rf, wrapped sudo via sh -c, and file redirection
@@ -917,7 +971,11 @@ mod tests {
         assert!(rm_rf.score >= 90);
 
         let wrapped = assess_tool_risk("run_command", Some(r#"sh -c "sudo pacman -Syu""#), None);
-        assert_eq!(wrapped.level, "high", "wrapped sudo score={}", wrapped.score);
+        assert_eq!(
+            wrapped.level, "high",
+            "wrapped sudo score={}",
+            wrapped.score
+        );
         assert!(wrapped.score >= 60);
 
         let redir = assess_tool_risk("run_command", Some("echo hi > out.txt"), None);
@@ -927,7 +985,11 @@ mod tests {
 
     #[test]
     fn unified_diff_renders_clean_hunk() {
-        let diff = render_line_diff("src/main.ts", "const a = 1;\nconst b = 2;\n", "const a = 1;\nconst b = 42;\n");
+        let diff = render_line_diff(
+            "src/main.ts",
+            "const a = 1;\nconst b = 2;\n",
+            "const a = 1;\nconst b = 42;\n",
+        );
         assert_eq!(diff.added_lines, 1);
         assert_eq!(diff.removed_lines, 1);
         assert!(diff.unified_diff.contains("-const b = 2;"));

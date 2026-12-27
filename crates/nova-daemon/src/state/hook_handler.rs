@@ -507,9 +507,7 @@ impl AppCore {
                 // 2. Inject Mid-Run Queued Steering Messages via PreInvocation / PostInvocation / Stop
                 if early_reply.is_none() && !sess.queued_messages.is_empty() {
                     if is_pre_inv || is_post_inv {
-                        let joined = std::mem::take(&mut sess
-                            .queued_messages)
-                            .join("\n\n");
+                        let joined = std::mem::take(&mut sess.queued_messages).join("\n\n");
                         sess.last_user_input = Some(truncate_chars(&joined, 16_000));
                         sess.status = "active".into();
                         sess.phase = "thinking".into();
@@ -519,9 +517,7 @@ impl AppCore {
                             ..Default::default()
                         });
                     } else if is_stop {
-                        let joined = std::mem::take(&mut sess
-                            .queued_messages)
-                            .join("\n\n");
+                        let joined = std::mem::take(&mut sess.queued_messages).join("\n\n");
                         sess.last_user_input = Some(truncate_chars(&joined, 16_000));
                         sess.status = "active".into();
                         sess.phase = "thinking".into();
@@ -748,7 +744,8 @@ impl AppCore {
                         if let Some(pos) = existing_pos {
                             sess.steps[pos].status = final_status.into();
                             sess.steps[pos].completed_at = Some(now.clone());
-                            if meta.command_line.is_some() && sess.steps[pos].command_line.is_none() {
+                            if meta.command_line.is_some() && sess.steps[pos].command_line.is_none()
+                            {
                                 sess.steps[pos].command_line = meta.command_line.clone();
                             }
                             if final_detail.is_some() {
@@ -825,7 +822,9 @@ impl AppCore {
                                 grp.steps[gp].event = env.event.clone();
                                 grp.steps[gp].status = final_status.into();
                                 grp.steps[gp].completed_at = Some(now.clone());
-                                if meta.command_line.is_some() && grp.steps[gp].command_line.is_none() {
+                                if meta.command_line.is_some()
+                                    && grp.steps[gp].command_line.is_none()
+                                {
                                     grp.steps[gp].command_line = meta.command_line.clone();
                                 }
                                 if final_detail.is_some() {

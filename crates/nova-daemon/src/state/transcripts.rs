@@ -68,7 +68,10 @@ pub(super) fn is_nova_cli_session_origin(
         || conversation_id.starts_with("pending-")
 }
 
-pub(super) fn is_cli_hook_event(env: &NormalizedHookEnvelope, transcript_path: Option<&str>) -> bool {
+pub(super) fn is_cli_hook_event(
+    env: &NormalizedHookEnvelope,
+    transcript_path: Option<&str>,
+) -> bool {
     env.agent.eq_ignore_ascii_case("codex")
         || env.agent.eq_ignore_ascii_case("claude")
         || env.agent.eq_ignore_ascii_case("claude_code")
@@ -111,7 +114,10 @@ pub(super) fn hook_completion_sound(
     (cli_hook_event || app_completion_sound_enabled).then_some("ready")
 }
 
-pub(super) fn read_untruncated_raw_step_content(compact_path: &Path, step_index: u64) -> Option<String> {
+pub(super) fn read_untruncated_raw_step_content(
+    compact_path: &Path,
+    step_index: u64,
+) -> Option<String> {
     let full_path = compact_path.with_file_name("transcript_full.jsonl");
     let mut file = fs::File::open(full_path).ok()?;
     let len = file.metadata().ok()?.len();
@@ -136,7 +142,10 @@ pub(super) fn read_untruncated_raw_step_content(compact_path: &Path, step_index:
     None
 }
 
-pub(super) fn read_untruncated_step_content(compact_path: &Path, step_index: u64) -> Option<String> {
+pub(super) fn read_untruncated_step_content(
+    compact_path: &Path,
+    step_index: u64,
+) -> Option<String> {
     read_untruncated_raw_step_content(compact_path, step_index)
         .and_then(|s| clean_assistant_output(&s))
 }
@@ -177,7 +186,8 @@ pub(super) fn read_transcript_insights(path_str: &str) -> Option<TranscriptInsig
     let mut prev_event_ts: Option<String> = None;
     let mut awaiting_question: Option<(Vec<QuestionItem>, String)> = None;
     // Queue of (focus_group_idx, step_idx) for transcript tool calls awaiting GENERIC results
-    let mut awaiting_results: std::collections::VecDeque<(usize, usize)> = std::collections::VecDeque::new();
+    let mut awaiting_results: std::collections::VecDeque<(usize, usize)> =
+        std::collections::VecDeque::new();
 
     let finalize_turn_snapshot = |turn: &mut SessionTurn,
                                   groups: &[FocusGroup],

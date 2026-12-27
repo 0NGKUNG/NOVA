@@ -27,7 +27,11 @@ pub fn preload_installed_agy_skills() -> Vec<SlashCommandItem> {
     let mut discovered: Vec<SlashCommandItem> = Vec::new();
 
     // 1. Built-in skills
-    collect_skills_in_dir(&root.join("antigravity").join("builtin").join("skills"), 0, &mut discovered);
+    collect_skills_in_dir(
+        &root.join("antigravity").join("builtin").join("skills"),
+        0,
+        &mut discovered,
+    );
     // 2. User global skills
     collect_skills_in_dir(&root.join("config").join("skills"), 0, &mut discovered);
     // 3. Enabled plugin skills
@@ -180,7 +184,10 @@ pub fn parse_agy_plugins_json(raw: &str) -> Vec<AgyPluginEntry> {
     arr.into_iter()
         .filter_map(|item| {
             let name = item.get("name").and_then(|v| v.as_str())?.to_string();
-            let enabled = item.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+            let enabled = item
+                .get("enabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
             let version = item
                 .get("version")
                 .and_then(|v| v.as_str())
@@ -270,10 +277,7 @@ pub fn read_agy_hook_groups_from_path(hooks_path: &Path) -> Vec<AgyHookGroupEntr
         .iter()
         .filter_map(|(name, cfg)| {
             let obj = cfg.as_object()?;
-            let enabled = obj
-                .get("enabled")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
+            let enabled = obj.get("enabled").and_then(Value::as_bool).unwrap_or(true);
             let mut events: Vec<String> = obj
                 .keys()
                 .filter(|k| k.as_str() != "enabled")
@@ -291,7 +295,10 @@ pub fn read_agy_hook_groups_from_path(hooks_path: &Path) -> Vec<AgyHookGroupEntr
     out.sort_by(|a, b| match (a.is_nova, b.is_nova) {
         (true, false) => std::cmp::Ordering::Less,
         (false, true) => std::cmp::Ordering::Greater,
-        _ => a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()),
+        _ => a
+            .name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase()),
     });
     out
 }
@@ -309,8 +316,8 @@ pub fn toggle_agy_hook_group(
         return Err("Hook group name cannot be empty".into());
     }
     let hooks_path = crate::agy_hooks::antigravity_hooks_json_path();
-    let raw = fs::read_to_string(&hooks_path)
-        .map_err(|e| format!("Failed reading hooks.json: {e}"))?;
+    let raw =
+        fs::read_to_string(&hooks_path).map_err(|e| format!("Failed reading hooks.json: {e}"))?;
     let mut root: Map<String, Value> = serde_json::from_str::<Value>(&raw)
         .map_err(|e| format!("Malformed hooks.json: {e}"))?
         .as_object()
@@ -337,8 +344,8 @@ pub async fn toggle_agy_plugin(
     if clean.is_empty() || clean.contains([' ', ';', '&', '|']) {
         return Err("Invalid plugin name".into());
     }
-    let cli = agy::resolve_cli_path()
-        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+    let cli =
+        agy::resolve_cli_path().ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
     let sub = if enable { "enable" } else { "disable" };
     let _ = run_agy_subcommand(&cli, &["plugin", sub, clean], 15).await?;
 
@@ -356,11 +363,12 @@ pub async fn manage_agy_plugin_with_marketplace(
     workspace_path: Option<&str>,
 ) -> Result<(String, AgyAdminOverview), String> {
     let clean = target.trim();
-    if clean.is_empty() || clean.chars().any(|c| c.is_control()) || clean.contains([';', '&', '|']) {
+    if clean.is_empty() || clean.chars().any(|c| c.is_control()) || clean.contains([';', '&', '|'])
+    {
         return Err("Invalid plugin target".into());
     }
-    let cli = agy::resolve_cli_path()
-        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+    let cli =
+        agy::resolve_cli_path().ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
 
     let output = match action {
         "install" => run_agy_subcommand(&cli, &["plugin", "install", clean], 45).await?,
@@ -376,7 +384,9 @@ pub async fn manage_agy_plugin_with_marketplace(
             }
             run_agy_subcommand(&cli, &["plugin", "import", clean], 30).await?
         }
-        "validate" => run_agy_subcommand(&cli, &["plugin", "validate", clean, "--json"], 20).await?,
+        "validate" => {
+            run_agy_subcommand(&cli, &["plugin", "validate", clean, "--json"], 20).await?
+        }
         "link" => {
             let mp = marketplace
                 .map(str::trim)
@@ -432,10 +442,14 @@ pub fn build_agy_mcp_add_args(
             return Err("HTTP header contains invalid control characters".into());
         }
         let Some((k, _)) = trimmed.split_once(':') else {
-            return Err(format!("Invalid HTTP header '{trimmed}' (expected Key: Value)"));
+            return Err(format!(
+                "Invalid HTTP header '{trimmed}' (expected Key: Value)"
+            ));
         };
         if k.trim().is_empty() {
-            return Err(format!("Invalid HTTP header '{trimmed}' (missing header name)"));
+            return Err(format!(
+                "Invalid HTTP header '{trimmed}' (missing header name)"
+            ));
         }
         cli_args.push("--header".into());
         cli_args.push(trimmed.to_string());
@@ -450,7 +464,9 @@ pub fn build_agy_mcp_add_args(
             return Err("Environment variable contains invalid control characters".into());
         }
         let Some((k, _)) = trimmed.split_once('=') else {
-            return Err(format!("Invalid env entry '{trimmed}' (expected KEY=VALUE)"));
+            return Err(format!(
+                "Invalid env entry '{trimmed}' (expected KEY=VALUE)"
+            ));
         };
         if k.trim().is_empty() {
             return Err(format!("Invalid env entry '{trimmed}' (missing key name)"));
@@ -488,8 +504,8 @@ pub async fn manage_agy_mcp(
     if clean.is_empty() || clean.contains([' ', ';', '&', '|']) {
         return Err("Invalid MCP server name".into());
     }
-    let cli = agy::resolve_cli_path()
-        .ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
+    let cli =
+        agy::resolve_cli_path().ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
 
     match action {
         "enable" | "disable" | "remove" => {

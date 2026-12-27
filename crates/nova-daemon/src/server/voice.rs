@@ -3,11 +3,10 @@ use crate::chat::voice::{
     cancel_active, create_live_ephemeral_token, delete_custom_voice_mode, execute_jarvis_command,
     find_voice_mode, gemini_api_key_candidates, get_voice_status, is_gemini_quota_error,
     jarvis_help_text, list_voice_modes, process_audio_file, send_live_text, set_active_voice_mode,
-    set_auto_speak, speak_text,
-    start_live_session, start_recording, stop_and_process_recording, stop_live_session, stop_tts,
-    synthesize_live_preview_wav, toggle_live_session, toggle_recording, tts_dir,
-    upsert_custom_voice_mode, LiveStartRequest, TtsRequest, VoiceModePreset,
-    VoiceProcessFileRequest, VoiceRecordStartRequest, VoiceRecordStopRequest,
+    set_auto_speak, speak_text, start_live_session, start_recording, stop_and_process_recording,
+    stop_live_session, stop_tts, synthesize_live_preview_wav, toggle_live_session,
+    toggle_recording, tts_dir, upsert_custom_voice_mode, LiveStartRequest, TtsRequest,
+    VoiceModePreset, VoiceProcessFileRequest, VoiceRecordStartRequest, VoiceRecordStopRequest,
 };
 use crate::state::AppCore;
 use axum::extract::State;
@@ -216,7 +215,9 @@ pub(super) async fn api_chat_live_preview(Json(req): Json<LivePreviewReq>) -> im
     let voice = req.voice.trim();
     if voice.is_empty()
         || voice.len() > 64
-        || !voice.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        || !voice
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
         return err_response(StatusCode::BAD_REQUEST, "Invalid voice name.");
     }
@@ -238,7 +239,10 @@ pub(super) async fn api_chat_live_preview(Json(req): Json<LivePreviewReq>) -> im
         Ok((wav, transcript)) => {
             let path = tts_dir().join(format!("preview-live-{}.wav", voice.to_ascii_lowercase()));
             if let Err(e) = tokio::fs::write(&path, &wav).await {
-                return err_response(StatusCode::INTERNAL_SERVER_ERROR, format!("Save failed: {e}"));
+                return err_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("Save failed: {e}"),
+                );
             }
             (
                 StatusCode::OK,
@@ -255,9 +259,7 @@ pub(super) async fn api_chat_live_preview(Json(req): Json<LivePreviewReq>) -> im
     }
 }
 
-pub(super) async fn api_chat_live_token(
-    body: Option<Json<LiveTokenReq>>,
-) -> impl IntoResponse {
+pub(super) async fn api_chat_live_token(body: Option<Json<LiveTokenReq>>) -> impl IntoResponse {
     let req = body.map(|b| b.0).unwrap_or_default();
     let mode_id = req.mode_id.as_deref().unwrap_or("quiz");
     let Some(mode) = find_voice_mode(mode_id) else {
@@ -298,7 +300,9 @@ pub(super) async fn api_chat_live_token(
                 );
             }
             Err(e) if has_fb && is_gemini_quota_error(&e) => {
-                eprintln!("[nova-live] {tier} key quota hit on ephemeral token, falling back to paid");
+                eprintln!(
+                    "[nova-live] {tier} key quota hit on ephemeral token, falling back to paid"
+                );
                 last_err = e;
             }
             Err(e) => return err_response(StatusCode::BAD_REQUEST, e),
@@ -345,7 +349,10 @@ pub(super) async fn api_chat_memory_remember(
                 "type": "memory_updated",
                 "addedFacts": [req.fact.trim()],
             }));
-            (StatusCode::OK, Json(crate::chat::memory::memory_snapshot_json()))
+            (
+                StatusCode::OK,
+                Json(crate::chat::memory::memory_snapshot_json()),
+            )
         }
         Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
@@ -380,8 +387,13 @@ pub(super) async fn api_chat_memory_forget(
 pub(super) async fn api_chat_memory_clear(State(core): State<AppCore>) -> impl IntoResponse {
     match crate::chat::memory::clear_memory() {
         Ok(_) => {
-            let _ = core.events_tx.send(json!({ "type": "memory_updated", "cleared": true }));
-            (StatusCode::OK, Json(crate::chat::memory::memory_snapshot_json()))
+            let _ = core
+                .events_tx
+                .send(json!({ "type": "memory_updated", "cleared": true }));
+            (
+                StatusCode::OK,
+                Json(crate::chat::memory::memory_snapshot_json()),
+            )
         }
         Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e),
     }

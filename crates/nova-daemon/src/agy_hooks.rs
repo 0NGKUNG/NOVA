@@ -79,7 +79,10 @@ fn upgrade_existing_pretool_timeout_if_installed() {
         .and_then(|v| v.as_array_mut())
     {
         for matcher_entry in pre_arr {
-            if let Some(hooks) = matcher_entry.get_mut("hooks").and_then(|h| h.as_array_mut()) {
+            if let Some(hooks) = matcher_entry
+                .get_mut("hooks")
+                .and_then(|h| h.as_array_mut())
+            {
                 for hk in hooks {
                     let cur_t = hk.get("timeout").and_then(|t| t.as_u64()).unwrap_or(0);
                     if cur_t > 0 && cur_t < 180 {
@@ -479,7 +482,10 @@ mod tests {
     #[test]
     fn decodes_windows_folder_uri_for_project_matching() {
         let decoded = decode_file_uri_path("file:///c%3A/Users/ongch/Desktop/NOVA").unwrap();
-        assert_eq!(decoded, normalize_fs_path_for_match(r"C:\Users\ongch\Desktop\NOVA\"));
+        assert_eq!(
+            decoded,
+            normalize_fs_path_for_match(r"C:\Users\ongch\Desktop\NOVA\")
+        );
     }
 
     #[test]
@@ -495,7 +501,10 @@ mod tests {
         let uris = extract_project_folder_uris(&sample);
         assert_eq!(uris.len(), 2);
         assert_eq!(uris[0], "file:///c%3A/Users/ongch/Desktop/NOVA");
-        assert_eq!(uris[1], "file:///c%3A/Users/ongch/Desktop/Project/Project-Nova");
+        assert_eq!(
+            uris[1],
+            "file:///c%3A/Users/ongch/Desktop/Project/Project-Nova"
+        );
     }
 
     #[test]
@@ -553,11 +562,26 @@ mod tests {
 
         // Group builder covers all 6 lifecycle hooks, quoting spaces, and approval timeout differences
         let grp_island = build_nova_hook_group(&hook_bin.to_string_lossy(), true);
-        let pre_cmd = grp_island["PreToolUse"][0]["hooks"][0]["command"].as_str().unwrap();
-        assert!(pre_cmd.starts_with('"') && pre_cmd.contains("nova-hook.exe\" --agent antigravity PreToolUse"));
+        let pre_cmd = grp_island["PreToolUse"][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
+        assert!(
+            pre_cmd.starts_with('"')
+                && pre_cmd.contains("nova-hook.exe\" --agent antigravity PreToolUse")
+        );
         assert_eq!(grp_island["PreToolUse"][0]["hooks"][0]["timeout"], 300);
-        for key in ["SessionStart", "PreToolUse", "PostToolUse", "PreInvocation", "PostInvocation", "Stop"] {
-            assert!(grp_island.get(key).is_some(), "missing hook group key {key}");
+        for key in [
+            "SessionStart",
+            "PreToolUse",
+            "PostToolUse",
+            "PreInvocation",
+            "PostInvocation",
+            "Stop",
+        ] {
+            assert!(
+                grp_island.get(key).is_some(),
+                "missing hook group key {key}"
+            );
         }
         let grp_no_island = build_nova_hook_group("nova-hook.exe", false);
         assert_eq!(grp_no_island["PreToolUse"][0]["hooks"][0]["timeout"], 180);

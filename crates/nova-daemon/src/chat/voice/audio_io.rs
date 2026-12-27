@@ -176,6 +176,7 @@ pub fn pick_echo_cancel_sink_from_pactl(pactl_output: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+#[allow(dead_code)] // Available helper for WAV recording flows
 pub fn spawn_wav_recorder(out_path: &Path) -> Result<Child, String> {
     if !command_exists("pw-record") {
         return Err("PipeWire recorder 'pw-record' not found in PATH.".to_string());
@@ -280,7 +281,9 @@ pub fn parse_wav_duration_bytes(bytes: &[u8]) -> Option<f64> {
         let payload_start = offset + 8;
         if chunk_id == b"fmt " && payload_start + 12 <= bytes.len() {
             byte_rate = Some(u32::from_le_bytes(
-                bytes[payload_start + 8..payload_start + 12].try_into().ok()?,
+                bytes[payload_start + 8..payload_start + 12]
+                    .try_into()
+                    .ok()?,
             ));
         } else if chunk_id == b"data" {
             // If pw-record was killed before patching chunk_len, fall back to remaining file bytes.
@@ -472,7 +475,15 @@ pub fn spawn_live_pcm_player() -> Result<tokio::process::Child, String> {
         return Err("PipeWire player 'pw-play' not found in PATH.".to_string());
     }
     let mut cmd = tokio::process::Command::new("pw-play");
-    cmd.args(["--raw", "--rate", "24000", "--channels", "1", "--format", "s16"]);
+    cmd.args([
+        "--raw",
+        "--rate",
+        "24000",
+        "--channels",
+        "1",
+        "--format",
+        "s16",
+    ]);
     if let Some(sink) = resolve_echo_cancel_sink() {
         cmd.arg("--target").arg(sink);
     }

@@ -1,21 +1,17 @@
 //! Past session listing, reopening, and forking across ACP and CLI agents.
 
 use super::{
-    apply_insights_to_session, discover_transcript_path, humanize_model_name,
-    normalize_path_key, read_transcript_insights, sanitize_custom_chat_title, sort_past_cli_sessions, workspace_display_name, AppCore,
+    apply_insights_to_session, discover_transcript_path, humanize_model_name, normalize_path_key,
+    read_transcript_insights, sanitize_custom_chat_title, sort_past_cli_sessions,
+    workspace_display_name, AppCore,
 };
-use crate::agents::acp::{
-    AcpClient, AcpLaunchConfig,
-};
+use crate::agents::acp::{AcpClient, AcpLaunchConfig};
 use crate::agents::{agy, AgentProvider};
-use crate::models::{
-    AgentSession, ChatHistoryMeta, PastCliSession,
-};
+use crate::models::{AgentSession, ChatHistoryMeta, PastCliSession};
 use crate::system_tools::kill_owned_child_tree;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
 
 impl AppCore {
     /// Lists past saved Antigravity CLI conversations via real `agy.exe acp` `session/list`.
@@ -354,13 +350,7 @@ impl AppCore {
             return Err("Finish the first turn before forking this conversation.".into());
         }
 
-        let (
-            source_cli_id,
-            clean_ws,
-            existing_client,
-            source_snapshot,
-            default_preset,
-        ) = {
+        let (source_cli_id, clean_ws, existing_client, source_snapshot, default_preset) = {
             let g = self.inner.lock().unwrap();
             let source = g
                 .sessions
@@ -403,11 +393,19 @@ impl AppCore {
                 })
                 .map(|p| agy::normalize_permission_preset(Some(p)).to_string())
                 .unwrap_or_else(|| "auto".to_string());
-            (source_cli_id, clean_ws, worker_client, source, default_preset)
+            (
+                source_cli_id,
+                clean_ws,
+                worker_client,
+                source,
+                default_preset,
+            )
         };
 
         if clean_ws.is_empty() || crate::chat::is_chat_sandbox_path(&clean_ws) {
-            return Err("Choose a valid project workspace before forking this conversation.".into());
+            return Err(
+                "Choose a valid project workspace before forking this conversation.".into(),
+            );
         }
 
         let mut ephemeral_pid: Option<u32> = None;
@@ -586,9 +584,12 @@ impl AppCore {
             }
 
             let src = source_snapshot.as_ref();
-            let model_name = src
-                .and_then(|s| s.model_name.clone())
-                .or_else(|| forked.current_model_id.as_deref().and_then(humanize_model_name));
+            let model_name = src.and_then(|s| s.model_name.clone()).or_else(|| {
+                forked
+                    .current_model_id
+                    .as_deref()
+                    .and_then(humanize_model_name)
+            });
 
             let mut sess = AgentSession {
                 conversation_id: forked.session_id.clone(),
@@ -667,5 +668,4 @@ impl AppCore {
         self.broadcast_snapshot(None);
         Ok(session_out)
     }
-
 }

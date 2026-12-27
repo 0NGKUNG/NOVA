@@ -134,8 +134,8 @@ pub fn get_voice_status() -> Value {
 }
 
 pub fn set_active_voice_mode(core: &AppCore, mode_id: &str) -> Result<VoiceModePreset, String> {
-    let mode = find_voice_mode(mode_id)
-        .ok_or_else(|| format!("Unknown voice mode '{mode_id}'."))?;
+    let mode =
+        find_voice_mode(mode_id).ok_or_else(|| format!("Unknown voice mode '{mode_id}'."))?;
     {
         let mut rt = runtime().lock().unwrap();
         rt.active_mode_id = mode.id.clone();
@@ -241,7 +241,12 @@ pub struct LiveStartRequest {
     pub voice: Option<String>,
 }
 
-fn write_wav_header_placeholder(file: &mut std::fs::File, sample_rate: u32, channels: u16, bits: u16) -> std::io::Result<()> {
+fn write_wav_header_placeholder(
+    file: &mut std::fs::File,
+    sample_rate: u32,
+    channels: u16,
+    bits: u16,
+) -> std::io::Result<()> {
     use std::io::Write;
     let byte_rate = sample_rate * channels as u32 * (bits as u32 / 8);
     let block_align = channels * (bits / 8);
@@ -353,7 +358,10 @@ fn start_recording_inner(
     };
     let mode = find_voice_mode(&resolved_mode_id)
         .ok_or_else(|| format!("Unknown voice mode '{resolved_mode_id}'."))?;
-    if matches!(mode.kind, VoiceModeKind::LiveTalk | VoiceModeKind::LiveTranslate) {
+    if matches!(
+        mode.kind,
+        VoiceModeKind::LiveTalk | VoiceModeKind::LiveTranslate
+    ) {
         return Err(format!(
             "Mode '{}' is a live talk session. Use /api/chat/live/start (or command '{}').",
             mode.id, mode.id
@@ -370,7 +378,9 @@ fn start_recording_inner(
         let mut rt = runtime().lock().unwrap();
         reap_finished_player(&mut rt);
         if rt.recorder_child.is_some() {
-            return Err("Already recording. Stop or cancel the current recording first.".to_string());
+            return Err(
+                "Already recording. Stop or cancel the current recording first.".to_string(),
+            );
         }
         if rt.live_handle.is_some() {
             return Err("A live talk session is active. Stop it before recording.".to_string());
@@ -398,7 +408,10 @@ fn start_recording_inner(
         rt.state = VoiceStateKind::Recording;
         rt.active_mode_id = mode.id.clone();
         rt.recording_mode_id = Some(mode.id.clone());
-        rt.recording_title = req.title.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        rt.recording_title = req
+            .title
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         rt.recording_path = Some(path.clone());
         rt.recording_started_at = Some(Instant::now());
         rt.recording_dispatch_command = req.dispatch_command;
@@ -471,7 +484,17 @@ pub async fn stop_and_process_recording(
     core: AppCore,
     req: VoiceRecordStopRequest,
 ) -> Result<Value, String> {
-    let (mut child, rec_writer, wav_path, mode_id, rec_title, rec_dispatch, rec_diarize, auto_speak, mic_restore) = {
+    let (
+        mut child,
+        rec_writer,
+        wav_path,
+        mode_id,
+        rec_title,
+        rec_dispatch,
+        rec_diarize,
+        auto_speak,
+        mic_restore,
+    ) = {
         let mut rt = runtime().lock().unwrap();
         let Some(c) = rt.recorder_child.take() else {
             return Err("No active recording to stop.".to_string());
@@ -501,7 +524,17 @@ pub async fn stop_and_process_recording(
         rt.recording_started_at = None;
         let mic = std::mem::take(&mut rt.mic_auto_unmuted);
         rt.state = VoiceStateKind::Transcribing;
-        (c, writer, path, mode, title, dispatch, diarize, rt.auto_speak, mic)
+        (
+            c,
+            writer,
+            path,
+            mode,
+            title,
+            dispatch,
+            diarize,
+            rt.auto_speak,
+            mic,
+        )
     };
 
     tokio::task::spawn_blocking(move || {
@@ -514,8 +547,8 @@ pub async fn stop_and_process_recording(
     .await
     .map_err(|e| format!("Failed waiting for recorder stop: {e}"))?;
 
-    let mut mode = find_voice_mode(&mode_id)
-        .ok_or_else(|| format!("Unknown voice mode '{mode_id}'."))?;
+    let mut mode =
+        find_voice_mode(&mode_id).ok_or_else(|| format!("Unknown voice mode '{mode_id}'."))?;
     if rec_diarize {
         mode.diarization = true;
         mode.transcription_mode = "verbatim".to_string();
@@ -593,8 +626,8 @@ pub async fn process_audio_file(
             .unwrap_or(&rt.active_mode_id)
             .to_string()
     };
-    let mode = find_voice_mode(&mode_id)
-        .ok_or_else(|| format!("Unknown voice mode '{mode_id}'."))?;
+    let mode =
+        find_voice_mode(&mode_id).ok_or_else(|| format!("Unknown voice mode '{mode_id}'."))?;
     let _ = require_gemini_api_key()?;
 
     let job_id = format!("voicejob-{}", uuid::Uuid::new_v4().simple());
@@ -676,7 +709,10 @@ async fn run_audio_pipeline(
                 if rt.active_job_id.as_deref() == Some(&job_id) {
                     rt.active_job_id = None;
                 }
-                if rt.state != VoiceStateKind::Speaking && rt.recorder_child.is_none() && rt.live_handle.is_none() {
+                if rt.state != VoiceStateKind::Speaking
+                    && rt.recorder_child.is_none()
+                    && rt.live_handle.is_none()
+                {
                     rt.state = VoiceStateKind::Idle;
                 }
             }
@@ -799,7 +835,11 @@ async fn run_audio_pipeline_inner(
             }
             let part_text = part_res?;
             if !part_text.trim().is_empty() {
-                combined.push(format!("### Part {} (from {start_mark})\n\n{}", idx + 1, part_text.trim()));
+                combined.push(format!(
+                    "### Part {} (from {start_mark})\n\n{}",
+                    idx + 1,
+                    part_text.trim()
+                ));
             }
         }
         combined.join("\n\n")
@@ -827,7 +867,9 @@ async fn run_audio_pipeline_inner(
                     break;
                 }
                 Err(e) if has_fb && is_gemini_quota_error(&e) => {
-                    eprintln!("[nova-voice] {tier} key quota hit on transcribe, falling back to paid");
+                    eprintln!(
+                        "[nova-voice] {tier} key quota hit on transcribe, falling back to paid"
+                    );
                     tr_res = Err(e);
                 }
                 Err(e) => {
@@ -899,7 +941,9 @@ async fn run_audio_pipeline_inner(
                     break;
                 }
                 Err(e) if has_fb && is_gemini_quota_error(&e) => {
-                    eprintln!("[nova-voice] {tier} key quota hit on summarize, falling back to paid");
+                    eprintln!(
+                        "[nova-voice] {tier} key quota hit on summarize, falling back to paid"
+                    );
                     sum_res = Err(e);
                 }
                 Err(e) => {
@@ -918,7 +962,13 @@ async fn run_audio_pipeline_inner(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-        .unwrap_or_else(|| format!("{} ({})", mode.name, chrono::Local::now().format("%Y-%m-%d %H:%M")));
+        .unwrap_or_else(|| {
+            format!(
+                "{} ({})",
+                mode.name,
+                chrono::Local::now().format("%Y-%m-%d %H:%M")
+            )
+        });
 
     let note_path = write_markdown_note(
         &mode.id,
@@ -990,7 +1040,9 @@ pub async fn speak_text(core: &AppCore, req: TtsRequest) -> Result<Value, String
             rt.last_summary
                 .clone()
                 .or_else(|| rt.last_transcript.clone())
-                .ok_or_else(|| "No text provided and no recent note/transcript to read.".to_string())?
+                .ok_or_else(|| {
+                    "No text provided and no recent note/transcript to read.".to_string()
+                })?
         }
     };
 
@@ -1103,9 +1155,12 @@ pub fn start_live_session(core: &AppCore, req: LiveStartRequest) -> Result<Value
         .as_deref()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("live");
-    let mode = find_voice_mode(mode_id)
-        .ok_or_else(|| format!("Unknown voice mode '{mode_id}'."))?;
-    if !matches!(mode.kind, VoiceModeKind::LiveTalk | VoiceModeKind::LiveTranslate) {
+    let mode =
+        find_voice_mode(mode_id).ok_or_else(|| format!("Unknown voice mode '{mode_id}'."))?;
+    if !matches!(
+        mode.kind,
+        VoiceModeKind::LiveTalk | VoiceModeKind::LiveTranslate
+    ) {
         return Err(format!(
             "Mode '{}' is not a live talk/translate mode. Use 'quiz' or 'translate'.",
             mode.id
@@ -1189,7 +1244,9 @@ pub fn start_live_session(core: &AppCore, req: LiveStartRequest) -> Result<Value
             // Auto-extract lasting facts + 1-line recap after LiveTalk / Quiz (skip LiveTranslate).
             if mode_kind_fin != VoiceModeKind::LiveTranslate {
                 if let Some(t) = transcript_for_mem {
-                    if t.trim().chars().count() >= crate::chat::memory::MIN_TRANSCRIPT_CHARS_FOR_EXTRACT {
+                    if t.trim().chars().count()
+                        >= crate::chat::memory::MIN_TRANSCRIPT_CHARS_FOR_EXTRACT
+                    {
                         let core_mem = core_fin.clone();
                         let label_mem = mode_name_fin.clone();
                         tokio::spawn(async move {
@@ -1263,7 +1320,9 @@ pub async fn send_live_text(text: &str) -> Result<(), String> {
         (h.tx.clone(), h.mode_kind)
     };
     if kind == VoiceModeKind::LiveTranslate {
-        return Err("gemini-4-live-translate is audio-only and does not accept text input.".to_string());
+        return Err(
+            "gemini-4-live-translate is audio-only and does not accept text input.".to_string(),
+        );
     }
     tx.send(LiveControlMsg::SendText(trimmed.to_string()))
         .await
@@ -1294,16 +1353,8 @@ pub async fn toggle_live_session(core: AppCore, req: LiveStartRequest) -> Result
             "status": get_voice_status(),
         }));
     }
-    let mode_id = req
-        .mode_id
-        .or_else(|| Some("live".to_string()));
-    let res = start_live_session(
-        &core,
-        LiveStartRequest {
-            mode_id,
-            ..req
-        },
-    )?;
+    let mode_id = req.mode_id.or_else(|| Some("live".to_string()));
+    let res = start_live_session(&core, LiveStartRequest { mode_id, ..req })?;
     Ok(json!({
         "ok": true,
         "active": true,
@@ -1332,7 +1383,12 @@ pub fn stop_live_session(core: &AppCore) -> bool {
     }
 }
 
-pub async fn toggle_recording(core: AppCore, mode_id: Option<String>, title: Option<String>, wait: bool) -> Result<Value, String> {
+pub async fn toggle_recording(
+    core: AppCore,
+    mode_id: Option<String>,
+    title: Option<String>,
+    wait: bool,
+) -> Result<Value, String> {
     let currently_recording = {
         let rt = runtime().lock().unwrap();
         rt.recorder_child.is_some()

@@ -72,8 +72,11 @@ pub struct AgentTurnRequest<'a> {
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub permission_preset: Option<&'a str>,
+    #[allow(dead_code)] // Reserved for provider-specific sandbox/approval adapters
     pub sandbox_mode: Option<&'a str>,
+    #[allow(dead_code)]
     pub approval_policy: Option<&'a str>,
+    #[allow(dead_code)]
     pub images: &'a [PathBuf],
     pub persistent_stream: bool,
     pub orchestrator_planner: Option<&'a str>,
@@ -86,11 +89,13 @@ pub struct AgentTurnRequest<'a> {
     pub sandbox_enabled: bool,
     pub extra_dirs: &'a [String],
     pub custom_agent: Option<&'a str>,
+    #[allow(dead_code)]
     pub fork_session: bool,
 }
 
 /// Typed stream event emitted by `AgentAdapter::parse_stream_line`.
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // Reserved stream variants for richer agent adapters
 pub enum AgentStreamEvent {
     Init {
         conversation_id: Option<String>,

@@ -2,17 +2,16 @@ use super::http::err_response;
 use crate::agents::AgentProvider;
 use crate::agy_admin::{
     ask_agy_btw, cached_account_tier, cancel_agy_acp_login, collect_workspace_agy_skills,
-    complete_agy_acp_login, create_agy_custom_agent, create_agy_skill,
-    get_agy_mic_serve_status, inspect_agy_admin_overview, manage_agy_mcp,
-    manage_agy_plugin_with_marketplace, manage_agy_remote_control,
-    mutate_agy_cli_trusted_workspace, mutate_agy_permission_rule, probe_agy_account_tier,
-    read_agy_changelog, read_customization_file, refresh_cached_custom_agents_from_cli,
-    remove_agy_custom_model, run_agy_cli_update, run_agy_conversations_action, run_agy_install,
-    set_agy_cli_default_model, set_agy_cli_telemetry, set_agy_cli_tui_prefs,
-    start_agy_acp_login, start_agy_mic_serve, stop_agy_mic_serve, toggle_agy_hook_group,
-    toggle_agy_plugin, update_agy_desktop_policies, upsert_agy_custom_model,
-    warm_agy_cli_metadata_async, write_customization_file, AgyDesktopPolicyPatch,
-    AgyLoginStartOutcome,
+    complete_agy_acp_login, create_agy_custom_agent, create_agy_skill, get_agy_mic_serve_status,
+    inspect_agy_admin_overview, manage_agy_mcp, manage_agy_plugin_with_marketplace,
+    manage_agy_remote_control, mutate_agy_cli_trusted_workspace, mutate_agy_permission_rule,
+    probe_agy_account_tier, read_agy_changelog, read_customization_file,
+    refresh_cached_custom_agents_from_cli, remove_agy_custom_model, run_agy_cli_update,
+    run_agy_conversations_action, run_agy_install, set_agy_cli_default_model,
+    set_agy_cli_telemetry, set_agy_cli_tui_prefs, start_agy_acp_login, start_agy_mic_serve,
+    stop_agy_mic_serve, toggle_agy_hook_group, toggle_agy_plugin, update_agy_desktop_policies,
+    upsert_agy_custom_model, warm_agy_cli_metadata_async, write_customization_file,
+    AgyDesktopPolicyPatch, AgyLoginStartOutcome,
 };
 use crate::agy_hooks::apply_antigravity_hooks;
 use crate::models::AgyCustomModelEntry;
@@ -568,11 +567,17 @@ pub(super) struct AgyOpsReq {
 pub(super) async fn api_agy_ops(Json(req): Json<AgyOpsReq>) -> impl IntoResponse {
     match req.action.as_str() {
         "changelog" => match read_agy_changelog().await {
-            Ok(output) => (StatusCode::OK, Json(json!({ "ok": true, "output": output }))),
+            Ok(output) => (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "output": output })),
+            ),
             Err(e) => err_response(StatusCode::BAD_REQUEST, e),
         },
         "install" => match run_agy_install().await {
-            Ok(output) => (StatusCode::OK, Json(json!({ "ok": true, "output": output }))),
+            Ok(output) => (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "output": output })),
+            ),
             Err(e) => err_response(StatusCode::BAD_REQUEST, e),
         },
         "mic_serve_start" => match start_agy_mic_serve(req.addr.as_deref()) {
@@ -596,7 +601,10 @@ pub(super) async fn api_agy_ops(Json(req): Json<AgyOpsReq>) -> impl IntoResponse
                 Json(json!({ "ok": true, "micServe": mic_serve })),
             )
         }
-        other => err_response(StatusCode::BAD_REQUEST, format!("Unsupported AGY ops action: {other}")),
+        other => err_response(
+            StatusCode::BAD_REQUEST,
+            format!("Unsupported AGY ops action: {other}"),
+        ),
     }
 }
 
@@ -616,7 +624,10 @@ pub(super) async fn api_agy_btw(Json(req): Json<AgyBtwReq>) -> impl IntoResponse
     )
     .await
     {
-        Ok(answer) => (StatusCode::OK, Json(json!({ "ok": true, "answer": answer }))),
+        Ok(answer) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "answer": answer })),
+        ),
         Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }

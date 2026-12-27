@@ -78,7 +78,11 @@ pub fn parse_live_server_message(raw: &str) -> Vec<ParsedLiveEvent> {
     {
         let mut parsed_calls = Vec::new();
         for fc in calls {
-            let Some(name) = fc.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+            let Some(name) = fc
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            else {
                 continue;
             };
             let id = fc
@@ -151,8 +155,8 @@ pub const LIVE_BAND_COUNT: usize = 18;
 pub fn compute_pcm16_rms(pcm: &[u8]) -> f64 {
     let mut sum_sq = 0.0f64;
     let mut count = 0usize;
-    for chunk in pcm.chunks_exact(2) {
-        let s = i16::from_le_bytes([chunk[0], chunk[1]]) as f64 / 32768.0;
+    for chunk in pcm.as_chunks::<2>().0 {
+        let s = i16::from_le_bytes(*chunk) as f64 / 32768.0;
         sum_sq += s * s;
         count += 1;
     }
@@ -180,8 +184,8 @@ pub fn compute_pcm16_bands(pcm: &[u8], sample_rate_hz: f64) -> [u16; LIVE_BAND_C
 
     let mut samples = Vec::with_capacity(win_len);
     let mut sum_sq = 0.0f64;
-    for chunk in slice.chunks_exact(2) {
-        let s = i16::from_le_bytes([chunk[0], chunk[1]]) as f64 / 32768.0;
+    for chunk in slice.as_chunks::<2>().0 {
+        let s = i16::from_le_bytes(*chunk) as f64 / 32768.0;
         sum_sq += s * s;
         samples.push(s);
     }
@@ -223,7 +227,11 @@ pub fn compute_pcm16_bands(pcm: &[u8], sample_rate_hz: f64) -> [u16; LIVE_BAND_C
         // Balanced perceptual curve so speech moves musically without jumping on faint room noise.
         let tilt = 1.0 + frac * 1.4;
         let norm = (mag * tilt).powf(0.62) * 1.35;
-        let gated = if norm < 0.14 { 0.0 } else { norm.clamp(0.0, 1.0) };
+        let gated = if norm < 0.14 {
+            0.0
+        } else {
+            norm.clamp(0.0, 1.0)
+        };
         *slot = (gated * 1000.0).round() as u16;
     }
 
@@ -287,11 +295,13 @@ async fn connect_live_ws_with_setup(
         let has_fallback = idx + 1 < candidates.len();
         let ws_url = format!("{LIVE_WS_BASE}?key={api_key}");
         let attempt: Result<_, String> = async {
-            let (ws_stream, _) =
-                tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async(&ws_url))
-                    .await
-                    .map_err(|_| format!("{label} connect timed out."))?
-                    .map_err(|e| format!("{label} connect failed: {e}"))?;
+            let (ws_stream, _) = tokio::time::timeout(
+                Duration::from_secs(15),
+                tokio_tungstenite::connect_async(&ws_url),
+            )
+            .await
+            .map_err(|_| format!("{label} connect timed out."))?
+            .map_err(|e| format!("{label} connect failed: {e}"))?;
             let (mut ws_write, mut ws_read) = ws_stream.split();
             ws_write
                 .send(Message::Text(setup_msg.clone()))
@@ -341,7 +351,9 @@ async fn connect_live_ws_with_setup(
             Ok((ws_write, ws_read)) => return Ok((*tier, ws_write, ws_read)),
             Err(e) => {
                 if has_fallback && is_gemini_quota_error(&e) {
-                    eprintln!("[nova-live] {tier} key quota/limit hit ({e}), falling back to paid key");
+                    eprintln!(
+                        "[nova-live] {tier} key quota/limit hit ({e}), falling back to paid key"
+                    );
                     last_err = e;
                     continue;
                 }
@@ -408,21 +420,27 @@ pub async fn synthesize_live_preview_wav(
 
     let _ = ws_write.close().await;
     if pcm_out.is_empty() {
-        return Err(format!("Gemini Live 1 returned no preview audio for voice '{voice}'."));
+        return Err(format!(
+            "Gemini Live 1 returned no preview audio for voice '{voice}'."
+        ));
     }
-    Ok((wrap_pcm16_as_wav(&pcm_out, 24000), transcript.trim().to_string()))
+    Ok((
+        wrap_pcm16_as_wav(&pcm_out, 24000),
+        transcript.trim().to_string(),
+    ))
 }
 
 /// Computes normalized RMS loudness (`0.0..=1.0`) from little-endian s16 mono PCM bytes,
 /// applying a small noise-floor gate so quiet room hiss doesn't jitter the notch visualizer.
+#[allow(dead_code)] // Utility for scalar notch visualizer level calculation
 pub fn compute_pcm16_level(pcm: &[u8]) -> f32 {
     let samples = pcm.len() / 2;
     if samples == 0 {
         return 0.0;
     }
     let mut sum_sq = 0.0f64;
-    for chunk in pcm.chunks_exact(2) {
-        let s = i16::from_le_bytes([chunk[0], chunk[1]]) as f64 / 32768.0;
+    for chunk in pcm.as_chunks::<2>().0 {
+        let s = i16::from_le_bytes(*chunk) as f64 / 32768.0;
         sum_sq += s * s;
     }
     let rms = (sum_sq / samples as f64).sqrt();
@@ -440,6 +458,12 @@ fn emit_live_event(core: &AppCore, payload: Value) {
     let _ = core.events_tx.send(payload);
 }
 
+type LiveFinishCallback = Box<
+    dyn FnOnce(Option<String>, Option<String>, Option<String>, Option<LivePostAction>)
+        + Send
+        + 'static,
+>;
+
 /// Spawns a native Live API WebSocket session bridged directly to PipeWire mic/speakers.
 pub fn spawn_live_session(
     core: AppCore,
@@ -447,11 +471,7 @@ pub fn spawn_live_session(
     topic: Option<String>,
     target_language_code: Option<String>,
     voice: Option<String>,
-    on_finish: Box<
-        dyn FnOnce(Option<String>, Option<String>, Option<String>, Option<LivePostAction>)
-            + Send
-            + 'static,
-    >,
+    on_finish: LiveFinishCallback,
 ) -> Result<LiveSessionHandle, String> {
     let _ = gemini_api_key_candidates()?;
     let setup = build_live_setup_object(
@@ -495,7 +515,10 @@ pub fn spawn_live_session(
                     return;
                 }
             };
-        eprintln!("[nova-live] session started mode={} tier={key_tier}", mode.id);
+        eprintln!(
+            "[nova-live] session started mode={} tier={key_tier}",
+            mode.id
+        );
 
         let mut recorder = match spawn_live_pcm_recorder() {
             Ok(c) => c,
@@ -577,8 +600,8 @@ pub fn spawn_live_session(
         const BARGE_IN_FRAMES_NEEDED: u8 = 5; // ~100 ms sustained human speech over WebRTC AEC
         const BARGE_PREROLL_MAX_FRAMES: usize = 10; // ~200 ms pre-roll so first syllable isn't clipped
         const POST_START_GUARD_MS: u64 = 260;
-        const USER_VIS_BYTES: usize = 640;  // 20 ms at 16 kHz s16 mono
-        const NOVA_VIS_BYTES: usize = 960;  // 20 ms at 24 kHz s16 mono
+        const USER_VIS_BYTES: usize = 640; // 20 ms at 16 kHz s16 mono
+        const NOVA_VIS_BYTES: usize = 960; // 20 ms at 24 kHz s16 mono
 
         let flush_buffers = |u: &mut String, m: &mut String, log: &mut Vec<String>| {
             let ut = u.trim();
@@ -896,7 +919,7 @@ pub fn spawn_live_session(
                                     }
                                     // 24 kHz s16 mono => 48 bytes/ms; accumulate queued playback duration
                                     // because Gemini sends audio chunks faster than real time.
-                                    let dur_ms = (pcm.len() as u64 + 47) / 48;
+                                    let dur_ms = (pcm.len() as u64).div_ceil(48);
                                     if !was_nova_speaking {
                                         nova_turn_started_at = now;
                                     }

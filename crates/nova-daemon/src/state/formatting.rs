@@ -522,10 +522,7 @@ pub(super) fn upsert_session_artifact(dst: &mut Vec<SessionArtifact>, incoming: 
     }
 }
 
-pub(super) fn merge_question_exchange(
-    dst: &mut Vec<QuestionExchange>,
-    incoming: QuestionExchange,
-) {
+pub(super) fn merge_question_exchange(dst: &mut Vec<QuestionExchange>, incoming: QuestionExchange) {
     if let Some(existing) = dst.iter_mut().find(|q| q.questions == incoming.questions) {
         let existing_has_ans =
             existing.answers.iter().any(|a| !a.trim().is_empty()) || existing.skipped;

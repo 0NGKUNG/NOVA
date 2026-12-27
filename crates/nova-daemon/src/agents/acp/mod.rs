@@ -285,7 +285,8 @@ impl AcpClient {
                                     .to_string();
                                 let _ = tx.send(Err(err_msg));
                             } else {
-                                let _ = tx.send(Ok(msg.get("result").cloned().unwrap_or(Value::Null)));
+                                let _ =
+                                    tx.send(Ok(msg.get("result").cloned().unwrap_or(Value::Null)));
                             }
                         }
                     }
@@ -484,10 +485,7 @@ impl AcpClient {
             else {
                 continue;
             };
-            let raw_cwd = item
-                .get("cwd")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default();
+            let raw_cwd = item.get("cwd").and_then(|v| v.as_str()).unwrap_or_default();
             let title = item
                 .get("title")
                 .and_then(|v| v.as_str())
@@ -511,7 +509,11 @@ impl AcpClient {
     }
 
     /// Branches an existing CLI conversation into a new independent ACP session via `session/fork`.
-    pub async fn fork_session(&self, session_id: &str, cwd: &str) -> Result<AcpForkedSession, String> {
+    pub async fn fork_session(
+        &self,
+        session_id: &str,
+        cwd: &str,
+    ) -> Result<AcpForkedSession, String> {
         let res = self
             .call(
                 "session/fork",
@@ -703,7 +705,10 @@ mod tests {
         let req = parse_permission_request(json!("1"), &params).unwrap();
         assert_eq!(req.rpc_id, json!("1"));
         assert_eq!(req.tool_name, "run_command");
-        assert_eq!(req.command_line.as_deref(), Some("Write-Output ACP_TEST_OK"));
+        assert_eq!(
+            req.command_line.as_deref(),
+            Some("Write-Output ACP_TEST_OK")
+        );
         assert_eq!(
             pick_permission_option_id(&req.options, "allow", false).as_deref(),
             Some("allow")
@@ -769,7 +774,10 @@ mod tests {
         }
 
         let norm = normalize_acp_cwd("/C:/Users/ongch/Desktop/NOVA");
-        assert!(norm.eq_ignore_ascii_case(r"C:\Users\ongch\Desktop\NOVA") || norm == "C:/Users/ongch/Desktop/NOVA");
+        assert!(
+            norm.eq_ignore_ascii_case(r"C:\Users\ongch\Desktop\NOVA")
+                || norm == "C:/Users/ongch/Desktop/NOVA"
+        );
     }
 
     #[test]
@@ -794,7 +802,10 @@ mod tests {
                 ]
             }
         ]);
-        assert_eq!(extract_config_current_value(&cfg, "model").as_deref(), Some("gemini-4-neon"));
+        assert_eq!(
+            extract_config_current_value(&cfg, "model").as_deref(),
+            Some("gemini-4-neon")
+        );
         assert_eq!(
             extract_config_current_value(&cfg, "thought_level").as_deref(),
             Some("high")
@@ -805,17 +816,46 @@ mod tests {
         );
 
         let opts = vec![
-            AcpPermissionOption { option_id: "once".into(), name: "Allow once".into(), kind: "allow_once".into() },
-            AcpPermissionOption { option_id: "always".into(), name: "Allow always".into(), kind: "allow_always".into() },
-            AcpPermissionOption { option_id: "nope".into(), name: "Deny".into(), kind: "reject_once".into() },
+            AcpPermissionOption {
+                option_id: "once".into(),
+                name: "Allow once".into(),
+                kind: "allow_once".into(),
+            },
+            AcpPermissionOption {
+                option_id: "always".into(),
+                name: "Allow always".into(),
+                kind: "allow_always".into(),
+            },
+            AcpPermissionOption {
+                option_id: "nope".into(),
+                name: "Deny".into(),
+                kind: "reject_once".into(),
+            },
         ];
-        assert_eq!(pick_permission_option_id(&opts, "allow", false).as_deref(), Some("once"));
-        assert_eq!(pick_permission_option_id(&opts, "allow", true).as_deref(), Some("always"));
-        assert_eq!(pick_permission_option_id(&opts, "deny", false).as_deref(), Some("nope"));
+        assert_eq!(
+            pick_permission_option_id(&opts, "allow", false).as_deref(),
+            Some("once")
+        );
+        assert_eq!(
+            pick_permission_option_id(&opts, "allow", true).as_deref(),
+            Some("always")
+        );
+        assert_eq!(
+            pick_permission_option_id(&opts, "deny", false).as_deref(),
+            Some("nope")
+        );
 
         let fallback_opts = vec![
-            AcpPermissionOption { option_id: "custom_allow".into(), name: "Yes".into(), kind: "other".into() },
-            AcpPermissionOption { option_id: "reject".into(), name: "No".into(), kind: "other".into() },
+            AcpPermissionOption {
+                option_id: "custom_allow".into(),
+                name: "Yes".into(),
+                kind: "other".into(),
+            },
+            AcpPermissionOption {
+                option_id: "reject".into(),
+                name: "No".into(),
+                kind: "other".into(),
+            },
         ];
         assert_eq!(
             pick_permission_option_id(&fallback_opts, "deny", false).as_deref(),
@@ -828,12 +868,16 @@ mod tests {
         let thought = parse_session_update(&json!({
             "update": { "sessionUpdate": "agent_thought_chunk", "content": { "text": "Thinking..." } }
         }));
-        assert!(matches!(thought, Some(AcpNotification::AgentThoughtChunk { text }) if text == "Thinking..."));
+        assert!(
+            matches!(thought, Some(AcpNotification::AgentThoughtChunk { text }) if text == "Thinking...")
+        );
 
         let info = parse_session_update(&json!({
             "update": { "sessionUpdate": "session_info_update", "title": "Fix login" }
         }));
-        assert!(matches!(info, Some(AcpNotification::SessionInfoUpdate { title: Some(t) }) if t == "Fix login"));
+        assert!(
+            matches!(info, Some(AcpNotification::SessionInfoUpdate { title: Some(t) }) if t == "Fix login")
+        );
 
         let plan = parse_session_update(&json!({
             "update": {
@@ -872,7 +916,12 @@ mod tests {
             }
         }));
         match diff_call {
-            Some(AcpNotification::ToolCall { target_file, output, diffs, .. }) => {
+            Some(AcpNotification::ToolCall {
+                target_file,
+                output,
+                diffs,
+                ..
+            }) => {
                 assert_eq!(target_file.as_deref(), Some("src/main.rs"));
                 assert_eq!(output.as_deref(), Some("Patched"));
                 assert_eq!(diffs.len(), 1);
@@ -884,12 +933,20 @@ mod tests {
         let mode = parse_session_update(&json!({
             "update": { "sessionUpdate": "current_mode_update", "currentModeId": "accept-edits" }
         }));
-        assert!(matches!(mode, Some(AcpNotification::CurrentModeUpdated { mode_id }) if mode_id == "accept-edits"));
+        assert!(
+            matches!(mode, Some(AcpNotification::CurrentModeUpdated { mode_id }) if mode_id == "accept-edits")
+        );
 
         let usage = parse_session_update(&json!({
             "update": { "sessionUpdate": "usage_update", "used": 1200, "size": 200000 }
         }));
-        assert!(matches!(usage, Some(AcpNotification::UsageUpdate { used: 1200, size: 200000 })));
+        assert!(matches!(
+            usage,
+            Some(AcpNotification::UsageUpdate {
+                used: 1200,
+                size: 200000
+            })
+        ));
 
         assert_eq!(
             extract_tool_command_line(&json!({}), Some("git status"), Some("execute")).as_deref(),
@@ -924,7 +981,10 @@ mod tests {
         .unwrap();
         assert_eq!(fallback.session_id, "fork-456");
         assert_eq!(fallback.current_mode_id.as_deref(), Some("accept-edits"));
-        assert_eq!(fallback.current_model_id.as_deref(), Some("gemini-4-carbon"));
+        assert_eq!(
+            fallback.current_model_id.as_deref(),
+            Some("gemini-4-carbon")
+        );
 
         assert!(parse_fork_session_response(&json!({ "sessionId": "  " })).is_err());
         assert!(parse_fork_session_response(&json!({})).is_err());

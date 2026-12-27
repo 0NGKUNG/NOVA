@@ -1,10 +1,10 @@
-mod launch;
 mod attachments;
 mod clipboard;
+mod launch;
 mod workspace_exec;
-pub use launch::*;
 pub use attachments::*;
 pub use clipboard::*;
+pub use launch::*;
 pub use workspace_exec::*;
 
 use crate::fs_utils::nova_data_dir;
@@ -32,15 +32,16 @@ mod tests {
         );
         assert_eq!(sanitize_attachment_filename("..."), "attachment.bin");
 
-        let root = std::env::temp_dir().join(format!(
-            "nova-att-test-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("nova-att-test-{}", uuid::Uuid::new_v4().simple()));
         let txt_path =
             save_file_attachment_to_dir(&root, "../notes/plan.md", Some("# Hello\nWorld"), None)
                 .expect("text attachment should save");
         assert_eq!(txt_path.file_name().unwrap().to_str().unwrap(), "plan.md");
-        assert_eq!(std::fs::read_to_string(&txt_path).unwrap(), "# Hello\nWorld");
+        assert_eq!(
+            std::fs::read_to_string(&txt_path).unwrap(),
+            "# Hello\nWorld"
+        );
 
         let bin_path = save_file_attachment_to_dir(
             &root,
