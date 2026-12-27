@@ -23,7 +23,7 @@ NOVA separates presentation (Quickshell QML/JS), orchestration & persistence (Ru
 - **Lazy Tab Loading:** `NovaIsland.qml` loads tab QML asynchronously and evicts idle tabs 60s after collapse (preserving live Agent/streaming Chat sessions). Dynamic fallback heights match empty `Agent`/`Chat` input-only state.
 - **Audio Visualizer:** `nova-viz.py` runs at 30 FPS / 2048 FFT with PipeWire-safe latency to prevent xruns.
 - **Self-Knowledge Cache:** `knowledge.rs` caches `docs/wiki/` + latest git commits for 60s in memory — zero background timers and zero file watchers.
-- **Desktop Awareness & Vision (`hypr_window`, `hypr_monitor`, `see_screen`):** 100% on-demand — executes `hyprctl`/`grim` on Tokio's blocking pool only when explicitly called, piping JPEG frames straight through memory (`realtimeInput.video` in Live Voice; multimodal tool results in Chat providers).
+- **Desktop & App Tools (`desktop-and-apps` wiki):** 100% on-demand — `hyprctl`/`grim`, pure-Rust `mozLz40\0` Zen tab decoding, immutable read-only SQLite, `fd`/`rg`/`pdftotext`, and `playerctl` execute on Tokio's blocking pool only when called.
 
 ## Security & Quality Gates
 

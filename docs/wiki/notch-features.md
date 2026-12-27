@@ -31,7 +31,5 @@ The Dynamic Island expands from the top notch into **7 tabs** whose top content 
 ## 7. Clip (`clip`)
 - 5-column Nautilus-style clipboard grid backed by `cliphist`, supporting filters (`all`, `pinned`, `images`, `text`), persistent pins, cached thumbnails, lightbox preview, and 2-click clear confirmation.
 
-## 8. Desktop Awareness & Screen Vision (Voice + Chat Tools)
-- **`hypr_window`**: List/inspect windows, get active window, focus by direction/app/address, move to workspace (with optional `silent`), swap, float (`toggle`/`on`/`off`), fullscreen, center, pin, and `toggle_split` via Hyprland Lua dispatchers (`hl.dsp.*`).
-- **`hypr_monitor`**: List monitors and inferred mode, switch display presets (`laptop`, `extend`, `mirror`, `external`) via `PowerDisplayService` for UI sync, focus monitors, move workspaces across monitors, and swap monitor workspaces.
-- **`see_screen`**: Strictly on-demand in-memory JPEG capture (`grim -t jpeg ... -`) for `screen`, `active_window`, `window`, or `all` — zero background polling and zero temp files. Returned inline to Gemini Live (`realtimeInput.video`) and Chat providers (Gemini Interactions, Anthropic, OpenAI-compatible).
+## 8. Desktop & App Integrations
+- See the `desktop-and-apps` wiki page for `hypr_window`, `hypr_monitor`, `see_screen`, `zen_browser`, `desktop_files`, `voice_notes`, and `dev_apps`.
