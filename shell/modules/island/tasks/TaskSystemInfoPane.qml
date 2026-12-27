@@ -8,7 +8,7 @@ Rectangle {
 
     required property var tm
 
-    Layout.preferredWidth: 262
+    Layout.preferredWidth: 201
     Layout.fillHeight: true
     radius: 11
     color: Theme.surfaceCard
@@ -17,7 +17,7 @@ Rectangle {
     Flickable {
         id: pcFlick
         anchors.fill: parent
-        anchors.margins: 12
+        anchors.margins: 10
         contentHeight: pcCol.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -171,10 +171,10 @@ Rectangle {
                         Layout.fillHeight: true
                         Layout.topMargin: 4
                         Layout.bottomMargin: 4
-                        spacing: 8
+                        spacing: 6
 
                         Text {
-                            Layout.preferredWidth: 54
+                            Layout.preferredWidth: 46
                             Layout.alignment: Qt.AlignTop
                             Layout.topMargin: 1
                             text: modelData.key
