@@ -157,10 +157,11 @@ function drawMainChart(canvas, s1, c1, f1, s2, c2, f2, cap, gridRgba, opts) {
         for (let k = 0; k < opts.spikeIndices.length; k++) {
             const si = opts.spikeIndices[k];
             if (si < 0 || si >= s1.length) continue;
-            const spt = pointPos(s1, si);
+            const useS2 = !!(s2 && si < s2.length && Number(s2[si] || 0) > Number(s1[si] || 0));
+            const spt = useS2 ? pointPos(s2, si) : pointPos(s1, si);
             ctx.beginPath();
             ctx.arc(spt.x, spt.y, 2.5, 0, Math.PI * 2);
-            ctx.fillStyle = sCol;
+            ctx.fillStyle = useS2 ? c2 : sCol;
             ctx.fill();
         }
     }
