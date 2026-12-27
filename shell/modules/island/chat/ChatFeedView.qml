@@ -148,7 +148,7 @@ Item {
 
     Timer {
         id: scrollTimer
-        interval: 40
+        interval: 16
         onTriggered: {
             if (feed._pendingBottomSnap) sticky.jumpToBottom();
         }
@@ -178,9 +178,9 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         model: msgModel
 
-        onContentHeightChanged: if (feed._pendingBottomSnap) sticky.jumpToBottom()
-        onHeightChanged: if (feed._pendingBottomSnap) sticky.jumpToBottom()
-        onWidthChanged: if (feed._pendingBottomSnap) sticky.jumpToBottom()
+        onContentHeightChanged: if (feed._pendingBottomSnap && !scrollTimer.running) scrollTimer.restart()
+        onHeightChanged: if (feed._pendingBottomSnap && !scrollTimer.running) scrollTimer.restart()
+        onWidthChanged: if (feed._pendingBottomSnap && !scrollTimer.running) scrollTimer.restart()
         onMovementStarted: {
             feed._pendingBottomSnap = false;
             snapWindowTimer.stop();

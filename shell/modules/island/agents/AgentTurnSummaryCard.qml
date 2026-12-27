@@ -22,6 +22,8 @@ ColumnLayout {
     property string conversationId: ""
 
     property var expandedDiffs: ({})
+    property bool showAllDiffs: false
+    readonly property int diffPreviewLimit: 6
 
     signal rewindRequested(int turnIndex)
     signal artifactRequested(var artifact)
@@ -32,6 +34,9 @@ ColumnLayout {
         const td = summary.turnData ? NovaDaemon.asList(summary.turnData.diffs) : [];
         return td.length > 0 ? td : NovaDaemon.asList(summary.fallbackDiffs);
     }
+    readonly property var visibleDiffsList: (summary.showAllDiffs || summary.diffsList.length <= summary.diffPreviewLimit)
+        ? summary.diffsList
+        : summary.diffsList.slice(0, summary.diffPreviewLimit)
 
     readonly property int totalAdded: {
         let a = 0;
@@ -71,7 +76,7 @@ ColumnLayout {
         spacing: 3
 
         Repeater {
-            model: summary.diffsList
+            model: summary.visibleDiffsList
             delegate: ColumnLayout {
                 id: diffRow
                 required property var modelData
@@ -197,12 +202,47 @@ ColumnLayout {
                     }
                 }
 
-                AgentDiffViewer {
-                    visible: diffRow.isOpen && diffRow.udiff.length > 0
+                Loader {
+                    active: diffRow.isOpen && diffRow.udiff.length > 0
+                    visible: active
                     Layout.fillWidth: true
-                    unifiedDiff: diffRow.udiff
-                    maxHeight: 200
+                    Layout.preferredHeight: item ? item.implicitHeight : 0
+                    sourceComponent: Component {
+                        AgentDiffViewer {
+                            unifiedDiff: diffRow.udiff
+                            maxHeight: 200
+                        }
+                    }
                 }
+            }
+        }
+
+        Rectangle {
+            visible: summary.diffsList.length > summary.diffPreviewLimit
+            Layout.fillWidth: true
+            height: 22
+            radius: 6
+            color: moreDiffMouse.containsMouse ? Theme.glassPillHover : "transparent"
+
+            Text {
+                anchors.left: parent.left
+                anchors.leftMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                text: summary.showAllDiffs
+                    ? "Show fewer files"
+                    : ("Show all " + summary.diffsList.length + " files (" + (summary.diffsList.length - summary.diffPreviewLimit) + " more)")
+                color: moreDiffMouse.containsMouse ? Theme.textPrimary : Theme.accent
+                font.family: Theme.fontUI
+                font.pixelSize: 10
+                font.weight: Font.Medium
+            }
+
+            MouseArea {
+                id: moreDiffMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: summary.showAllDiffs = !summary.showAllDiffs
             }
         }
     }

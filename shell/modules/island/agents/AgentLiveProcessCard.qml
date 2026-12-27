@@ -106,16 +106,13 @@ ColumnLayout {
         return [{ id: "fallback", title: "", explicitFocus: false, steps: raw }];
     }
 
-    readonly property var flatSteps: {
-        const out = [];
+    readonly property int totalStepCount: {
+        let total = 0;
         for (let g = 0; g < card.displayGroups.length; g++) {
             const grp = card.displayGroups[g];
-            const gs = grp ? NovaDaemon.asList(grp.steps) : [];
-            for (let s = 0; s < gs.length; s++) {
-                if (gs[s]) out.push(gs[s]);
-            }
+            if (grp) total += NovaDaemon.asList(grp.steps).length;
         }
-        return out;
+        return total;
     }
 
     readonly property var subagents: (card.isLive && card.session) ? NovaDaemon.asList(card.session.subagents) : []
@@ -177,7 +174,7 @@ ColumnLayout {
         || card.qaList.length > 0
     readonly property bool hasContent: card.isLive || card.hasDetails
     readonly property string completedSummaryText: U.processSummaryLabel(
-        card.flatSteps.length,
+        card.totalStepCount,
         card.thinkingText.length > 0,
         card.elapsedLabel
     )
@@ -280,8 +277,8 @@ ColumnLayout {
             }
 
             Text {
-                visible: card.isLive && card.flatSteps.length > 0
-                text: card.flatSteps.length + (card.flatSteps.length === 1 ? " step" : " steps")
+                visible: card.isLive && card.totalStepCount > 0
+                text: card.totalStepCount + (card.totalStepCount === 1 ? " step" : " steps")
                 color: Theme.textFeedMuted
                 font.family: Theme.fontIcon
                 font.pixelSize: 10
@@ -314,11 +311,20 @@ ColumnLayout {
         }
     }
 
-    // Expanded vertical hair-rail body
-    RowLayout {
-        visible: card.stepsExpanded && card.hasDetails
+    // Expanded vertical hair-rail body (lazy-loaded so collapsed turns cost zero RAM/layout)
+    Loader {
+        id: expandedBodyLoader
+        active: card.stepsExpanded && card.hasDetails
+        visible: active
         Layout.fillWidth: true
-        spacing: 0
+        Layout.preferredHeight: item ? item.implicitHeight : 0
+        sourceComponent: expandedBodyComp
+    }
+
+    Component {
+        id: expandedBodyComp
+        RowLayout {
+            spacing: 0
 
         Rectangle {
             Layout.fillHeight: true
@@ -558,6 +564,7 @@ ColumnLayout {
                     }
                 }
             }
+        }
         }
     }
 }

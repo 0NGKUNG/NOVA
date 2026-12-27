@@ -152,11 +152,21 @@ ColumnLayout {
         font.pixelSize: 10
     }
 
-    ColumnLayout {
-        visible: stepItem.isOpen && stepItem.hasDetail
+    // Expanded step detail (lazy-loaded so collapsed rows never instantiate TextEdit/Flickable/ListView)
+    Loader {
+        id: stepDetailLoader
+        active: stepItem.isOpen && stepItem.hasDetail
+        visible: active
         Layout.fillWidth: true
         Layout.leftMargin: 14
-        spacing: 4
+        Layout.preferredHeight: item ? item.implicitHeight : 0
+        sourceComponent: stepDetailComp
+    }
+
+    Component {
+        id: stepDetailComp
+        ColumnLayout {
+            spacing: 4
 
         // Full command block with Copy button
         Rectangle {
@@ -249,11 +259,18 @@ ColumnLayout {
             }
         }
 
-        AgentDiffViewer {
-            visible: stepItem.rawDiff.length > 0
-            Layout.fillWidth: true
-            unifiedDiff: stepItem.rawDiff
-            maxHeight: 160
+            Loader {
+                active: stepItem.rawDiff.length > 0
+                visible: active
+                Layout.fillWidth: true
+                Layout.preferredHeight: item ? item.implicitHeight : 0
+                sourceComponent: Component {
+                    AgentDiffViewer {
+                        unifiedDiff: stepItem.rawDiff
+                        maxHeight: 160
+                    }
+                }
+            }
         }
     }
 }

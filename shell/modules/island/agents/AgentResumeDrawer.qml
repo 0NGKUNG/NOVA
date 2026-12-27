@@ -33,9 +33,13 @@ Item {
     function openItem(idx) {
         if (idx < 0 || idx >= resumeDrawer.filteredSessions.length) return;
         const s = resumeDrawer.filteredSessions[idx];
-        NovaDaemon.openPastAgySession(s.sessionId, s.cwd || NovaDaemon.effectiveWorkspacePath, s.title || "");
-        resumeDrawer.controller.showCliToast("Resumed chat");
-        resumeDrawer.controller.closePopover();
+        const ctrl = resumeDrawer.controller;
+        ctrl.showCliToast("Resuming…");
+        NovaDaemon.openPastAgySession(s.sessionId, s.cwd || NovaDaemon.effectiveWorkspacePath, s.title || "", res => {
+            if (res && res.ok) ctrl.showCliToast("Resumed chat");
+            else ctrl.showCliToast((res && res.error) ? String(res.error) : "Could not resume chat");
+        });
+        ctrl.closePopover();
     }
 
     AgentSearchDrawer {
