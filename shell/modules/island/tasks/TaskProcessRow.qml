@@ -49,6 +49,9 @@ Item {
     readonly property bool isSuspended: rowItem.state === "T" || rowItem.state === "t"
     readonly property bool isAppsSec: rowItem.rKey === "sec:APPS"
     readonly property bool secExpanded: rowItem.isAppsSec ? rowItem.tm.groupAppsOpen : rowItem.tm.groupBgOpen
+    readonly property string expandKey: rowItem.rKind === "app"
+        ? String(rowItem.pid)
+        : (rowItem.rKind === "proc" && rowItem.hasKids ? ("bg:" + rowItem.comm) : "")
 
     height: rowItem.rKind === "section" ? 28 : (rowItem.rKind === "child" ? 27 : 31)
 
@@ -158,7 +161,7 @@ Item {
 
                 Rectangle {
                     id: chevBtn
-                    visible: rowItem.rKind === "app" && rowItem.hasKids
+                    visible: (rowItem.rKind === "app" || rowItem.rKind === "proc") && rowItem.hasKids
                     anchors.verticalCenter: parent.verticalCenter
                     width: 16
                     height: 16
@@ -166,7 +169,7 @@ Item {
                     color: chevMouse.containsMouse ? Theme.alpha(Theme.textWhite, 0.16) : "transparent"
                     Text {
                         anchors.centerIn: parent
-                        text: rowItem.tm.expandedAppPids[String(rowItem.pid)] ? "▾" : "▸"
+                        text: rowItem.tm.expandedAppPids[rowItem.expandKey] ? "▾" : "▸"
                         color: Theme.textSecondary
                         font.family: Theme.fontUI
                         font.pixelSize: 10
@@ -177,13 +180,13 @@ Item {
                         hoverEnabled: true
                         acceptedButtons: Qt.LeftButton
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: rowItem.tm.toggleExpandApp(rowItem.pid)
+                        onClicked: rowItem.tm.toggleExpandApp(rowItem.expandKey)
                     }
                 }
 
                 Item {
                     id: chevSpacer
-                    visible: rowItem.rKind === "app" && !rowItem.hasKids
+                    visible: (rowItem.rKind === "app" || rowItem.rKind === "proc") && !rowItem.hasKids
                     anchors.verticalCenter: parent.verticalCenter
                     width: 16
                     height: 1
@@ -245,7 +248,7 @@ Item {
 
                 Rectangle {
                     id: treePill
-                    visible: rowItem.rKind === "app" && rowItem.treeCount > 1
+                    visible: (rowItem.rKind === "app" || rowItem.rKind === "proc") && rowItem.treeCount > 1
                     anchors.verticalCenter: parent.verticalCenter
                     width: tcTxt.implicitWidth + 8
                     height: 14
@@ -343,7 +346,7 @@ Item {
             Layout.preferredWidth: rowItem.colPidW
             Layout.maximumWidth: rowItem.colPidW
             horizontalAlignment: Text.AlignRight
-            text: rowItem.pid > 0 ? String(rowItem.pid) : ""
+            text: (rowItem.rKind === "proc" && rowItem.hasKids) ? "" : (rowItem.pid > 0 ? String(rowItem.pid) : "")
             color: Theme.textMuted
             font.family: Theme.fontIcon
             font.pixelSize: 10
@@ -477,8 +480,11 @@ Item {
             }
         }
         onDoubleClicked: mouse => {
-            if (mouse.button === Qt.LeftButton && rowItem.rKind === "app" && !rowItem.isTray) {
+            if (mouse.button !== Qt.LeftButton) return;
+            if (rowItem.rKind === "app" && !rowItem.isTray) {
                 rowItem.tm.focusSelectedWindow(rowItem.rKey);
+            } else if (rowItem.rKind === "proc" && rowItem.hasKids) {
+                rowItem.tm.toggleExpandApp(rowItem.expandKey);
             }
         }
     }
