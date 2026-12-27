@@ -1,0 +1,73 @@
+# Maintainer: 0NGKUNG <https://github.com/0NGKUNG>
+pkgname=nova-shell
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="Modular Hyprland Dynamic Island & desktop companion with Rust daemon and C system monitor"
+arch=('x86_64')
+url="https://github.com/0NGKUNG/NOVA"
+license=('MIT')
+depends=(
+    'quickshell'
+    'hyprland'
+    'python'
+    'curl'
+    'wl-clipboard'
+)
+makedepends=(
+    'cargo'
+    'gcc'
+)
+optdepends=(
+    'kitty: default terminal emulator'
+    'cliphist: clipboard history backend'
+    'wireplumber: PipeWire volume control'
+    'brightnessctl: laptop backlight control'
+    'networkmanager: Wi-Fi management'
+    'bluez-utils: Bluetooth management'
+    'grim: screenshot capture'
+    'slurp: screenshot region selection'
+)
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "$srcdir/NOVA-$pkgver"
+    make build-sysmon check-binary
+    export RUSTUP_TOOLCHAIN=stable
+    cargo build --release --locked --workspace
+}
+
+package() {
+    cd "$srcdir/NOVA-$pkgver"
+
+    # Install Rust daemon & fail-open hook relay
+    install -Dm755 target/release/nova-daemon "$pkgdir/usr/bin/nova-daemon"
+    install -Dm755 target/release/nova-hook "$pkgdir/usr/bin/nova-hook"
+
+    # Install Quickshell UI assets & hardened nova-sysmon helper
+    install -dm755 "$pkgdir/usr/share/nova/shell"
+    cp -a shell/. "$pkgdir/usr/share/nova/shell/"
+    install -Dm755 shell/scripts/nova-sysmon "$pkgdir/usr/share/nova/shell/scripts/nova-sysmon"
+
+    # Install sample user configuration and license
+    install -Dm644 shell/config/shell.example.json "$pkgdir/usr/share/doc/nova/shell.example.json"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+
+    # Install systemd user unit pointing to /usr/bin/nova-daemon
+    install -dm755 "$pkgdir/usr/lib/systemd/user"
+    cat > "$pkgdir/usr/lib/systemd/user/nova-daemon.service" <<'EOF'
+[Unit]
+Description=NOVA Core Daemon (Rust/Axum Headless Backend)
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/nova-daemon
+Environment="PATH=%h/.local/bin:%h/.gemini/antigravity-cli/bin:/usr/local/bin:/usr/bin"
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+EOF
+}
