@@ -971,3 +971,47 @@ fn discovers_wayland_socket_and_hyprland_signature() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn extracts_startup_speech_with_preroll_and_skips_pure_silence() {
+    use std::collections::VecDeque;
+
+    let make_chunk = |sample: i16| -> Vec<u8> {
+        let mut v = Vec::with_capacity(640);
+        let bytes = sample.to_le_bytes();
+        for _ in 0..320 {
+            v.extend_from_slice(&bytes);
+        }
+        v
+    };
+
+    // 1. Pure silence -> nothing flushed, last 3 chunks kept as pre-roll
+    let mut silent = VecDeque::new();
+    for i in 0..5 {
+        silent.push_back(make_chunk(i));
+    }
+    let (send, pre) = live::extract_startup_speech_chunks(&silent, 0.012, 3);
+    assert!(send.is_empty());
+    assert_eq!(pre.len(), 3);
+    assert_eq!(pre[0], make_chunk(2));
+
+    // 2. Silence followed by speech -> 3 pre-roll chunks + speech from onset
+    let mut mixed = VecDeque::new();
+    for _ in 0..5 {
+        mixed.push_back(make_chunk(0));
+    }
+    mixed.push_back(make_chunk(2000)); // ~0.061 RMS
+    mixed.push_back(make_chunk(100)); // tail after speech onset
+    let (send2, pre2) = live::extract_startup_speech_chunks(&mixed, 0.012, 3);
+    assert_eq!(send2.len(), 5); // indices 2,3,4 (pre-roll) + 5 (speech) + 6 (tail)
+    assert_eq!(send2[3], make_chunk(2000));
+    assert!(pre2.is_empty());
+
+    // 3. Immediate speech at chunk 0 -> sends all chunks from index 0
+    let mut immediate = VecDeque::new();
+    immediate.push_back(make_chunk(1500));
+    immediate.push_back(make_chunk(0));
+    let (send3, pre3) = live::extract_startup_speech_chunks(&immediate, 0.012, 3);
+    assert_eq!(send3.len(), 2);
+    assert!(pre3.is_empty());
+}

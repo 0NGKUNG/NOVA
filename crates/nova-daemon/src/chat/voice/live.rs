@@ -167,6 +167,27 @@ pub fn compute_pcm16_rms(pcm: &[u8]) -> f64 {
     }
 }
 
+/// Splits PCM chunks captured during the Live WebSocket handshake into speech chunks to flush
+/// immediately on connect (including `preroll_chunks` before onset) or a primed silence pre-roll.
+pub fn extract_startup_speech_chunks(
+    chunks: &VecDeque<Vec<u8>>,
+    speech_rms: f64,
+    preroll_chunks: usize,
+) -> (Vec<Vec<u8>>, VecDeque<Vec<u8>>) {
+    if let Some(first_speech) = chunks
+        .iter()
+        .position(|c| compute_pcm16_rms(c) >= speech_rms)
+    {
+        let start = first_speech.saturating_sub(preroll_chunks);
+        let to_send = chunks.iter().skip(start).cloned().collect();
+        (to_send, VecDeque::new())
+    } else {
+        let keep_from = chunks.len().saturating_sub(preroll_chunks);
+        let preroll = chunks.iter().skip(keep_from).cloned().collect();
+        (Vec::new(), preroll)
+    }
+}
+
 /// Computes 18 real frequency-band magnitudes (`0..=1000`) from s16le mono PCM using a
 /// Hann-windowed Goertzel filter bank across human speech frequencies (110 Hz - 5.5 kHz).
 /// Returns all zeros on silence or quiet room hiss so bars stay completely still when idle.
@@ -497,34 +518,23 @@ pub fn spawn_live_session(
         let mut end_error: Option<String> = None;
         let started_at = std::time::Instant::now();
 
-        let (key_tier, mut ws_write, mut ws_read) =
-            match connect_live_ws_with_setup(&setup, "Live session").await {
-                Ok(res) => res,
-                Err(msg) => {
-                    eprintln!("[nova-live] setup failed mode={}: {msg}", mode.id);
-                    emit_live_event(
-                        &core,
-                        json!({
-                            "type": "voice_live",
-                            "event": "error",
-                            "sessionId": session_id,
-                            "modeId": mode.id,
-                            "error": msg,
-                        }),
-                    );
-                    on_finish(None, None, Some(msg), None);
-                    return;
-                }
-            };
-        eprintln!(
-            "[nova-live] session started mode={} tier={key_tier}",
-            mode.id
-        );
+        const ECHO_TAIL_MS: u64 = 350;
+        const BARGE_IN_RMS: f64 = 0.068;
+        const SPEECH_SEND_RMS: f64 = 0.012;
+        const SILENCE_HANGOVER_MS: u64 = 650;
+        const SILENCE_PREROLL_CHUNKS: usize = 3; // 300 ms pre-roll so word starts aren't clipped
+        const STARTUP_MAX_CHUNKS: usize = 50; // max 5 s buffered during WS handshake
+        const BARGE_IN_FRAMES_NEEDED: u8 = 5; // ~100 ms sustained human speech over WebRTC AEC
+        const BARGE_PREROLL_MAX_FRAMES: usize = 10; // ~200 ms pre-roll so first syllable isn't clipped
+        const POST_START_GUARD_MS: u64 = 260;
+        const USER_VIS_BYTES: usize = 1056; // 33 ms at 16 kHz s16 mono
+        const NOVA_VIS_BYTES: usize = 1584; // 33 ms at 24 kHz s16 mono
 
+        // Start PipeWire mic/speaker in parallel with the Gemini WebSocket handshake so audio
+        // hardware wakes up immediately and early speech isn't lost during the ~1.5-2.5s connect.
         let mut recorder = match spawn_live_pcm_recorder() {
             Ok(c) => c,
             Err(e) => {
-                let _ = ws_write.close().await;
                 on_finish(None, None, Some(e), None);
                 return;
             }
@@ -535,12 +545,135 @@ pub fn spawn_live_session(
             Ok(c) => Some(c),
             Err(e) => {
                 let _ = recorder.kill().await;
-                let _ = ws_write.close().await;
                 on_finish(None, None, Some(e), None);
                 return;
             }
         };
         let mut play_stdin = player.as_mut().and_then(|c| c.stdin.take());
+
+        let mut pcm_buf = vec![0u8; 640]; // 20 ms reads at 16 kHz s16 mono
+        let mut pcm_accum = Vec::<u8>::with_capacity(PCM_CHUNK_BYTES * 2);
+        let mut user_vis_accum = Vec::<u8>::with_capacity(2112);
+        let mut user_band_queue = VecDeque::<[u16; LIVE_BAND_COUNT]>::new();
+        // ~33 ms (30 Hz) band queues paced evenly so BOTH your mic and NOVA's voice stay smooth at low GPU cost.
+        let mut nova_band_queue = VecDeque::<[u16; LIVE_BAND_COUNT]>::new();
+        let mut nova_vis_accum = Vec::<u8>::with_capacity(6336);
+        let mut vis_tick = tokio::time::interval(Duration::from_millis(33));
+        vis_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut smoothed_bands = [0.0f32; LIVE_BAND_COUNT];
+        let mut last_emitted_nonzero = false;
+        let mut user_active_sent = false;
+        let mut startup_chunks = VecDeque::<Vec<u8>>::with_capacity(STARTUP_MAX_CHUNKS);
+
+        let connect_fut = connect_live_ws_with_setup(&setup, "Live session");
+        tokio::pin!(connect_fut);
+        let (key_tier, mut ws_write, mut ws_read) = loop {
+            tokio::select! {
+                conn_res = &mut connect_fut => {
+                    match conn_res {
+                        Ok(res) => break res,
+                        Err(msg) => {
+                            drop(rec_stdout);
+                            let _ = recorder.kill().await;
+                            drop(play_stdin);
+                            if let Some(mut p) = player.take() {
+                                let _ = p.kill().await;
+                            }
+                            eprintln!("[nova-live] setup failed mode={}: {msg}", mode.id);
+                            emit_live_event(
+                                &core,
+                                json!({
+                                    "type": "voice_live",
+                                    "event": "error",
+                                    "sessionId": session_id,
+                                    "modeId": mode.id,
+                                    "error": msg,
+                                }),
+                            );
+                            on_finish(None, None, Some(msg), None);
+                            return;
+                        }
+                    }
+                }
+                ctrl = rx.recv() => {
+                    if matches!(ctrl, Some(LiveControlMsg::Stop) | None) {
+                        drop(rec_stdout);
+                        let _ = recorder.kill().await;
+                        drop(play_stdin);
+                        if let Some(mut p) = player.take() {
+                            let _ = p.kill().await;
+                        }
+                        on_finish(None, None, None, None);
+                        return;
+                    }
+                }
+                _ = vis_tick.tick() => {
+                    if let Some(raw_bands) = user_band_queue.pop_front() {
+                        let mut out = [0u16; LIVE_BAND_COUNT];
+                        for i in 0..LIVE_BAND_COUNT {
+                            let t = raw_bands[i] as f32;
+                            let prev = smoothed_bands[i];
+                            let next = if t >= prev {
+                                prev * 0.35 + t * 0.65
+                            } else {
+                                prev * 0.58 + t * 0.42
+                            };
+                            let clamped = if next < 8.0 { 0.0 } else { next.min(1000.0) };
+                            smoothed_bands[i] = clamped;
+                            out[i] = clamped.round() as u16;
+                        }
+                        let peak = out.iter().copied().max().unwrap_or(0) as f32 / 1000.0;
+                        if peak > 0.0 || user_active_sent || last_emitted_nonzero {
+                            user_active_sent = peak > 0.0;
+                            last_emitted_nonzero = peak > 0.0;
+                            emit_live_event(&core, json!({
+                                "type": "voice_live",
+                                "event": "level",
+                                "sessionId": session_id,
+                                "speaker": if peak > 0.08 { "user" } else { "listening" },
+                                "level": peak,
+                                "bands": out,
+                            }));
+                        }
+                    }
+                }
+                read_res = async {
+                    match rec_stdout.as_mut() {
+                        Some(out) => out.read(&mut pcm_buf).await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if let Ok(n) = read_res {
+                        if n == 0 {
+                            rec_stdout = None;
+                            continue;
+                        }
+                        user_vis_accum.extend_from_slice(&pcm_buf[..n]);
+                        while user_vis_accum.len() >= USER_VIS_BYTES {
+                            let slice: Vec<u8> = user_vis_accum.drain(..USER_VIS_BYTES).collect();
+                            if user_band_queue.len() >= 4 {
+                                user_band_queue.pop_front();
+                            }
+                            user_band_queue.push_back(compute_pcm16_bands(&slice, 16000.0));
+                        }
+                        pcm_accum.extend_from_slice(&pcm_buf[..n]);
+                        while pcm_accum.len() >= PCM_CHUNK_BYTES {
+                            let chunk: Vec<u8> = pcm_accum.drain(..PCM_CHUNK_BYTES).collect();
+                            if startup_chunks.len() >= STARTUP_MAX_CHUNKS {
+                                startup_chunks.pop_front();
+                            }
+                            startup_chunks.push_back(chunk);
+                        }
+                    }
+                }
+            }
+        };
+        let connect_ms = started_at.elapsed().as_millis();
+        let buffered_count = startup_chunks.len();
+        eprintln!(
+            "[nova-live] session started mode={} tier={key_tier} connect_ms={connect_ms} buffered_chunks={buffered_count}",
+            mode.id
+        );
 
         emit_live_event(
             &core,
@@ -554,21 +687,9 @@ pub fn spawn_live_session(
             }),
         );
 
-        let mut pcm_buf = vec![0u8; 640]; // 20 ms reads at 16 kHz s16 mono
-        let mut pcm_accum = Vec::<u8>::with_capacity(PCM_CHUNK_BYTES * 2);
-        let mut user_vis_accum = Vec::<u8>::with_capacity(2112);
-        let mut user_band_queue = VecDeque::<[u16; LIVE_BAND_COUNT]>::new();
-        // ~33 ms (30 Hz) band queues paced evenly so BOTH your mic and NOVA's voice stay smooth at low GPU cost.
-        let mut nova_band_queue = VecDeque::<[u16; LIVE_BAND_COUNT]>::new();
-        let mut nova_vis_accum = Vec::<u8>::with_capacity(6336);
-        let mut vis_tick = tokio::time::interval(Duration::from_millis(33));
-        vis_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut smoothed_bands = [0.0f32; LIVE_BAND_COUNT];
-        let mut last_emitted_nonzero = false;
         let mut nova_speaking_until = std::time::Instant::now();
         let mut nova_turn_started_at = std::time::Instant::now();
         let mut was_nova_speaking = false;
-        let mut user_active_sent = false;
         let mut pending_post_action: Option<LivePostAction> = None;
         let mut post_action_deadline: Option<std::time::Instant> = None;
         let mut post_action_turn_done = false;
@@ -594,17 +715,46 @@ pub fn spawn_live_session(
         let mut usage_cached_sum: u64 = 0;
         let mut usage_response_sum: u64 = 0;
         let mut last_usage: Option<Value> = None;
-        // Room-echo tail added after queued playback finishes so speaker reverb cannot re-trigger VAD.
-        const ECHO_TAIL_MS: u64 = 350;
-        const BARGE_IN_RMS: f64 = 0.068;
-        const SPEECH_SEND_RMS: f64 = 0.012;
-        const SILENCE_HANGOVER_MS: u64 = 650;
-        const SILENCE_PREROLL_CHUNKS: usize = 3; // 300 ms pre-roll so word starts aren't clipped
-        const BARGE_IN_FRAMES_NEEDED: u8 = 5; // ~100 ms sustained human speech over WebRTC AEC
-        const BARGE_PREROLL_MAX_FRAMES: usize = 10; // ~200 ms pre-roll so first syllable isn't clipped
-        const POST_START_GUARD_MS: u64 = 260;
-        const USER_VIS_BYTES: usize = 1056; // 33 ms at 16 kHz s16 mono
-        const NOVA_VIS_BYTES: usize = 1584; // 33 ms at 24 kHz s16 mono
+
+        // Flush any speech captured during the WebSocket handshake immediately so the first words aren't clipped.
+        if !startup_chunks.is_empty() {
+            let to_flush = if !silence_gate_enabled {
+                startup_chunks.drain(..).collect::<Vec<_>>()
+            } else {
+                let (speech, preroll) = extract_startup_speech_chunks(
+                    &startup_chunks,
+                    SPEECH_SEND_RMS,
+                    SILENCE_PREROLL_CHUNKS,
+                );
+                let skipped = startup_chunks.len().saturating_sub(speech.len());
+                gated_silence_chunks += skipped as u64;
+                if speech.is_empty() {
+                    silence_preroll = preroll;
+                } else {
+                    mic_stream_open = true;
+                    last_voice_at = std::time::Instant::now();
+                }
+                startup_chunks.clear();
+                speech
+            };
+            for chunk in to_flush {
+                let b64 = base64::engine::general_purpose::STANDARD.encode(&chunk);
+                let payload = json!({
+                    "realtimeInput": {
+                        "audio": {
+                            "data": b64,
+                            "mimeType": "audio/pcm;rate=16000"
+                        }
+                    }
+                })
+                .to_string();
+                sent_audio_chunks += 1;
+                if let Err(e) = ws_write.send(Message::Text(payload)).await {
+                    end_error = Some(format!("Live startup audio flush failed: {e}"));
+                    break;
+                }
+            }
+        }
 
         let flush_buffers = |u: &mut String, m: &mut String, log: &mut Vec<String>| {
             let ut = u.trim();
