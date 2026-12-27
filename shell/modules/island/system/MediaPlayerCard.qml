@@ -68,12 +68,13 @@ ClippingRectangle {
 
     readonly property bool mediaPosActive: IslandState.open
         && IslandState.activeTab === "system"
+        && mediaCard.showLyricsArea
         && !DesktopService.fullscreenActive
         && !!(mediaCard.pl && mediaCard.pl.isPlaying)
 
     Timer {
         id: mediaPosTimer
-        interval: 120
+        interval: 200
         repeat: true
         running: mediaCard.mediaPosActive
         onTriggered: {
@@ -135,6 +136,8 @@ ClippingRectangle {
         blurMax: 32
         saturation: 0.48
         brightness: 0.06
+        layer.enabled: true
+        layer.smooth: true
         opacity: (mediaCard.hasArt && !mediaCard.isMonochromeArt && mediaBgImg.status === Image.Ready) ? 0.60 : 0.0
         Behavior on opacity { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
     }

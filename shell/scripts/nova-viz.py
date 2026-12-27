@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Stereo center-out 24-band PipeWire visualizer (60 FPS, Mid-Gentle 17.5 ms).
+"""Stereo center-out 24-band PipeWire visualizer (30 FPS, Mid-Gentle).
 
 Captures @DEFAULT_MONITOR@ at native 48 kHz stereo with low-latency unbuffered
-os.read(), runs a zero-padded 2048->4096 numpy rfft with a right-skewed Hann
-window (peak=0.59, 17.5 ms peak age) every 800 samples (16.67 ms / 60 FPS), and
-maps 12 log-spaced bands center-out:
+os.read(), runs a 2048-pt numpy rfft with a right-skewed Hann window
+(peak=0.59) every 1600 samples (33.33 ms / 30 FPS), and maps 12 log-spaced bands
+center-out:
   - Bars 11..0  = Left channel  (bass in center -> highs at left wing)
   - Bars 12..23 = Right channel (bass in center -> highs at right wing)
 
@@ -45,17 +45,17 @@ def _set_self_pdeathsig():
 
 SAMPLE_RATE = 48000
 FFT_SIZE = 2048
-FFT_N = 4096
-HOP_SAMPLES = 800         # 16.67 ms per frame (60.0 FPS)
+FFT_N = 2048
+HOP_SAMPLES = 1600        # 33.33 ms per frame (30.0 FPS)
 HALF_BANDS = 12
 NUM_BANDS = HALF_BANDS * 2
 F_MIN = 45.0
 F_MAX = 11500.0
 DYNAMIC_RANGE_DB = 24.0
-WINDOW_PEAK = 0.59        # 17.5 ms peak age inside 42.7 ms FFT buffer
+WINDOW_PEAK = 0.59        # asymmetric peak age inside 42.7 ms FFT buffer
 TILT_EXP = 0.36
-ALPHA_UP = 0.445
-ALPHA_DOWN = 0.15
+ALPHA_UP = 0.65
+ALPHA_DOWN = 0.28
 FLUX_MAX = 0.0175
 
 
@@ -96,8 +96,8 @@ def main():
             "--format=s16le",
             "--channels=2",
             "--rate=" + str(SAMPLE_RATE),
-            "--latency-msec=8",
-            "--process-time-msec=5",
+            "--latency-msec=30",
+            "--process-time-msec=15",
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -169,12 +169,12 @@ def main():
             if rms < 1e-4:
                 all_zero = True
                 for i in range(NUM_BANDS):
-                    smooth[i] *= 0.83
+                    smooth[i] *= 0.70
                     if smooth[i] < 0.5:
                         smooth[i] = 0.0
                     else:
                         all_zero = False
-                    bed_dbs[i] += 0.20 * (-60.0 - bed_dbs[i])
+                    bed_dbs[i] += 0.36 * (-60.0 - bed_dbs[i])
                 if all_zero:
                     silent_zero_frames += 1
                     if silent_zero_frames <= 2:
@@ -208,16 +208,16 @@ def main():
                     frame_max = db_r
 
             if frame_max > ref_db:
-                ref_db += 0.045 * (frame_max - ref_db)
+                ref_db += 0.088 * (frame_max - ref_db)
             else:
-                ref_db += 0.0035 * (frame_max - ref_db)
+                ref_db += 0.007 * (frame_max - ref_db)
             ref_db = max(-42.0, min(-4.0, ref_db))
             floor_db = ref_db - DYNAMIC_RANGE_DB
 
             raw_targets = []
             for i in range(NUM_BANDS):
                 flux_db = dbs[i] - bed_dbs[i]
-                bed_dbs[i] += 0.32 * (dbs[i] - bed_dbs[i])
+                bed_dbs[i] += 0.50 * (dbs[i] - bed_dbs[i])
 
                 norm = (dbs[i] - floor_db) / DYNAMIC_RANGE_DB
                 if norm < 0.0:
