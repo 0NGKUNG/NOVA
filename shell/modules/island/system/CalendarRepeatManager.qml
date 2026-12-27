@@ -187,11 +187,12 @@ Item {
                                 ? CalLogic.parseSpecialTitle(repRow.modelData ? repRow.modelData.title : "")
                                 : null
 
-                            Text {
+                            SpecialEventIcon {
                                 visible: !!(parent.specParsed && parent.specParsed.emote.length > 0)
                                 Layout.alignment: Qt.AlignVCenter
-                                text: (parent.specParsed && parent.specParsed.emote) ? parent.specParsed.emote : ""
-                                font.pixelSize: 15
+                                size: 16
+                                emote: (parent.specParsed && parent.specParsed.emote) ? parent.specParsed.emote : ""
+                                tintColor: (repRow.modelData && repRow.modelData.color) ? repRow.modelData.color : Theme.accent
                             }
 
                             Rectangle {

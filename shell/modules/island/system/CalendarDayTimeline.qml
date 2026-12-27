@@ -130,20 +130,12 @@ Item {
                         anchors.rightMargin: 8
                         spacing: 5
 
-                        Item {
+                        SpecialEventIcon {
                             visible: !!(modelData.emote && modelData.emote.length > 0)
-                            Layout.preferredWidth: 16
-                            Layout.preferredHeight: 16
                             Layout.alignment: Qt.AlignVCenter
-
-                            Text {
-                                anchors.centerIn: parent
-                                anchors.verticalCenterOffset: -0.5
-                                text: modelData.emote || ""
-                                font.pixelSize: 11
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                            }
+                            size: 14
+                            emote: modelData.emote || ""
+                            tintColor: modelData.color
                         }
 
                         Rectangle {
