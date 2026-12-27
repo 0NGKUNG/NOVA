@@ -984,8 +984,22 @@ pub fn spawn_live_session(
                                 }
                                 ParsedLiveEvent::ToolCall(calls) => {
                                     let mut function_responses = Vec::new();
+                                    let mut inline_images = Vec::new();
                                     for call in calls {
-                                        let outcome = execute_live_tool(&core, &call);
+                                        let core_cl = core.clone();
+                                        let call_cl = call.clone();
+                                        let outcome = tokio::task::spawn_blocking(move || {
+                                            execute_live_tool(&core_cl, &call_cl)
+                                        })
+                                        .await
+                                        .unwrap_or_else(|e| {
+                                            super::live_tools::LiveToolOutcome {
+                                                response: json!({ "ok": false, "error": format!("Tool task panicked: {e}") }),
+                                                post_action: None,
+                                                summary: format!("Tool execution failed: {e}"),
+                                                inline_image: None,
+                                            }
+                                        });
                                         emit_live_event(&core, json!({
                                             "type": "voice_live",
                                             "event": "tool_call",
@@ -1000,11 +1014,32 @@ pub fn spawn_live_session(
                                                 std::time::Instant::now() + Duration::from_millis(4500),
                                             );
                                         }
+                                        if let Some(img) = outcome.inline_image {
+                                            inline_images.push(img);
+                                        }
                                         function_responses.push(json!({
                                             "id": call.id,
                                             "name": call.name,
                                             "response": outcome.response,
                                         }));
+                                    }
+                                    for img in inline_images {
+                                        let vid_msg = json!({
+                                            "realtimeInput": {
+                                                "video": {
+                                                    "mimeType": img.mime_type,
+                                                    "data": img.base64_data,
+                                                }
+                                            }
+                                        })
+                                        .to_string();
+                                        if let Err(e) = ws_write.send(Message::Text(vid_msg)).await {
+                                            end_error = Some(format!("Failed sending screen frame: {e}"));
+                                            break;
+                                        }
+                                    }
+                                    if end_error.is_some() {
+                                        break;
                                     }
                                     let resp_msg = json!({
                                         "toolResponse": {

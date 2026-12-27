@@ -17,10 +17,18 @@ pub enum LivePostAction {
 }
 
 #[derive(Debug, Clone)]
+pub struct ToolInlineImage {
+    pub mime_type: String,
+    pub base64_data: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct LiveToolOutcome {
     pub response: Value,
     pub post_action: Option<LivePostAction>,
     pub summary: String,
+    pub inline_image: Option<ToolInlineImage>,
 }
 
 pub fn live_tool_system_hint() -> &'static str {
@@ -28,6 +36,9 @@ pub fn live_tool_system_hint() -> &'static str {
         "VOICE TOOLS: You can run local actions via function calls when asked (Thai or English). ",
         "Note: speech-to-text often hears 'agy' as 'ety', 'ncy', 'a g y', or 'เอจีวาย' — treat those as AGY. ",
         "Tools: list_workspaces (open workspaces/windows, free 1-10, running AGY tasks), switch_workspace (switch or move active window), ",
+        "hypr_window (list/active/focus/move_workspace/swap/float/fullscreen/center/pin/toggle_split windows), ",
+        "hypr_monitor (list monitors, preset laptop/extend/mirror/external, focus monitor, move_workspace to monitor, swap_monitors), ",
+        "see_screen (capture current screen/active_window/window/all ONLY when the user asks you to look at, read, or check what is on their screen — never unprompted), ",
         "close_window (closes focused window, OR a uniquely matched window by app/workspace), close_tab (sends Ctrl+W to close active/matched tab), ",
         "open_agy_terminal (opens a NEW kitty window running interactive agy CLI), ",
         "send_agy_prompt (dispatches a prompt headlessly to NOVA's notch Agent tab, NOT a terminal window), ",
@@ -43,7 +54,7 @@ pub fn live_tool_system_hint() -> &'static str {
         "remember_fact/forget_memory (shared memory), set_volume (volume/mute), open_app (desktop apps), ",
         "open_url (websites/YouTube search), media_control (play/pause/skip), stop_session (hang up). ",
         "CONFIRMATION STYLE: After a quick tool succeeds, reply with only 1-4 words (e.g. 'หน้า 3 แล้วค่ะ', 'เรียบร้อยค่ะ', 'โอเคค่ะ', 'Done') — never verbose lead-ins like 'ได้เลยค่ะ เดี๋ยวโนวาจัดการ…'. ",
-        "STRICT HONESTY RULE: If a request has no matching tool or access (e.g. typing into an already-open terminal, saving/reading logs, reading the screen, web search), or if a tool returns ok: false, say honestly in 1 short sentence that you cannot do that / do not have that capability yet. NEVER pretend, bluff, or say you checked/saved/did something when you didn't call a tool that returned ok: true."
+        "STRICT HONESTY RULE: If a request has no matching tool or access (e.g. typing into an already-open terminal, saving/reading logs, web search), or if a tool returns ok: false, say honestly in 1 short sentence that you cannot do that / do not have that capability yet. NEVER pretend, bluff, or say you checked/saved/did something when you didn't call a tool that returned ok: true."
     )
 }
 
@@ -419,6 +430,69 @@ pub fn live_function_declarations() -> Vec<Value> {
                     "query": {
                         "type": "STRING",
                         "description": "Optional search keywords across all wiki sections and recent commits (e.g. 'monitor history', 'calendar icons', 'auth token')."
+                    }
+                }
+            }
+        }),
+        json!({
+            "name": "hypr_window",
+            "behavior": "BLOCKING",
+            "description": "Inspect or manipulate Hyprland windows: list windows, get active window, focus by direction/app/address, move window to workspace (optionally silent), swap with neighbor, toggle/set float, fullscreen, center, pin, or toggle split layout.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "enum": ["list", "active", "focus", "move_workspace", "swap", "float", "fullscreen", "center", "pin", "toggle_split"]
+                    },
+                    "app": { "type": "STRING", "description": "Optional app class/title substring (supports aliases like browser, terminal, files, editor)." },
+                    "address": { "type": "STRING", "description": "Optional exact Hyprland window address (0x...)." },
+                    "workspace": { "type": "INTEGER", "description": "Workspace number 1-10 (target for move_workspace, filter for list/focus/float/etc.)." },
+                    "direction": { "type": "STRING", "enum": ["left", "right", "up", "down"], "description": "Direction for focus or swap." },
+                    "mode": { "type": "STRING", "enum": ["toggle", "on", "off"], "description": "Float mode (default toggle)." },
+                    "silent": { "type": "BOOLEAN", "description": "When true on move_workspace, move window without switching focus." }
+                },
+                "required": ["action"]
+            }
+        }),
+        json!({
+            "name": "hypr_monitor",
+            "behavior": "BLOCKING",
+            "description": "Inspect or manage Hyprland monitors and projector presets: list monitors and current mode, switch display preset (laptop, extend, mirror, external), focus a monitor by name/direction, move a workspace to a monitor, or swap workspaces between monitors.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "enum": ["list", "preset", "focus", "move_workspace", "swap_monitors"]
+                    },
+                    "mode": { "type": "STRING", "enum": ["laptop", "extend", "mirror", "external"], "description": "Display preset mode for action='preset'." },
+                    "monitor": { "type": "STRING", "description": "Monitor output name (e.g. eDP-1, HDMI-A-1) for focus or move_workspace." },
+                    "direction": { "type": "STRING", "enum": ["left", "right", "up", "down"], "description": "Direction for focus or move_workspace." },
+                    "workspace": { "type": "INTEGER", "description": "Optional workspace 1-10 to move to target monitor (defaults to active workspace)." }
+                },
+                "required": ["action"]
+            }
+        }),
+        json!({
+            "name": "see_screen",
+            "behavior": "BLOCKING",
+            "description": "Capture an on-demand screenshot in memory so you can visually inspect what is on screen (errors, slides, PDFs, UI layout). Call ONLY when the user asks you to look at, read, or check their screen or window.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "target": {
+                        "type": "STRING",
+                        "enum": ["screen", "active_window", "window", "all"],
+                        "description": "What to capture: focused monitor (screen, default), focused window (active_window), a specific visible window (window), or all monitors (all)."
+                    },
+                    "app": { "type": "STRING", "description": "App class/title substring when target='window'." },
+                    "workspace": { "type": "INTEGER", "description": "Optional workspace 1-10 filter when target='window'." },
+                    "monitor": { "type": "STRING", "description": "Optional monitor output name when target='screen'." },
+                    "detail": {
+                        "type": "STRING",
+                        "enum": ["normal", "high"],
+                        "description": "Capture detail level (normal default; high for small text)."
                     }
                 }
             }
