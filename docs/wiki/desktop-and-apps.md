@@ -20,3 +20,9 @@ NOVA's Voice and Chat assistants share a unified, **100% on-demand** desktop and
   - `open`: Opens files/folders via `xdg-open`, **Rnote**, **Nautilus**, or **Zen Browser**.
 - **`voice_notes`**: Browse (`list`), `search`, `read`, and `create` markdown notes in `~/.local/share/nova/voice_notes`.
 - **`dev_apps`**: Open projects or files in **Antigravity IDE** or **Kitty** (`open_in_ide`), inspect active media (`media_info`), seek (`media_seek`), and control playback (`media_action`) across players via `playerctl`.
+
+## Phase 3 — Guarded Computer Use
+
+- **`computer_use`**: Wayland GUI automation using Hyprland (`move_cursor`, `hotkey`), **`wtype`** (native Unicode/Thai/English `type_text`, fallback `wl-copy` + paste), and **`ydotool`** (`click`, `double_click`, `right_click`, `middle_click`, `scroll`).
+- **Safety Gate:** Hard-blocks password/auth windows (`polkit`, `pinentry`, `hyprlock`, keyrings, password managers). Sensitive actions pause on NOVA's passive Notch approval card (`Super+Return` Approve / `Super+BackSpace` Deny), with a 25/min rate limit and audit log (`~/.local/share/nova/computer_use_audit.jsonl`, never logs raw typed text).
+- **Kill Switch:** `computer_use(action="pause")`, `POST /api/computer-use/stop`, `POST /api/computer-use/resume`, and `GET /api/computer-use/status`.

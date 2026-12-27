@@ -43,6 +43,7 @@ pub fn live_tool_system_hint() -> &'static str {
         "desktop_files (find via fd, grep via rg, read_text including PDFs via pdftotext, open with default/rnote/nautilus/zen — contained inside ~ and blocks secrets), ",
         "voice_notes (list/search/read/create markdown notes in ~/.local/share/nova/voice_notes), ",
         "dev_apps (open_in_ide in Antigravity IDE or Kitty, media_info with track/timestamp, media_seek, media_action via playerctl), ",
+        "computer_use (guarded GUI input: status/pause/resume kill switch, move_cursor, click/double_click/right_click/middle_click, scroll, hotkey, type_text — sensitive actions show a passive Notch approval card Super+Return/Super+BackSpace; call see_screen first when coordinates are needed), ",
         "close_window (closes focused window, OR a uniquely matched window by app/workspace), close_tab (sends Ctrl+W to close active/matched tab), ",
         "open_agy_terminal (opens a NEW kitty window running interactive agy CLI), ",
         "send_agy_prompt (dispatches a prompt headlessly to NOVA's notch Agent tab, NOT a terminal window), ",
@@ -588,6 +589,30 @@ pub fn live_function_declarations() -> Vec<Value> {
                     "delta_seconds": { "type": "INTEGER", "description": "Relative seek seconds (-3600..3600, non-zero) for media_seek." },
                     "position_seconds": { "type": "INTEGER", "description": "Absolute seek position in seconds (0..86400) for media_seek." },
                     "command": { "type": "STRING", "enum": ["play_pause", "play", "pause", "next", "previous"], "description": "Playback command for media_action." }
+                },
+                "required": ["action"]
+            }
+        }),
+        json!({
+            "name": "computer_use",
+            "behavior": "BLOCKING",
+            "description": "Guarded Wayland GUI input (move_cursor, click, double_click, right_click, middle_click, scroll, hotkey, type_text) plus kill-switch controls (status, pause, resume). Blocks auth/password windows automatically; sensitive actions pause for user confirmation in NOVA's notch (Super+Return Approve / Super+BackSpace Deny). Call see_screen first when coordinates are needed.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "enum": ["status", "pause", "resume", "move_cursor", "click", "double_click", "right_click", "middle_click", "scroll", "hotkey", "type_text"]
+                    },
+                    "x": { "type": "INTEGER", "description": "Cursor x coordinate for move_cursor, click, or scroll." },
+                    "y": { "type": "INTEGER", "description": "Cursor y coordinate for move_cursor, click, or scroll." },
+                    "dx": { "type": "INTEGER", "description": "Horizontal wheel delta (-30..30) for scroll." },
+                    "dy": { "type": "INTEGER", "description": "Vertical wheel delta (-30..30) for scroll." },
+                    "mods": { "type": "STRING", "description": "Optional modifiers (CTRL, SHIFT, ALT, SUPER) for hotkey." },
+                    "key": { "type": "STRING", "description": "Key name (e.g. s, f, Tab, Return, Escape, Left) for hotkey." },
+                    "text": { "type": "STRING", "description": "Text to type (max 500 chars) for type_text." },
+                    "app": { "type": "STRING", "description": "Optional target app substring to focus before acting." },
+                    "address": { "type": "STRING", "description": "Optional exact Hyprland window address (0x...)." }
                 },
                 "required": ["action"]
             }

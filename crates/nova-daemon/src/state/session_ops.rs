@@ -101,6 +101,7 @@ impl AppCore {
                             };
                             client.respond_permission(rpc_id, acp_decision).is_ok()
                         }
+                        ApprovalWaiter::LocalConfirm(tx) => tx.send(decision == "allow").is_ok(),
                     });
 
             g.pending_approvals.remove(pos);
@@ -936,5 +937,87 @@ impl AppCore {
 
         std::fs::read_to_string(&canonical_target)
             .map_err(|e| format!("Failed reading artifact text: {e}"))
+    }
+
+    /// Shows a passive approval card inside NOVA's notch and blocks until the user responds or times out.
+    pub fn request_local_approval(
+        &self,
+        tool_name: &str,
+        command_line: Option<String>,
+        target_label: &str,
+        risk_level: &str,
+        risk_reason: &str,
+        timeout: Duration,
+    ) -> Result<bool, String> {
+        let approval_id = format!("cu-{}", uuid::Uuid::new_v4());
+        let (tx, rx) = std::sync::mpsc::sync_channel::<bool>(1);
+        let score = if risk_level == "high" { 80 } else { 55 };
+        {
+            let mut g = self.inner.lock().unwrap();
+            g.pending_approvals.push(crate::models::PendingApproval {
+                id: approval_id.clone(),
+                conversation_id: "nova-computer-use".to_string(),
+                agent: "nova".to_string(),
+                workspace_path: String::new(),
+                workspace_name: target_label.to_string(),
+                git_branch: None,
+                tool_name: tool_name.to_string(),
+                command_line,
+                target_file: None,
+                tool_args: json!({}),
+                risk: crate::models::RiskAssessment {
+                    level: risk_level.to_string(),
+                    score,
+                    reasons: vec![risk_reason.to_string()],
+                    tags: vec!["computer-use".to_string()],
+                    suggested_rule_pattern: None,
+                },
+                diff_preview: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                expires_in_sec: timeout.as_secs(),
+                is_headless_cli: true,
+                supports_command_edit: false,
+            });
+            g.approval_waiters
+                .insert(approval_id.clone(), ApprovalWaiter::LocalConfirm(tx));
+        }
+        self.broadcast_snapshot(Some("approval"));
+
+        match rx.recv_timeout(timeout) {
+            Ok(allowed) => Ok(allowed),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Ok(false),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                {
+                    let mut g = self.inner.lock().unwrap();
+                    g.pending_approvals.retain(|p| p.id != approval_id);
+                    g.approval_waiters.remove(&approval_id);
+                }
+                self.broadcast_snapshot(None);
+                Err("Timed out waiting for approval in NOVA notch.".to_string())
+            }
+        }
+    }
+
+    /// Cancels all pending local computer-use approvals immediately (kill switch).
+    pub fn cancel_local_approvals(&self) -> usize {
+        let count = {
+            let mut g = self.inner.lock().unwrap();
+            let ids: Vec<String> = g
+                .pending_approvals
+                .iter()
+                .filter(|p| p.id.starts_with("cu-"))
+                .map(|p| p.id.clone())
+                .collect();
+            let n = ids.len();
+            g.pending_approvals.retain(|p| !p.id.starts_with("cu-"));
+            for id in ids {
+                g.approval_waiters.remove(&id);
+            }
+            n
+        };
+        if count > 0 {
+            self.broadcast_snapshot(None);
+        }
+        count
     }
 }
