@@ -116,6 +116,18 @@ function extractTopConsumers(procs, limit) {
         return (b.vramKb || 0) - (a.vramKb || 0);
     });
 
+    var gpuSliced = gpuList.slice(0, maxN);
+    var peakVram = 0;
+    for (var gi = 0; gi < gpuSliced.length; gi++) {
+        if ((gpuSliced[gi].vramKb || 0) > peakVram) peakVram = gpuSliced[gi].vramKb;
+    }
+    for (var gj = 0; gj < gpuSliced.length; gj++) {
+        var gItem = gpuSliced[gj];
+        if (gItem.val <= 0 && peakVram > 0 && (gItem.vramKb || 0) > 0) {
+            gItem.pct = Math.max(4, Math.round((gItem.vramKb / peakVram) * 45));
+        }
+    }
+
     function normalizeRelative(arr) {
         var sliced = arr.slice(0, maxN);
         var peak = sliced.length > 0 ? Number(sliced[0].val || 0) : 0;
@@ -132,7 +144,7 @@ function extractTopConsumers(procs, limit) {
         memory: normalizeRelative(memList),
         disk: normalizeRelative(diskList),
         network: normalizeRelative(netList),
-        gpu: gpuList.slice(0, maxN)
+        gpu: gpuSliced
     };
 }
 
