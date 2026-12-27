@@ -101,7 +101,9 @@ pub fn normalize_notch_page(raw: &str, allow_all: bool) -> Result<String, String
 pub(super) fn call_island_ipc(args: &[&str]) -> Result<String, String> {
     let mut cmd_args = vec!["-c", "nova", "ipc", "call", "island"];
     cmd_args.extend_from_slice(args);
-    let out = Command::new("qs")
+    let mut cmd = Command::new("qs");
+    super::apply_session_env(&mut cmd);
+    let out = cmd
         .args(&cmd_args)
         .output()
         .map_err(|e| format!("Failed calling qs IPC: {e}"))?;

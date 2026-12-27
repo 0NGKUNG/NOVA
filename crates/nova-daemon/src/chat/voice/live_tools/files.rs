@@ -532,7 +532,9 @@ fn exec_desktop_files(args: &Value) -> LiveToolOutcome {
                     return err_outcome(msg.clone(), msg);
                 }
             };
-            let res = Command::new("setsid")
+            let mut cmd = Command::new("setsid");
+            super::apply_session_env(&mut cmd);
+            let res = cmd
                 .arg("-f")
                 .arg(bin)
                 .arg(&path)

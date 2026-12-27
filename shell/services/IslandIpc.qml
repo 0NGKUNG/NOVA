@@ -141,6 +141,8 @@ QtObject {
                     title: root.clipText(pl.trackTitle || "", 100),
                     artist: root.clipText(pl.trackArtist || "", 80)
                 } : null,
+                calendarViewMode: String(IslandState.calendarViewMode || "today"),
+                calendarSelectedDate: String(IslandState.calendarSelectedDate || ""),
                 calendar: root.buildCalendarSummary(10)
             };
         }
@@ -452,6 +454,18 @@ QtObject {
             DesktopService.switchKeyboardLayout();
             return root._ok("system", action, "Switched keyboard layout", { keyboardLayout: String(DesktopService.keyboardLayout || "") });
         }
+        if (action === "open_panel") {
+            const p = String(args.panel || "").trim().toLowerCase();
+            if (["wifi", "bluetooth", "sound", "display", "notifs", "close"].indexOf(p) === -1) {
+                return root._err("Invalid panel. Use: wifi, bluetooth, sound, display, notifs, close.");
+            }
+            IslandState.systemPanelTarget = (p === "notifs" || p === "close") ? "" : p;
+            IslandState.systemPanelCommandSerial += 1;
+            if (!IslandState.open || IslandState.activeTab !== "system") {
+                IslandState.openMode("system");
+            }
+            return root._ok("system", action, p === "close" ? "Closed system panel" : ("Opened " + p + " panel"), { panel: p });
+        }
         return root._err("Unknown system action '" + action + "'.");
     }
 
@@ -581,6 +595,55 @@ QtObject {
             CalendarService.deleteCalendarItem(found.item.id);
             return root._ok("calendar", action, "Deleted: " + found.item.title, { id: found.item.id });
         }
+        if (action === "set_view") {
+            let v = String(args.view || "").trim().toLowerCase();
+            if (v === "agenda" || v === "timeline" || v === "week") v = "today";
+            if (v === "manage" || v === "special") v = "repeat";
+            if (v !== "today" && v !== "month" && v !== "repeat") {
+                return root._err("Invalid calendar view. Use: today, month, or repeat.");
+            }
+            IslandState.calendarCommand = { kind: "set_view", view: v };
+            IslandState.calendarCommandSerial += 1;
+            if (!IslandState.open || IslandState.activeTab !== "system") {
+                IslandState.openMode("system");
+            }
+            return root._ok("calendar", action, "Calendar view: " + v, { view: v });
+        }
+        if (action === "navigate") {
+            const dateStr = String(args.date || "").trim();
+            const step = String(args.step || "").trim().toLowerCase();
+            const validSteps = ["today", "prev_day", "next_day", "prev_week", "next_week", "prev_month", "next_month"];
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) && validSteps.indexOf(step) === -1) {
+                return root._err("Provide step (today, prev_day, next_day, prev_week, next_week, prev_month, next_month) or date (YYYY-MM-DD).");
+            }
+            IslandState.calendarCommand = { kind: "navigate", step: step, date: dateStr };
+            IslandState.calendarCommandSerial += 1;
+            if (!IslandState.open || IslandState.activeTab !== "system") {
+                IslandState.openMode("system");
+            }
+            return root._ok("calendar", action, "Calendar navigated: " + (dateStr || step), { step: step, date: dateStr });
+        }
+        if (action === "scroll") {
+            const dir = String(args.direction || "").trim().toLowerCase();
+            const to = String(args.to || "").trim().toLowerCase();
+            const hasHour = args.hour !== undefined && args.hour !== null && !isNaN(Number(args.hour));
+            if (!hasHour && ["now", "top", "bottom"].indexOf(to) === -1 && dir !== "up" && dir !== "down") {
+                return root._err("Provide direction (up/down), hour (0-23), or to (now/top/bottom).");
+            }
+            const cmd = { kind: "scroll" };
+            if (hasHour) cmd.hour = Math.max(0, Math.min(23, Math.floor(Number(args.hour))));
+            if (["now", "top", "bottom"].indexOf(to) !== -1) cmd.to = to;
+            if (dir === "up" || dir === "down") {
+                cmd.direction = dir;
+                cmd.hours = Math.max(1, Math.min(12, Math.floor(Number(args.hours || 4))));
+            }
+            IslandState.calendarCommand = cmd;
+            IslandState.calendarCommandSerial += 1;
+            if (!IslandState.open || IslandState.activeTab !== "system") {
+                IslandState.openMode("system");
+            }
+            return root._ok("calendar", action, "Scrolled calendar timeline", cmd);
+        }
         return root._err("Unknown calendar action '" + action + "'.");
     }
 
@@ -709,6 +772,12 @@ QtObject {
                     pinned: !!it.pinned,
                     preview: root.clipText(it.preview || "", 120)
                 });
+            }
+            if (args.open === true) {
+                IslandState.clipFilterTarget = f;
+                IslandState.clipQueryTarget = String(args.query || "").trim();
+                IslandState.clipCommandSerial += 1;
+                IslandState.openMode("clip");
             }
             return root._ok("clip", action, out.length + " clipboard items", { items: out });
         }

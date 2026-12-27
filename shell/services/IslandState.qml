@@ -21,6 +21,15 @@ Singleton {
     property string monitorFilterText: ""
     property string monitorRange: "3m"
     property int monitorCommandSerial: 0
+    property var calendarCommand: null
+    property int calendarCommandSerial: 0
+    property string calendarViewMode: "today"
+    property string calendarSelectedDate: ""
+    property string systemPanelTarget: ""
+    property int systemPanelCommandSerial: 0
+    property string clipFilterTarget: "all"
+    property string clipQueryTarget: ""
+    property int clipCommandSerial: 0
 
     // Transient non-focus-stealing pill morphs (workspace | volume | brightness | layout)
     property bool _ready: false

@@ -10,7 +10,7 @@ mod system;
 
 #[allow(unused_imports)]
 pub use apps::{
-    build_playerctl_seek_args, build_zen_shortcut_lua, decompress_mozlz4,
+    build_playerctl_seek_args, build_zen_shortcut_lua, build_zen_switch_tab_lua, decompress_mozlz4,
     extract_zen_tabs_from_session, parse_playerctl_metadata,
 };
 #[allow(unused_imports)]
@@ -42,6 +42,111 @@ pub use screen::{build_grim_args, build_grim_geometry, GrimTarget};
 pub use system::{build_open_target_url, resolve_project_dir_in_home, resolve_safe_app_binary};
 
 use serde_json::json;
+use std::path::{Path, PathBuf};
+
+fn current_uid_from_proc() -> Option<String> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("Uid:") {
+            return rest.split_whitespace().next().map(str::to_string);
+        }
+    }
+    None
+}
+
+/// Discovers the newest live Wayland socket inside `runtime_dir` (skips `.lock` files).
+pub fn discover_wayland_socket(runtime_dir: &Path) -> Option<String> {
+    let entries = std::fs::read_dir(runtime_dir).ok()?;
+    let mut best: Option<(String, std::time::SystemTime)> = None;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.starts_with("wayland-") || name.ends_with(".lock") {
+            continue;
+        }
+        let mtime = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        let replace = match &best {
+            None => true,
+            Some((_, bm)) => mtime >= *bm,
+        };
+        if replace {
+            best = Some((name, mtime));
+        }
+    }
+    best.map(|(n, _)| n)
+}
+
+/// Discovers the newest live Hyprland instance signature directory containing `.socket.sock`.
+pub fn discover_hyprland_signature(runtime_dir: &Path) -> Option<String> {
+    let hypr_dir = runtime_dir.join("hypr");
+    let entries = std::fs::read_dir(hypr_dir).ok()?;
+    let mut best: Option<(String, std::time::SystemTime)> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let sock = path.join(".socket.sock");
+        if !sock.exists() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let mtime = std::fs::metadata(&sock)
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        let replace = match &best {
+            None => true,
+            Some((_, bm)) => mtime >= *bm,
+        };
+        if replace {
+            best = Some((name, mtime));
+        }
+    }
+    best.map(|(n, _)| n)
+}
+
+/// Self-heals `XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY`, and `HYPRLAND_INSTANCE_SIGNATURE` on child
+/// processes so tools work seamlessly even if `nova-daemon` started before Hyprland on boot.
+pub(super) fn apply_session_env(cmd: &mut std::process::Command) {
+    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| current_uid_from_proc().map(|u| PathBuf::from(format!("/run/user/{u}"))));
+
+    let Some(rt) = runtime_dir else {
+        return;
+    };
+    if std::env::var_os("XDG_RUNTIME_DIR").is_none_or(|v| v.is_empty()) {
+        cmd.env("XDG_RUNTIME_DIR", &rt);
+    }
+
+    let wayland_valid = std::env::var("WAYLAND_DISPLAY")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .is_some_and(|sock| rt.join(sock.trim()).exists());
+    if !wayland_valid {
+        if let Some(sock) = discover_wayland_socket(&rt) {
+            cmd.env("WAYLAND_DISPLAY", sock);
+        }
+    }
+
+    let hypr_valid = std::env::var("HYPRLAND_INSTANCE_SIGNATURE")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .is_some_and(|sig| {
+            rt.join("hypr")
+                .join(sig.trim())
+                .join(".socket.sock")
+                .exists()
+        });
+    if !hypr_valid {
+        if let Some(sig) = discover_hyprland_signature(&rt) {
+            cmd.env("HYPRLAND_INSTANCE_SIGNATURE", sig);
+        }
+    }
+}
 
 pub fn execute_live_tool(core: &crate::state::AppCore, call: &LiveFunctionCall) -> LiveToolOutcome {
     match call.name.as_str() {

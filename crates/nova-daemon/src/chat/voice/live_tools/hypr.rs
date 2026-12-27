@@ -156,7 +156,9 @@ pub fn build_hypr_move_workspace_to_monitor_lua(
 }
 
 pub(super) fn run_hypr_json(args: &[&str]) -> Result<Value, String> {
-    let out = Command::new("hyprctl")
+    let mut cmd = Command::new("hyprctl");
+    super::apply_session_env(&mut cmd);
+    let out = cmd
         .args(args)
         .output()
         .map_err(|e| format!("Failed running hyprctl {}: {e}", args.join(" ")))?;
@@ -265,7 +267,9 @@ pub(super) fn find_target_window(
             return Err("Workspace number must be between 1 and 10.".to_string());
         }
     }
-    let out = Command::new("hyprctl")
+    let mut cmd = Command::new("hyprctl");
+    super::apply_session_env(&mut cmd);
+    let out = cmd
         .args(["clients", "-j"])
         .output()
         .map_err(|e| format!("Failed running hyprctl clients: {e}"))?;
@@ -326,7 +330,9 @@ pub(super) fn find_target_window(
 }
 
 pub(super) fn run_hypr_dispatch(lua_expr: &str) -> Result<(), String> {
-    let res = Command::new("hyprctl")
+    let mut cmd = Command::new("hyprctl");
+    super::apply_session_env(&mut cmd);
+    let res = cmd
         .args(["dispatch", lua_expr])
         .output()
         .map_err(|e| format!("Failed running hyprctl: {e}"))?;
@@ -409,18 +415,21 @@ fn summarize_agent_tasks(core: &crate::state::AppCore) -> Vec<Value> {
 }
 
 fn summarize_hypr_workspaces(core: &crate::state::AppCore) -> Result<Value, String> {
-    let ws_out = Command::new("hyprctl")
+    let mut ws_cmd = Command::new("hyprctl");
+    super::apply_session_env(&mut ws_cmd);
+    let ws_out = ws_cmd
         .args(["workspaces", "-j"])
         .output()
         .map_err(|e| format!("Failed running hyprctl workspaces: {e}"))?;
-    let clients_out = Command::new("hyprctl")
+    let mut clients_cmd = Command::new("hyprctl");
+    super::apply_session_env(&mut clients_cmd);
+    let clients_out = clients_cmd
         .args(["clients", "-j"])
         .output()
         .map_err(|e| format!("Failed running hyprctl clients: {e}"))?;
-    let active_out = Command::new("hyprctl")
-        .args(["activeworkspace", "-j"])
-        .output()
-        .ok();
+    let mut active_cmd = Command::new("hyprctl");
+    super::apply_session_env(&mut active_cmd);
+    let active_out = active_cmd.args(["activeworkspace", "-j"]).output().ok();
 
     let active_id = active_out
         .as_ref()
@@ -933,9 +942,9 @@ pub(super) fn exec_hypr_tool(
                     .unwrap_or(false);
                 // This Hyprland setup uses Lua config mode, so `hyprctl dispatch` expects `hl.dsp.*(...)`.
                 let lua_expr = build_hypr_workspace_lua(&target, move_win);
-                let out = Command::new("hyprctl")
-                    .args(["dispatch", &lua_expr])
-                    .output();
+                let mut cmd = Command::new("hyprctl");
+                super::apply_session_env(&mut cmd);
+                let out = cmd.args(["dispatch", &lua_expr]).output();
                 match out {
                     Ok(res) if res.status.success() => {
                         let msg = if move_win {

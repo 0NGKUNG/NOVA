@@ -126,12 +126,26 @@ Item {
         }
     }
 
-    Component.onCompleted: syncOnOpen()
+    function applyExternalFilter() {
+        const f = String(IslandState.clipFilterTarget || "all");
+        if (f === "all" || f === "pinned" || f === "images" || f === "text") {
+            root.filterMode = f;
+        }
+        root.query = String(IslandState.clipQueryTarget || "");
+    }
+
+    Component.onCompleted: {
+        syncOnOpen();
+        if (IslandState.clipCommandSerial > 0) root.applyExternalFilter();
+    }
 
     Connections {
         target: IslandState
         function onOpenSerialChanged() {
             if (IslandState.activeTab === "clip") root.syncOnOpen();
+        }
+        function onClipCommandSerialChanged() {
+            root.applyExternalFilter();
         }
     }
 

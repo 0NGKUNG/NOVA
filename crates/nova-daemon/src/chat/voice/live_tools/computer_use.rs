@@ -419,7 +419,9 @@ fn run_type_text(
     addr: Option<&str>,
 ) -> Result<&'static str, String> {
     if command_exists("wtype") {
-        let out = Command::new("wtype")
+        let mut cmd = Command::new("wtype");
+        super::apply_session_env(&mut cmd);
+        let out = cmd
             .arg("--")
             .arg(text)
             .output()
@@ -429,7 +431,9 @@ fn run_type_text(
         }
     }
     // Fallback: wl-copy + paste shortcut
-    let mut copy_child = Command::new("wl-copy")
+    let mut copy_cmd = Command::new("wl-copy");
+    super::apply_session_env(&mut copy_cmd);
+    let mut copy_child = copy_cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

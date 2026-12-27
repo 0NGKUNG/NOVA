@@ -295,6 +295,18 @@ fn percent_encode_query(s: &str) -> String {
     out
 }
 
+pub fn build_zen_switch_tab_lua(tab_index: i64, addr: &str) -> Result<String, String> {
+    if !is_safe_hypr_address(addr) {
+        return Err("Invalid Hyprland window address.".to_string());
+    }
+    if !(1..=9).contains(&tab_index) {
+        return Err("tab_index must be between 1 and 9.".to_string());
+    }
+    Ok(format!(
+        "hl.dsp.send_shortcut({{ mods = \"ALT\", key = \"{tab_index}\", window = \"address:{addr}\" }})"
+    ))
+}
+
 pub fn build_zen_shortcut_lua(command: &str, addr: &str) -> Result<String, String> {
     if !is_safe_hypr_address(addr) {
         return Err("Invalid Hyprland window address.".to_string());
@@ -545,7 +557,9 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
                 let msg = "Provide url, query, or path to open in Zen.".to_string();
                 return err_outcome(msg.clone(), msg);
             };
-            match Command::new("setsid")
+            let mut cmd = Command::new("setsid");
+            super::apply_session_env(&mut cmd);
+            match cmd
                 .arg("-f")
                 .arg("zen-browser")
                 .arg(&target)
@@ -574,6 +588,28 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
                 Ok(pair) => pair,
                 Err(e) => return err_outcome(e.clone(), e),
             };
+            if cmd.eq_ignore_ascii_case("switch_tab") {
+                let idx = args.get("tab_index").and_then(Value::as_i64).unwrap_or(0);
+                let focus_expr = format!("hl.dsp.focus({{ window = \"address:{addr}\" }})");
+                if let Err(e) = run_hypr_dispatch(&focus_expr) {
+                    return err_outcome(e.clone(), "Zen focus failed".to_string());
+                }
+                return match build_zen_switch_tab_lua(idx, &addr)
+                    .and_then(|expr| run_hypr_dispatch(&expr))
+                {
+                    Ok(()) => ok_outcome(
+                        json!({ "ok": true, "command": "switch_tab", "tabIndex": idx, "window": label }),
+                        format!("Zen: switched to tab {idx}"),
+                    ),
+                    Err(e) => err_outcome(e.clone(), "Zen switch_tab failed".to_string()),
+                };
+            }
+            if args.get("focus").and_then(Value::as_bool).unwrap_or(false)
+                && !cmd.eq_ignore_ascii_case("focus")
+            {
+                let _ =
+                    run_hypr_dispatch(&format!("hl.dsp.focus({{ window = \"address:{addr}\" }})"));
+            }
             match build_zen_shortcut_lua(cmd, &addr).and_then(|expr| run_hypr_dispatch(&expr)) {
                 Ok(()) => ok_outcome(
                     json!({ "ok": true, "command": cmd, "window": label }),
@@ -765,7 +801,9 @@ fn exec_dev_apps(args: &Value) -> LiveToolOutcome {
                         .map(Path::to_path_buf)
                         .unwrap_or_else(|| target_path.clone())
                 };
-                match Command::new("setsid")
+                let mut cmd = Command::new("setsid");
+                super::apply_session_env(&mut cmd);
+                match cmd
                     .arg("-f")
                     .arg("kitty")
                     .arg("--directory")
@@ -789,7 +827,9 @@ fn exec_dev_apps(args: &Value) -> LiveToolOutcome {
                     let msg = "No Antigravity IDE binary found.".to_string();
                     return err_outcome(msg.clone(), msg);
                 };
-                match Command::new("setsid")
+                let mut cmd = Command::new("setsid");
+                super::apply_session_env(&mut cmd);
+                match cmd
                     .arg("-f")
                     .arg(&ide_bin)
                     .arg(&target_path)

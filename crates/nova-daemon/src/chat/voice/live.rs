@@ -985,7 +985,6 @@ pub fn spawn_live_session(
                                 }
                                 ParsedLiveEvent::ToolCall(calls) => {
                                     let mut function_responses = Vec::new();
-                                    let mut inline_images = Vec::new();
                                     for call in calls {
                                         let core_cl = core.clone();
                                         let call_cl = call.clone();
@@ -1001,6 +1000,15 @@ pub fn spawn_live_session(
                                                 inline_image: None,
                                             }
                                         });
+                                        let ok = outcome
+                                            .response
+                                            .get("ok")
+                                            .and_then(Value::as_bool)
+                                            .unwrap_or(false);
+                                        eprintln!(
+                                            "[nova-live] tool name={} ok={} summary={}",
+                                            call.name, ok, outcome.summary
+                                        );
                                         emit_live_event(&core, json!({
                                             "type": "voice_live",
                                             "event": "tool_call",
@@ -1015,32 +1023,39 @@ pub fn spawn_live_session(
                                                 std::time::Instant::now() + Duration::from_millis(4500),
                                             );
                                         }
-                                        if let Some(img) = outcome.inline_image {
-                                            inline_images.push(img);
-                                        }
-                                        function_responses.push(json!({
-                                            "id": call.id,
-                                            "name": call.name,
-                                            "response": outcome.response,
-                                        }));
-                                    }
-                                    for img in inline_images {
-                                        let vid_msg = json!({
-                                            "realtimeInput": {
-                                                "video": {
-                                                    "mimeType": img.mime_type,
-                                                    "data": img.base64_data,
-                                                }
+                                        let mut fr = if let Some(img) = outcome.inline_image {
+                                            let mut resp_obj = outcome.response;
+                                            if let Some(map) = resp_obj.as_object_mut() {
+                                                map.insert(
+                                                    "image".to_string(),
+                                                    json!({ "$ref": "screen.jpg" }),
+                                                );
                                             }
-                                        })
-                                        .to_string();
-                                        if let Err(e) = ws_write.send(Message::Text(vid_msg)).await {
-                                            end_error = Some(format!("Failed sending screen frame: {e}"));
-                                            break;
+                                            json!({
+                                                "id": call.id,
+                                                "name": call.name,
+                                                "response": resp_obj,
+                                                "parts": [{
+                                                    "inlineData": {
+                                                        "mimeType": img.mime_type,
+                                                        "data": img.base64_data,
+                                                        "displayName": "screen.jpg",
+                                                    }
+                                                }],
+                                            })
+                                        } else {
+                                            json!({
+                                                "id": call.id,
+                                                "name": call.name,
+                                                "response": outcome.response,
+                                            })
+                                        };
+                                        if fr.get("id").and_then(Value::as_str).unwrap_or("").is_empty() {
+                                            if let Some(map) = fr.as_object_mut() {
+                                                map.remove("id");
+                                            }
                                         }
-                                    }
-                                    if end_error.is_some() {
-                                        break;
+                                        function_responses.push(fr);
                                     }
                                     let resp_msg = json!({
                                         "toolResponse": {

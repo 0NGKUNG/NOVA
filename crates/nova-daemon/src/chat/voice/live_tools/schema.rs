@@ -39,7 +39,7 @@ pub fn live_tool_system_hint() -> &'static str {
         "hypr_window (list/active/focus/move_workspace/swap/float/fullscreen/center/pin/toggle_split windows), ",
         "hypr_monitor (list monitors, preset laptop/extend/mirror/external, focus monitor, move_workspace to monitor, swap_monitors), ",
         "see_screen (capture current screen/active_window/window/all ONLY when the user asks you to look at, read, or check what is on their screen — never unprompted), ",
-        "zen_browser (list_tabs from Zen recovery.jsonlz4, search_history, search_bookmarks, open URL/search/PDF, tab_control focus/new_tab/reopen_tab/next_tab/prev_tab/reload/close_tab), ",
+        "zen_browser (list_tabs from Zen recovery.jsonlz4, search_history, search_bookmarks, open URL/search/PDF, tab_control focus/new_tab/reopen_tab/next_tab/prev_tab/reload/close_tab/switch_tab 1-9), ",
         "desktop_files (find via fd, grep via rg, read_text including PDFs via pdftotext, open with default/rnote/nautilus/zen — contained inside ~ and blocks secrets), ",
         "voice_notes (list/search/read/create markdown notes in ~/.local/share/nova/voice_notes), ",
         "dev_apps (open_in_ide in Antigravity IDE or Kitty, media_info with track/timestamp, media_seek, media_action via playerctl), ",
@@ -50,9 +50,9 @@ pub fn live_tool_system_hint() -> &'static str {
         "start_recording (switches live chat into audio recording; confirm in 1 short sentence), ",
         "control_notch (expand/collapse NOVA notch or switch pages: search, windows, agents, chat, system, calendar, notifs, power, apps, focus, clip; returns compact status — call get_notch_state only when you need to read page contents), ",
         "get_notch_state (read the currently open notch page, any specific page, or 'all', plus recent page changes the user made), ",
-        "notch_system (brightness, volume/mute/mic/sink, wifi, bluetooth, night_light, stay_awake, power_saver, charge_limit, auto_rotate, dnd, clear_notifs, display_mode, topbar, keyboard_layout), ",
+        "notch_system (brightness, volume/mute/mic/sink, wifi, bluetooth, night_light, stay_awake, power_saver, charge_limit, auto_rotate, dnd, clear_notifs, display_mode, topbar, keyboard_layout, open_panel wifi/bluetooth/sound/display/notifs/close), ",
         "notch_focus (start/pause/toggle/reset/set_mode/status Pomodoro timer), ",
-        "notch_calendar (list/add/toggle_done/delete events & special BD/Anni dates), ",
+        "notch_calendar (list/add/toggle_done/delete events & special BD/Anni dates, PLUS set_view today/month/repeat, navigate today/prev_day/next_day/prev_week/next_week/prev_month/next_month or YYYY-MM-DD, scroll up/down/hour/top/bottom/now on the timeline), ",
         "notch_monitor (summary, focus_metric cpu/memory/disk/network/gpu/overview, set_range 3m-24h, filter, pause/resume, nvme_smart, signal_process — ask before killing a process), ",
         "notch_utility (clip_list/copy/pin/delete/clear, calc, search_query/run, approve/deny/skip_question, new_chat/new_agent/switch_chat — ALWAYS ask user before clip_clear), ",
         "nova_knowledge (look up NOVA's own wiki, architecture, notch features, shortcuts, or recent git changes), ",
@@ -331,14 +331,15 @@ pub fn live_function_declarations() -> Vec<Value> {
                 "properties": {
                     "action": {
                         "type": "STRING",
-                        "enum": ["brightness", "volume", "mute", "mic_mute", "audio_sink", "wifi", "bluetooth", "night_light", "stay_awake", "power_saver", "charge_limit", "auto_rotate", "dnd", "clear_notifs", "display_mode", "topbar", "keyboard_layout"]
+                        "enum": ["brightness", "volume", "mute", "mic_mute", "audio_sink", "wifi", "bluetooth", "night_light", "stay_awake", "power_saver", "charge_limit", "auto_rotate", "dnd", "clear_notifs", "display_mode", "topbar", "keyboard_layout", "open_panel"]
                     },
                     "value": { "type": "NUMBER", "description": "Target percent for brightness (5-100) or volume (0-150)." },
                     "delta": { "type": "NUMBER", "description": "Relative step for brightness or volume." },
                     "deltaK": { "type": "NUMBER", "description": "Kelvin adjustment for night_light." },
                     "enabled": { "type": "BOOLEAN", "description": "Explicit on/off state for toggles; omit to toggle." },
                     "mode": { "type": "STRING", "enum": ["extend", "mirror", "external", "laptop"] },
-                    "name": { "type": "STRING", "description": "Audio sink name substring for audio_sink (omit to list)." }
+                    "name": { "type": "STRING", "description": "Audio sink name substring for audio_sink (omit to list)." },
+                    "panel": { "type": "STRING", "enum": ["wifi", "bluetooth", "sound", "display", "notifs", "close"], "description": "Overlay panel to open/close in System tab for action='open_panel'." }
                 },
                 "required": ["action"]
             }
@@ -360,21 +361,27 @@ pub fn live_function_declarations() -> Vec<Value> {
         json!({
             "name": "notch_calendar",
             "behavior": "BLOCKING",
-            "description": "List, add, toggle done, or delete NOVA Calendar events, tasks, and yearly special dates (BD/Anni).",
+            "description": "Control NOVA Calendar UI & items: list/add/toggle_done/delete events & yearly special dates (BD/Anni), switch view (set_view: today/month/repeat), navigate days/weeks/months or jump to a date, and scroll the 24h timeline (up/down, specific hour 0-23, or top/bottom/now).",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
-                    "action": { "type": "STRING", "enum": ["list", "add", "toggle_done", "delete"] },
+                    "action": { "type": "STRING", "enum": ["list", "add", "toggle_done", "delete", "set_view", "navigate", "scroll"] },
                     "id": { "type": "STRING" },
                     "title": { "type": "STRING" },
-                    "date": { "type": "STRING", "description": "YYYY-MM-DD (defaults to today for add)." },
+                    "date": { "type": "STRING", "description": "YYYY-MM-DD (defaults to today for add; target date for navigate)." },
                     "start": { "type": "STRING", "description": "Optional HH:MM." },
                     "end": { "type": "STRING", "description": "Optional HH:MM." },
                     "tag": { "type": "STRING" },
                     "note": { "type": "STRING", "description": "Optional note or birth/start year for special dates." },
                     "special": { "type": "BOOLEAN", "description": "True for yearly birthday/anniversary." },
                     "icon": { "type": "STRING", "enum": ["bd", "anni"], "description": "Optional custom Catppuccin icon token for special dates (omit for none)." },
-                    "limit": { "type": "INTEGER" }
+                    "limit": { "type": "INTEGER" },
+                    "view": { "type": "STRING", "enum": ["today", "month", "repeat"], "description": "Calendar view for set_view." },
+                    "step": { "type": "STRING", "enum": ["today", "prev_day", "next_day", "prev_week", "next_week", "prev_month", "next_month"], "description": "Navigation step for action='navigate'." },
+                    "direction": { "type": "STRING", "enum": ["up", "down"], "description": "Scroll direction for action='scroll'." },
+                    "hours": { "type": "INTEGER", "description": "Hours to scroll up/down (1-12, default 4)." },
+                    "hour": { "type": "INTEGER", "description": "Jump timeline to hour 0-23 for action='scroll'." },
+                    "to": { "type": "STRING", "enum": ["now", "top", "bottom"], "description": "Jump timeline to now/top/bottom for action='scroll'." }
                 },
                 "required": ["action"]
             }
@@ -518,9 +525,11 @@ pub fn live_function_declarations() -> Vec<Value> {
                     "path": { "type": "STRING", "description": "Safe local PDF/HTML/image path inside ~ for action='open'." },
                     "command": {
                         "type": "STRING",
-                        "enum": ["focus", "new_tab", "reopen_tab", "next_tab", "prev_tab", "reload", "close_tab"],
+                        "enum": ["focus", "new_tab", "reopen_tab", "next_tab", "prev_tab", "reload", "close_tab", "switch_tab"],
                         "description": "Shortcut command for action='tab_control'."
                     },
+                    "tab_index": { "type": "INTEGER", "description": "1-based tab number (1-9) when command='switch_tab'." },
+                    "focus": { "type": "BOOLEAN", "description": "When true, focus Zen window before sending the tab shortcut." },
                     "limit": { "type": "INTEGER", "description": "Optional max results." }
                 },
                 "required": ["action"]

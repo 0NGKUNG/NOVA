@@ -723,6 +723,12 @@ fn app_integrations_phase2_helpers_and_safety() {
     );
     assert!(build_zen_shortcut_lua("bad_cmd", "0xabc").is_err());
     assert!(build_zen_shortcut_lua("new_tab", "0x1); os.execute()").is_err());
+    assert_eq!(
+        build_zen_switch_tab_lua(6, "0xabc").unwrap(),
+        "hl.dsp.send_shortcut({ mods = \"ALT\", key = \"6\", window = \"address:0xabc\" })"
+    );
+    assert!(build_zen_switch_tab_lua(0, "0xabc").is_err());
+    assert!(build_zen_switch_tab_lua(10, "0xabc").is_err());
 
     // Path & secret safety + voice note filename safety
     assert!(is_sensitive_path(std::path::Path::new(
@@ -916,4 +922,28 @@ fn live_tool_declarations_have_no_empty_enum_values() {
         }
     }
     check(&Value::Array(live_function_declarations()), "declarations");
+}
+
+#[test]
+fn discovers_wayland_socket_and_hyprland_signature() {
+    let base = std::env::temp_dir().join(format!("nova-env-test-{}", uuid::Uuid::new_v4()));
+    let hypr_good = base.join("hypr/sig-good");
+    let hypr_empty = base.join("hypr/sig-empty");
+    std::fs::create_dir_all(&hypr_good).unwrap();
+    std::fs::create_dir_all(&hypr_empty).unwrap();
+
+    std::fs::write(base.join("wayland-1.lock"), b"").unwrap();
+    std::fs::write(base.join("wayland-1"), b"").unwrap();
+    std::fs::write(hypr_good.join(".socket.sock"), b"").unwrap();
+
+    assert_eq!(
+        live_tools::discover_wayland_socket(&base).as_deref(),
+        Some("wayland-1")
+    );
+    assert_eq!(
+        live_tools::discover_hyprland_signature(&base).as_deref(),
+        Some("sig-good")
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
 }

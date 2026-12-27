@@ -61,6 +61,26 @@ Item {
         calTimelineFlick.contentY = Math.max(0, Math.min(maxY, y));
     }
 
+    function scrollByDelta(deltaPx) {
+        const maxY = Math.max(0, calTimelineFlick.contentHeight - calTimelineFlick.height);
+        calTimelineFlick.contentY = Math.max(0, Math.min(maxY, calTimelineFlick.contentY + Number(deltaPx || 0)));
+    }
+
+    function scrollToHour(hourNum) {
+        const maxY = Math.max(0, calTimelineFlick.contentHeight - calTimelineFlick.height);
+        const h = Math.max(0, Math.min(23, Number(hourNum || 0)));
+        const y = tlRoot.topPad + tlRoot.timelineY(h * 60);
+        calTimelineFlick.contentY = Math.max(0, Math.min(maxY, y));
+    }
+
+    function scrollToPosition(pos) {
+        const p = String(pos || "now").trim().toLowerCase();
+        const maxY = Math.max(0, calTimelineFlick.contentHeight - calTimelineFlick.height);
+        if (p === "top") calTimelineFlick.contentY = 0;
+        else if (p === "bottom") calTimelineFlick.contentY = maxY;
+        else tlRoot.scrollTimelineSmart();
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 6

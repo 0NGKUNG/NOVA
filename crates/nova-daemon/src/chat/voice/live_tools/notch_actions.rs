@@ -20,11 +20,20 @@ const SYSTEM_ACTIONS: &[&str] = &[
     "display_mode",
     "topbar",
     "keyboard_layout",
+    "open_panel",
 ];
 
 const FOCUS_ACTIONS: &[&str] = &["start", "pause", "toggle", "reset", "set_mode", "status"];
 
-const CALENDAR_ACTIONS: &[&str] = &["list", "add", "toggle_done", "delete"];
+const CALENDAR_ACTIONS: &[&str] = &[
+    "list",
+    "add",
+    "toggle_done",
+    "delete",
+    "set_view",
+    "navigate",
+    "scroll",
+];
 
 const MONITOR_ACTIONS: &[&str] = &[
     "summary",
@@ -100,8 +109,28 @@ pub fn build_notch_action_payload(tool_name: &str, args: &Value) -> Result<Value
             copy_optional_fields(
                 args,
                 &mut payload,
-                &["value", "delta", "deltaK", "enabled", "mode", "name"],
+                &[
+                    "value", "delta", "deltaK", "enabled", "mode", "name", "panel",
+                ],
             );
+            if raw_action == "open_panel" {
+                let p = payload
+                    .get("panel")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                if !matches!(
+                    p.as_str(),
+                    "wifi" | "bluetooth" | "sound" | "display" | "notifs" | "close"
+                ) {
+                    return Err(
+                        "Invalid panel. Use: wifi, bluetooth, sound, display, notifs, close."
+                            .into(),
+                    );
+                }
+                payload.insert("panel".into(), json!(p));
+            }
             if raw_action == "brightness" {
                 if let Some(v) = payload.get("value").and_then(Value::as_f64) {
                     payload.insert("value".into(), json!(v.round().clamp(5.0, 100.0) as i64));
@@ -151,8 +180,22 @@ pub fn build_notch_action_payload(tool_name: &str, args: &Value) -> Result<Value
                 args,
                 &mut payload,
                 &[
-                    "id", "title", "date", "start", "end", "tag", "note", "special", "icon",
+                    "id",
+                    "title",
+                    "date",
+                    "start",
+                    "end",
+                    "tag",
+                    "note",
+                    "special",
+                    "icon",
                     "limit",
+                    "view",
+                    "step",
+                    "direction",
+                    "hours",
+                    "hour",
+                    "to",
                 ],
             );
         }
@@ -189,7 +232,7 @@ pub fn build_notch_action_payload(tool_name: &str, args: &Value) -> Result<Value
             "clip_list" | "clip_search" => {
                 payload.insert("domain".into(), json!("clip"));
                 payload.insert("action".into(), json!("search"));
-                copy_optional_fields(args, &mut payload, &["query", "filter", "limit"]);
+                copy_optional_fields(args, &mut payload, &["query", "filter", "limit", "open"]);
             }
             "clip_copy" => {
                 payload.insert("domain".into(), json!("clip"));
@@ -384,5 +427,39 @@ mod tests {
             build_notch_action_payload("notch_utility", &json!({ "action": "approve" })).unwrap();
         assert_eq!(appr["domain"], "agent_chat");
         assert_eq!(appr["action"], "approve");
+
+        let panel = build_notch_action_payload(
+            "notch_system",
+            &json!({ "action": "open_panel", "panel": "wifi" }),
+        )
+        .unwrap();
+        assert_eq!(panel["domain"], "system");
+        assert_eq!(panel["panel"], "wifi");
+        assert!(build_notch_action_payload(
+            "notch_system",
+            &json!({ "action": "open_panel", "panel": "invalid" }),
+        )
+        .is_err());
+
+        let cal_view = build_notch_action_payload(
+            "notch_calendar",
+            &json!({ "action": "set_view", "view": "month" }),
+        )
+        .unwrap();
+        assert_eq!(cal_view["view"], "month");
+
+        let cal_nav = build_notch_action_payload(
+            "notch_calendar",
+            &json!({ "action": "navigate", "step": "next_month" }),
+        )
+        .unwrap();
+        assert_eq!(cal_nav["step"], "next_month");
+
+        let cal_scroll = build_notch_action_payload(
+            "notch_calendar",
+            &json!({ "action": "scroll", "hour": 20 }),
+        )
+        .unwrap();
+        assert_eq!(cal_scroll["hour"], 20);
     }
 }

@@ -21,7 +21,7 @@ Item {
         return false;
     }
 
-    function refreshNow() {
+    function refreshNow(preserveCal) {
         PowerDisplayService.refreshBrightness();
         PowerDisplayService.refreshNightLight();
         PowerDisplayService.refreshChargeLimit();
@@ -29,23 +29,43 @@ Item {
         AudioService.refreshAudioSinks();
         PowerDisplayService.refreshDisplays();
         CalendarService.refreshCalendar();
-        calendarCard.refresh();
+        if (!preserveCal && IslandState.calendarCommand === null) {
+            calendarCard.refresh();
+        }
     }
 
     Component.onCompleted: {
-        refreshNow();
-        rightPanel.resetPanel();
+        refreshNow(IslandState.calendarCommand !== null);
+        if (IslandState.systemPanelTarget.length > 0) {
+            rightPanel.setPanel(IslandState.systemPanelTarget);
+        } else {
+            rightPanel.resetPanel();
+        }
+        if (IslandState.calendarCommand) {
+            Qt.callLater(() => calendarCard.applyExternalCommand(IslandState.calendarCommand));
+        }
     }
 
     Connections {
         target: IslandState
         function onOpenSerialChanged() {
             if (IslandState.activeTab === "system") {
-                root.refreshNow();
+                const hasCalCmd = IslandState.calendarCommand !== null;
+                root.refreshNow(hasCalCmd);
+                if (hasCalCmd) {
+                    Qt.callLater(() => calendarCard.applyExternalCommand(IslandState.calendarCommand));
+                }
                 Qt.callLater(() => calendarCard.ensureNavFocus());
                 mediaCard.snapLyricsToCurrent();
             }
-            rightPanel.resetPanel();
+            if (IslandState.activeTab === "system" && IslandState.systemPanelTarget.length > 0) {
+                rightPanel.setPanel(IslandState.systemPanelTarget);
+            } else {
+                rightPanel.resetPanel();
+            }
+        }
+        function onSystemPanelCommandSerialChanged() {
+            rightPanel.setPanel(IslandState.systemPanelTarget);
         }
         function onActiveTabChanged() {
             if (IslandState.activeTab !== "system") {

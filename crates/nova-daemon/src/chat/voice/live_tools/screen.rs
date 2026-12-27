@@ -87,7 +87,9 @@ fn compact_window_meta(win: &Value) -> Value {
 
 fn run_grim_jpeg(target: &GrimTarget, scale: &str, quality: &str) -> Result<Vec<u8>, String> {
     let args = build_grim_args(target, scale, quality);
-    let out = Command::new("grim")
+    let mut cmd = Command::new("grim");
+    super::apply_session_env(&mut cmd);
+    let out = cmd
         .args(&args)
         .output()
         .map_err(|e| format!("Failed running grim: {e}"))?;

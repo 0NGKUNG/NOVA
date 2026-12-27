@@ -60,6 +60,7 @@ pub fn resolve_safe_app_binary(raw: &str) -> Option<&'static str> {
 
 fn spawn_detached_app(bin: &str) -> Result<(), String> {
     let mut cmd = Command::new("setsid");
+    super::apply_session_env(&mut cmd);
     cmd.arg("-f")
         .arg(bin)
         .stdin(Stdio::null())
@@ -410,6 +411,7 @@ pub(super) fn exec_system_tool(
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
             let mut cmd = Command::new("setsid");
+            super::apply_session_env(&mut cmd);
             cmd.arg("-f").arg("kitty").current_dir(&dir).arg(agy_path);
             if let Some(p) = prompt {
                 cmd.arg("-i").arg(p);
