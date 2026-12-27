@@ -1,0 +1,113 @@
+CC      := gcc
+CFLAGS  := -O2 -Wall -Wextra -Werror=format-security -fstack-protector-strong -D_FORTIFY_SOURCE=3 -fPIE
+LDFLAGS := -pie -Wl,-z,relro,-z,now
+LDLIBS  := -lm
+
+SHELL_DIR   := shell
+SYSMON_DIR  := $(SHELL_DIR)/scripts/sysmon
+SYSMON_SRCS := $(wildcard $(SYSMON_DIR)/*.c)
+SYSMON_HDRS := $(wildcard $(SYSMON_DIR)/*.h)
+SYSMON_BIN  := $(SHELL_DIR)/scripts/nova-sysmon
+SYSMON_TMP  := $(SHELL_DIR)/scripts/nova-sysmon.new
+QS_LINK    := $(HOME)/.config/quickshell/nova
+BIN_DIR    := $(HOME)/.local/share/nova/bin
+
+.PHONY: all build-sysmon build-daemon check-daemon test-daemon test-sysmon test-js check-binary dev-link install-bins lint smoke
+
+all: build-sysmon build-daemon
+
+build-sysmon: $(SYSMON_SRCS) $(SYSMON_HDRS)
+	$(CC) $(CFLAGS) -I$(SYSMON_DIR) -o $(SYSMON_TMP) $(SYSMON_SRCS) $(LDFLAGS) $(LDLIBS)
+	mv -f $(SYSMON_TMP) $(SYSMON_BIN)
+
+build-daemon:
+	cargo build --release --workspace
+
+check-daemon:
+	cargo check --workspace
+
+test-daemon:
+	cargo test --workspace
+
+test-sysmon: $(SYSMON_BIN)
+	@echo "=== nova-sysmon full NDJSON protocol test ==="
+	@printf 'STATIC\nQUICK\nSAMPLE\nSAMPLE_NOGPU\nINSPECT 1\nQUIT\n' | ./$(SYSMON_BIN) | python3 -c '\
+import json, sys; \
+lines = [json.loads(l) for l in sys.stdin if l.strip()]; \
+types = [o.get("type") for o in lines]; \
+assert types == ["static", "quick", "sample", "sample", "inspect"], f"Unexpected types: {types}"; \
+req = ("cpuPct", "ramUsedKb", "diskReadBps", "netRxBps", "gpuPct", "uptimeSec"); \
+assert all(k in lines[1] and k in lines[2] for k in req), "Missing required scalar key"; \
+assert lines[4].get("ok") is True and lines[4].get("pid") == 1, f"Bad inspect: {lines[4]}"; \
+print(f"nova-sysmon protocol: OK ({types})")'
+
+test-js:
+	@if command -v qml6 >/dev/null 2>&1; then \
+		QT_QPA_PLATFORM=offscreen qml6 tests/js/run_qml.qml; \
+	elif command -v node >/dev/null 2>&1; then \
+		node tests/js/run_node.js; \
+	else \
+		echo "ERROR: neither qml6 nor node is installed"; exit 1; \
+	fi
+
+check-binary: $(SYSMON_BIN)
+	@echo "=== Binary hardening check: $(SYSMON_BIN) ==="
+	@readelf -h $(SYSMON_BIN) | grep -qE 'Type:\s+DYN' && echo "PIE: OK (DYN)" || (echo "PIE: MISSING"; exit 1)
+	@readelf -l $(SYSMON_BIN) | grep -q 'GNU_RELRO' && echo "RELRO: OK (GNU_RELRO)" || (echo "RELRO: MISSING"; exit 1)
+	@readelf -d $(SYSMON_BIN) | grep -q 'BIND_NOW' && echo "BIND_NOW: OK (Full RELRO)" || (echo "BIND_NOW: MISSING"; exit 1)
+	@readelf -l $(SYSMON_BIN) | grep -qE 'GNU_STACK.*RWE' && (echo "NX: MISSING (RWE stack)"; exit 1) || echo "NX: OK (non-exec stack)"
+
+dev-link:
+	@if [ -e "$(QS_LINK)" ] && [ ! -L "$(QS_LINK)" ]; then \
+		echo "ERROR: $(QS_LINK) exists and is not a symlink. Move it away first."; \
+		exit 1; \
+	fi
+	@mkdir -p "$(dir $(QS_LINK))"
+	@ln -sfn "$(CURDIR)/$(SHELL_DIR)" "$(QS_LINK)"
+	@echo "Linked $(QS_LINK) -> $$(readlink -f "$(QS_LINK)")"
+
+install-bins: build-daemon
+	@mkdir -p "$(BIN_DIR)"
+	@cp -f target/release/nova-daemon "$(BIN_DIR)/nova-daemon.new" && mv -f "$(BIN_DIR)/nova-daemon.new" "$(BIN_DIR)/nova-daemon"
+	@cp -f target/release/nova-hook "$(BIN_DIR)/nova-hook.new" && mv -f "$(BIN_DIR)/nova-hook.new" "$(BIN_DIR)/nova-hook"
+	@echo "Installed nova-daemon and nova-hook to $(BIN_DIR)"
+
+lint:
+	@echo "=== Python syntax ==="
+	@python3 -m py_compile $(SHELL_DIR)/scripts/*.py && rm -rf $(SHELL_DIR)/scripts/__pycache__ && echo "py_compile: OK"
+	@echo "=== Bash syntax ==="
+	@bash -n $(SHELL_DIR)/scripts/*.sh scripts/nova-voice scripts/nova-voice-demo install.sh packaging/PKGBUILD && echo "bash -n: OK"
+	@echo "=== Backup clutter check ==="
+	@baks=$$(find . -maxdepth 5 -not -path './.git/*' -not -path './target/*' -name '*.bak*' | wc -l); \
+	if [ "$$baks" -ne 0 ]; then echo "ERROR: $$baks .bak* files found"; find . -maxdepth 5 -not -path './.git/*' -not -path './target/*' -name '*.bak*'; exit 1; fi; \
+	echo "No .bak* files: OK"
+	@echo "=== Health metrics (strict gates) ==="
+	@hex=$$(grep -rnE --include='*.qml' --include='*.js' '#[0-9a-fA-F]{6,8}' $(SHELL_DIR)/config $(SHELL_DIR)/components $(SHELL_DIR)/utils $(SHELL_DIR)/modules $(SHELL_DIR)/services $(SHELL_DIR)/shell.qml 2>/dev/null | grep -v '^$(SHELL_DIR)/config/Theme.qml:' | wc -l); \
+	home=$$(grep -rnE --include='*.qml' --include='*.js' --include='*.py' --include='*.sh' --include='*.c' --include='*.h' '/home/user' $(SHELL_DIR)/config $(SHELL_DIR)/components $(SHELL_DIR)/utils $(SHELL_DIR)/modules $(SHELL_DIR)/services $(SHELL_DIR)/scripts $(SHELL_DIR)/shell.qml 2>/dev/null | wc -l); \
+	modproc=$$(grep -rnE --include='*.qml' '\bProcess\s*\{' $(SHELL_DIR)/modules $(SHELL_DIR)/components 2>/dev/null | wc -l); \
+	newfn=$$(grep -rnE --include='*.qml' --include='*.js' '\bnew Function\b' $(SHELL_DIR)/config $(SHELL_DIR)/components $(SHELL_DIR)/utils $(SHELL_DIR)/modules $(SHELL_DIR)/services $(SHELL_DIR)/shell.qml 2>/dev/null | wc -l); \
+	echo "  hardcoded hex outside Theme.qml : $$hex"; \
+	echo "  hardcoded /home/user paths   : $$home"; \
+	echo "  Process {} inside modules/      : $$modproc"; \
+	echo "  new Function calls              : $$newfn"; \
+	fail=0; \
+	if [ "$$hex" -ne 0 ]; then echo "ERROR: hardcoded hex outside Theme.qml must be 0"; fail=1; fi; \
+	if [ "$$home" -ne 0 ]; then echo "ERROR: hardcoded /home/user paths must be 0"; fail=1; fi; \
+	if [ "$$modproc" -ne 0 ]; then echo "ERROR: Process {} inside modules/ must be 0"; fail=1; fi; \
+	if [ "$$newfn" -ne 0 ]; then echo "ERROR: new Function calls must be 0"; fail=1; fi; \
+	exit $$fail
+
+smoke: $(SYSMON_BIN)
+	@echo "=== nova-sysmon JSON smoke test ==="
+	@printf 'STATIC\nQUICK\nQUIT\n' | ./$(SYSMON_BIN) | python3 -c '\
+import json, sys; \
+lines = [l.strip() for l in sys.stdin if l.strip()]; \
+assert len(lines) >= 2, f"Expected >=2 JSON lines, got {len(lines)}"; \
+[json.loads(l) for l in lines]; \
+print(f"nova-sysmon: OK ({len(lines)} valid JSON lines)")'
+	@echo "=== Quickshell symlink check ==="
+	@target=$$(readlink -f "$(QS_LINK)" 2>/dev/null || true); \
+	test "$$target" = "$(CURDIR)/$(SHELL_DIR)" && echo "symlink: OK ($$target)" || (echo "ERROR: $(QS_LINK) -> $$target (expected $(CURDIR)/$(SHELL_DIR))"; exit 1)
+	@echo "=== Live Quickshell IPC check ==="
+	@qs list -c nova 2>/dev/null | grep -q 'Process ID:' && echo "qs -c nova running: OK" || (echo "qs -c nova not running"; exit 1)
+	@qs -c nova ipc call island snapshot >/dev/null && echo "ipc call island snapshot: OK" || (qs -c nova ipc show >/dev/null && echo "ipc show: OK")

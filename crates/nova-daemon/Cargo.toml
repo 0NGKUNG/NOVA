@@ -1,0 +1,29 @@
+[package]
+name = "nova"
+description = "NOVA Personal — Lean Linux AGY Headless Daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+default-run = "nova-daemon"
+
+[lib]
+name = "nova_lib"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "nova-daemon"
+path = "src/bin/nova_daemon.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.7", features = ["ws"] }
+tower-http = { version = "0.6", features = ["cors"] }
+futures-util = "0.3"
+arboard = "3.4"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "native-tls"] }
+tokio-tungstenite = { version = "0.24", features = ["native-tls"] }

@@ -1,0 +1,281 @@
+//! Modular CLI Coding Agent Registry & Adapter Contract (Linux AGY-only edition).
+
+pub mod acp;
+pub mod agy;
+pub mod profiles;
+
+use crate::models::{
+    AgentCapabilities, AgentDescriptor, AgentModelOption, AgentPermissionOption,
+    AgentUsageSnapshot, SlashCommandItem,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::process::Child;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// Creates a `std::process::Command`.
+pub fn silent_std_command(program: impl AsRef<OsStr>) -> std::process::Command {
+    std::process::Command::new(program)
+}
+
+/// Creates a `tokio::process::Command`.
+pub fn silent_tokio_command(program: impl AsRef<OsStr>) -> tokio::process::Command {
+    tokio::process::Command::new(program)
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentProvider {
+    /// Antigravity's headless `agy` CLI.
+    #[default]
+    Agy,
+}
+
+impl AgentProvider {
+    pub fn id(self) -> &'static str {
+        adapter_for(self).id()
+    }
+
+    pub fn display_name(self) -> &'static str {
+        adapter_for(self).display_name()
+    }
+
+    pub fn capabilities(self) -> AgentCapabilities {
+        adapter_for(self).capabilities()
+    }
+
+    /// Parses an explicitly requested provider. Unknown values fail closed.
+    pub fn parse(value: Option<&str>) -> Result<Self, String> {
+        let normalized = value
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_ascii_lowercase);
+        match normalized.as_deref() {
+            None | Some("agy") | Some("antigravity") => Ok(Self::Agy),
+            Some(other) => Err(format!(
+                "Agent provider '{other}' is not supported. Supported agents: Antigravity."
+            )),
+        }
+    }
+}
+
+/// Provider-neutral turn launch parameters passed to `AgentAdapter::spawn_turn`.
+pub struct AgentTurnRequest<'a> {
+    pub workspace_dir: &'a Path,
+    pub resume_conversation_id: Option<&'a str>,
+    pub prompt: &'a str,
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
+    pub permission_preset: Option<&'a str>,
+    #[allow(dead_code)] // Reserved for provider-specific sandbox/approval adapters
+    pub sandbox_mode: Option<&'a str>,
+    #[allow(dead_code)]
+    pub approval_policy: Option<&'a str>,
+    #[allow(dead_code)]
+    pub images: &'a [PathBuf],
+    pub persistent_stream: bool,
+    pub orchestrator_planner: Option<&'a str>,
+    pub orchestrator_executor: Option<&'a str>,
+    pub remote_agent: bool,
+    pub remote_project: Option<&'a str>,
+    pub new_project: bool,
+    pub disable_slash_commands: bool,
+    pub json_schema: Option<&'a str>,
+    pub sandbox_enabled: bool,
+    pub extra_dirs: &'a [String],
+    pub custom_agent: Option<&'a str>,
+    #[allow(dead_code)]
+    pub fork_session: bool,
+}
+
+/// Typed stream event emitted by `AgentAdapter::parse_stream_line`.
+#[derive(Debug, Clone)]
+#[allow(dead_code)] // Reserved stream variants for richer agent adapters
+pub enum AgentStreamEvent {
+    Init {
+        conversation_id: Option<String>,
+        model: Option<String>,
+    },
+    UserInputAccepted,
+    Reasoning {
+        text: String,
+    },
+    TextDelta {
+        delta: String,
+    },
+    ResponseStarted,
+    ToolStarted {
+        call_id: Option<String>,
+        tool_name: String,
+        summary: String,
+        detail: Option<String>,
+        verb: String,
+        file_path: Option<String>,
+    },
+    ToolCompleted {
+        call_id: Option<String>,
+        tool_name: String,
+        summary: String,
+        detail: Option<String>,
+        status: String, // "done" | "error"
+        file_path: Option<String>,
+    },
+    FileEdited {
+        file_path: String,
+        added_lines: usize,
+        removed_lines: usize,
+        unified_diff: String,
+    },
+    ErrorMessage {
+        message: String,
+    },
+    UsageUpdate {
+        used_tokens: u64,
+        window_tokens: Option<u64>,
+        cost_usd: Option<f64>,
+    },
+    TurnResult {
+        ok: bool,
+        response: Option<String>,
+        error: Option<String>,
+        used_tokens: Option<u64>,
+        window_tokens: Option<u64>,
+        cost_usd: Option<f64>,
+    },
+}
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Core contract implemented by the AGY CLI backend.
+pub trait AgentAdapter: Send + Sync {
+    fn provider(&self) -> AgentProvider;
+    fn id(&self) -> &'static str;
+    fn display_name(&self) -> &'static str;
+    fn short_name(&self) -> &'static str;
+    fn icon_path(&self) -> &'static str;
+    fn capabilities(&self) -> AgentCapabilities;
+    fn resolve_cli_path(&self) -> Option<PathBuf>;
+    fn missing_cli_error(&self) -> &'static str;
+    fn list_models(&self, cli_path: Option<&Path>) -> Vec<AgentModelOption>;
+    fn permission_presets(&self) -> Vec<AgentPermissionOption>;
+    fn default_permission_preset(&self) -> &'static str;
+    fn slash_commands(&self) -> Vec<SlashCommandItem> {
+        Vec::new()
+    }
+    fn custom_agents(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn account_tier(&self) -> Option<String> {
+        None
+    }
+    fn cli_version(&self) -> Option<String> {
+        None
+    }
+    fn format_prompt_with_images(&self, prompt: &str, images: &[PathBuf]) -> String;
+    fn format_stream_input_line(&self, prompt: &str) -> Result<String, String> {
+        serde_json::to_string(&serde_json::json!({
+            "event": "user",
+            "message": { "content": prompt }
+        }))
+        .map(|line| format!("{line}\n"))
+        .map_err(|e| format!("Failed serializing stream-json prompt: {e}"))
+    }
+    fn spawn_turn(&self, cli_path: &Path, req: &AgentTurnRequest<'_>) -> Result<Child, String>;
+    fn parse_stream_line(&self, line: &str) -> Option<AgentStreamEvent>;
+    fn parse_non_json_error(&self, line: &str) -> Option<String>;
+    fn read_usage<'a>(&'a self) -> BoxFuture<'a, Result<AgentUsageSnapshot, String>>;
+}
+
+static REGISTERED_ADAPTERS: [&'static dyn AgentAdapter; 1] = [&agy::AGY_ADAPTER];
+
+/// Ordered registry of all supported coding agents.
+pub fn all_adapters() -> &'static [&'static dyn AgentAdapter] {
+    &REGISTERED_ADAPTERS
+}
+
+pub fn adapter_for(provider: AgentProvider) -> &'static dyn AgentAdapter {
+    match provider {
+        AgentProvider::Agy => &agy::AGY_ADAPTER,
+    }
+}
+
+/// Builds normalized descriptors for every registered agent.
+pub fn build_agent_descriptors() -> Vec<AgentDescriptor> {
+    all_adapters()
+        .iter()
+        .map(|adapter| {
+            let cli_path = adapter.resolve_cli_path();
+            let models = adapter.list_models(cli_path.as_deref());
+            AgentDescriptor {
+                id: adapter.provider(),
+                display_name: adapter.display_name().to_string(),
+                short_name: adapter.short_name().to_string(),
+                icon_path: adapter.icon_path().to_string(),
+                available: cli_path.is_some(),
+                cli_path: cli_path.map(|p| p.to_string_lossy().to_string()),
+                capabilities: adapter.capabilities(),
+                models,
+                permission_presets: adapter.permission_presets(),
+                default_permission_preset: adapter.default_permission_preset().to_string(),
+                available_commands: adapter.slash_commands(),
+                custom_agents: adapter.custom_agents(),
+                account_tier: adapter.account_tier(),
+                cli_version: adapter.cli_version(),
+            }
+        })
+        .collect()
+}
+
+struct CachedUsageEntry {
+    snapshot: AgentUsageSnapshot,
+    fetched_at: Instant,
+}
+
+const USAGE_CACHE_TTL: Duration = Duration::from_secs(30);
+
+type UsageCache = Mutex<HashMap<AgentProvider, CachedUsageEntry>>;
+
+fn usage_cache() -> &'static UsageCache {
+    static CACHE: OnceLock<UsageCache> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Clears any server-side cached usage snapshot for `provider`.
+pub fn clear_usage_cache(provider: AgentProvider) {
+    if let Ok(mut guard) = usage_cache().lock() {
+        guard.remove(&provider);
+    }
+}
+
+/// Reads an agent's rate-limit / usage snapshot with a 30s server-side cache unless `force` is true.
+pub async fn read_usage_cached(
+    provider: AgentProvider,
+    force: bool,
+) -> Result<AgentUsageSnapshot, String> {
+    if !force {
+        if let Ok(guard) = usage_cache().lock() {
+            if let Some(entry) = guard.get(&provider) {
+                if entry.fetched_at.elapsed() < USAGE_CACHE_TTL {
+                    return Ok(entry.snapshot.clone());
+                }
+            }
+        }
+    }
+
+    let snapshot = adapter_for(provider).read_usage().await?;
+    if let Ok(mut guard) = usage_cache().lock() {
+        guard.insert(
+            provider,
+            CachedUsageEntry {
+                snapshot: snapshot.clone(),
+                fetched_at: Instant::now(),
+            },
+        );
+    }
+    Ok(snapshot)
+}

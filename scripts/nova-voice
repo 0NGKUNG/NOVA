@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# NOVA Jarvis Voice CLI helper — talks to local nova-daemon on 127.0.0.1:47920.
+# Uses only bash, curl, and python3 (no jq required). Optional: notify-send.
+#
+# Usage examples:
+#   nova-voice set-key              # Prompt silently for Gemini API key, save & test it
+#   nova-voice test                 # Test saved Gemini API key connection
+#   nova-voice toggle note-record   # Toggle Lecture Notes recording (great for a Hyprland keybind)
+#   nova-voice ptt                  # Start/stop Push-to-Talk voice command capture
+#   nova-voice record meeting       # Start Meeting Notes (speaker labels)
+#   nova-voice draft                # Start Idea Gather & Draft memo
+#   nova-voice quiz "OS Scheduling" # Start spoken mock quiz (Gemini 4 Live)
+#   nova-voice translate th         # Start live speech-to-speech translation
+#   nova-voice read "Hello NOVA"    # Read text aloud (omit text to read last note)
+#   nova-voice stop                 # Stop active recording, live session, or TTS
+#   nova-voice status               # Show current voice state and tools
+#   nova-voice modes                # List built-in and custom toggle modes
+#   nova-voice memory               # Show shared memory (~/.local/share/nova/memory.md)
+#   nova-voice remember "fact"      # Save a lasting fact shared by Chat & Live Voice
+#   nova-voice forget "keyword"     # Remove matching facts/recaps from shared memory
+
+set -euo pipefail
+
+NOVA_PORT="${NOVA_PORT:-47920}"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/nova"
+TOKEN_FILE="$DATA_DIR/ipc.token"
+BASE_URL="http://127.0.0.1:${NOVA_PORT}/api"
+
+if [[ ! -f "$TOKEN_FILE" ]]; then
+  echo "NOVA token not found at $TOKEN_FILE — is nova-daemon running?" >&2
+  exit 1
+fi
+TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")"
+
+notify() {
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send -a "NOVA" "NOVA Voice" "$1" || true
+  fi
+}
+
+pretty_json() {
+  python3 -m json.tool
+}
+
+json_get() {
+  local expr="$1"
+  python3 -c "import json,sys; d=json.load(sys.stdin); print($expr)"
+}
+
+post_json() {
+  local path="$1"
+  local body="$2"
+  curl -sS -X POST "${BASE_URL}${path}" \
+    -H "x-nova-token: ${TOKEN}" \
+    -H "Content-Type: application/json" \
+    -d "$body"
+}
+
+CMD="${*:-status}"
+
+# Save Gemini key interactively (hidden input, not saved to bash history) and test it.
+if [[ "$CMD" == "set-key" ]]; then
+  read -rsp "Paste your Gemini API key (input hidden): " KEY
+  echo ""
+  if [[ -z "${KEY// }" ]]; then
+    echo "Aborted: key was empty." >&2
+    exit 1
+  fi
+  SAVE_BODY="$(python3 -c 'import json,sys; print(json.dumps({"provider":"gemini","apiKey":sys.argv[1]}))' "$KEY")"
+  unset KEY
+  RES="$(post_json "/chat/secrets" "$SAVE_BODY")"
+  unset SAVE_BODY
+  printf '%s\n' "$RES" | pretty_json
+  echo "Testing Gemini connection..."
+  post_json "/chat/test" '{"provider":"gemini"}' | pretty_json
+  exit 0
+fi
+
+# Verify the saved Gemini key works.
+if [[ "$CMD" == "test" ]]; then
+  post_json "/chat/test" '{"provider":"gemini"}' | pretty_json
+  exit 0
+fi
+
+# Smart shortcut: `nova-voice live` toggles collapsed-notch Gemini Live conversation on/off.
+if [[ "$CMD" == "live" ]]; then
+  RES="$(post_json "/chat/live/toggle" '{"modeId":"live"}')"
+  printf '%s\n' "$RES" | pretty_json
+  exit 0
+fi
+
+# Smart shortcut: `nova-voice ptt` toggles push-to-talk command capture on/off.
+if [[ "$CMD" == "ptt" ]]; then
+  STATUS_JSON="$(curl -sS "${BASE_URL}/chat/voice/status" -H "x-nova-token: ${TOKEN}")"
+  STATE="$(printf '%s' "$STATUS_JSON" | json_get 'd.get("status", {}).get("state", "idle")')"
+  if [[ "$STATE" == "recording" ]]; then
+    RES="$(post_json "/chat/voice/stop" '{"dispatchCommand":true}')"
+    notify "Processing voice command..."
+    printf '%s\n' "$RES" | pretty_json
+  else
+    RES="$(post_json "/chat/voice/start" '{"modeId":"ptt","dispatchCommand":true}')"
+    if [[ "$(printf '%s' "$RES" | json_get 'd.get("ok", False)')" == "True" ]]; then
+      notify "Listening (PTT) — run again to stop"
+    fi
+    printf '%s\n' "$RES" | pretty_json
+  fi
+  exit 0
+fi
+
+PAYLOAD="$(python3 -c 'import json,sys; print(json.dumps({"input": sys.argv[1]}))' "$CMD")"
+RES="$(post_json "/chat/command" "$PAYLOAD")"
+printf '%s\n' "$RES" | pretty_json
+
+ACTION="$(printf '%s' "$RES" | json_get 'd.get("command", "")')"
+case "$ACTION" in
+  start_record)
+    MODE="$(printf '%s' "$RES" | json_get 'd.get("result", {}).get("modeId", "")')"
+    notify "Recording started (${MODE})"
+    ;;
+  toggle)
+    STATE="$(printf '%s' "$RES" | json_get 'd.get("result", {}).get("state", "")')"
+    notify "Voice: ${STATE}"
+    ;;
+  start_live)
+    MODE="$(printf '%s' "$RES" | json_get 'd.get("result", {}).get("modeId", "")')"
+    notify "Live session active (${MODE})"
+    ;;
+  stop)
+    STOPPED="$(printf '%s' "$RES" | json_get 'd.get("stopped") or "idle"')"
+    notify "Stopped (${STOPPED})"
+    ;;
+  cancel)
+    notify "Cancelled"
+    ;;
+esac

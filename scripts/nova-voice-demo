@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Interactive replay demo for saved NOVA voice previews (0 API calls).
+set -euo pipefail
+
+DIR="${XDG_DATA_HOME:-$HOME/.local/share}/nova/voice_tts"
+mapfile -t FILES < <(find "$DIR" -maxdepth 1 -type f -name 'preview-*.wav' | sort)
+
+if [[ ${#FILES[@]} -eq 0 ]]; then
+  echo "No preview WAV files found in $DIR" >&2
+  exit 1
+fi
+
+play_file() {
+  local f="$1"
+  local name
+  name="$(basename "$f" .wav)"
+  name="${name#preview-}"
+  echo "▶ Playing: $name"
+  pw-play "$f"
+}
+
+while true; do
+  echo ""
+  echo "=== NOVA Voice Preview Demo ==="
+  for i in "${!FILES[@]}"; do
+    name="$(basename "${FILES[$i]}" .wav)"
+    name="${name#preview-}"
+    printf "  [%d] %s\n" "$((i + 1))" "$name"
+  done
+  echo "  [a] Play all"
+  echo "  [q] Quit"
+  read -rp "Pick: " choice
+
+  case "$choice" in
+    q|Q) exit 0 ;;
+    a|A)
+      for f in "${FILES[@]}"; do
+        play_file "$f"
+      done
+      ;;
+    ''|*[!0-9]*)
+      echo "Enter 1-${#FILES[@]}, 'a', or 'q'."
+      ;;
+    *)
+      idx=$((choice - 1))
+      if (( idx >= 0 && idx < ${#FILES[@]} )); then
+        play_file "${FILES[$idx]}"
+      else
+        echo "Enter 1-${#FILES[@]}, 'a', or 'q'."
+      fi
+      ;;
+  esac
+done

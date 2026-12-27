@@ -1,0 +1,208 @@
+pragma Singleton
+
+import QtQuick
+import Quickshell
+import "."
+
+// Voice dictation & live voice state (dead legacy Jarvis/PTT/TTS commands removed).
+// Emits signals so ShellCoordinator can route transcripts and notes to ChatService & IslandState.
+Singleton {
+    id: root
+
+    signal voiceTranscriptReady(string text)
+    signal voiceError(string message)
+    signal voiceNoteReady(string label, string body, var transcript)
+    signal liveThreadCreateRequested(string title, string modeId, string modelName)
+    signal liveTurnMessageReady(string threadId, string role, string text, string modelName)
+
+    property string voiceState: "idle" // idle | recording | transcribing | summarizing | speaking | live_talk | live_translate
+    property string voiceActiveModeId: "note-record"
+    property double voiceRecordingElapsed: 0
+    property var voiceLiveBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    property string voiceLiveModelName: "gemini-live-1"
+    property string pendingVoiceDraft: ""
+    property string _voiceLiveUserLine: ""
+    property string _voiceLiveModelLine: ""
+    property string _voiceLiveThreadId: ""
+
+    readonly property string voiceElapsedText: {
+        const total = Math.max(0, Math.floor(voiceRecordingElapsed));
+        const mins = Math.floor(total / 60);
+        const secs = total % 60;
+        return mins + ":" + (secs < 10 ? "0" : "") + secs;
+    }
+
+    Component.onCompleted: {
+        if (DaemonClient.tokenReady) root.refreshVoiceStatus();
+    }
+
+    function setLiveThreadId(tid) {
+        root._voiceLiveThreadId = String(tid || "");
+    }
+
+    function _zeroBands() {
+        return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    }
+
+    Timer {
+        id: voiceRecordTicker
+        interval: 1000
+        repeat: true
+        running: root.voiceState === "recording"
+        onTriggered: root.voiceRecordingElapsed += 1
+    }
+
+    Connections {
+        target: DaemonClient
+        function onConnectionReady() {
+            root.refreshVoiceStatus();
+        }
+        function onDisconnected() {
+            root.voiceState = "idle";
+            root.voiceLiveBands = root._zeroBands();
+            root._voiceLiveThreadId = "";
+            root._voiceLiveUserLine = "";
+            root._voiceLiveModelLine = "";
+        }
+        function onVoiceStateReceived(status) {
+            root.applyVoiceStatus(status);
+        }
+        function onVoiceJobReceived(ev) {
+            root._handleVoiceJob(ev);
+        }
+        function onVoiceLiveReceived(ev) {
+            root._handleVoiceLive(ev);
+        }
+    }
+
+    function applyVoiceStatus(s) {
+        if (!s || typeof s !== "object") return;
+        const nextState = String(s.state || "idle");
+        root.voiceState = nextState;
+        if (s.activeModeId) root.voiceActiveModeId = String(s.activeModeId);
+        if (nextState === "recording") {
+            root.voiceRecordingElapsed = Number(s.recordingElapsedSecs || 0);
+        } else {
+            root.voiceRecordingElapsed = 0;
+            if (nextState !== "live_talk" && nextState !== "live_translate") {
+                root.voiceLiveBands = root._zeroBands();
+            }
+        }
+    }
+
+    function refreshVoiceStatus() {
+        DaemonClient.apiRequest("GET", "/api/chat/voice/status", null, res => {
+            if (res && res.status) root.applyVoiceStatus(res.status);
+        }, null);
+    }
+
+    function _handleVoiceJob(ev) {
+        const jkind = ev.event || "";
+        if (jkind === "done") {
+            const hasSummary = !!(ev.summary && String(ev.summary).trim().length > 0);
+            const rawTranscript = (ev.transcript && String(ev.transcript).trim().length > 0)
+                ? String(ev.transcript)
+                : null;
+            if (ev.modeId === "ptt" && !hasSummary && rawTranscript) {
+                root.pendingVoiceDraft = rawTranscript;
+                root.voiceTranscriptReady(rawTranscript);
+                return;
+            }
+            const body = hasSummary ? String(ev.summary) : (rawTranscript || "");
+            const footer = ev.notePath
+                ? ("\n\n---\n_Saved note:_ `" + String(ev.notePath) + "`")
+                : "";
+            root.voiceNoteReady(
+                "NOVA · " + String(ev.modeId || "voice"),
+                body + footer,
+                hasSummary ? rawTranscript : null
+            );
+        } else if (jkind === "error") {
+            root.voiceError(String(ev.error || "Voice job failed"));
+        }
+    }
+
+    function _flushLiveTurnBuffers() {
+        if (root._voiceLiveUserLine.trim().length > 0) {
+            root.liveTurnMessageReady(root._voiceLiveThreadId, "user", root._voiceLiveUserLine.trim(), root.voiceLiveModelName);
+            root._voiceLiveUserLine = "";
+        }
+        if (root._voiceLiveModelLine.trim().length > 0) {
+            root.liveTurnMessageReady(root._voiceLiveThreadId, "assistant", root._voiceLiveModelLine.trim(), root.voiceLiveModelName);
+            root._voiceLiveModelLine = "";
+        }
+    }
+
+    function _handleVoiceLive(ev) {
+        const lkind = ev.event || "";
+        if (lkind === "ready") {
+            root._voiceLiveUserLine = "";
+            root._voiceLiveModelLine = "";
+            root.voiceLiveModelName = (ev.modeId === "translate") ? "gemini-4-live-translate" : "gemini-live-1";
+            const label = (ev.modeId === "translate") ? "Translate" : "Live";
+            const d = new Date();
+            const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            const hh = (d.getHours() < 10 ? "0" : "") + d.getHours();
+            const mm = (d.getMinutes() < 10 ? "0" : "") + d.getMinutes();
+            const title = label + " · " + months[d.getMonth()] + " " + d.getDate() + " " + hh + ":" + mm;
+            root.liveThreadCreateRequested(title, String(ev.modeId || "live"), root.voiceLiveModelName);
+        } else if (lkind === "level") {
+            const level = Math.max(0.0, Math.min(1.0, Number(ev.level || 0)));
+            if (Array.isArray(ev.bands) && ev.bands.length === 18) {
+                root.voiceLiveBands = ev.bands;
+            } else if (level === 0.0) {
+                root.voiceLiveBands = root._zeroBands();
+            }
+        } else if (lkind === "input_transcript") {
+            root._voiceLiveUserLine += String(ev.text || "");
+        } else if (lkind === "output_transcript") {
+            if (root._voiceLiveUserLine.trim().length > 0) {
+                root.liveTurnMessageReady(root._voiceLiveThreadId, "user", root._voiceLiveUserLine.trim(), root.voiceLiveModelName);
+                root._voiceLiveUserLine = "";
+            }
+            root._voiceLiveModelLine += String(ev.text || "");
+        } else if (lkind === "turn_complete") {
+            root._flushLiveTurnBuffers();
+        } else if (lkind === "interrupted") {
+            if (root._voiceLiveModelLine.trim().length > 0) {
+                root.liveTurnMessageReady(root._voiceLiveThreadId, "assistant", root._voiceLiveModelLine.trim(), root.voiceLiveModelName);
+            }
+            root._voiceLiveModelLine = "";
+            root.voiceLiveBands = root._zeroBands();
+        } else if (lkind === "error") {
+            root.voiceError(String(ev.error || "Live voice session error"));
+        } else if (lkind === "closed") {
+            root._flushLiveTurnBuffers();
+            root.voiceLiveBands = root._zeroBands();
+            root._voiceLiveThreadId = "";
+            if (ev.error) root.voiceError(String(ev.error));
+        }
+    }
+
+    function toggleVoiceDictation() {
+        if (root.voiceState === "recording") {
+            DaemonClient.apiRequest("POST", "/api/chat/voice/stop", { dispatchCommand: false }, res => {
+                if (res && res.status) root.applyVoiceStatus(res.status);
+            }, err => root.voiceError(err || "Failed to stop recording"));
+            return;
+        }
+        DaemonClient.apiRequest("POST", "/api/chat/voice/start", { modeId: "ptt", dispatchCommand: false }, res => {
+            if (res && res.status) root.applyVoiceStatus(res.status);
+        }, err => root.voiceError(err || "Could not start voice recording"));
+    }
+
+    function cancelVoiceActive() {
+        DaemonClient.apiRequest("POST", "/api/chat/voice/cancel", {}, res => {
+            if (res && res.status) root.applyVoiceStatus(res.status);
+        }, null);
+    }
+
+    function reportNotchContext(isOpen, activeTab, systemSubTab) {
+        if (root.voiceState !== "live_talk") return;
+        DaemonClient.apiRequest("POST", "/api/notch/context", {
+            open: !!isOpen,
+            activeTab: String(activeTab || "search"),
+            systemSubTab: String(systemSubTab || "controls")
+        }, null, null);
+    }
+}

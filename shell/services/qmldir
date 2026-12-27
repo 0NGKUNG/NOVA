@@ -1,0 +1,27 @@
+singleton StateUtils 1.0 StateUtils.qml
+singleton HyprlandService 1.0 HyprlandService.qml
+singleton PromptController 1.0 PromptController.qml
+singleton DesktopService 1.0 DesktopService.qml
+singleton AudioService 1.0 AudioService.qml
+singleton NetworkService 1.0 NetworkService.qml
+singleton BluetoothService 1.0 BluetoothService.qml
+singleton PowerDisplayService 1.0 PowerDisplayService.qml
+singleton IslandState 1.0 IslandState.qml
+singleton SearchService 1.0 SearchService.qml
+singleton DaemonClient 1.0 DaemonClient.qml
+singleton FocusService 1.0 FocusService.qml
+singleton CalendarService 1.0 CalendarService.qml
+singleton MissionControlService 1.0 MissionControlService.qml
+singleton AgyAuthUsageService 1.0 AgyAuthUsageService.qml
+singleton ChatService 1.0 ChatService.qml
+singleton VoiceService 1.0 VoiceService.qml
+singleton AgentService 1.0 AgentService.qml
+singleton NotifService 1.0 NotifService.qml
+singleton ClipboardService 1.0 ClipboardService.qml
+singleton TaskMonitor 1.0 TaskMonitor.qml
+singleton MediaViz 1.0 MediaViz.qml
+singleton HolidayService 1.0 HolidayService.qml
+singleton LyricsService 1.0 LyricsService.qml
+singleton MediaArtService 1.0 MediaArtService.qml
+ShellCoordinator 1.0 ShellCoordinator.qml
+IslandIpc 1.0 IslandIpc.qml
