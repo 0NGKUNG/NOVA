@@ -12,7 +12,7 @@ SYSMON_TMP  := $(SHELL_DIR)/scripts/nova-sysmon.new
 QS_LINK    := $(HOME)/.config/quickshell/nova
 BIN_DIR    := $(HOME)/.local/share/nova/bin
 
-.PHONY: all build-sysmon build-daemon check-daemon test-daemon check-binary dev-link install-bins lint smoke
+.PHONY: all build-sysmon build-daemon check-daemon test-daemon test-sysmon test-js check-binary dev-link install-bins lint smoke
 
 all: build-sysmon build-daemon
 
@@ -28,6 +28,27 @@ check-daemon:
 
 test-daemon:
 	cargo test --workspace
+
+test-sysmon: $(SYSMON_BIN)
+	@echo "=== nova-sysmon full NDJSON protocol test ==="
+	@printf 'STATIC\nQUICK\nSAMPLE\nSAMPLE_NOGPU\nINSPECT 1\nQUIT\n' | ./$(SYSMON_BIN) | python3 -c '\
+import json, sys; \
+lines = [json.loads(l) for l in sys.stdin if l.strip()]; \
+types = [o.get("type") for o in lines]; \
+assert types == ["static", "quick", "sample", "sample", "inspect"], f"Unexpected types: {types}"; \
+req = ("cpuPct", "ramUsedKb", "diskReadBps", "netRxBps", "gpuPct", "uptimeSec"); \
+assert all(k in lines[1] and k in lines[2] for k in req), "Missing required scalar key"; \
+assert lines[4].get("ok") is True and lines[4].get("pid") == 1, f"Bad inspect: {lines[4]}"; \
+print(f"nova-sysmon protocol: OK ({types})")'
+
+test-js:
+	@if command -v qml6 >/dev/null 2>&1; then \
+		QT_QPA_PLATFORM=offscreen qml6 tests/js/run_qml.qml; \
+	elif command -v node >/dev/null 2>&1; then \
+		node tests/js/run_node.js; \
+	else \
+		echo "ERROR: neither qml6 nor node is installed"; exit 1; \
+	fi
 
 check-binary: $(SYSMON_BIN)
 	@echo "=== Binary hardening check: $(SYSMON_BIN) ==="
@@ -60,15 +81,21 @@ lint:
 	@baks=$$(find . -maxdepth 5 -not -path './.git/*' -not -path './target/*' -name '*.bak*' | wc -l); \
 	if [ "$$baks" -ne 0 ]; then echo "ERROR: $$baks .bak* files found"; find . -maxdepth 5 -not -path './.git/*' -not -path './target/*' -name '*.bak*'; exit 1; fi; \
 	echo "No .bak* files: OK"
-	@echo "=== Health metrics (informational) ==="
+	@echo "=== Health metrics (strict gates) ==="
 	@hex=$$(grep -rnE --include='*.qml' --include='*.js' '#[0-9a-fA-F]{6,8}' $(SHELL_DIR)/config $(SHELL_DIR)/components $(SHELL_DIR)/utils $(SHELL_DIR)/modules $(SHELL_DIR)/services $(SHELL_DIR)/shell.qml 2>/dev/null | grep -v '^$(SHELL_DIR)/config/Theme.qml:' | wc -l); \
-	home=$$(grep -rnE --include='*.qml' --include='*.js' --include='*.py' --include='*.sh' --include='*.c' '/home/ongkung' $(SHELL_DIR)/config $(SHELL_DIR)/components $(SHELL_DIR)/utils $(SHELL_DIR)/modules $(SHELL_DIR)/services $(SHELL_DIR)/scripts $(SHELL_DIR)/shell.qml 2>/dev/null | wc -l); \
+	home=$$(grep -rnE --include='*.qml' --include='*.js' --include='*.py' --include='*.sh' --include='*.c' --include='*.h' '/home/ongkung' $(SHELL_DIR)/config $(SHELL_DIR)/components $(SHELL_DIR)/utils $(SHELL_DIR)/modules $(SHELL_DIR)/services $(SHELL_DIR)/scripts $(SHELL_DIR)/shell.qml 2>/dev/null | wc -l); \
 	modproc=$$(grep -rnE --include='*.qml' '\bProcess\s*\{' $(SHELL_DIR)/modules $(SHELL_DIR)/components 2>/dev/null | wc -l); \
 	newfn=$$(grep -rnE --include='*.qml' --include='*.js' '\bnew Function\b' $(SHELL_DIR)/config $(SHELL_DIR)/components $(SHELL_DIR)/utils $(SHELL_DIR)/modules $(SHELL_DIR)/services $(SHELL_DIR)/shell.qml 2>/dev/null | wc -l); \
 	echo "  hardcoded hex outside Theme.qml : $$hex"; \
 	echo "  hardcoded /home/ongkung paths   : $$home"; \
 	echo "  Process {} inside modules/      : $$modproc"; \
-	echo "  new Function calls              : $$newfn"
+	echo "  new Function calls              : $$newfn"; \
+	fail=0; \
+	if [ "$$hex" -ne 0 ]; then echo "ERROR: hardcoded hex outside Theme.qml must be 0"; fail=1; fi; \
+	if [ "$$home" -ne 0 ]; then echo "ERROR: hardcoded /home/ongkung paths must be 0"; fail=1; fi; \
+	if [ "$$modproc" -ne 0 ]; then echo "ERROR: Process {} inside modules/ must be 0"; fail=1; fi; \
+	if [ "$$newfn" -ne 0 ]; then echo "ERROR: new Function calls must be 0"; fail=1; fi; \
+	exit $$fail
 
 smoke: $(SYSMON_BIN)
 	@echo "=== nova-sysmon JSON smoke test ==="
