@@ -549,37 +549,70 @@ RowLayout {
                     font.pixelSize: 8
                 }
 
-                // Floating Glass Tooltip on hover / follow-moment pin
+                // Floating Glass Tooltip on hover / follow-moment pin (borderless)
                 Rectangle {
                     id: tipCard
                     visible: focusRoot.isInspecting && !!focusRoot.snapInfo.entry
                     z: 10
                     y: 28
                     x: focusRoot.tooltipXForIdx(focusRoot.activeIdx, mainChart.width, width) + 6
-                    width: Math.max(116, tipCol.implicitWidth + 16)
-                    height: tipCol.implicitHeight + 10
-                    radius: 7
+                    width: Math.max(104, tipCol.implicitWidth + 20)
+                    height: tipCol.implicitHeight + 12
+                    radius: 8
                     color: Theme.surfaceOverlay
-                    border.width: 1
-                    border.color: focusRoot.isPinned ? focusRoot.accentCol : Theme.surfaceBorderSubtle
+                    clip: true
+
+                    Rectangle {
+                        visible: focusRoot.isPinned
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.left: parent.left
+                        width: 3
+                        color: focusRoot.accentCol
+                    }
 
                     Column {
                         id: tipCol
-                        anchors.centerIn: parent
-                        spacing: 1
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.leftMargin: focusRoot.isPinned ? 11 : 10
+                        spacing: 2
 
-                        Text {
-                            text: focusRoot.formatEntryValue(focusRoot.snapInfo.entry)
-                            color: focusRoot.accentCol
-                            font.family: Theme.fontUI
-                            font.pixelSize: 11
-                            font.weight: Font.Bold
+                        Row {
+                            spacing: 6
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: focusRoot.formatEntryValue(focusRoot.snapInfo.entry)
+                                color: focusRoot.accentCol
+                                font.family: Theme.fontUI
+                                font.pixelSize: 12
+                                font.weight: Font.Bold
+                            }
+
+                            Rectangle {
+                                visible: focusRoot.isPinned
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: folTxt.implicitWidth + 8
+                                height: 14
+                                radius: 4
+                                color: Theme.alpha(focusRoot.accentCol, 0.20)
+                                Text {
+                                    id: folTxt
+                                    anchors.centerIn: parent
+                                    text: "Pinned"
+                                    color: focusRoot.accentCol
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 7
+                                    font.weight: Font.Bold
+                                }
+                            }
                         }
 
                         Text {
                             text: String((focusRoot.snapInfo.entry && focusRoot.snapInfo.entry.timeLabel) || "")
-                                + (focusRoot.isPinned ? " · Following · click to unpin" : " · Click to follow")
-                            color: focusRoot.isPinned ? Theme.textSecondary : Theme.textMuted
+                                + (focusRoot.isPinned ? "" : " · Click to pin")
+                            color: Theme.textMuted
                             font.family: Theme.fontUI
                             font.pixelSize: 8
                         }
@@ -1042,18 +1075,29 @@ RowLayout {
                     // Jump to Peak pill when live
                     Rectangle {
                         visible: !focusRoot.isPinned && focusRoot.activeMeta.length > 0
-                        implicitWidth: pkTxt.implicitWidth + 10
+                        implicitWidth: pkRow.implicitWidth + 12
                         implicitHeight: 19
                         radius: 5
                         color: pkM.containsMouse ? Theme.alpha(focusRoot.accentCol, 0.24) : Theme.alpha(Theme.textWhite, 0.06)
-                        Text {
-                            id: pkTxt
+                        Row {
+                            id: pkRow
                             anchors.centerIn: parent
-                            text: "⚡ Peak"
-                            color: focusRoot.accentCol
-                            font.family: Theme.fontUI
-                            font.pixelSize: 8
-                            font.weight: Font.Bold
+                            spacing: 4
+                            Rectangle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 5
+                                height: 5
+                                radius: 3
+                                color: focusRoot.accentCol
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "Peak"
+                                color: focusRoot.accentCol
+                                font.family: Theme.fontUI
+                                font.pixelSize: 8
+                                font.weight: Font.Bold
+                            }
                         }
                         MouseArea {
                             id: pkM
@@ -1243,11 +1287,11 @@ RowLayout {
                 }
             }
 
-            // Conditional Recent Spikes footer (hidden when empty)
+            // Conditional Recent Spikes Picker (equal-width borderless cards, zero emoji)
             ColumnLayout {
                 visible: focusRoot.recentSpikes.length > 0
                 Layout.fillWidth: true
-                spacing: 5
+                spacing: 6
 
                 Rectangle {
                     Layout.fillWidth: true
@@ -1256,39 +1300,64 @@ RowLayout {
                 }
 
                 Text {
-                    text: "SPIKES"
+                    text: "PEAK MOMENTS"
                     color: Theme.textMuted
                     font.family: Theme.fontUI
                     font.pixelSize: 8
                     font.weight: Font.Bold
                 }
 
-                Flow {
+                RowLayout {
                     Layout.fillWidth: true
-                    spacing: 4
+                    spacing: 6
 
                     Repeater {
                         model: focusRoot.recentSpikes
                         delegate: Rectangle {
-                            id: spikePill
+                            id: spikeCard
                             required property var modelData
                             readonly property bool active: focusRoot.pinnedIdx === modelData.index
 
-                            implicitWidth: spikeTxt.implicitWidth + 10
-                            implicitHeight: 20
-                            radius: 5
-                            color: spikePill.active
-                                ? Theme.alpha(focusRoot.accentCol, 0.24)
-                                : (sMouse.containsMouse ? Theme.islandPillHover : Theme.alpha(Theme.textWhite, 0.06))
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            implicitHeight: 38
+                            radius: 7
+                            color: spikeCard.active
+                                ? Theme.alpha(focusRoot.accentCol, 0.20)
+                                : (sMouse.containsMouse ? Theme.islandPillHover : Theme.alpha(Theme.textWhite, 0.05))
+                            clip: true
 
-                            Text {
-                                id: spikeTxt
+                            Rectangle {
+                                visible: spikeCard.active
+                                anchors.bottom: parent.bottom
+                                anchors.bottomMargin: 2
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: 22
+                                height: 2
+                                radius: 1
+                                color: focusRoot.accentCol
+                            }
+
+                            ColumnLayout {
                                 anchors.centerIn: parent
-                                text: "⚡ " + modelData.timeLabel + " · " + focusRoot.formatStatVal(modelData.value)
-                                color: spikePill.active ? focusRoot.accentCol : Theme.textSecondary
-                                font.family: Theme.fontUI
-                                font.pixelSize: 8
-                                font.weight: spikePill.active ? Font.Bold : Font.Medium
+                                spacing: 1
+
+                                Text {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    text: focusRoot.formatStatVal(spikeCard.modelData.value)
+                                    color: spikeCard.active ? focusRoot.accentCol : Theme.textPrimary
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 11
+                                    font.weight: Font.Bold
+                                }
+
+                                Text {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    text: String(spikeCard.modelData.timeLabel || "")
+                                    color: Theme.textMuted
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 8
+                                }
                             }
 
                             MouseArea {
@@ -1296,7 +1365,7 @@ RowLayout {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: focusRoot.pinIndex(spikePill.modelData.index)
+                                onClicked: focusRoot.pinIndex(spikeCard.modelData.index)
                             }
                         }
                     }

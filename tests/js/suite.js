@@ -369,6 +369,14 @@ function runAll(mods) {
     assertEq(top.network[0].label, "3 KB/s", "MonitorHistory network KB/s label");
     assertEq(top.gpu[0].comm, "hyprland", "MonitorHistory gpu sorted desc");
 
+    var gpuMix = MH.extractTopConsumers([
+        { pid: 1, comm: "comp", cpu: 0, rssKb: 0, diskReadBps: 0, diskWriteBps: 0, netRxBps: 0, netTxBps: 0, gpu: 58.0, vramKb: 512000 },
+        { pid: 2, comm: "term", cpu: 0, rssKb: 0, diskReadBps: 0, diskWriteBps: 0, netRxBps: 0, netTxBps: 0, gpu: 1.3, vramKb: 90000 },
+        { pid: 3, comm: "browser", cpu: 0, rssKb: 0, diskReadBps: 0, diskWriteBps: 0, netRxBps: 0, netTxBps: 0, gpu: 0, vramKb: 606000 }
+    ], 5).gpu;
+    assert(gpuMix[0].pct >= gpuMix[1].pct && gpuMix[1].pct >= gpuMix[2].pct, "MonitorHistory GPU bars stay monotonic");
+    assertEq(gpuMix[2].pct, 0, "MonitorHistory 0% GPU VRAM-only bar is 0 when active GPU present");
+
     assert(!MH.isSpikeSample({ cpu: 5, gpu: 4, diskMb: 0.2, netKb: 50, ram: 30 }), "MonitorHistory idle not a spike");
     assert(MH.isSpikeSample({ cpu: 32, gpu: 0, diskMb: 0, netKb: 0, ram: 20 }), "MonitorHistory cpu>=30 is spike");
     assert(MH.isSpikeSample({ cpu: 5, gpu: 40, diskMb: 0, netKb: 0, ram: 20 }), "MonitorHistory gpu>=35 is spike");
