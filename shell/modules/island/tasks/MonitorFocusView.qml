@@ -6,8 +6,9 @@ import "TaskChartUtils.js" as Charts
 import "MonitorHistory.js" as History
 
 // Hybrid interactive metric focus view shown below TaskSparkStrip when a card is clicked.
-// Left: clickable 60-point history chart + compact hardware breakdown.
-// Right: live or time-travel top consumers snapshot + clickable recent spike pills.
+// Left: clean 1-row header + segmented range bar + gradient hero chart with floating tooltip
+//       + compact zero-overflow hardware breakdown.
+// Right: live or time-travel top consumers ListView + conditional spike pills.
 RowLayout {
     id: focusRoot
 
@@ -19,10 +20,12 @@ RowLayout {
 
     property int hoverIdx: -1
     property int pinnedIdx: -1
+    property real pointerX: 0
     property string activeRange: "3m" // "3m" | "15m" | "1h" | "24h"
     property var remoteSamples: []
     property int remoteMaxPts: 60
     property bool loadingRange: false
+
     readonly property int activeIdx: pinnedIdx >= 0 ? pinnedIdx : hoverIdx
     readonly property bool isInspecting: activeIdx >= 0
     readonly property bool isRemoteRange: activeRange !== "3m"
@@ -62,31 +65,6 @@ RowLayout {
     readonly property real diskCap: Math.max(5, Math.max(Charts.dynamicCap(sDiskRead, 4, 1.25), Charts.dynamicCap(sDiskWrite, 4, 1.25)))
     readonly property real netCap: Math.max(256, Math.max(Charts.dynamicCap(sNetRx, 200, 1.25), Charts.dynamicCap(sNetTx, 200, 1.25)))
 
-    function selectRange(r) {
-        const next = (r === "15m" || r === "1h" || r === "24h") ? r : "3m";
-        if (focusRoot.activeRange === next && next === "3m") return;
-        focusRoot.activeRange = next;
-        focusRoot.hoverIdx = -1;
-        focusRoot.pinnedIdx = -1;
-        if (next === "3m") {
-            focusRoot.loadingRange = false;
-            mainChart.requestPaint();
-            return;
-        }
-        focusRoot.loadingRange = true;
-        TaskMonitor.fetchHistoryRange(next, res => {
-            if (focusRoot.activeRange !== next) return;
-            focusRoot.loadingRange = false;
-            if (res && res.ok && Array.isArray(res.samples)) {
-                focusRoot.remoteMaxPts = Number(res.maxPts || 90);
-                focusRoot.remoteSamples = res.samples;
-            } else {
-                focusRoot.remoteSamples = [];
-            }
-            mainChart.requestPaint();
-        });
-    }
-
     readonly property color accentCol: {
         if (metric === "cpu") return Theme.accent;
         if (metric === "memory") return Theme.mauve;
@@ -105,11 +83,11 @@ RowLayout {
 
     readonly property string hardwareSub: {
         const si = tm.staticInfo || ({});
-        if (metric === "cpu") return (si.cpuModel || "CPU") + " · " + (si.cpuCores || 0) + "C / " + (si.cpuThreads || 0) + "T";
-        if (metric === "memory") return tm.ramTotalGb.toFixed(1) + " GB RAM · " + (Number(si.zramTotalKb || 0) / 1048576).toFixed(0) + " GB ZRAM";
-        if (metric === "gpu") return (si.gpuModel || "Graphics") + " (" + (tm.gpuDriver || "drm") + ")";
+        if (metric === "cpu") return (si.cpuModel || "CPU") + " · " + (si.cpuCores || 0) + "C/" + (si.cpuThreads || 0) + "T";
+        if (metric === "memory") return tm.ramTotalGb.toFixed(0) + " GB RAM · " + (Number(si.zramTotalKb || 0) / 1048576).toFixed(0) + " GB ZRAM";
+        if (metric === "gpu") return (si.gpuModel || "Graphics") + " · " + (tm.gpuDriver || "drm");
         if (metric === "disk") return (si.disks && si.disks.length > 0) ? String(si.disks[0].model) : "NVMe Storage";
-        return "Interface: " + (si.wifiIface || "—");
+        return si.wifiIface || "Network";
     }
 
     readonly property var currentSeries: {
@@ -120,6 +98,21 @@ RowLayout {
         return focusRoot.sNetRx;
     }
     readonly property int currentSeriesLen: currentSeries ? currentSeries.length : 0
+
+    readonly property var chartStats: {
+        const _tick = tm.historyTick;
+        if (metric === "disk") {
+            const combined = [];
+            for (let i = 0; i < sDiskRead.length; i++) combined.push(Number(sDiskRead[i] || 0) + Number(sDiskWrite[i] || 0));
+            return Charts.computeStats(combined);
+        }
+        if (metric === "network") {
+            const combined = [];
+            for (let i = 0; i < sNetRx.length; i++) combined.push(Number(sNetRx[i] || 0) + Number(sNetTx[i] || 0));
+            return Charts.computeStats(combined);
+        }
+        return Charts.computeStats(currentSeries);
+    }
 
     readonly property var snapInfo: {
         const _tick = tm.historyTick;
@@ -147,32 +140,64 @@ RowLayout {
             }
             return [];
         }
-        const liveTop = History.extractTopConsumers(tm.processes || [], 7);
+        const liveTop = History.extractTopConsumers(tm.processes || [], 8);
         return liveTop[focusRoot.metric] || [];
     }
 
-    function formatEntryValue(entry) {
-        if (!entry) return "—";
-        if (focusRoot.metric === "cpu") return Math.round(Number(entry.cpu || 0)) + "%";
-        if (focusRoot.metric === "memory") return Number(entry.ramGb || 0).toFixed(1) + " GB (" + Math.round(Number(entry.ram || 0)) + "%)";
-        if (focusRoot.metric === "gpu") return Math.round(Number(entry.gpu || 0)) + "%";
-        if (focusRoot.metric === "disk") return tm.formatRateShort(Number(entry.diskMb || 0) * 1048576);
-        return tm.formatRateShort(Number(entry.netKb || 0) * 1024);
+    function selectRange(r) {
+        const next = (r === "15m" || r === "1h" || r === "24h") ? r : "3m";
+        if (focusRoot.activeRange === next && next === "3m") return;
+        focusRoot.activeRange = next;
+        focusRoot.hoverIdx = -1;
+        focusRoot.pinnedIdx = -1;
+        if (next === "3m") {
+            focusRoot.loadingRange = false;
+            mainChart.requestPaint();
+            return;
+        }
+        focusRoot.loadingRange = true;
+        TaskMonitor.fetchHistoryRange(next, res => {
+            if (focusRoot.activeRange !== next) return;
+            focusRoot.loadingRange = false;
+            if (res && res.ok && Array.isArray(res.samples)) {
+                focusRoot.remoteMaxPts = Number(res.maxPts || 90);
+                focusRoot.remoteSamples = res.samples;
+            } else {
+                focusRoot.remoteSamples = [];
+            }
+            mainChart.requestPaint();
+        });
     }
 
-    function formatSpikeValue(val) {
+    function formatStatVal(val) {
         const v = Number(val || 0);
         if (focusRoot.metric === "cpu" || focusRoot.metric === "memory" || focusRoot.metric === "gpu") return Math.round(v) + "%";
         if (focusRoot.metric === "disk") return tm.formatRateShort(v * 1048576);
         return tm.formatRateShort(v * 1024);
     }
 
-    function liveValueText() {
-        if (focusRoot.metric === "cpu") return Math.round(tm.cpuPct) + "%";
-        if (focusRoot.metric === "memory") return Math.round(tm.ramPct) + "%";
-        if (focusRoot.metric === "gpu") return Math.round(tm.gpuPct) + "%";
-        if (focusRoot.metric === "disk") return tm.formatRateShort(tm.diskReadBps + tm.diskWriteBps);
-        return tm.formatRateShort(tm.netRxBps + tm.netTxBps);
+    function formatEntryValue(entry) {
+        if (!entry) return "—";
+        if (focusRoot.metric === "cpu") return Math.round(Number(entry.cpu || 0)) + "%";
+        if (focusRoot.metric === "memory") return Number(entry.ramGb || 0).toFixed(1) + " GB · " + Math.round(Number(entry.ram || 0)) + "%";
+        if (focusRoot.metric === "gpu") return Math.round(Number(entry.gpu || 0)) + "%";
+        if (focusRoot.metric === "disk") {
+            return "R " + tm.formatRateShort(Number(entry.diskReadMb || 0) * 1048576)
+                + " · W " + tm.formatRateShort(Number(entry.diskWriteMb || 0) * 1048576);
+        }
+        return "↓ " + tm.formatRateShort(Number(entry.netRxKb || 0) * 1024)
+            + " · ↑ " + tm.formatRateShort(Number(entry.netTxKb || 0) * 1024);
+    }
+
+    function tooltipXForIdx(idx, chartW, tipW) {
+        const n = focusRoot.currentSeriesLen;
+        if (n < 1 || chartW <= 0) return 8;
+        const stepX = chartW / Math.max(1, focusRoot.chartMaxPts - 1);
+        const ox = Math.max(0, chartW - (n - 1) * stepX);
+        const px = ox + idx * stepX;
+        const placeLeft = px > chartW * 0.60;
+        const rawX = placeLeft ? (px - tipW - 10) : (px + 10);
+        return Math.max(6, Math.min(chartW - tipW - 6, Math.round(rawX)));
     }
 
     function clearPin() {
@@ -202,7 +227,7 @@ RowLayout {
 
     spacing: 10
 
-    // Left Pane: Interactive History Chart + Compact Hardware Breakdown
+    // ================= LEFT PANE =================
     Rectangle {
         Layout.fillWidth: true
         Layout.fillHeight: true
@@ -215,173 +240,109 @@ RowLayout {
         ColumnLayout {
             anchors.fill: parent
             anchors.margins: 12
-            spacing: 9
+            spacing: 10
 
-            // Header
+            // Clean 1-row Header: dot + title + inline hardware model  |  segmented range bar
             RowLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: false
                 spacing: 8
 
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 1
-
-                    RowLayout {
-                        spacing: 7
-                        Rectangle { width: 7; height: 7; radius: 4; color: focusRoot.accentCol }
-                        Text {
-                            text: focusRoot.metricLabel
-                            color: Theme.textPrimary
-                            font.family: Theme.fontUI
-                            font.pixelSize: 15
-                            font.weight: Font.DemiBold
-                        }
-
-                        // LIVE / PINNED / HOVER badge
-                        Rectangle {
-                            implicitWidth: badgeTxt.implicitWidth + 10
-                            implicitHeight: 16
-                            radius: 5
-                            color: focusRoot.pinnedIdx >= 0
-                                ? Theme.alpha(focusRoot.accentCol, 0.22)
-                                : (focusRoot.isInspecting ? Theme.alpha(Theme.textWhite, 0.14) : Theme.alpha(Theme.green, 0.16))
-                            Text {
-                                id: badgeTxt
-                                anchors.centerIn: parent
-                                text: focusRoot.pinnedIdx >= 0
-                                    ? ("PINNED " + ((focusRoot.snapInfo.entry && focusRoot.snapInfo.entry.timeLabel) || ""))
-                                    : (focusRoot.isInspecting
-                                        ? ((focusRoot.snapInfo.entry && focusRoot.snapInfo.entry.timeLabel) || "")
-                                        : "LIVE")
-                                color: focusRoot.pinnedIdx >= 0 ? focusRoot.accentCol : (focusRoot.isInspecting ? Theme.textPrimary : Theme.green)
-                                font.family: Theme.fontUI
-                                font.pixelSize: 8
-                                font.weight: Font.Bold
-                            }
-                        }
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: focusRoot.hardwareSub
-                        color: Theme.textMuted
-                        font.family: Theme.fontUI
-                        font.pixelSize: 9
-                        elide: Text.ElideRight
-                    }
-                }
-
-                // Range switcher (3m · 15m · 1h · 24h)
-                Row {
-                    spacing: 3
-                    Repeater {
-                        model: ["3m", "15m", "1h", "24h"]
-                        delegate: Rectangle {
-                            id: rngBtn
-                            required property string modelData
-                            readonly property bool active: focusRoot.activeRange === rngBtn.modelData
-                            implicitWidth: rngTxt.implicitWidth + 10
-                            implicitHeight: 20
-                            radius: 5
-                            color: rngBtn.active
-                                ? Theme.alpha(focusRoot.accentCol, 0.22)
-                                : (rm.containsMouse ? Theme.islandPillHover : Theme.alpha(Theme.textWhite, 0.06))
-                            border.width: rngBtn.active ? 1 : 0
-                            border.color: focusRoot.accentCol
-                            Text {
-                                id: rngTxt
-                                anchors.centerIn: parent
-                                text: rngBtn.modelData
-                                color: rngBtn.active ? focusRoot.accentCol : Theme.textSecondary
-                                font.family: Theme.fontUI
-                                font.pixelSize: 9
-                                font.weight: rngBtn.active ? Font.Bold : Font.Medium
-                            }
-                            MouseArea {
-                                id: rm
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: focusRoot.selectRange(rngBtn.modelData)
-                            }
-                        }
-                    }
-                }
-
-                // Active / Live readout
-                Text {
-                    text: focusRoot.isInspecting ? focusRoot.formatEntryValue(focusRoot.snapInfo.entry) : focusRoot.liveValueText()
+                Rectangle {
+                    width: 8
+                    height: 8
+                    radius: 4
                     color: focusRoot.accentCol
+                }
+
+                Text {
+                    text: focusRoot.metricLabel
+                    color: Theme.textPrimary
                     font.family: Theme.fontUI
-                    font.pixelSize: 18
+                    font.pixelSize: 14
                     font.weight: Font.DemiBold
                 }
 
-                // Reset pin button
-                Rectangle {
-                    visible: focusRoot.pinnedIdx >= 0
-                    implicitWidth: liveBtnTxt.implicitWidth + 12
-                    implicitHeight: 22
-                    radius: 6
-                    color: liveBtnMouse.containsMouse ? Theme.alpha(Theme.green, 0.24) : Theme.alpha(Theme.green, 0.14)
-                    Text {
-                        id: liveBtnTxt
-                        anchors.centerIn: parent
-                        text: "Live ↺"
-                        color: Theme.green
-                        font.family: Theme.fontUI
-                        font.pixelSize: 9
-                        font.weight: Font.DemiBold
-                    }
-                    MouseArea {
-                        id: liveBtnMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: focusRoot.pinnedIdx = -1
-                    }
+                Text {
+                    Layout.fillWidth: true
+                    text: focusRoot.hardwareSub
+                    color: Theme.textMuted
+                    font.family: Theme.fontUI
+                    font.pixelSize: 10
+                    elide: Text.ElideRight
                 }
 
-                // Back to Processes button
+                // Segmented range switcher (3m | 15m | 1h | 24h)
                 Rectangle {
-                    implicitWidth: backTxt.implicitWidth + 12
-                    implicitHeight: 22
-                    radius: 6
-                    color: backMouse.containsMouse ? Theme.islandPillHover : Theme.alpha(Theme.textWhite, 0.08)
-                    Text {
-                        id: backTxt
+                    implicitWidth: rngRow.implicitWidth + 6
+                    implicitHeight: 24
+                    radius: 7
+                    color: Theme.alpha(Theme.textWhite, 0.05)
+                    border.width: 1
+                    border.color: Theme.surfaceBorderSubtle
+
+                    Row {
+                        id: rngRow
                         anchors.centerIn: parent
-                        text: "← Processes"
-                        color: Theme.textSecondary
-                        font.family: Theme.fontUI
-                        font.pixelSize: 9
-                        font.weight: Font.Medium
-                    }
-                    MouseArea {
-                        id: backMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: focusRoot.closeRequested()
+                        spacing: 2
+
+                        Repeater {
+                            model: ["3m", "15m", "1h", "24h"]
+                            delegate: Rectangle {
+                                id: rngBtn
+                                required property string modelData
+                                readonly property bool active: focusRoot.activeRange === rngBtn.modelData
+
+                                implicitWidth: rngTxt.implicitWidth + 12
+                                implicitHeight: 18
+                                radius: 5
+                                color: rngBtn.active
+                                    ? Theme.alpha(focusRoot.accentCol, 0.22)
+                                    : (rm.containsMouse ? Theme.islandPillHover : "transparent")
+
+                                Text {
+                                    id: rngTxt
+                                    anchors.centerIn: parent
+                                    text: rngBtn.modelData
+                                    color: rngBtn.active ? focusRoot.accentCol : Theme.textSecondary
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 9
+                                    font.weight: rngBtn.active ? Font.Bold : Font.Medium
+                                }
+
+                                MouseArea {
+                                    id: rm
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: focusRoot.selectRange(rngBtn.modelData)
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            // Interactive 60-sample Chart
+            // Hero Interactive Gradient Chart
             Rectangle {
+                id: chartFrame
                 Layout.fillWidth: true
                 Layout.fillHeight: false
-                Layout.minimumHeight: 158
-                Layout.preferredHeight: 164
-                radius: 9
-                color: Theme.alpha(Theme.textWhite, 0.05)
+                Layout.minimumHeight: 182
+                Layout.preferredHeight: 196
+                radius: 10
+                color: Theme.surfaceRecessed
+                border.width: 1
+                border.color: Theme.surfaceBorderSubtle
                 clip: true
 
                 Canvas {
                     id: mainChart
                     anchors.fill: parent
-                    anchors.margins: 4
+                    anchors.leftMargin: 6
+                    anchors.rightMargin: 6
+                    anchors.topMargin: 2
+                    anchors.bottomMargin: 2
 
                     Connections {
                         target: focusRoot.tm
@@ -394,34 +355,46 @@ RowLayout {
                     Component.onCompleted: if (focusRoot.visible) requestPaint()
 
                     onPaint: {
-                        const grid = Theme.toCanvasRgba(Theme.textWhite, 0.06);
+                        const grid = Theme.toCanvasRgba(Theme.textWhite, 0.08);
                         const opts = {
                             maxPts: focusRoot.chartMaxPts,
+                            padTop: 24,
+                            padBottom: 18,
                             activeIdx: focusRoot.activeIdx,
                             spikeIndices: focusRoot.spikeIndices,
                             spikeColor: Theme.toCanvasRgba(focusRoot.accentCol, 0.90),
-                            guideColor: Theme.toCanvasRgba(Theme.textWhite, 0.28)
+                            guideColor: Theme.toCanvasRgba(Theme.textWhite, 0.30)
                         };
                         if (focusRoot.metric === "cpu") {
-                            Charts.drawMainChart(mainChart, focusRoot.sCpu, Theme.toCanvasRgba(Theme.accent, 0.95), Theme.toCanvasRgba(Theme.accent, 0.18), null, "", "", 100, grid, opts);
+                            Charts.drawMainChart(mainChart, focusRoot.sCpu, Theme.toCanvasRgba(Theme.accent, 0.95), Theme.toCanvasRgba(Theme.accent, 0.28), null, "", "", 100, grid, opts);
                         } else if (focusRoot.metric === "memory") {
-                            Charts.drawMainChart(mainChart, focusRoot.sRam, Theme.toCanvasRgba(Theme.mauve, 0.95), Theme.toCanvasRgba(Theme.mauve, 0.18), null, "", "", 100, grid, opts);
+                            Charts.drawMainChart(mainChart, focusRoot.sRam, Theme.toCanvasRgba(Theme.mauve, 0.95), Theme.toCanvasRgba(Theme.mauve, 0.28), null, "", "", 100, grid, opts);
                         } else if (focusRoot.metric === "gpu") {
-                            Charts.drawMainChart(mainChart, focusRoot.sGpu, Theme.toCanvasRgba(Theme.pink, 0.95), Theme.toCanvasRgba(Theme.pink, 0.18), null, "", "", 100, grid, opts);
+                            Charts.drawMainChart(mainChart, focusRoot.sGpu, Theme.toCanvasRgba(Theme.pink, 0.95), Theme.toCanvasRgba(Theme.pink, 0.28), null, "", "", 100, grid, opts);
                         } else if (focusRoot.metric === "disk") {
-                            Charts.drawMainChart(mainChart, focusRoot.sDiskRead, Theme.toCanvasRgba(Theme.cyan, 0.95), Theme.toCanvasRgba(Theme.cyan, 0.16), focusRoot.sDiskWrite, Theme.toCanvasRgba(Theme.yellow, 0.95), Theme.toCanvasRgba(Theme.yellow, 0.16), focusRoot.diskCap, grid, opts);
+                            Charts.drawMainChart(mainChart, focusRoot.sDiskRead, Theme.toCanvasRgba(Theme.cyan, 0.95), Theme.toCanvasRgba(Theme.cyan, 0.24), focusRoot.sDiskWrite, Theme.toCanvasRgba(Theme.yellow, 0.95), Theme.toCanvasRgba(Theme.yellow, 0.22), focusRoot.diskCap, grid, opts);
                         } else {
-                            Charts.drawMainChart(mainChart, focusRoot.sNetRx, Theme.toCanvasRgba(Theme.green, 0.95), Theme.toCanvasRgba(Theme.green, 0.16), focusRoot.sNetTx, Theme.toCanvasRgba(Theme.accent, 0.95), Theme.toCanvasRgba(Theme.accent, 0.14), focusRoot.netCap, grid, opts);
+                            Charts.drawMainChart(mainChart, focusRoot.sNetRx, Theme.toCanvasRgba(Theme.green, 0.95), Theme.toCanvasRgba(Theme.green, 0.24), focusRoot.sNetTx, Theme.toCanvasRgba(Theme.accent, 0.95), Theme.toCanvasRgba(Theme.accent, 0.20), focusRoot.netCap, grid, opts);
                         }
                     }
                 }
 
-                // Subtle overlay legend / interaction hint
+                // Top-left Peak / Avg & series legend
                 Row {
                     anchors.top: parent.top
                     anchors.left: parent.left
-                    anchors.margins: 8
+                    anchors.topMargin: 6
+                    anchors.leftMargin: 9
                     spacing: 10
+
+                    Text {
+                        text: "Peak " + focusRoot.formatStatVal(focusRoot.chartStats.max)
+                            + "  ·  Avg " + focusRoot.formatStatVal(focusRoot.chartStats.avg)
+                        color: Theme.textSecondary
+                        font.family: Theme.fontUI
+                        font.pixelSize: 9
+                        font.weight: Font.Medium
+                    }
 
                     Text {
                         visible: focusRoot.metric === "disk"
@@ -430,6 +403,7 @@ RowLayout {
                         font.family: Theme.fontUI
                         font.pixelSize: 9
                     }
+
                     Text {
                         visible: focusRoot.metric === "network"
                         text: "● Down   ● Up"
@@ -437,20 +411,14 @@ RowLayout {
                         font.family: Theme.fontUI
                         font.pixelSize: 9
                     }
-                    Text {
-                        visible: !focusRoot.isInspecting && focusRoot.currentSeriesLen > 1
-                        text: "Hover or click graph to inspect"
-                        color: Theme.textDim
-                        font.family: Theme.fontUI
-                        font.pixelSize: 9
-                    }
                 }
 
-                // Top-right Y-axis scale cap
+                // Right-edge Y-axis labels (cap, mid, 0)
                 Text {
                     anchors.top: parent.top
                     anchors.right: parent.right
-                    anchors.margins: 8
+                    anchors.topMargin: 6
+                    anchors.rightMargin: 8
                     text: {
                         if (focusRoot.metric === "disk") return Math.round(focusRoot.diskCap) + " MB/s";
                         if (focusRoot.metric === "network") return focusRoot.tm.formatRateShort(focusRoot.netCap * 1024);
@@ -458,16 +426,29 @@ RowLayout {
                     }
                     color: Theme.textMuted
                     font.family: Theme.fontUI
-                    font.pixelSize: 9
-                    font.weight: Font.Medium
+                    font.pixelSize: 8
+                }
+                Text {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    y: Math.round(26 + (chartFrame.height - 46) * 0.5 - 6)
+                    text: {
+                        if (focusRoot.metric === "disk") return (focusRoot.diskCap * 0.5).toFixed(1);
+                        if (focusRoot.metric === "network") return focusRoot.tm.formatRateShort(focusRoot.netCap * 512);
+                        return "50%";
+                    }
+                    color: Theme.textDim
+                    font.family: Theme.fontUI
+                    font.pixelSize: 8
                 }
 
-                // Bottom time-span labels (oldest -> Now)
+                // Bottom time-span labels (oldest · midpoint · Now/range)
                 Text {
                     visible: focusRoot.activeMeta && focusRoot.activeMeta.length > 1
                     anchors.bottom: parent.bottom
                     anchors.left: parent.left
-                    anchors.margins: 7
+                    anchors.bottomMargin: 4
+                    anchors.leftMargin: 9
                     text: {
                         const m = focusRoot.activeMeta;
                         return (m && m.length > 0 && m[0].timeLabel) ? String(m[0].timeLabel) : "";
@@ -477,14 +458,67 @@ RowLayout {
                     font.pixelSize: 8
                 }
                 Text {
+                    visible: focusRoot.activeMeta && focusRoot.activeMeta.length >= 4
+                    anchors.bottom: parent.bottom
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.bottomMargin: 4
+                    text: {
+                        const m = focusRoot.activeMeta;
+                        if (!m || m.length < 4) return "";
+                        const mid = m[Math.floor(m.length / 2)];
+                        return (mid && mid.timeLabel) ? String(mid.timeLabel) : "";
+                    }
+                    color: Theme.textDim
+                    font.family: Theme.fontUI
+                    font.pixelSize: 8
+                }
+                Text {
                     visible: focusRoot.activeMeta && focusRoot.activeMeta.length > 0
                     anchors.bottom: parent.bottom
                     anchors.right: parent.right
-                    anchors.margins: 7
+                    anchors.bottomMargin: 4
+                    anchors.rightMargin: 9
                     text: focusRoot.loadingRange ? "Loading…" : (focusRoot.isRemoteRange ? focusRoot.activeRange : "Now")
                     color: Theme.textDim
                     font.family: Theme.fontUI
                     font.pixelSize: 8
+                }
+
+                // Floating Glass Tooltip on hover/pin
+                Rectangle {
+                    id: tipCard
+                    visible: focusRoot.isInspecting && !!focusRoot.snapInfo.entry
+                    z: 10
+                    y: 28
+                    x: focusRoot.tooltipXForIdx(focusRoot.activeIdx, mainChart.width, width) + 6
+                    width: Math.max(108, tipCol.implicitWidth + 16)
+                    height: tipCol.implicitHeight + 10
+                    radius: 7
+                    color: Theme.surfaceOverlay
+                    border.width: 1
+                    border.color: focusRoot.pinnedIdx >= 0 ? focusRoot.accentCol : Theme.surfaceBorderSubtle
+
+                    Column {
+                        id: tipCol
+                        anchors.centerIn: parent
+                        spacing: 1
+
+                        Text {
+                            text: focusRoot.formatEntryValue(focusRoot.snapInfo.entry)
+                            color: focusRoot.accentCol
+                            font.family: Theme.fontUI
+                            font.pixelSize: 11
+                            font.weight: Font.Bold
+                        }
+
+                        Text {
+                            text: String((focusRoot.snapInfo.entry && focusRoot.snapInfo.entry.timeLabel) || "")
+                                + (focusRoot.pinnedIdx >= 0 ? " · Pinned" : " · Click to pin")
+                            color: Theme.textMuted
+                            font.family: Theme.fontUI
+                            font.pixelSize: 8
+                        }
+                    }
                 }
 
                 MouseArea {
@@ -492,6 +526,7 @@ RowLayout {
                     hoverEnabled: true
                     cursorShape: Qt.CrossCursor
                     onPositionChanged: mouse => {
+                        focusRoot.pointerX = mouse.x;
                         focusRoot.hoverIdx = History.indexFromX(mouse.x, width, focusRoot.currentSeriesLen, focusRoot.chartMaxPts);
                     }
                     onExited: focusRoot.hoverIdx = -1
@@ -503,91 +538,119 @@ RowLayout {
                 }
             }
 
-            // Hardware breakdown: CPU
+            // ================= COMPACT HARDWARE BREAKDOWN =================
+
+            // 1. CPU: Single-row vertical core bars + stats bar
             ColumnLayout {
                 visible: focusRoot.metric === "cpu"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: 6
+                spacing: 8
 
-                Text { text: "LOGICAL CORES (" + focusRoot.tm.corePcts.length + ")"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 8; font.weight: Font.Bold }
+                Text {
+                    text: "LOGICAL CORES (" + focusRoot.tm.corePcts.length + ")"
+                    color: Theme.textMuted
+                    font.family: Theme.fontUI
+                    font.pixelSize: 8
+                    font.weight: Font.Bold
+                }
 
-                GridLayout {
+                RowLayout {
                     Layout.fillWidth: true
-                    columns: 7
-                    rowSpacing: 5
-                    columnSpacing: 5
+                    Layout.preferredHeight: 62
+                    spacing: 4
 
                     Repeater {
                         model: focusRoot.tm.corePcts
                         delegate: Rectangle {
+                            id: coreBar
                             required property int index
                             required property var modelData
                             readonly property int val: Math.max(0, Math.min(100, Number(modelData || 0)))
+                            readonly property color barCol: val >= 75 ? Theme.red : (val >= 40 ? Theme.yellow : Theme.accent)
+
                             Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            implicitHeight: 42
-                            radius: 6
-                            color: Theme.alpha(Theme.textWhite, 0.055)
+                            Layout.fillHeight: true
+                            radius: 5
+                            color: Theme.alpha(Theme.textWhite, 0.05)
                             clip: true
 
                             Rectangle {
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
-                                height: Math.max(2, Math.round((parent.height - 14) * (parent.val / 100.0)))
-                                bottomLeftRadius: 6
-                                bottomRightRadius: 6
-                                color: parent.val >= 75
-                                    ? Theme.alpha(Theme.red, 0.28)
-                                    : (parent.val >= 40 ? Theme.alpha(Theme.yellow, 0.25) : Theme.alpha(Theme.accent, 0.23))
+                                height: Math.max(3, Math.round((parent.height - 16) * (coreBar.val / 100.0)))
+                                radius: 4
+                                color: Theme.alpha(coreBar.barCol, 0.34)
                             }
-                            Text { anchors.top: parent.top; anchors.topMargin: 2; anchors.left: parent.left; anchors.leftMargin: 4; text: "C" + index; color: Theme.textMuted; font.family: Theme.fontIcon; font.pixelSize: 8 }
-                            Text { anchors.bottom: parent.bottom; anchors.bottomMargin: 3; anchors.horizontalCenter: parent.horizontalCenter; text: parent.val + "%"; color: Theme.textPrimary; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.DemiBold }
+                            Text {
+                                anchors.top: parent.top
+                                anchors.topMargin: 3
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: "C" + coreBar.index
+                                color: Theme.textDim
+                                font.family: Theme.fontUI
+                                font.pixelSize: 7
+                            }
+                            Text {
+                                anchors.bottom: parent.bottom
+                                anchors.bottomMargin: 3
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: String(coreBar.val)
+                                color: Theme.textPrimary
+                                font.family: Theme.fontUI
+                                font.pixelSize: 8
+                                font.weight: Font.DemiBold
+                            }
                         }
                     }
                 }
 
-                Item { Layout.fillHeight: true }
-
                 RowLayout {
                     Layout.fillWidth: true
-                    Layout.fillHeight: false
                     spacing: 6
                     Repeater {
                         model: [
                             { l: "CLOCK", v: focusRoot.tm.cpuGhz.toFixed(2) + " GHz" },
                             { l: "TEMP", v: focusRoot.tm.tempC > 0 ? (focusRoot.tm.tempC + "°C") : "—" },
                             { l: "THREADS", v: String(focusRoot.tm.threadsTotal) },
+                            { l: "PROCS", v: String(focusRoot.tm.procsTotal) },
                             { l: "UPTIME", v: focusRoot.tm.formatUptime(focusRoot.tm.uptimeSec) }
                         ]
                         delegate: Rectangle {
                             required property var modelData
-                            Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 36; radius: 7; color: Theme.alpha(Theme.textWhite, 0.055)
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            implicitHeight: 36
+                            radius: 7
+                            color: Theme.alpha(Theme.textWhite, 0.05)
                             ColumnLayout {
-                                anchors.centerIn: parent; spacing: 1
-                                Text { Layout.alignment: Qt.AlignHCenter; text: modelData.l; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 8; font.weight: Font.Bold }
+                                anchors.centerIn: parent
+                                spacing: 1
+                                Text { Layout.alignment: Qt.AlignHCenter; text: modelData.l; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 7; font.weight: Font.Bold }
                                 Text { Layout.alignment: Qt.AlignHCenter; text: modelData.v; color: Theme.textPrimary; font.family: Theme.fontUI; font.pixelSize: 10; font.weight: Font.DemiBold }
                             }
                         }
                     }
                 }
+
+                Item { Layout.fillHeight: true }
             }
 
-            // Hardware breakdown: Memory
+            // 2. Memory: Composition + ZRAM bars
             ColumnLayout {
                 visible: focusRoot.metric === "memory"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: 10
+                spacing: 12
 
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 4
-                    Text { text: "COMPOSITION"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.Bold }
+                    spacing: 5
+                    Text { text: "MEMORY COMPOSITION"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 8; font.weight: Font.Bold }
                     Rectangle {
                         Layout.fillWidth: true
-                        height: 14
+                        height: 12
                         radius: 6
                         color: Theme.alpha(Theme.textWhite, 0.06)
                         clip: true
@@ -595,7 +658,7 @@ RowLayout {
                         Row {
                             anchors.fill: parent
                             Rectangle { height: parent.height; width: parent.width * Math.min(1, focusRoot.tm.ramUsedGb / parent.parent.tot); topLeftRadius: 6; bottomLeftRadius: 6; color: Theme.mauve }
-                            Rectangle { height: parent.height; width: parent.width * Math.min(1 - focusRoot.tm.ramUsedGb / parent.parent.tot, focusRoot.tm.cachedGb / parent.parent.tot); color: Theme.alpha(Theme.accent, 0.40) }
+                            Rectangle { height: parent.height; width: parent.width * Math.min(1 - focusRoot.tm.ramUsedGb / parent.parent.tot, focusRoot.tm.cachedGb / parent.parent.tot); color: Theme.alpha(Theme.accent, 0.45) }
                         }
                     }
                     RowLayout {
@@ -609,8 +672,8 @@ RowLayout {
 
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 4
-                    Text { text: "ZRAM / SWAP (" + focusRoot.tm.swapUsedGb.toFixed(2) + " / " + focusRoot.tm.swapTotalGb.toFixed(1) + " GB)"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.Bold }
+                    spacing: 5
+                    Text { text: "ZRAM / SWAP · " + focusRoot.tm.swapUsedGb.toFixed(2) + " / " + focusRoot.tm.swapTotalGb.toFixed(1) + " GB"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 8; font.weight: Font.Bold }
                     Rectangle {
                         Layout.fillWidth: true
                         height: 10
@@ -629,16 +692,16 @@ RowLayout {
                 Item { Layout.fillHeight: true }
             }
 
-            // Hardware breakdown: GPU
+            // 3. GPU: Slim Clock/VRAM/Driver pills + 4 Engine bars
             ColumnLayout {
                 visible: focusRoot.metric === "gpu"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: 8
+                spacing: 10
 
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 8
+                    spacing: 6
                     Repeater {
                         model: [
                             { l: "ACTIVE CLOCK", v: focusRoot.tm.gpuCurMhz + " / " + focusRoot.tm.gpuMaxMhz + " MHz", c: Theme.pink },
@@ -647,133 +710,116 @@ RowLayout {
                         ]
                         delegate: Rectangle {
                             required property var modelData
-                            Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 48; radius: 7; color: Theme.alpha(Theme.textWhite, 0.055)
-                            ColumnLayout {
-                                anchors.centerIn: parent; spacing: 2
-                                Text { Layout.alignment: Qt.AlignHCenter; text: modelData.l; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 8; font.weight: Font.Bold }
-                                Text { Layout.alignment: Qt.AlignHCenter; text: modelData.v; color: modelData.c; font.family: Theme.fontUI; font.pixelSize: 12; font.weight: Font.DemiBold }
-                            }
-                        }
-                    }
-                }
-
-                Text {
-                    text: "GPU ENGINES"
-                    color: Theme.textMuted
-                    font.family: Theme.fontUI
-                    font.pixelSize: 8
-                    font.weight: Font.Bold
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-                    Repeater {
-                        model: {
-                            const e = focusRoot.tm.gpuEngines || ({});
-                            return [
-                                { l: "RENDER / 3D", v: Number(e.render || 0), c: Theme.pink },
-                                { l: "VIDEO", v: Number(e.video || 0), c: Theme.cyan },
-                                { l: "COPY", v: Number(e.copy || 0), c: Theme.yellow },
-                                { l: "COMPUTE", v: Number(e.compute || 0), c: Theme.mauve }
-                            ];
-                        }
-                        delegate: Rectangle {
-                            id: engCard
-                            required property var modelData
-                            readonly property real pct: Math.max(0, Math.min(100, Number(modelData.v || 0)))
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
-                            implicitHeight: 40
-                            radius: 6
+                            implicitHeight: 38
+                            radius: 7
                             color: Theme.alpha(Theme.textWhite, 0.05)
-                            clip: true
-
-                            Rectangle {
-                                anchors.left: parent.left
-                                anchors.bottom: parent.bottom
-                                height: 3
-                                width: Math.round(parent.width * (engCard.pct / 100.0))
-                                color: engCard.modelData.c
-                            }
-
                             ColumnLayout {
                                 anchors.centerIn: parent
                                 spacing: 1
-                                Text { Layout.alignment: Qt.AlignHCenter; text: engCard.modelData.l; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 7; font.weight: Font.Bold }
-                                Text { Layout.alignment: Qt.AlignHCenter; text: engCard.pct.toFixed(engCard.pct > 0 && engCard.pct < 10 ? 1 : 0) + "%"; color: engCard.pct > 0 ? engCard.modelData.c : Theme.textSecondary; font.family: Theme.fontUI; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                Text { Layout.alignment: Qt.AlignHCenter; text: modelData.l; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 7; font.weight: Font.Bold }
+                                Text { Layout.alignment: Qt.AlignHCenter; text: modelData.v; color: modelData.c; font.family: Theme.fontUI; font.pixelSize: 11; font.weight: Font.DemiBold }
                             }
                         }
                     }
                 }
 
-                Text {
-                    text: "GPU readings include compositor rendering (Hyprland) alongside apps on Wayland."
-                    color: Theme.textDim
-                    font.family: Theme.fontUI
-                    font.pixelSize: 9
-                    wrapMode: Text.WordWrap
+                ColumnLayout {
                     Layout.fillWidth: true
+                    spacing: 5
+                    Text { text: "GPU ENGINES"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 8; font.weight: Font.Bold }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Repeater {
+                            model: {
+                                const e = focusRoot.tm.gpuEngines || ({});
+                                return [
+                                    { l: "RENDER / 3D", v: Number(e.render || 0), c: Theme.pink },
+                                    { l: "VIDEO", v: Number(e.video || 0), c: Theme.cyan },
+                                    { l: "COPY", v: Number(e.copy || 0), c: Theme.yellow },
+                                    { l: "COMPUTE", v: Number(e.compute || 0), c: Theme.mauve }
+                                ];
+                            }
+                            delegate: Rectangle {
+                                id: engCard
+                                required property var modelData
+                                readonly property real pct: Math.max(0, Math.min(100, Number(modelData.v || 0)))
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 1
+                                implicitHeight: 44
+                                radius: 7
+                                color: Theme.alpha(Theme.textWhite, 0.05)
+                                clip: true
+
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.bottom: parent.bottom
+                                    height: 3
+                                    width: Math.round(parent.width * (engCard.pct / 100.0))
+                                    color: engCard.modelData.c
+                                }
+
+                                ColumnLayout {
+                                    anchors.centerIn: parent
+                                    spacing: 1
+                                    Text { Layout.alignment: Qt.AlignHCenter; text: engCard.modelData.l; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 7; font.weight: Font.Bold }
+                                    Text { Layout.alignment: Qt.AlignHCenter; text: engCard.pct.toFixed(engCard.pct > 0 && engCard.pct < 10 ? 1 : 0) + "%"; color: engCard.pct > 0 ? engCard.modelData.c : Theme.textSecondary; font.family: Theme.fontUI; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Item { Layout.fillHeight: true }
             }
 
-            // Hardware breakdown: Disk
+            // 4. Disk: Root bar + NVMe SMART Health (no duplicate cards from top strip)
             ColumnLayout {
                 visible: focusRoot.metric === "disk"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: 10
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    Repeater {
-                        model: [
-                            { l: "READ", v: focusRoot.tm.formatRateShort(focusRoot.tm.diskReadBps), c: Theme.cyan },
-                            { l: "WRITE", v: focusRoot.tm.formatRateShort(focusRoot.tm.diskWriteBps), c: Theme.yellow },
-                            { l: "ACTIVE", v: Math.round(focusRoot.tm.diskActivePct) + "%", c: Theme.textPrimary },
-                            { l: "TEMP", v: focusRoot.tm.nvmeTempC > 0 ? (focusRoot.tm.nvmeTempC + "°C") : "—", c: Theme.textPrimary }
-                        ]
-                        delegate: Rectangle {
-                            required property var modelData
-                            Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 46; radius: 7; color: Theme.alpha(Theme.textWhite, 0.055)
-                            ColumnLayout {
-                                anchors.centerIn: parent; spacing: 1
-                                Text { Layout.alignment: Qt.AlignHCenter; text: modelData.l; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 8; font.weight: Font.Bold }
-                                Text { Layout.alignment: Qt.AlignHCenter; text: modelData.v; color: modelData.c; font.family: Theme.fontUI; font.pixelSize: 12; font.weight: Font.DemiBold }
-                            }
-                        }
-                    }
-                }
+                spacing: 12
 
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 4
-                    Text {
-                        text: "ROOT (/) · " + Number(focusRoot.tm.staticInfo.rootUsedGb || 0).toFixed(1) + " / " + Number(focusRoot.tm.staticInfo.rootTotalGb || 0).toFixed(1) + " GB (" + (focusRoot.tm.staticInfo.rootUsePct || 0) + "%)"
-                        color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.Bold
+                    spacing: 5
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            text: "ROOT (/) CAPACITY"
+                            color: Theme.textMuted
+                            font.family: Theme.fontUI
+                            font.pixelSize: 8
+                            font.weight: Font.Bold
+                        }
+                        Item { Layout.fillWidth: true }
+                        Text {
+                            text: Number(focusRoot.tm.staticInfo.rootUsedGb || 0).toFixed(1) + " / " + Number(focusRoot.tm.staticInfo.rootTotalGb || 0).toFixed(1) + " GB (" + (focusRoot.tm.staticInfo.rootUsePct || 0) + "%)"
+                            color: Theme.textSecondary
+                            font.family: Theme.fontUI
+                            font.pixelSize: 9
+                        }
                     }
                     Rectangle {
                         Layout.fillWidth: true
-                        height: 11
-                        radius: 6
+                        height: 10
+                        radius: 5
                         color: Theme.alpha(Theme.textWhite, 0.06)
                         clip: true
                         Rectangle {
                             height: parent.height
                             width: parent.width * Math.min(1, Number(focusRoot.tm.staticInfo.rootUsePct || 0) / 100.0)
-                            radius: 6
+                            radius: 5
                             color: Theme.yellow
                         }
                     }
                 }
 
-                // NVMe SMART Health (from UDisks2, no root required)
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 4
+                    spacing: 5
                     visible: !!(focusRoot.tm.nvmeSmart && focusRoot.tm.nvmeSmart.ok)
 
                     RowLayout {
@@ -814,11 +860,16 @@ RowLayout {
                             }
                             delegate: Rectangle {
                                 required property var modelData
-                                Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 38; radius: 6; color: Theme.alpha(Theme.textWhite, 0.05)
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 1
+                                implicitHeight: 40
+                                radius: 7
+                                color: Theme.alpha(Theme.textWhite, 0.05)
                                 ColumnLayout {
-                                    anchors.centerIn: parent; spacing: 1
+                                    anchors.centerIn: parent
+                                    spacing: 1
                                     Text { Layout.alignment: Qt.AlignHCenter; text: modelData.l; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 7; font.weight: Font.Bold }
-                                    Text { Layout.alignment: Qt.AlignHCenter; text: modelData.v; color: modelData.c; font.family: Theme.fontUI; font.pixelSize: 10; font.weight: Font.DemiBold }
+                                    Text { Layout.alignment: Qt.AlignHCenter; text: modelData.v; color: modelData.c; font.family: Theme.fontUI; font.pixelSize: 11; font.weight: Font.DemiBold }
                                 }
                             }
                         }
@@ -828,12 +879,12 @@ RowLayout {
                 Item { Layout.fillHeight: true }
             }
 
-            // Hardware breakdown: Network
+            // 5. Network: Download / Upload + Wi-Fi Signal bar
             ColumnLayout {
                 visible: focusRoot.metric === "network"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: 10
+                spacing: 12
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -841,17 +892,20 @@ RowLayout {
                     Repeater {
                         model: [
                             { l: "DOWNLOAD", v: focusRoot.tm.formatRateShort(focusRoot.tm.netRxBps), c: Theme.green },
-                            { l: "UPLOAD", v: focusRoot.tm.formatRateShort(focusRoot.tm.netTxBps), c: Theme.accent },
-                            { l: "INTERFACE", v: focusRoot.tm.staticInfo.wifiIface || "—", c: Theme.textPrimary },
-                            { l: "SIGNAL", v: focusRoot.tm.wifiSignalPct > 0 ? (focusRoot.tm.wifiSignalPct + "%") : "—", c: Theme.green }
+                            { l: "UPLOAD", v: focusRoot.tm.formatRateShort(focusRoot.tm.netTxBps), c: Theme.accent }
                         ]
                         delegate: Rectangle {
                             required property var modelData
-                            Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 46; radius: 7; color: Theme.alpha(Theme.textWhite, 0.055)
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            implicitHeight: 44
+                            radius: 7
+                            color: Theme.alpha(Theme.textWhite, 0.05)
                             ColumnLayout {
-                                anchors.centerIn: parent; spacing: 1
-                                Text { Layout.alignment: Qt.AlignHCenter; text: modelData.l; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 8; font.weight: Font.Bold }
-                                Text { Layout.alignment: Qt.AlignHCenter; text: modelData.v; color: modelData.c; font.family: Theme.fontUI; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                anchors.centerIn: parent
+                                spacing: 1
+                                Text { Layout.alignment: Qt.AlignHCenter; text: modelData.l; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 7; font.weight: Font.Bold }
+                                Text { Layout.alignment: Qt.AlignHCenter; text: modelData.v; color: modelData.c; font.family: Theme.fontUI; font.pixelSize: 13; font.weight: Font.DemiBold }
                             }
                         }
                     }
@@ -859,18 +913,23 @@ RowLayout {
 
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 4
-                    Text { text: "WI-FI SIGNAL QUALITY"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.Bold }
+                    spacing: 5
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text { text: "WI-FI SIGNAL · " + (focusRoot.tm.staticInfo.wifiIface || "—"); color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 8; font.weight: Font.Bold }
+                        Item { Layout.fillWidth: true }
+                        Text { text: focusRoot.tm.wifiSignalPct > 0 ? (focusRoot.tm.wifiSignalPct + "%") : "—"; color: Theme.green; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.DemiBold }
+                    }
                     Rectangle {
                         Layout.fillWidth: true
-                        height: 11
-                        radius: 6
+                        height: 10
+                        radius: 5
                         color: Theme.alpha(Theme.textWhite, 0.06)
                         clip: true
                         Rectangle {
                             height: parent.height
                             width: parent.width * Math.min(1, focusRoot.tm.wifiSignalPct / 100.0)
-                            radius: 6
+                            radius: 5
                             color: Theme.green
                         }
                     }
@@ -881,11 +940,11 @@ RowLayout {
         }
     }
 
-    // Right Pane: Top Consumers (Live or Snapshot at selected point) + Recent Spike Pills
+    // ================= RIGHT PANE =================
     Rectangle {
-        Layout.preferredWidth: 345
-        Layout.minimumWidth: 320
-        Layout.maximumWidth: 365
+        Layout.preferredWidth: 328
+        Layout.minimumWidth: 310
+        Layout.maximumWidth: 344
         Layout.fillHeight: true
         radius: 11
         color: Theme.surfaceCard
@@ -898,25 +957,57 @@ RowLayout {
             anchors.margins: 12
             spacing: 8
 
+            // Clean Header + conditional Live ↺ reset pill
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 2
 
-                Text {
+                RowLayout {
                     Layout.fillWidth: true
-                    text: focusRoot.isInspecting
-                        ? ("AT " + ((focusRoot.snapInfo.entry && focusRoot.snapInfo.entry.timeLabel) || "—") + " · " + focusRoot.formatEntryValue(focusRoot.snapInfo.entry))
-                        : ("LIVE TOP " + focusRoot.metricLabel.toUpperCase() + " CONSUMERS")
-                    color: Theme.textPrimary
-                    font.family: Theme.fontUI
-                    font.pixelSize: 10
-                    font.weight: Font.Bold
-                    elide: Text.ElideRight
+                    spacing: 6
+
+                    Rectangle { width: 6; height: 6; radius: 3; color: focusRoot.pinnedIdx >= 0 ? focusRoot.accentCol : (focusRoot.isInspecting ? Theme.textPrimary : Theme.green) }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: focusRoot.isInspecting
+                            ? ("AT " + ((focusRoot.snapInfo.entry && focusRoot.snapInfo.entry.timeLabel) || "—"))
+                            : "LIVE TOP CONSUMERS"
+                        color: Theme.textPrimary
+                        font.family: Theme.fontUI
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
+                        elide: Text.ElideRight
+                    }
+
+                    Rectangle {
+                        visible: focusRoot.pinnedIdx >= 0
+                        implicitWidth: rstTxt.implicitWidth + 10
+                        implicitHeight: 18
+                        radius: 5
+                        color: rstM.containsMouse ? Theme.alpha(Theme.green, 0.24) : Theme.alpha(Theme.green, 0.14)
+                        Text {
+                            id: rstTxt
+                            anchors.centerIn: parent
+                            text: "Live ↺"
+                            color: Theme.green
+                            font.family: Theme.fontUI
+                            font.pixelSize: 8
+                            font.weight: Font.Bold
+                        }
+                        MouseArea {
+                            id: rstM
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: focusRoot.pinnedIdx = -1
+                        }
+                    }
                 }
 
                 Text {
-                    visible: focusRoot.isInspecting
                     text: {
+                        if (!focusRoot.isInspecting) return "Click any process to filter in Processes";
                         if (!focusRoot.snapInfo.snapEntry) return "No process snapshot captured yet";
                         if (focusRoot.snapInfo.exact) return "Exact snapshot from this moment";
                         const stepSec = focusRoot.activeRange === "24h" ? 600 : (focusRoot.activeRange === "1h" ? 30 : (focusRoot.activeRange === "15m" ? 10 : 3));
@@ -924,26 +1015,34 @@ RowLayout {
                         const distTxt = approxSec >= 60 ? (Math.round(approxSec / 60) + "m") : (approxSec + "s");
                         return "Nearest snapshot (~" + distTxt + " away · " + focusRoot.snapInfo.snapEntry.timeLabel + ")";
                     }
-                    color: focusRoot.snapInfo.exact ? Theme.green : (focusRoot.snapInfo.snapEntry ? Theme.yellow : Theme.textMuted)
-                    font.family: Theme.fontUI
-                    font.pixelSize: 9
-                }
-
-                Text {
-                    visible: !focusRoot.isInspecting
-                    text: "Click any process to filter in Processes"
-                    color: Theme.textMuted
+                    color: !focusRoot.isInspecting
+                        ? Theme.textMuted
+                        : (focusRoot.snapInfo.exact ? Theme.green : (focusRoot.snapInfo.snapEntry ? Theme.yellow : Theme.textMuted))
                     font.family: Theme.fontUI
                     font.pixelSize: 9
                 }
             }
 
-            // Consumers list
-            ColumnLayout {
+            // Scrollable Consumers ListView
+            Item {
                 Layout.fillWidth: true
-                spacing: 4
+                Layout.fillHeight: true
 
-                Repeater {
+                Text {
+                    visible: focusRoot.consumersList.length === 0
+                    anchors.centerIn: parent
+                    text: focusRoot.isInspecting ? "No heavy consumers recorded" : "No active consumers"
+                    color: Theme.textMuted
+                    font.family: Theme.fontUI
+                    font.pixelSize: 10
+                }
+
+                ListView {
+                    anchors.fill: parent
+                    visible: focusRoot.consumersList.length > 0
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    spacing: 4
                     model: focusRoot.consumersList
 
                     delegate: Rectangle {
@@ -951,20 +1050,19 @@ RowLayout {
                         required property var modelData
                         readonly property real barPct: Math.max(0, Math.min(100, Number(modelData.pct || 0)))
 
-                        Layout.fillWidth: true
-                        implicitHeight: 30
+                        width: ListView.view.width
+                        height: 30
                         radius: 7
-                        color: pHover.containsMouse ? Theme.islandPillHover : Theme.alpha(Theme.textWhite, 0.045)
+                        color: pHover.containsMouse ? Theme.islandPillHover : Theme.alpha(Theme.textWhite, 0.04)
                         clip: true
 
-                        // Proportional usage bar behind row + crisp 2px left accent strip
                         Rectangle {
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             anchors.left: parent.left
                             width: Math.round(parent.width * (procItem.barPct / 100.0))
                             radius: 7
-                            color: Theme.alpha(focusRoot.accentCol, 0.16)
+                            color: Theme.alpha(focusRoot.accentCol, 0.14)
                         }
                         Rectangle {
                             visible: procItem.barPct > 0
@@ -977,7 +1075,7 @@ RowLayout {
 
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 9
+                            anchors.leftMargin: 10
                             anchors.rightMargin: 9
                             spacing: 6
 
@@ -995,7 +1093,7 @@ RowLayout {
                                 text: String(procItem.modelData.pid || "")
                                 color: Theme.textDim
                                 font.family: Theme.fontUI
-                                font.pixelSize: 9
+                                font.pixelSize: 8
                             }
 
                             Text {
@@ -1019,38 +1117,22 @@ RowLayout {
                         }
                     }
                 }
-
-                // Empty state
-                Item {
-                    visible: focusRoot.consumersList.length === 0
-                    Layout.fillWidth: true
-                    implicitHeight: 120
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: focusRoot.isInspecting ? "No heavy consumers recorded" : "No active consumers"
-                        color: Theme.textMuted
-                        font.family: Theme.fontUI
-                        font.pixelSize: 10
-                    }
-                }
             }
 
-            Item { Layout.fillHeight: true }
-
-            // Recent Spikes footer
+            // Conditional Recent Spikes footer (hidden when empty)
             ColumnLayout {
+                visible: focusRoot.recentSpikes.length > 0
                 Layout.fillWidth: true
                 spacing: 5
 
                 Rectangle {
                     Layout.fillWidth: true
                     height: 1
-                    color: Theme.alpha(Theme.textWhite, 0.08)
+                    color: Theme.surfaceBorderSubtle
                 }
 
                 Text {
-                    text: "RECENT SPIKES"
+                    text: "SPIKES"
                     color: Theme.textMuted
                     font.family: Theme.fontUI
                     font.pixelSize: 8
@@ -1059,20 +1141,18 @@ RowLayout {
 
                 Flow {
                     Layout.fillWidth: true
-                    spacing: 5
-                    visible: focusRoot.recentSpikes.length > 0
+                    spacing: 4
 
                     Repeater {
                         model: focusRoot.recentSpikes
-
                         delegate: Rectangle {
                             id: spikePill
                             required property var modelData
                             readonly property bool active: focusRoot.pinnedIdx === modelData.index
 
-                            implicitWidth: spikeTxt.implicitWidth + 12
-                            implicitHeight: 22
-                            radius: 6
+                            implicitWidth: spikeTxt.implicitWidth + 10
+                            implicitHeight: 20
+                            radius: 5
                             color: spikePill.active
                                 ? Theme.alpha(focusRoot.accentCol, 0.24)
                                 : (sMouse.containsMouse ? Theme.islandPillHover : Theme.alpha(Theme.textWhite, 0.06))
@@ -1082,10 +1162,10 @@ RowLayout {
                             Text {
                                 id: spikeTxt
                                 anchors.centerIn: parent
-                                text: "⚡ " + modelData.timeLabel + " · " + focusRoot.formatSpikeValue(modelData.value)
+                                text: "⚡ " + modelData.timeLabel + " · " + focusRoot.formatStatVal(modelData.value)
                                 color: spikePill.active ? focusRoot.accentCol : Theme.textSecondary
                                 font.family: Theme.fontUI
-                                font.pixelSize: 9
+                                font.pixelSize: 8
                                 font.weight: Font.Medium
                             }
 
@@ -1100,14 +1180,6 @@ RowLayout {
                             }
                         }
                     }
-                }
-
-                Text {
-                    visible: focusRoot.recentSpikes.length === 0
-                    text: "No notable spikes captured in the current window"
-                    color: Theme.textDim
-                    font.family: Theme.fontUI
-                    font.pixelSize: 9
                 }
             }
         }

@@ -584,6 +584,9 @@ Item {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
+                            if (modelData.id === "processes" && root.focusedMetric.length > 0) {
+                                root.focusedMetric = "";
+                            }
                             root.subView = modelData.id;
                             IslandState.navZone = "sub";
                         }
