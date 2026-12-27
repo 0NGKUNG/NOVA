@@ -563,34 +563,31 @@ RowLayout {
                     font.pixelSize: 8
                 }
 
-                // Floating White Glass Tooltip on hover / follow-moment pin (borderless)
+                // Floating Frosted Glass Tooltip on hover / follow-moment pin (borderless)
                 Rectangle {
                     id: tipCard
                     visible: focusRoot.isInspecting && !!focusRoot.snapInfo.entry
                     z: 10
                     y: 28
                     x: focusRoot.tooltipXForIdx(focusRoot.activeIdx, mainChart.width, width) + 6
-                    width: Math.max(108, tipCol.implicitWidth + 20)
-                    height: tipCol.implicitHeight + 12
-                    radius: 8
-                    color: Theme.alpha(Theme.textWhite, 0.94)
+                    width: Math.max(116, tipCol.implicitWidth + 20)
+                    height: tipCol.implicitHeight + 14
+                    radius: 9
+                    color: Theme.glassPanel
                     clip: true
 
                     Rectangle {
-                        visible: focusRoot.isPinned
-                        anchors.top: parent.top
-                        anchors.bottom: parent.bottom
-                        anchors.left: parent.left
-                        width: 3
-                        color: focusRoot.accentCol
+                        anchors.fill: parent
+                        radius: 9
+                        color: focusRoot.isPinned ? Theme.alpha(Theme.textWhite, 0.14) : Theme.alpha(Theme.textWhite, 0.10)
                     }
 
                     Column {
                         id: tipCol
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.left: parent.left
-                        anchors.leftMargin: focusRoot.isPinned ? 11 : 10
-                        spacing: 2
+                        anchors.leftMargin: 10
+                        spacing: 3
 
                         Row {
                             spacing: 6
@@ -606,7 +603,7 @@ RowLayout {
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: focusRoot.formatEntryValue(focusRoot.snapInfo.entry)
-                                color: Theme.textOnAccent
+                                color: Theme.textPrimary
                                 font.family: Theme.fontUI
                                 font.pixelSize: 12
                                 font.weight: Font.Bold
@@ -618,12 +615,12 @@ RowLayout {
                                 width: folTxt.implicitWidth + 8
                                 height: 14
                                 radius: 4
-                                color: Theme.alpha(Theme.textOnAccent, 0.12)
+                                color: Theme.alpha(focusRoot.accentCol, 0.20)
                                 Text {
                                     id: folTxt
                                     anchors.centerIn: parent
                                     text: "Pinned"
-                                    color: Theme.textOnAccent
+                                    color: focusRoot.accentCol
                                     font.family: Theme.fontUI
                                     font.pixelSize: 7
                                     font.weight: Font.Bold
@@ -631,12 +628,23 @@ RowLayout {
                             }
                         }
 
-                        Text {
-                            text: String((focusRoot.snapInfo.entry && focusRoot.snapInfo.entry.timeLabel) || "")
-                                + (focusRoot.isPinned ? "" : " · Click to pin")
-                            color: Theme.alpha(Theme.textOnAccent, 0.65)
-                            font.family: Theme.fontUI
-                            font.pixelSize: 8
+                        Row {
+                            spacing: 4
+
+                            Text {
+                                text: String((focusRoot.snapInfo.entry && focusRoot.snapInfo.entry.timeLabel) || "")
+                                color: Theme.textSecondary
+                                font.family: Theme.fontUI
+                                font.pixelSize: 8
+                                font.weight: Font.Medium
+                            }
+
+                            Text {
+                                text: focusRoot.isPinned ? "· Click to unpin" : "· Click to pin"
+                                color: Theme.textMuted
+                                font.family: Theme.fontUI
+                                font.pixelSize: 8
+                            }
                         }
                     }
                 }
