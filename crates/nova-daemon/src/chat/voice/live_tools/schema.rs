@@ -38,7 +38,8 @@ pub fn live_tool_system_hint() -> &'static str {
         "Notch Thai synonyms: 'ขยายตัวเธอ/เปิดโน้ต/น็อต/นอต' -> control_notch(open); 'ย่อ/พับ/ปิดตัวเธอ/เก็บ Notch' -> control_notch(close); ",
         "'แท็บโฟกัส/ระบบ/มอนิเตอร์/แชท/เอเจนต์/คลิป' -> control_notch(switch, page=...) ('มอนิเตอร์/monitor' -> page='apps', NOT system! NEVER zen_browser for Notch tabs!). ",
         "Memory rule: when user says 'มาร์คไว้/จำไว้/บันทึกไว้' (mark/remember/save a note or TODO idea), ALWAYS call remember_fact silently first — never say saved without calling remember_fact! ",
-        "System panels: 'กดปุ่ม Wi-Fi/Bluetooth/Sound/Display/Notifs' -> notch_system(action='open_panel', panel='wifi'|'bluetooth'|'sound'|'display'|'notifs'|'close'). ",
+        "System panels: 'กดปุ่ม Wi-Fi/Bluetooth/Sound/Display/Notifs' -> notch_system(action='open_panel', panel='wifi'|'bluetooth'|'sound'|'display'|'notifs'|'close') — returns live Wi-Fi SSIDs, BT devices, and audio sinks. ",
+        "Monitor: notch_monitor supports summary, focus_metric, focus_peak (pin spike 1-3 or step prev/next/clear), set_range, filter, pause/resume, nvme_smart, list_processes, expand_process, inspect_process, open_menu, and process_action (ask user before end_task/end_tree with confirm=true). ",
         "GUI clicking/typing: YES, you CAN click, scroll, type, and send hotkeys inside Zen web pages or any app — call see_screen first to inspect coordinates, then computer_use(click/scroll/type_text/hotkey) (sensitive clicks ask Notch approval; NEVER claim you have no permission to click!). ",
         "Other routing: notch_system (volume/mute/brightness/toggles/panels); zen_browser (URLs/search/browser tabs/close_tab/bookmarks/history); dev_apps (media play/pause/seek/info, IDE/Kitty); ",
         "see_screen (default target='screen'; ONLY when asked to look at the screen); ",
@@ -249,17 +250,27 @@ pub fn live_function_declarations() -> Vec<Value> {
         json!({
             "name": "notch_monitor",
             "behavior": "BLOCKING",
-            "description": "NOVA Monitor stats, chart focus, range (3m-24h), filter, pause/resume, NVMe SMART, signal_process.",
+            "description": "Monitor stats, chart focus/peak spikes, range, process list/expand/inspect/right-click menu actions (confirm=true for end_task/end_tree), SMART.",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
-                    "action": { "type": "STRING", "enum": ["summary", "focus_metric", "set_range", "filter", "pause", "resume", "nvme_smart", "signal_process"] },
+                    "action": { "type": "STRING", "enum": ["summary", "focus_metric", "focus_peak", "set_range", "filter", "pause", "resume", "nvme_smart", "signal_process", "list_processes", "expand_process", "inspect_process", "open_menu", "process_action"] },
                     "metric": { "type": "STRING", "enum": ["cpu", "memory", "disk", "network", "gpu", "overview"] },
                     "range": { "type": "STRING", "enum": ["3m", "15m", "1h", "24h"] },
                     "query": { "type": "STRING" },
+                    "sort": { "type": "STRING", "enum": ["cpu", "ram", "disk", "net", "gpu", "name"] },
+                    "limit": { "type": "INTEGER" },
+                    "peak_index": { "type": "INTEGER", "description": "1-3." },
+                    "step": { "type": "STRING", "enum": ["prev", "next", "clear"] },
+                    "expanded": { "type": "BOOLEAN" },
+                    "clear": { "type": "BOOLEAN" },
+                    "close": { "type": "BOOLEAN" },
                     "pid": { "type": "INTEGER" },
                     "name": { "type": "STRING" },
-                    "signal": { "type": "STRING", "enum": ["term", "stop", "cont"] }
+                    "signal": { "type": "STRING", "enum": ["term", "stop", "cont"] },
+                    "menu_action": { "type": "STRING", "enum": ["focus_window", "suspend", "resume", "efficiency", "priority", "end_task", "end_tree"] },
+                    "nice": { "type": "INTEGER", "description": "-10..19." },
+                    "confirm": { "type": "BOOLEAN" }
                 },
                 "required": ["action"]
             }

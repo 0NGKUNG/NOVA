@@ -20,7 +20,17 @@ Singleton {
     property string monitorFocusMetric: ""
     property string monitorFilterText: ""
     property string monitorRange: "3m"
+    property var monitorCommandQueue: []
+    readonly property bool hasPendingMonitorCommand: monitorCommandQueue.length > 0
     property int monitorCommandSerial: 0
+
+    function enqueueMonitorCommand(cmd) {
+        if (!cmd || typeof cmd !== "object") return;
+        const next = monitorCommandQueue.slice();
+        next.push(cmd);
+        monitorCommandQueue = next;
+        monitorCommandSerial += 1;
+    }
     property var calendarCommandQueue: []
     readonly property bool hasPendingCalendarCommand: calendarCommandQueue.length > 0
     property int calendarCommandSerial: 0

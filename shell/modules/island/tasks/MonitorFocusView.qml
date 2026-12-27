@@ -25,6 +25,7 @@ RowLayout {
     property var remoteSamples: []
     property int remoteMaxPts: 60
     property bool loadingRange: false
+    property var _pendingPeakCmd: null
 
     readonly property bool isRemoteRange: activeRange !== "3m"
     readonly property int chartMaxPts: isRemoteRange ? Math.max(2, remoteMaxPts) : History.HISTORY_MAX
@@ -210,7 +211,54 @@ RowLayout {
                 focusRoot.remoteSamples = [];
             }
             mainChart.requestPaint();
+            if (focusRoot._pendingPeakCmd) {
+                const pending = focusRoot._pendingPeakCmd;
+                focusRoot._pendingPeakCmd = null;
+                focusRoot._applyPeakStep(pending);
+            }
         });
+    }
+
+    function _applyPeakStep(cmd) {
+        if (!cmd || typeof cmd !== "object") return;
+        const step = String(cmd.step || "").trim().toLowerCase();
+        if (step === "clear") {
+            focusRoot.clearPin();
+            return;
+        }
+        if (step === "prev") {
+            if (!focusRoot.isPinned) focusRoot.jumpToPeak();
+            else focusRoot.stepPin(-1);
+            return;
+        }
+        if (step === "next") {
+            if (!focusRoot.isPinned) focusRoot.jumpToPeak();
+            else focusRoot.stepPin(1);
+            return;
+        }
+        const wantIdx = Math.max(1, Math.min(3, Math.floor(Number(cmd.peakIndex || 1))));
+        const spikes = focusRoot.recentSpikes || [];
+        if (spikes.length >= wantIdx && spikes[wantIdx - 1]) {
+            focusRoot.pinIndex(spikes[wantIdx - 1].index);
+        } else {
+            focusRoot.jumpToPeak();
+        }
+    }
+
+    function applyPeakCommand(cmd) {
+        if (!cmd || typeof cmd !== "object") return;
+        const wantRange = String(cmd.range || "").trim().toLowerCase();
+        if ((wantRange === "3m" || wantRange === "15m" || wantRange === "1h" || wantRange === "24h") && wantRange !== focusRoot.activeRange) {
+            focusRoot._pendingPeakCmd = cmd;
+            focusRoot.selectRange(wantRange);
+            if (wantRange === "3m") {
+                const pending = focusRoot._pendingPeakCmd;
+                focusRoot._pendingPeakCmd = null;
+                focusRoot._applyPeakStep(pending);
+            }
+            return;
+        }
+        focusRoot._applyPeakStep(cmd);
     }
 
     function formatStatVal(val) {

@@ -48,6 +48,42 @@ Item {
         return ctxMenu.close();
     }
 
+    function _findRowIndex(rKey) {
+        const key = String(rKey || "");
+        if (!key || !view.unifiedModel) return -1;
+        for (let i = 0; i < view.unifiedModel.count; i++) {
+            const row = view.unifiedModel.get(i);
+            if (row && String(row.rowKey || "") === key) return i;
+        }
+        return -1;
+    }
+
+    function scrollToRowKey(rKey) {
+        const idx = view._findRowIndex(rKey);
+        if (idx >= 0) list.positionViewAtIndex(idx, ListView.Contain);
+        return idx;
+    }
+
+    function openContextMenuForRowKey(rKey) {
+        const idx = view.scrollToRowKey(rKey);
+        if (idx < 0) return false;
+        const row = view.unifiedModel.get(idx);
+        if (!row) return false;
+        const rowLabel = String(row.title || row.comm || ("PID " + row.pid));
+        const anchorPt = list.mapToItem(view, Math.min(260, Math.max(80, list.width * 0.42)), Math.min(list.height - 80, Math.max(24, (idx * 32) - list.contentY + 24)));
+        ctxMenu.openForRow(
+            anchorPt.x,
+            anchorPt.y,
+            String(row.rowKey || ""),
+            Number(row.pid || 0),
+            rowLabel,
+            String(row.winAddr || ""),
+            String(row.state || "S"),
+            Boolean(row.isTray)
+        );
+        return true;
+    }
+
     RowLayout {
         id: mainSplit
         anchors.fill: parent

@@ -459,6 +459,29 @@ Item {
         return false;
     }
 
+    property var _pendingPeakCmd: null
+
+    function findRowInModel(pid, name) {
+        const wantPid = (pid !== undefined && pid !== null && !isNaN(Number(pid))) ? Math.floor(Number(pid)) : 0;
+        const wantName = String(name || "").trim().toLowerCase();
+        let fallback = null;
+        for (let i = 0; i < unifiedModel.count; i++) {
+            const row = unifiedModel.get(i);
+            if (!row || row.rowKind === "section") continue;
+            if (wantPid > 0 && Number(row.pid || 0) === wantPid) return row;
+            if (wantName.length > 0) {
+                const t = String(row.title || "").toLowerCase();
+                const c = String(row.comm || "").toLowerCase();
+                const b = String(row.badge || "").toLowerCase();
+                if (c === wantName || t === wantName) return row;
+                if (!fallback && (t.indexOf(wantName) !== -1 || c.indexOf(wantName) !== -1 || b.indexOf(wantName) !== -1)) {
+                    fallback = row;
+                }
+            }
+        }
+        return fallback;
+    }
+
     function applyExternalMonitorCommand() {
         root.focusedMetric = IslandState.monitorFocusMetric || "";
         const extFilter = String(IslandState.monitorFilterText || "");
@@ -467,6 +490,121 @@ Item {
                 procView.setSearchText(extFilter);
             } else {
                 root.filterText = extFilter;
+            }
+        }
+        root.drainExternalMonitorCommands();
+    }
+
+    function drainExternalMonitorCommands() {
+        const q = IslandState.monitorCommandQueue;
+        if (!Array.isArray(q) || q.length === 0) return;
+        IslandState.monitorCommandQueue = [];
+        for (let i = 0; i < q.length; i++) {
+            const cmd = q[i];
+            if (!cmd || typeof cmd !== "object") continue;
+            const kind = String(cmd.kind || "");
+            if (kind === "focus_peak") {
+                const targetMetric = String(cmd.metric || root.focusedMetric || "cpu");
+                root.focusedMetric = targetMetric;
+                if (cmd.range) {
+                    IslandState.monitorRange = String(cmd.range);
+                }
+                if (focusLoader.status === Loader.Ready && focusLoader.item && typeof focusLoader.item.applyPeakCommand === "function") {
+                    root._pendingPeakCmd = null;
+                    focusLoader.item.applyPeakCommand(cmd);
+                } else {
+                    root._pendingPeakCmd = cmd;
+                }
+                continue;
+            }
+            if (kind === "list_processes") {
+                root.focusedMetric = "";
+                if (cmd.sort && ["cpu", "ram", "disk", "net", "gpu", "name"].indexOf(String(cmd.sort)) !== -1) {
+                    root.sortBy = String(cmd.sort);
+                    root.sortAsc = (root.sortBy === "name");
+                }
+                if (cmd.query !== undefined) {
+                    const qText = String(cmd.query || "");
+                    if (procView && typeof procView.setSearchText === "function") procView.setSearchText(qText);
+                    else root.filterText = qText;
+                }
+                root.syncUnifiedModel();
+                continue;
+            }
+            if (kind === "expand_process") {
+                root.focusedMetric = "";
+                root.syncUnifiedModel();
+                const row = root.findRowInModel(cmd.pid, cmd.name);
+                const targetPid = Number((row && row.pid) || cmd.pid || 0);
+                if (targetPid > 0) {
+                    const k = String(targetPid);
+                    const copy = Object.assign({}, root.expandedAppPids);
+                    copy[k] = (cmd.expanded === undefined || cmd.expanded === null) ? !copy[k] : Boolean(cmd.expanded);
+                    root.expandedAppPids = copy;
+                    root.syncUnifiedModel();
+                    if (row && procView && typeof procView.scrollToRowKey === "function") {
+                        procView.scrollToRowKey(row.rowKey);
+                    }
+                }
+                continue;
+            }
+            if (kind === "inspect_process") {
+                root.focusedMetric = "";
+                if (cmd.clear === true) {
+                    root.clearSelection();
+                    continue;
+                }
+                root.syncUnifiedModel();
+                const row = root.findRowInModel(cmd.pid, cmd.name);
+                if (row) {
+                    root.selectedRowKey = ""; // force selection open even if already selected
+                    root.selectRow(
+                        row.rowKey, row.rowKind, row.pid, row.title || row.comm,
+                        row.badge, row.winAddr, row.isTray, row.state,
+                        row.cpu, row.rssKb, row.diskBps, row.netBps,
+                        row.netRxBps, row.netTxBps, row.gpu, row.vramKb
+                    );
+                    if (procView && typeof procView.scrollToRowKey === "function") {
+                        procView.scrollToRowKey(row.rowKey);
+                    }
+                }
+                continue;
+            }
+            if (kind === "open_menu") {
+                root.focusedMetric = "";
+                if (cmd.close === true) {
+                    if (procView && typeof procView.closeContextMenu === "function") procView.closeContextMenu();
+                    continue;
+                }
+                root.syncUnifiedModel();
+                const row = root.findRowInModel(cmd.pid, cmd.name);
+                if (row && procView && typeof procView.openContextMenuForRowKey === "function") {
+                    procView.openContextMenuForRowKey(row.rowKey);
+                }
+                continue;
+            }
+            if (kind === "process_action") {
+                if (procView && typeof procView.closeContextMenu === "function") procView.closeContextMenu();
+                root.syncUnifiedModel();
+                const row = root.findRowInModel(cmd.pid, cmd.name);
+                const targetPid = Number((row && row.pid) || cmd.pid || 0);
+                const act = String(cmd.menuAction || "");
+                if (act === "focus_window" && row) {
+                    root.focusSelectedWindow(row.rowKey);
+                } else if (act === "suspend" && targetPid > 1) {
+                    root.toggleSuspendPid(targetPid, false);
+                } else if (act === "resume" && targetPid > 1) {
+                    root.toggleSuspendPid(targetPid, true);
+                } else if (act === "efficiency" && targetPid > 1) {
+                    root.setEfficiencyMode(targetPid);
+                } else if (act === "priority" && targetPid > 1) {
+                    root.setProcessNice(targetPid, Number(cmd.nice || 0));
+                } else if (act === "end_task" && targetPid > 1) {
+                    root.endTaskImmediate(targetPid, "TERM");
+                } else if (act === "end_tree" && targetPid > 1) {
+                    const pids = (row && root.appTreePids[row.rowKey]) ? root.appTreePids[row.rowKey] : [targetPid];
+                    root.endTreeImmediate(pids);
+                }
             }
         }
     }
@@ -531,6 +669,17 @@ Item {
             visible: active
             Layout.fillWidth: true
             Layout.fillHeight: true
+            onLoaded: {
+                if (root._pendingPeakCmd && item && typeof item.applyPeakCommand === "function") {
+                    const pending = root._pendingPeakCmd;
+                    root._pendingPeakCmd = null;
+                    Qt.callLater(() => {
+                        if (focusLoader.item && typeof focusLoader.item.applyPeakCommand === "function") {
+                            focusLoader.item.applyPeakCommand(pending);
+                        }
+                    });
+                }
+            }
             sourceComponent: Component {
                 MonitorFocusView {
                     tm: root

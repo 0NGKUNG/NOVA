@@ -38,12 +38,28 @@ const CALENDAR_ACTIONS: &[&str] = &[
 const MONITOR_ACTIONS: &[&str] = &[
     "summary",
     "focus_metric",
+    "focus_peak",
     "set_range",
     "filter",
     "pause",
     "resume",
     "nvme_smart",
     "signal_process",
+    "list_processes",
+    "expand_process",
+    "inspect_process",
+    "open_menu",
+    "process_action",
+];
+
+const PROCESS_MENU_ACTIONS: &[&str] = &[
+    "focus_window",
+    "suspend",
+    "resume",
+    "efficiency",
+    "priority",
+    "end_task",
+    "end_tree",
 ];
 
 const PROTECTED_PROCS: &[&str] = &[
@@ -223,12 +239,71 @@ pub fn build_notch_action_payload(tool_name: &str, args: &Value) -> Result<Value
                     }
                 }
             }
+            if raw_action == "process_action" {
+                let menu_act = args
+                    .get("menu_action")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                if !PROCESS_MENU_ACTIONS.contains(&menu_act.as_str()) {
+                    return Err(format!(
+                        "Invalid menu_action '{menu_act}'. Valid: {}.",
+                        PROCESS_MENU_ACTIONS.join(", ")
+                    ));
+                }
+                if matches!(menu_act.as_str(), "end_task" | "end_tree")
+                    && args.get("confirm").and_then(Value::as_bool) != Some(true)
+                {
+                    return Err(
+                        "Ending a process or process tree requires confirm=true after asking the user."
+                            .into(),
+                    );
+                }
+                if matches!(menu_act.as_str(), "suspend" | "end_task" | "end_tree") {
+                    if let Some(pid) = args.get("pid").and_then(Value::as_i64) {
+                        if pid <= 1 {
+                            return Err("Refusing to act on PID <= 1.".into());
+                        }
+                    }
+                    if let Some(name) = args.get("name").and_then(Value::as_str) {
+                        if is_protected_process(name) {
+                            return Err(format!(
+                                "Protected system process '{name}' cannot be modified."
+                            ));
+                        }
+                    }
+                }
+                if menu_act == "priority" {
+                    let nice = args.get("nice").and_then(Value::as_i64).unwrap_or(0);
+                    if !(-10..=19).contains(&nice) {
+                        return Err("nice must be between -10 and 19.".into());
+                    }
+                }
+            }
             payload.insert("domain".into(), json!("monitor"));
             payload.insert("action".into(), json!(raw_action));
             copy_optional_fields(
                 args,
                 &mut payload,
-                &["metric", "range", "query", "pid", "name", "signal"],
+                &[
+                    "metric",
+                    "range",
+                    "query",
+                    "pid",
+                    "name",
+                    "signal",
+                    "sort",
+                    "limit",
+                    "peak_index",
+                    "step",
+                    "expanded",
+                    "clear",
+                    "close",
+                    "menu_action",
+                    "nice",
+                    "confirm",
+                ],
             );
         }
         "notch_utility" => match raw_action.as_str() {
@@ -480,5 +555,77 @@ mod tests {
         .unwrap();
         assert_eq!(cal_month["scope"], "month");
         assert_eq!(cal_month["month"], "2027-01");
+
+        let peak = build_notch_action_payload(
+            "notch_monitor",
+            &json!({ "action": "focus_peak", "metric": "gpu", "peak_index": 1, "range": "15m" }),
+        )
+        .unwrap();
+        assert_eq!(peak["domain"], "monitor");
+        assert_eq!(peak["action"], "focus_peak");
+        assert_eq!(peak["peak_index"], 1);
+        assert_eq!(peak["range"], "15m");
+
+        let procs = build_notch_action_payload(
+            "notch_monitor",
+            &json!({ "action": "list_processes", "sort": "ram", "limit": 8 }),
+        )
+        .unwrap();
+        assert_eq!(procs["sort"], "ram");
+        assert_eq!(procs["limit"], 8);
+
+        let exp = build_notch_action_payload(
+            "notch_monitor",
+            &json!({ "action": "expand_process", "name": "kitty", "expanded": true }),
+        )
+        .unwrap();
+        assert_eq!(exp["action"], "expand_process");
+        assert_eq!(exp["expanded"], true);
+
+        let menu = build_notch_action_payload(
+            "notch_monitor",
+            &json!({ "action": "open_menu", "name": "kitty" }),
+        )
+        .unwrap();
+        assert_eq!(menu["action"], "open_menu");
+
+        let prio = build_notch_action_payload(
+            "notch_monitor",
+            &json!({ "action": "process_action", "name": "kitty", "menu_action": "priority", "nice": 10 }),
+        )
+        .unwrap();
+        assert_eq!(prio["menu_action"], "priority");
+        assert_eq!(prio["nice"], 10);
+
+        let eff = build_notch_action_payload(
+            "notch_monitor",
+            &json!({ "action": "process_action", "name": "kitty", "menu_action": "efficiency" }),
+        )
+        .unwrap();
+        assert_eq!(eff["menu_action"], "efficiency");
+
+        assert!(build_notch_action_payload(
+            "notch_monitor",
+            &json!({ "action": "process_action", "name": "kitty", "menu_action": "end_task" }),
+        )
+        .is_err());
+
+        let end_ok = build_notch_action_payload(
+            "notch_monitor",
+            &json!({ "action": "process_action", "name": "kitty", "menu_action": "end_task", "confirm": true }),
+        )
+        .unwrap();
+        assert_eq!(end_ok["confirm"], true);
+
+        assert!(build_notch_action_payload(
+            "notch_monitor",
+            &json!({ "action": "process_action", "name": "Hyprland", "menu_action": "end_task", "confirm": true }),
+        )
+        .is_err());
+        assert!(build_notch_action_payload(
+            "notch_monitor",
+            &json!({ "action": "process_action", "name": "kitty", "menu_action": "priority", "nice": -20 }),
+        )
+        .is_err());
     }
 }

@@ -1,8 +1,10 @@
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import "../config"
 import "../utils/CalendarLogic.js" as CalLogic
+import "../modules/island/tasks/MonitorHistory.js" as MonHist
 import "."
 
 // Extracted IPC handler & state snapshot serializer for Hyprland keybindings.
@@ -590,7 +592,75 @@ QtObject {
             if (!IslandState.open || IslandState.activeTab !== "system") {
                 IslandState.openMode("system");
             }
-            return root._ok("system", action, p === "close" ? "Closed system panel" : ("Opened " + p + " panel"), { panel: p });
+            const extra = { panel: p };
+            if (p === "wifi") {
+                if (NetworkService.wifiEnabled && typeof NetworkService.requestWifiRescan === "function") {
+                    NetworkService.requestWifiRescan();
+                }
+                const nets = NetworkService.wifiNetworks || [];
+                const wifiList = [];
+                for (let i = 0; i < nets.length && wifiList.length < 15; i++) {
+                    const n = nets[i];
+                    if (!n) continue;
+                    wifiList.push({
+                        ssid: String(n.name || ""),
+                        signalPct: NetworkService.wifiSignalPercent(n),
+                        connected: !!n.connected,
+                        secured: NetworkService.wifiIsSecured(n),
+                        security: NetworkService.wifiSecurityLabel(n)
+                    });
+                }
+                extra.wifiEnabled = !!NetworkService.wifiEnabled;
+                extra.connectedSsid = String(NetworkService.wifiSsid || "");
+                extra.wifiNetworks = wifiList;
+                return root._ok(
+                    "system",
+                    action,
+                    "Opened wifi panel (" + wifiList.length + " network(s))",
+                    extra
+                );
+            }
+            if (p === "bluetooth") {
+                const devs = BluetoothService.btDevices || [];
+                const btList = [];
+                for (let i = 0; i < devs.length && btList.length < 15; i++) {
+                    const d = devs[i];
+                    if (!d) continue;
+                    btList.push({
+                        name: String(d.name || d.deviceName || ""),
+                        address: String(d.address || ""),
+                        connected: !!d.connected,
+                        paired: !!(d.paired || d.bonded)
+                    });
+                }
+                extra.btEnabled = !!BluetoothService.btEnabled;
+                extra.connectedName = String(BluetoothService.btConnectedName || "");
+                extra.btDevices = btList;
+                return root._ok(
+                    "system",
+                    action,
+                    "Opened bluetooth panel (" + btList.length + " device(s))",
+                    extra
+                );
+            }
+            if (p === "sound") {
+                const rawSinks = AudioService.audioSinks || [];
+                const sinks = [];
+                for (let i = 0; i < rawSinks.length && sinks.length < 10; i++) {
+                    const s = rawSinks[i];
+                    if (!s) continue;
+                    sinks.push({
+                        name: String(s.name || ""),
+                        label: String(s.label || s.description || s.name || ""),
+                        isDefault: String(s.name || "") === String(AudioService.defaultSinkName || "")
+                    });
+                }
+                extra.volumePercent = AudioService.volumePercent;
+                extra.audioMuted = !!AudioService.audioMuted;
+                extra.micMuted = !!AudioService.micMuted;
+                extra.audioSinks = sinks;
+            }
+            return root._ok("system", action, p === "close" ? "Closed system panel" : ("Opened " + p + " panel"), extra);
         }
         return root._err("Unknown system action '" + action + "'.");
     }
@@ -803,7 +873,262 @@ QtObject {
         return root._err("Unknown calendar action '" + action + "'.");
     }
 
+    function _resolveProcessTarget(args) {
+        const plist = TaskMonitor.processes || [];
+        const hasPid = args.pid !== undefined && args.pid !== null && !isNaN(Number(args.pid));
+        const wantPid = hasPid ? Math.floor(Number(args.pid)) : 0;
+        const nameQ = String(args.name || "").trim().toLowerCase();
+        if (wantPid <= 0 && !nameQ) return { error: "Provide pid or process name." };
+
+        let target = null;
+        if (wantPid > 0) {
+            for (let i = 0; i < plist.length; i++) {
+                if (plist[i] && Number(plist[i].pid) === wantPid) { target = plist[i]; break; }
+            }
+            if (!target) target = { pid: wantPid, comm: "", rssKb: 0, cpu: 0, gpu: 0, state: "S", ppid: 0 };
+        } else {
+            const exact = [];
+            const partial = [];
+            for (let i = 0; i < plist.length; i++) {
+                const p = plist[i];
+                if (!p) continue;
+                const c = String(p.comm || "").toLowerCase();
+                if (c === nameQ) exact.push(p);
+                else if (c.indexOf(nameQ) !== -1) partial.push(p);
+            }
+            const pool = exact.length > 0 ? exact : partial;
+            if (pool.length === 0) return { error: "No running process matching '" + args.name + "'." };
+            pool.sort((a, b) => Number(b.rssKb || 0) - Number(a.rssKb || 0));
+            target = pool[0];
+        }
+
+        const tPid = Number(target.pid || 0);
+        const children = [];
+        for (let i = 0; i < plist.length && children.length < 15; i++) {
+            const p = plist[i];
+            if (p && Number(p.ppid || 0) === tPid && Number(p.pid || 0) !== tPid) {
+                children.push({
+                    pid: Number(p.pid || 0),
+                    name: String(p.comm || ""),
+                    cpuPct: Number(p.cpu || 0),
+                    ramMb: Math.round(Number(p.rssKb || 0) / 1024),
+                    gpuPct: Number(p.gpu || 0),
+                    state: String(p.state || "S")
+                });
+            }
+        }
+        let hasWindow = false;
+        const wins = Hyprland.toplevels ? Hyprland.toplevels.values : [];
+        for (let i = 0; i < wins.length; i++) {
+            const ipc = (wins[i] && wins[i].lastIpcObject) ? wins[i].lastIpcObject : null;
+            if (ipc && Number(ipc.pid || 0) === tPid) { hasWindow = true; break; }
+        }
+        const avail = [];
+        if (hasWindow) avail.push("focus_window");
+        if (tPid > 0) {
+            avail.push(String(target.state || "") === "T" ? "resume" : "suspend");
+            avail.push("efficiency", "priority");
+        }
+        if (tPid > 1 && !root._isProtectedProc(target.comm)) {
+            avail.push("end_task", "end_tree");
+        }
+        return { target: target, children: children, hasWindow: hasWindow, availableActions: avail };
+    }
+
     function _dispatchMonitor(action, args) {
+        if (action === "focus_peak") {
+            const rawMetric = String(args.metric || "").trim().toLowerCase();
+            let m = rawMetric || String(IslandState.monitorFocusMetric || "cpu");
+            if (m === "overview" || !m) m = "cpu";
+            if (["cpu", "memory", "disk", "network", "gpu"].indexOf(m) === -1) {
+                return root._err("Invalid metric. Use: cpu, memory, disk, network, gpu.");
+            }
+            const r = String(args.range || "").trim().toLowerCase();
+            const validRange = (["3m", "15m", "1h", "24h"].indexOf(r) !== -1) ? r : "";
+            const peakIndex = Math.max(1, Math.min(3, Math.floor(Number(args.peak_index || 1))));
+            const step = String(args.step || "").trim().toLowerCase();
+
+            const meta = TaskMonitor.historyMeta || [];
+            const rawSpikes = MonHist.topSpikesForMetric(meta, m, 3) || [];
+            const spikesOut = [];
+            for (let i = 0; i < rawSpikes.length; i++) {
+                const sp = rawSpikes[i];
+                const snap = MonHist.findSnapshotForIndex(meta, sp.index);
+                const topArr = (snap && snap.snapEntry && snap.snapEntry.top && Array.isArray(snap.snapEntry.top[m]))
+                    ? snap.snapEntry.top[m].slice(0, 3)
+                    : [];
+                spikesOut.push({
+                    rank: i + 1,
+                    timeLabel: String(sp.timeLabel || ""),
+                    value: Number(sp.value || 0),
+                    topConsumers: topArr
+                });
+            }
+
+            IslandState.monitorFocusMetric = m;
+            if (validRange) IslandState.monitorRange = validRange;
+            IslandState.enqueueMonitorCommand({
+                kind: "focus_peak",
+                metric: m,
+                range: validRange,
+                peakIndex: peakIndex,
+                step: step
+            });
+            IslandState.openMode("apps");
+            const selected = (spikesOut.length >= peakIndex) ? spikesOut[peakIndex - 1] : null;
+            return root._ok(
+                "monitor",
+                action,
+                step === "clear"
+                    ? ("Cleared " + m + " peak pin")
+                    : (selected ? ("Pinned " + m + " peak #" + peakIndex + " (" + selected.value + " at " + selected.timeLabel + ")") : ("Focused " + m + " peak view")),
+                { metric: m, range: IslandState.monitorRange, step: step, peakIndex: peakIndex, selectedSpike: selected, spikes: spikesOut }
+            );
+        }
+        if (action === "list_processes") {
+            const sortKey = String(args.sort || "cpu").trim().toLowerCase();
+            const q = String(args.query || "").trim().toLowerCase();
+            const limit = Math.max(1, Math.min(25, Math.floor(Number(args.limit || 12))));
+            const plist = TaskMonitor.processes || [];
+            const childCountByPid = ({});
+            for (let i = 0; i < plist.length; i++) {
+                const pp = Number((plist[i] && plist[i].ppid) || 0);
+                if (pp > 0) childCountByPid[pp] = (childCountByPid[pp] || 0) + 1;
+            }
+            const winPids = ({});
+            const wins = Hyprland.toplevels ? Hyprland.toplevels.values : [];
+            for (let i = 0; i < wins.length; i++) {
+                const ipc = (wins[i] && wins[i].lastIpcObject) ? wins[i].lastIpcObject : null;
+                if (ipc && Number(ipc.pid || 0) > 0) winPids[Number(ipc.pid)] = true;
+            }
+            const filtered = [];
+            for (let i = 0; i < plist.length; i++) {
+                const p = plist[i];
+                if (!p) continue;
+                const nm = String(p.comm || "");
+                if (q && nm.toLowerCase().indexOf(q) === -1 && String(p.pid || "").indexOf(q) === -1) continue;
+                filtered.push(p);
+            }
+            filtered.sort((a, b) => {
+                if (sortKey === "ram") return Number(b.rssKb || 0) - Number(a.rssKb || 0);
+                if (sortKey === "disk") return (Number(b.diskReadBps || 0) + Number(b.diskWriteBps || 0)) - (Number(a.diskReadBps || 0) + Number(a.diskWriteBps || 0));
+                if (sortKey === "net") return (Number(b.netRxBps || 0) + Number(b.netTxBps || 0)) - (Number(a.netRxBps || 0) + Number(a.netTxBps || 0));
+                if (sortKey === "gpu") return Number(b.gpu || 0) - Number(a.gpu || 0);
+                if (sortKey === "name") return String(a.comm || "").localeCompare(String(b.comm || ""));
+                return Number(b.cpu || 0) - Number(a.cpu || 0);
+            });
+            const out = filtered.slice(0, limit).map(p => ({
+                pid: Number(p.pid || 0),
+                name: String(p.comm || ""),
+                isApp: !!winPids[Number(p.pid || 0)],
+                hasWindow: !!winPids[Number(p.pid || 0)],
+                childCount: Number(childCountByPid[Number(p.pid || 0)] || 0),
+                cpuPct: Number(p.cpu || 0),
+                ramMb: Math.round(Number(p.rssKb || 0) / 1024),
+                gpuPct: Number(p.gpu || 0),
+                state: String(p.state || "S")
+            }));
+            IslandState.monitorFocusMetric = "";
+            if (args.query !== undefined) IslandState.monitorFilterText = String(args.query || "").trim();
+            IslandState.enqueueMonitorCommand({ kind: "list_processes", sort: sortKey, query: args.query });
+            IslandState.openMode("apps");
+            return root._ok("monitor", action, out.length + " process(es) sorted by " + sortKey, { sort: sortKey, processes: out });
+        }
+        if (action === "expand_process") {
+            const res = root._resolveProcessTarget(args);
+            if (res.error) return root._err(res.error);
+            const t = res.target;
+            const expanded = (args.expanded === undefined || args.expanded === null) ? null : !!args.expanded;
+            IslandState.monitorFocusMetric = "";
+            IslandState.enqueueMonitorCommand({ kind: "expand_process", pid: Number(t.pid || 0), name: String(t.comm || ""), expanded: expanded });
+            IslandState.openMode("apps");
+            return root._ok(
+                "monitor",
+                action,
+                "Toggled expand for " + (t.comm || ("PID " + t.pid)) + " (" + res.children.length + " child proc(s))",
+                { pid: Number(t.pid || 0), name: String(t.comm || ""), childCount: res.children.length, children: res.children }
+            );
+        }
+        if (action === "inspect_process") {
+            if (args.clear === true) {
+                IslandState.enqueueMonitorCommand({ kind: "inspect_process", clear: true });
+                return root._ok("monitor", action, "Cleared process inspector", { cleared: true });
+            }
+            const res = root._resolveProcessTarget(args);
+            if (res.error) return root._err(res.error);
+            const t = res.target;
+            if (Number(t.pid || 0) > 0 && typeof TaskMonitor.inspectPid === "function") {
+                TaskMonitor.inspectPid(Number(t.pid));
+            }
+            IslandState.monitorFocusMetric = "";
+            IslandState.enqueueMonitorCommand({ kind: "inspect_process", pid: Number(t.pid || 0), name: String(t.comm || "") });
+            IslandState.openMode("apps");
+            return root._ok(
+                "monitor",
+                action,
+                "Inspecting " + (t.comm || ("PID " + t.pid)),
+                {
+                    pid: Number(t.pid || 0),
+                    name: String(t.comm || ""),
+                    cpuPct: Number(t.cpu || 0),
+                    ramMb: Math.round(Number(t.rssKb || 0) / 1024),
+                    gpuPct: Number(t.gpu || 0),
+                    state: String(t.state || "S"),
+                    hasWindow: res.hasWindow,
+                    childCount: res.children.length,
+                    availableActions: res.availableActions
+                }
+            );
+        }
+        if (action === "open_menu") {
+            if (args.close === true) {
+                IslandState.enqueueMonitorCommand({ kind: "open_menu", close: true });
+                return root._ok("monitor", action, "Closed process menu", { closed: true });
+            }
+            const res = root._resolveProcessTarget(args);
+            if (res.error) return root._err(res.error);
+            const t = res.target;
+            IslandState.monitorFocusMetric = "";
+            IslandState.enqueueMonitorCommand({ kind: "open_menu", pid: Number(t.pid || 0), name: String(t.comm || "") });
+            IslandState.openMode("apps");
+            return root._ok(
+                "monitor",
+                action,
+                "Opened menu for " + (t.comm || ("PID " + t.pid)),
+                { pid: Number(t.pid || 0), name: String(t.comm || ""), hasWindow: res.hasWindow, state: String(t.state || "S"), availableActions: res.availableActions }
+            );
+        }
+        if (action === "process_action") {
+            const act = String(args.menu_action || "").trim().toLowerCase();
+            if (["focus_window", "suspend", "resume", "efficiency", "priority", "end_task", "end_tree"].indexOf(act) === -1) {
+                return root._err("Invalid menu_action. Use: focus_window, suspend, resume, efficiency, priority, end_task, end_tree.");
+            }
+            if ((act === "end_task" || act === "end_tree") && args.confirm !== true) {
+                return root._err("Pass confirm=true after asking the user before ending a process or tree.", { requiresConfirmation: true });
+            }
+            const res = root._resolveProcessTarget(args);
+            if (res.error) return root._err(res.error);
+            const t = res.target;
+            const pid = Number(t.pid || 0);
+            if ((act === "suspend" || act === "end_task" || act === "end_tree") && (pid <= 1 || root._isProtectedProc(t.comm))) {
+                return root._err("Protected system process '" + (t.comm || pid) + "' cannot be modified.");
+            }
+            const niceVal = Math.max(-10, Math.min(19, Math.floor(Number(args.nice || 0))));
+            IslandState.enqueueMonitorCommand({
+                kind: "process_action",
+                pid: pid,
+                name: String(t.comm || ""),
+                menuAction: act,
+                nice: niceVal
+            });
+            IslandState.openMode("apps");
+            return root._ok(
+                "monitor",
+                action,
+                "Triggered " + act + " on " + (t.comm || ("PID " + pid)),
+                { pid: pid, name: String(t.comm || ""), menuAction: act, nice: niceVal }
+            );
+        }
         if (action === "summary") {
             const plist = TaskMonitor.processes || [];
             const topCpu = plist.slice().sort((a, b) => Number(b.cpu || 0) - Number(a.cpu || 0)).slice(0, 5).map(p => ({
