@@ -274,8 +274,9 @@ function buildUnifiedRows(opts) {
     apps.sort(function(a, b) { return cmpRows(a.row, b.row, sortBy, sortAsc); });
     var allApps = apps.concat(trayRows);
 
-    // 3. Background processes (excluding window-owned PIDs when unfiltered)
-    var bg = [];
+    // 3. Background processes (excluding window-owned PIDs when unfiltered), grouped by comm
+    var bgByComm = {};
+    var bgCommOrder = [];
     var bgCpu = 0, bgRam = 0, bgDisk = 0, bgNet = 0, bgGpu = 0;
     for (var k = 0; k < srcProcs.length; k++) {
         var pr = srcProcs[k];
@@ -286,17 +287,18 @@ function buildUnifiedRows(opts) {
         var pRx = numOr(pr.netRxBps, 0);
         var pTx = numOr(pr.netTxBps, 0);
         var pNet = pRx + pTx;
+        var comm = String(pr.comm || "process");
         bgCpu += numOr(pr.cpu, 0);
         bgRam += numOr(pr.rssKb, 0);
         bgDisk += pDisk;
         bgNet += pNet;
         bgGpu += numOr(pr.gpu, 0);
-        bg.push(makeRow({
+        var member = makeRow({
             rowKey: "proc:" + String(pr.pid),
             rowKind: "proc",
             pid: pr.pid,
             state: pr.state || "S",
-            comm: pr.comm || "process",
+            comm: comm,
             anomaly: anomalies[String(pr.pid)] || "",
             cpu: numOr(pr.cpu, 0),
             rssKb: numOr(pr.rssKb, 0),
@@ -306,10 +308,62 @@ function buildUnifiedRows(opts) {
             netTxBps: pTx,
             gpu: numOr(pr.gpu, 0),
             vramKb: numOr(pr.vramKb, 0)
-        }));
+        });
+        if (!bgByComm[comm]) {
+            bgByComm[comm] = [];
+            bgCommOrder.push(comm);
+        }
+        bgByComm[comm].push(member);
     }
-    bg.sort(function(a, b) { return cmpRows(a, b, sortBy, sortAsc); });
-    var trimmedBg = bg.slice(0, 75);
+
+    var bgGroups = [];
+    for (var gi = 0; gi < bgCommOrder.length; gi++) {
+        var gComm = bgCommOrder[gi];
+        var members = bgByComm[gComm];
+        members.sort(function(a, b) { return cmpRows(a, b, sortBy, sortAsc); });
+        if (members.length === 1) {
+            bgGroups.push({ row: members[0], children: [] });
+        } else {
+            var sumCpu = 0, sumRssKb = 0, sumDiskBps = 0, sumNetRxBps = 0, sumNetTxBps = 0, sumGpu = 0, sumVramKb = 0;
+            var groupPids = [];
+            for (var mi = 0; mi < members.length; mi++) {
+                var mb = members[mi];
+                groupPids.push(mb.pid);
+                sumCpu += numOr(mb.cpu, 0);
+                sumRssKb += numOr(mb.rssKb, 0);
+                sumDiskBps += numOr(mb.diskBps, 0);
+                sumNetRxBps += numOr(mb.netRxBps, 0);
+                sumNetTxBps += numOr(mb.netTxBps, 0);
+                sumGpu += numOr(mb.gpu, 0);
+                sumVramKb += numOr(mb.vramKb, 0);
+            }
+            var gk = "procgrp:" + gComm;
+            treePids[gk] = groupPids;
+            bgGroups.push({
+                row: makeRow({
+                    rowKey: gk,
+                    rowKind: "proc",
+                    hasKids: true,
+                    treeCount: members.length,
+                    pid: members[0].pid,
+                    state: members[0].state,
+                    comm: gComm,
+                    anomaly: pickAnomaly(groupPids),
+                    cpu: sumCpu,
+                    rssKb: sumRssKb,
+                    diskBps: sumDiskBps,
+                    netBps: sumNetRxBps + sumNetTxBps,
+                    netRxBps: sumNetRxBps,
+                    netTxBps: sumNetTxBps,
+                    gpu: sumGpu,
+                    vramKb: sumVramKb
+                }),
+                children: members
+            });
+        }
+    }
+    bgGroups.sort(function(a, b) { return cmpRows(a.row, b.row, sortBy, sortAsc); });
+    var trimmedBg = bgGroups.slice(0, 75);
 
     var rows = [];
     if (allApps.length > 0) {
@@ -358,7 +412,7 @@ function buildUnifiedRows(opts) {
             rowKey: "sec:BACKGROUND",
             rowKind: "section",
             title: "Background processes",
-            sectionCount: bg.length,
+            sectionCount: bgGroups.length,
             cpu: Math.min(100, bgCpu),
             rssKb: bgRam,
             diskBps: bgDisk,
@@ -366,7 +420,31 @@ function buildUnifiedRows(opts) {
             gpu: Math.min(100, bgGpu)
         }));
         if (groupBgOpen) {
-            for (var bi = 0; bi < trimmedBg.length; bi++) rows.push(trimmedBg[bi]);
+            for (var bi = 0; bi < trimmedBg.length; bi++) {
+                var bgEntry = trimmedBg[bi];
+                rows.push(bgEntry.row);
+                if (bgEntry.children.length > 1 && expandedAppPids["bg:" + bgEntry.row.comm]) {
+                    for (var bci = 0; bci < bgEntry.children.length; bci++) {
+                        var bch = bgEntry.children[bci];
+                        rows.push(makeRow({
+                            rowKey: "procchild:" + bgEntry.row.comm + ":" + String(bch.pid),
+                            rowKind: "child",
+                            pid: bch.pid,
+                            state: bch.state || "S",
+                            comm: bch.comm || "process",
+                            anomaly: bch.anomaly || "",
+                            cpu: numOr(bch.cpu, 0),
+                            rssKb: numOr(bch.rssKb, 0),
+                            diskBps: numOr(bch.diskBps, 0),
+                            netBps: numOr(bch.netBps, 0),
+                            netRxBps: numOr(bch.netRxBps, 0),
+                            netTxBps: numOr(bch.netTxBps, 0),
+                            gpu: numOr(bch.gpu, 0),
+                            vramKb: numOr(bch.vramKb, 0)
+                        }));
+                    }
+                }
+            }
         }
     }
 

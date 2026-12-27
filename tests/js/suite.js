@@ -320,6 +320,37 @@ function runAll(mods) {
     assert(filtered.rows.some(function(r) { return r.rowKey === "win:1"; }), "TaskModelBuilder filter keeps matching window");
     assert(!filtered.rows.some(function(r) { return r.rowKey === "proc:300"; }), "TaskModelBuilder filter drops non-matching proc");
 
+    var dupProcs = [
+        { pid: 694, comm: "dbus-broker", cpu: 0.2, rssKb: 4000, diskReadBps: 0, diskWriteBps: 0, netRxBps: 0, netTxBps: 0, gpu: 0 },
+        { pid: 951, comm: "dbus-broker", cpu: 0.5, rssKb: 3000, diskReadBps: 0, diskWriteBps: 0, netRxBps: 0, netTxBps: 0, gpu: 0 },
+        { pid: 1158, comm: "dbus-broker", cpu: 0.1, rssKb: 2500, diskReadBps: 0, diskWriteBps: 0, netRxBps: 0, netTxBps: 0, gpu: 0 }
+    ];
+    var grouped = TM.buildUnifiedRows({
+        windows: [], trays: [], processes: dupProcs, pidTreeStats: {},
+        expandedAppPids: {}, groupAppsOpen: true, groupBgOpen: true,
+        filterText: "", sortBy: "ram", sortAsc: false, selectedRowKey: ""
+    });
+    var grpRow = grouped.rows.filter(function(r) { return r.rowKey === "procgrp:dbus-broker"; })[0];
+    assert(!!grpRow && grpRow.hasKids && grpRow.treeCount === 3, "TaskModelBuilder groups same-name bg procs");
+    assertEq(grpRow ? grpRow.rssKb : 0, 9500, "TaskModelBuilder sums rssKb across grouped bg procs");
+    assert(Math.abs((grpRow ? grpRow.cpu : 0) - 0.8) < 0.001, "TaskModelBuilder sums cpu across grouped bg procs");
+
+    var expandedBg = TM.buildUnifiedRows({
+        windows: [], trays: [], processes: dupProcs, pidTreeStats: {},
+        expandedAppPids: { "bg:dbus-broker": true }, groupAppsOpen: true, groupBgOpen: true,
+        filterText: "", sortBy: "ram", sortAsc: false, selectedRowKey: ""
+    });
+    assert(expandedBg.rows.some(function(r) { return r.rowKey === "procchild:dbus-broker:694"; }), "TaskModelBuilder expands bg child 694");
+    assert(expandedBg.rows.some(function(r) { return r.rowKey === "procchild:dbus-broker:951"; }), "TaskModelBuilder expands bg child 951");
+    assert(expandedBg.rows.some(function(r) { return r.rowKey === "procchild:dbus-broker:1158"; }), "TaskModelBuilder expands bg child 1158");
+
+    var singlePid = TM.buildUnifiedRows({
+        windows: [], trays: [], processes: dupProcs, pidTreeStats: {},
+        expandedAppPids: {}, groupAppsOpen: true, groupBgOpen: true,
+        filterText: "951", sortBy: "ram", sortAsc: false, selectedRowKey: ""
+    });
+    assert(singlePid.rows.some(function(r) { return r.rowKey === "proc:951"; }), "TaskModelBuilder ungroups single PID filter match");
+
     // ---- 7. AgentKeyRouter ----
     var KR = mods.AgentKeyRouter;
     assertEq(KR.routeComposerKey({ key: "2", ctrl: true }).action, "select_session_index", "KeyRouter Ctrl+2");
