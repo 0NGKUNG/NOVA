@@ -185,12 +185,33 @@ QtObject {
             for (let i = 0; i < list.length && sessions.length < 8; i++) {
                 const s = list[i];
                 if (!s || !s.createdByNova) continue;
+                let lastReply = String(s.latestOutput || "").trim();
+                if (!lastReply && Array.isArray(s.turns) && s.turns.length > 0) {
+                    const lastTurn = s.turns[s.turns.length - 1];
+                    if (lastTurn && lastTurn.assistantOutput) {
+                        lastReply = String(lastTurn.assistantOutput || "").trim();
+                    }
+                }
                 sessions.push({
                     id: String(s.conversationId || ""),
                     title: root.clipText(s.title || s.prompt || s.name || "", 100),
                     workspace: String(s.workspacePath || ""),
                     status: String(s.status || ""),
+                    phase: String(s.phase || ""),
+                    model: String(s.runtimeModel || s.modelName || ""),
+                    lastError: s.lastError ? root.clipText(s.lastError, 160) : "",
+                    lastReply: lastReply ? root.clipText(lastReply, 600) : "",
                     bgRunning: !!s.bgRunning
+                });
+            }
+            const rawModels = AgentService.agyModels || [];
+            const availModels = [];
+            for (let i = 0; i < rawModels.length && availModels.length < 12; i++) {
+                const m = rawModels[i];
+                if (!m || !m.id) continue;
+                availModels.push({
+                    id: String(m.id || ""),
+                    label: String(m.label || m.name || m.id || "")
                 });
             }
             const apprs = (MissionControlService.pendingApprovals || []).slice(0, 5).map(a => ({
@@ -206,6 +227,8 @@ QtObject {
             });
             return {
                 activeSessionCount: MissionControlService.activeSessionCount,
+                selectedModelId: String(AgentService.selectedModelId || ""),
+                availableModels: availModels,
                 sessions: sessions,
                 pendingApprovals: apprs,
                 pendingQuestions: qs
@@ -1363,6 +1386,92 @@ QtObject {
             ChatService.selectThread(String(target.id));
             if (args.open === true) IslandState.openMode("chat");
             return root._ok("agent_chat", action, "Switched chat to " + String(target.title || target.id), { id: String(target.id) });
+        }
+        if (action === "set_agent_model") {
+            const qRaw = String(args.model || "").trim();
+            const qLow = qRaw.toLowerCase();
+            if (!qLow) return root._err("Provide a model name or id (e.g. helium, neon, carbon, orchestrator).");
+            const models = AgentService.agyModels || [];
+            let match = null;
+            for (let i = 0; i < models.length; i++) {
+                const m = models[i];
+                if (!m || !m.id) continue;
+                const mid = String(m.id).toLowerCase();
+                const mlbl = String(m.label || m.name || "").toLowerCase();
+                if (mid === qLow) { match = m; break; }
+                if (!match && (mid.indexOf(qLow) !== -1 || mlbl.indexOf(qLow) !== -1)) match = m;
+            }
+            if (!match) {
+                const avail = models.slice(0, 12).map(m => ({ id: String(m.id || ""), label: String(m.label || m.name || m.id || "") }));
+                return root._err("No matching agent model for '" + qRaw + "'.", { availableModels: avail });
+            }
+            AgentService.selectModel(String(match.id));
+            if (args.open === true) IslandState.openMode("agents");
+            return root._ok(
+                "agent_chat",
+                action,
+                "Agent model: " + String(match.label || match.id),
+                { id: String(match.id), label: String(match.label || match.name || match.id) }
+            );
+        }
+        if (action === "close_chat_tab") {
+            const threads = ChatService.chatThreads || [];
+            if (args.all === true) {
+                const hidden = ChatService.hiddenChatTabIds || ({});
+                let closed = 0;
+                for (let i = 0; i < threads.length; i++) {
+                    const th = threads[i];
+                    if (th && th.id && !hidden[th.id]) {
+                        ChatService.closeChatTab(String(th.id));
+                        closed += 1;
+                    }
+                }
+                return root._ok("agent_chat", action, "Closed " + closed + " chat tab(s) (saved in History)", { closedCount: closed });
+            }
+            const id = String(args.id || "").trim();
+            const titleQ = String(args.title || "").trim().toLowerCase();
+            let target = null;
+            if (id || titleQ) {
+                for (let i = 0; i < threads.length; i++) {
+                    const th = threads[i];
+                    if (!th) continue;
+                    if (id && String(th.id) === id) { target = th; break; }
+                    if (titleQ && String(th.title || "").toLowerCase().indexOf(titleQ) !== -1) { target = th; break; }
+                }
+                if (!target) return root._err("No matching chat tab found.");
+            } else {
+                target = ChatService.activeThread;
+            }
+            if (!target || !target.id || target.id === "draft-thread") {
+                return root._err("No active chat tab to close.");
+            }
+            ChatService.closeChatTab(String(target.id));
+            return root._ok("agent_chat", action, "Closed chat tab: " + String(target.title || target.id), { id: String(target.id) });
+        }
+        if (action === "delete_chat") {
+            if (args.confirm !== true) {
+                return root._err("Pass confirm=true after asking the user before deleting a chat.", { requiresConfirmation: true });
+            }
+            const id = String(args.id || "").trim();
+            const titleQ = String(args.title || "").trim().toLowerCase();
+            const threads = ChatService.chatThreads || [];
+            let target = null;
+            if (id || titleQ) {
+                for (let i = 0; i < threads.length; i++) {
+                    const th = threads[i];
+                    if (!th) continue;
+                    if (id && String(th.id) === id) { target = th; break; }
+                    if (titleQ && String(th.title || "").toLowerCase().indexOf(titleQ) !== -1) { target = th; break; }
+                }
+                if (!target) return root._err("No matching chat thread found.");
+            } else {
+                target = ChatService.activeThread;
+            }
+            if (!target || !target.id || target.id === "draft-thread") {
+                return root._err("No active chat thread to delete.");
+            }
+            ChatService.deleteThread(String(target.id));
+            return root._ok("agent_chat", action, "Deleted chat: " + String(target.title || target.id), { id: String(target.id) });
         }
         return root._err("Unknown agent_chat action '" + action + "'.");
     }

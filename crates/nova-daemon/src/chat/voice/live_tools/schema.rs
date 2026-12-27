@@ -39,7 +39,8 @@ pub fn live_tool_system_hint() -> &'static str {
         "'แท็บโฟกัส/ระบบ/มอนิเตอร์/แชท/เอเจนต์/คลิป' -> control_notch(switch, page=...) ('มอนิเตอร์/monitor' -> page='apps', NOT system! NEVER zen_browser for Notch tabs!). ",
         "Memory rule: when user says 'มาร์คไว้/จำไว้/บันทึกไว้' (mark/remember/save a note or TODO idea), ALWAYS call remember_fact silently first — never say saved without calling remember_fact! ",
         "System panels: 'กดปุ่ม Wi-Fi/Bluetooth/Sound/Display/Notifs' -> notch_system(action='open_panel', panel='wifi'|'bluetooth'|'sound'|'display'|'notifs'|'close') — returns live Wi-Fi SSIDs, BT devices, and audio sinks. ",
-        "Monitor: notch_monitor supports summary, focus_metric, focus_peak (pin spike 1-3 or step prev/next/clear), set_range, filter, pause/resume, nvme_smart, list_processes, expand_process, inspect_process, open_menu, and process_action (ask user before end_task/end_tree with confirm=true). ",
+        "Monitor: notch_monitor supports summary, focus_metric, focus_peak (pin spike 1-3 or step prev/next/clear), set_range, filter, pause/resume, nvme_smart, list_processes, expand_process (on Monitor tab, 'expand/ขยาย <app>' = expand_process, NOT hypr_window fullscreen!), inspect_process, open_menu, and process_action (ask before end_task/end_tree confirm=true). ",
+        "Agents & Chat: get_notch_state(page='agents') returns AGY lastReply & models; notch_utility(set_agent_model, model=...) switches Agent model; close_chat_tab(all=true) closes chat tabs into History; delete_chat needs confirm=true. ",
         "GUI clicking/typing: YES, you CAN click, scroll, type, and send hotkeys inside Zen web pages or any app — call see_screen first to inspect coordinates, then computer_use(click/scroll/type_text/hotkey) (sensitive clicks ask Notch approval; NEVER claim you have no permission to click!). ",
         "Other routing: notch_system (volume/mute/brightness/toggles/panels); zen_browser (URLs/search/browser tabs/close_tab/bookmarks/history); dev_apps (media play/pause/seek/info, IDE/Kitty); ",
         "see_screen (default target='screen'; ONLY when asked to look at the screen); ",
@@ -121,7 +122,8 @@ pub fn live_function_declarations() -> Vec<Value> {
                 "type": "OBJECT",
                 "properties": {
                     "project": { "type": "STRING", "description": "Folder in ~/Projects." },
-                    "prompt": { "type": "STRING", "description": "Task prompt." }
+                    "prompt": { "type": "STRING", "description": "Task prompt." },
+                    "model": { "type": "STRING", "description": "Optional alias: helium, neon, carbon, hydrogen, orchestrator." }
                 },
                 "required": ["prompt"]
             }
@@ -205,7 +207,7 @@ pub fn live_function_declarations() -> Vec<Value> {
         json!({
             "name": "notch_focus",
             "behavior": "BLOCKING",
-            "description": "Pomodoro Focus timer control.",
+            "description": "Pomodoro timer (focus=25m, short=5m, long=15m).",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
@@ -278,23 +280,25 @@ pub fn live_function_declarations() -> Vec<Value> {
         json!({
             "name": "notch_utility",
             "behavior": "BLOCKING",
-            "description": "Clipboard, Search/calc, and Agent/Chat actions. Ask before clip_clear (confirm=true).",
+            "description": "Clipboard, calc/search, Agent/Chat (set_agent_model, close_chat_tab, delete_chat confirm=true; clip_clear confirm=true).",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
                     "action": {
                         "type": "STRING",
-                        "enum": ["clip_list", "clip_search", "clip_copy", "clip_pin", "clip_delete", "clip_clear", "calc", "search_query", "search_run", "approve", "deny", "skip_question", "new_chat", "new_agent", "switch_chat"]
+                        "enum": ["clip_list", "clip_search", "clip_copy", "clip_pin", "clip_delete", "clip_clear", "calc", "search_query", "search_run", "approve", "deny", "skip_question", "new_chat", "new_agent", "switch_chat", "set_agent_model", "close_chat_tab", "delete_chat"]
                     },
                     "query": { "type": "STRING" },
                     "filter": { "type": "STRING", "enum": ["all", "pinned", "images", "text"] },
                     "index": { "type": "INTEGER", "description": "0-based." },
                     "id": { "type": "STRING" },
                     "title": { "type": "STRING" },
+                    "model": { "type": "STRING" },
+                    "all": { "type": "BOOLEAN" },
                     "expression": { "type": "STRING" },
                     "limit": { "type": "INTEGER" },
                     "open": { "type": "BOOLEAN" },
-                    "confirm": { "type": "BOOLEAN", "description": "Required for clip_clear." }
+                    "confirm": { "type": "BOOLEAN" }
                 },
                 "required": ["action"]
             }

@@ -460,6 +460,21 @@ pub(super) fn exec_system_tool(
                 };
             }
             let project = call.args.get("project").and_then(Value::as_str);
+            let raw_model = call
+                .args
+                .get("model")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let resolved_model: Option<String> =
+                raw_model.map(|m| match m.to_ascii_lowercase().as_str() {
+                    "helium" => "gemini-helium-high".to_string(),
+                    "neon" => "gemini-4-neon-high".to_string(),
+                    "carbon" => "gemini-carbon-high".to_string(),
+                    "hydrogen" => "gemini-hydrogen-high".to_string(),
+                    "orchestrator" => "gemini-pro-orchestrator".to_string(),
+                    _ => m.to_string(),
+                });
             let dir = match resolve_project_dir_in_home(project) {
                 Ok(d) => d,
                 Err(e) => {
@@ -481,7 +496,7 @@ pub(super) fn exec_system_tool(
                 workspace_path: &dir_str,
                 conversation_id: None,
                 prompt,
-                model: None,
+                model: resolved_model.as_deref(),
                 effort: None,
                 requested_provider: Some("agy"),
                 requested_permission_preset: None,

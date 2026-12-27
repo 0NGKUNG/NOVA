@@ -353,14 +353,27 @@ pub fn build_notch_action_payload(tool_name: &str, args: &Value) -> Result<Value
                 payload.insert("action".into(), json!("run"));
                 copy_optional_fields(args, &mut payload, &["query"]);
             }
-            "approve" | "deny" | "skip_question" | "new_chat" | "new_agent" | "switch_chat" => {
+            "approve" | "deny" | "skip_question" | "new_chat" | "new_agent" | "switch_chat"
+            | "set_agent_model" | "close_chat_tab" => {
                 payload.insert("domain".into(), json!("agent_chat"));
                 payload.insert("action".into(), json!(raw_action));
-                copy_optional_fields(args, &mut payload, &["id", "title", "open"]);
+                copy_optional_fields(args, &mut payload, &["id", "title", "model", "all", "open"]);
+            }
+            "delete_chat" => {
+                if args.get("confirm").and_then(Value::as_bool) != Some(true) {
+                    return Err(
+                        "Deleting a chat thread requires confirm=true after asking the user."
+                            .into(),
+                    );
+                }
+                payload.insert("domain".into(), json!("agent_chat"));
+                payload.insert("action".into(), json!("delete_chat"));
+                copy_optional_fields(args, &mut payload, &["id", "title"]);
+                payload.insert("confirm".into(), json!(true));
             }
             other => {
                 return Err(format!(
-                    "Invalid notch_utility action '{other}'. Valid: clip_list, clip_search, clip_copy, clip_pin, clip_delete, clip_clear, calc, search_query, search_run, approve, deny, skip_question, new_chat, new_agent, switch_chat."
+                    "Invalid notch_utility action '{other}'. Valid: clip_list, clip_search, clip_copy, clip_pin, clip_delete, clip_clear, calc, search_query, search_run, approve, deny, skip_question, new_chat, new_agent, switch_chat, set_agent_model, close_chat_tab, delete_chat."
                 ));
             }
         },
@@ -627,5 +640,34 @@ mod tests {
             &json!({ "action": "process_action", "name": "kitty", "menu_action": "priority", "nice": -20 }),
         )
         .is_err());
+
+        let set_model = build_notch_action_payload(
+            "notch_utility",
+            &json!({ "action": "set_agent_model", "model": "helium", "open": true }),
+        )
+        .unwrap();
+        assert_eq!(set_model["domain"], "agent_chat");
+        assert_eq!(set_model["action"], "set_agent_model");
+        assert_eq!(set_model["model"], "helium");
+
+        let close_tabs = build_notch_action_payload(
+            "notch_utility",
+            &json!({ "action": "close_chat_tab", "all": true }),
+        )
+        .unwrap();
+        assert_eq!(close_tabs["action"], "close_chat_tab");
+        assert_eq!(close_tabs["all"], true);
+
+        assert!(build_notch_action_payload(
+            "notch_utility",
+            &json!({ "action": "delete_chat", "title": "Old" }),
+        )
+        .is_err());
+        let del_ok = build_notch_action_payload(
+            "notch_utility",
+            &json!({ "action": "delete_chat", "title": "Old", "confirm": true }),
+        )
+        .unwrap();
+        assert_eq!(del_ok["confirm"], true);
     }
 }

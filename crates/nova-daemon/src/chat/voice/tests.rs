@@ -1015,3 +1015,36 @@ fn extracts_startup_speech_with_preroll_and_skips_pure_silence() {
     assert_eq!(send3.len(), 2);
     assert!(pre3.is_empty());
 }
+
+#[test]
+fn parses_session_resumption_update_frames() {
+    let ok_frame = json!({
+        "sessionResumptionUpdate": {
+            "newHandle": "handle-abc-123",
+            "resumable": true
+        }
+    })
+    .to_string();
+    assert_eq!(
+        parse_live_server_message(&ok_frame),
+        vec![ParsedLiveEvent::SessionResumption {
+            handle: Some("handle-abc-123".to_string()),
+            resumable: true,
+        }]
+    );
+
+    let non_resumable = json!({
+        "sessionResumptionUpdate": {
+            "newHandle": "",
+            "resumable": false
+        }
+    })
+    .to_string();
+    assert_eq!(
+        parse_live_server_message(&non_resumable),
+        vec![ParsedLiveEvent::SessionResumption {
+            handle: None,
+            resumable: false,
+        }]
+    );
+}

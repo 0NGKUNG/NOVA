@@ -46,6 +46,10 @@ pub enum ParsedLiveEvent {
     TurnComplete,
     Usage(Value),
     GoAway(Option<String>),
+    SessionResumption {
+        handle: Option<String>,
+        resumable: bool,
+    },
 }
 
 /// Pure parser for `BidiGenerateContentServerMessage` JSON frames.
@@ -65,6 +69,20 @@ pub fn parse_live_server_message(raw: &str) -> Vec<ParsedLiveEvent> {
             .and_then(Value::as_str)
             .map(str::to_string);
         events.push(ParsedLiveEvent::GoAway(time_left));
+    }
+
+    if let Some(sr) = val.get("sessionResumptionUpdate") {
+        let resumable = sr
+            .get("resumable")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let handle = sr
+            .get("newHandle")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        events.push(ParsedLiveEvent::SessionResumption { handle, resumable });
     }
 
     if let Some(usage) = val.get("usageMetadata") {
@@ -715,6 +733,12 @@ pub fn spawn_live_session(
         let mut usage_cached_sum: u64 = 0;
         let mut usage_response_sum: u64 = 0;
         let mut last_usage: Option<Value> = None;
+        // Seamless auto-reconnect state (keeps pw-record & pw-play alive across GoAway / drops).
+        const MAX_AUTO_RECONNECTS: u8 = 6;
+        let mut resumption_handle: Option<String> = None;
+        let mut pending_go_away_reconnect = false;
+        let mut reconnect_count: u8 = 0;
+        let mut should_reconnect_now = false;
 
         // Flush any speech captured during the WebSocket handshake immediately so the first words aren't clipped.
         if !startup_chunks.is_empty() {
@@ -1082,22 +1106,61 @@ pub fn spawn_live_session(
                         Some(Ok(Message::Text(txt))) => Some(txt),
                         Some(Ok(Message::Binary(bin))) => String::from_utf8(bin).ok(),
                         Some(Ok(Message::Close(cf))) => {
-                            if let Some(frame) = cf {
-                                let code_u16: u16 = frame.code.into();
-                                if code_u16 != 1000 && !frame.reason.is_empty() {
-                                    end_error = Some(format!(
-                                        "Live closed ({code_u16}): {}",
-                                        frame.reason
-                                    ));
+                            let (code_u16, reason) = match cf {
+                                Some(frame) => {
+                                    let c: u16 = frame.code.into();
+                                    (c, frame.reason.to_string())
                                 }
+                                None => (0, String::new()),
+                            };
+                            eprintln!(
+                                "[nova-live] ws closed code={code_u16} reason={reason} has_handle={}",
+                                resumption_handle.is_some()
+                            );
+                            if pending_post_action.is_none()
+                                && resumption_handle.is_some()
+                                && reconnect_count < MAX_AUTO_RECONNECTS
+                            {
+                                should_reconnect_now = true;
+                                None
+                            } else {
+                                if code_u16 != 1000 && !reason.is_empty() {
+                                    end_error = Some(format!("Live closed ({code_u16}): {reason}"));
+                                }
+                                break;
                             }
-                            break;
                         }
                         Some(Err(e)) => {
-                            end_error = Some(format!("Live WebSocket error: {e}"));
-                            break;
+                            eprintln!(
+                                "[nova-live] ws error={e} has_handle={}",
+                                resumption_handle.is_some()
+                            );
+                            if pending_post_action.is_none()
+                                && resumption_handle.is_some()
+                                && reconnect_count < MAX_AUTO_RECONNECTS
+                            {
+                                should_reconnect_now = true;
+                                None
+                            } else {
+                                end_error = Some(format!("Live WebSocket error: {e}"));
+                                break;
+                            }
                         }
-                        None => break,
+                        None => {
+                            eprintln!(
+                                "[nova-live] ws stream ended has_handle={}",
+                                resumption_handle.is_some()
+                            );
+                            if pending_post_action.is_none()
+                                && resumption_handle.is_some()
+                                && reconnect_count < MAX_AUTO_RECONNECTS
+                            {
+                                should_reconnect_now = true;
+                                None
+                            } else {
+                                break;
+                            }
+                        }
                         _ => None,
                     };
 
@@ -1267,6 +1330,11 @@ pub fn spawn_live_session(
                                     flush_buffers(&mut cur_user_buf, &mut cur_model_buf, &mut transcript_log);
                                     if pending_post_action.is_some() {
                                         post_action_turn_done = true;
+                                    } else if pending_go_away_reconnect
+                                        && resumption_handle.is_some()
+                                        && reconnect_count < MAX_AUTO_RECONNECTS
+                                    {
+                                        should_reconnect_now = true;
                                     }
                                     emit_live_event(&core, json!({
                                         "type": "voice_live",
@@ -1300,6 +1368,11 @@ pub fn spawn_live_session(
                                     );
                                 }
                                 ParsedLiveEvent::GoAway(left) => {
+                                    eprintln!(
+                                        "[nova-live] goAway timeLeft={left:?} has_handle={}",
+                                        resumption_handle.is_some()
+                                    );
+                                    pending_go_away_reconnect = true;
                                     emit_live_event(&core, json!({
                                         "type": "voice_live",
                                         "event": "go_away",
@@ -1307,10 +1380,54 @@ pub fn spawn_live_session(
                                         "timeLeft": left,
                                     }));
                                 }
+                                ParsedLiveEvent::SessionResumption { handle, resumable } => {
+                                    if resumable {
+                                        if let Some(h) = handle {
+                                            resumption_handle = Some(h);
+                                        }
+                                    }
+                                }
                                 ParsedLiveEvent::SetupComplete => {}
                             }
                         }
                     }
+                }
+            }
+
+            if should_reconnect_now {
+                should_reconnect_now = false;
+                if let Some(handle) = resumption_handle.clone() {
+                    reconnect_count = reconnect_count.saturating_add(1);
+                    let mut resume_setup = setup.clone();
+                    resume_setup["sessionResumption"] = json!({ "handle": handle });
+                    let _ = ws_write.close().await;
+                    match connect_live_ws_with_setup(&resume_setup, "Live resume").await {
+                        Ok((new_tier, new_write, new_read)) => {
+                            ws_write = new_write;
+                            ws_read = new_read;
+                            pending_go_away_reconnect = false;
+                            eprintln!(
+                                "[nova-live] session resumed attempt={reconnect_count} tier={new_tier}"
+                            );
+                            emit_live_event(
+                                &core,
+                                json!({
+                                    "type": "voice_live",
+                                    "event": "reconnected",
+                                    "sessionId": session_id,
+                                    "attempt": reconnect_count,
+                                }),
+                            );
+                            continue;
+                        }
+                        Err(e) => {
+                            eprintln!("[nova-live] session resume failed: {e}");
+                            end_error = Some(format!("Live session reconnect failed: {e}"));
+                            break;
+                        }
+                    }
+                } else {
+                    break;
                 }
             }
         }
