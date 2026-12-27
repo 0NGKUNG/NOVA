@@ -227,8 +227,623 @@ QtObject {
         return JSON.stringify(base);
     }
 
+    function _ok(domain, action, summary, state) {
+        return JSON.stringify({
+            ok: true,
+            domain: domain,
+            action: action,
+            summary: summary || "Done",
+            state: state || ({})
+        });
+    }
+
+    function _err(msg, extra) {
+        const out = { ok: false, error: String(msg || "Action failed") };
+        if (extra && typeof extra === "object") {
+            const keys = Object.keys(extra);
+            for (let i = 0; i < keys.length; i++) out[keys[i]] = extra[keys[i]];
+        }
+        return JSON.stringify(out);
+    }
+
+    function _wantBool(args) {
+        return (args && typeof args.enabled === "boolean") ? args.enabled : null;
+    }
+
+    function _isProtectedProc(name) {
+        const n = String(name || "").trim().toLowerCase();
+        const blocked = [
+            "systemd", "hyprland", "qs", "quickshell", "nova-daemon",
+            "dbus-broker", "dbus-broker-lau", "pipewire", "wireplumber",
+            "xwayland", "login", "sddm", "agetty", "kwin", "init"
+        ];
+        return blocked.indexOf(n) !== -1;
+    }
+
+    function _findClipItem(args) {
+        const list = ClipboardService.items || [];
+        if (args.id !== undefined && args.id !== null && String(args.id).length > 0) {
+            const idStr = String(args.id);
+            for (let i = 0; i < list.length; i++) {
+                if (list[i] && String(list[i].id) === idStr) return list[i];
+            }
+            return null;
+        }
+        if (args.index !== undefined && args.index !== null && !isNaN(Number(args.index))) {
+            const idx = Math.floor(Number(args.index));
+            return (idx >= 0 && idx < list.length) ? list[idx] : null;
+        }
+        const q = String(args.query || "").trim().toLowerCase();
+        if (q.length > 0) {
+            for (let i = 0; i < list.length; i++) {
+                const it = list[i];
+                if (it && !it.isImage && String(it.preview || "").toLowerCase().indexOf(q) !== -1) {
+                    return it;
+                }
+            }
+        }
+        return null;
+    }
+
+    function _findCalendarItem(args) {
+        const list = CalendarService.calendarItems || [];
+        if (args.id && String(args.id).length > 0) {
+            const idStr = String(args.id);
+            for (let i = 0; i < list.length; i++) {
+                if (list[i] && String(list[i].id) === idStr) return { item: list[i] };
+            }
+            return { error: "No calendar item with id '" + idStr + "'." };
+        }
+        const titleQ = String(args.title || "").trim().toLowerCase();
+        if (!titleQ) return { error: "Provide id or title." };
+        const matches = [];
+        for (let i = 0; i < list.length; i++) {
+            const it = list[i];
+            if (it && String(it.title || "").toLowerCase().indexOf(titleQ) !== -1) {
+                matches.push(it);
+            }
+        }
+        if (matches.length === 0) return { error: "No calendar item matching '" + args.title + "'." };
+        if (matches.length > 1) return { error: "Multiple calendar items match '" + args.title + "'. Pass id or a more specific title." };
+        return { item: matches[0] };
+    }
+
+    function _dispatchSystem(action, args) {
+        if (action === "brightness") {
+            let target = PowerDisplayService.brightnessPercent;
+            if (args.value !== undefined && args.value !== null && !isNaN(Number(args.value))) {
+                target = Number(args.value);
+            } else if (args.delta !== undefined && args.delta !== null && !isNaN(Number(args.delta))) {
+                target = PowerDisplayService.brightnessPercent + Number(args.delta);
+            } else {
+                return root._err("Provide value (5-100) or delta.");
+            }
+            target = Math.max(5, Math.min(100, Math.round(target)));
+            PowerDisplayService.setBrightnessPercent(target);
+            PowerDisplayService.triggerBrightnessOsd();
+            return root._ok("system", action, "Brightness " + target + "%", { brightnessPercent: target });
+        }
+        if (action === "volume") {
+            if (args.value !== undefined && args.value !== null && !isNaN(Number(args.value))) {
+                const v = Math.max(0, Math.min(150, Math.round(Number(args.value))));
+                AudioService.setVolumePercent(v);
+                return root._ok("system", action, "Volume " + v + "%", { volumePercent: v });
+            }
+            if (args.delta !== undefined && args.delta !== null && !isNaN(Number(args.delta))) {
+                const d = Math.round(Number(args.delta));
+                AudioService.adjustVolume(d);
+                return root._ok("system", action, "Volume adjusted " + (d >= 0 ? "+" : "") + d + "%", { volumePercent: AudioService.volumePercent });
+            }
+            return root._err("Provide value (0-150) or delta.");
+        }
+        if (action === "mute") {
+            const want = root._wantBool(args);
+            if (want === null || want !== !!AudioService.audioMuted) AudioService.toggleMute();
+            const next = want === null ? !AudioService.audioMuted : want;
+            return root._ok("system", action, next ? "Audio muted" : "Audio unmuted", { audioMuted: next });
+        }
+        if (action === "mic_mute") {
+            const want = root._wantBool(args);
+            if (want === null || want !== !!AudioService.micMuted) AudioService.toggleMicMute();
+            const next = want === null ? !AudioService.micMuted : want;
+            return root._ok("system", action, next ? "Mic muted" : "Mic unmuted", { micMuted: next });
+        }
+        if (action === "audio_sink") {
+            const q = String(args.name || "").trim().toLowerCase();
+            const sinks = AudioService.audioSinks || [];
+            if (!q) {
+                return root._ok("system", action, "Available audio sinks", {
+                    sinks: sinks.map(s => ({ name: s.name, label: s.shortLabel || s.desc || s.name }))
+                });
+            }
+            for (let i = 0; i < sinks.length; i++) {
+                const s = sinks[i];
+                if (!s) continue;
+                const hay = (String(s.name || "") + " " + String(s.desc || "") + " " + String(s.shortLabel || "")).toLowerCase();
+                if (hay.indexOf(q) !== -1) {
+                    AudioService.setDefaultAudioSink(s.name);
+                    return root._ok("system", action, "Switched audio to " + (s.shortLabel || s.desc || s.name), { sink: s.name });
+                }
+            }
+            return root._err("No audio sink matching '" + args.name + "'.");
+        }
+        if (action === "wifi") {
+            const want = root._wantBool(args);
+            const cur = !!NetworkService.wifiEnabled;
+            if (want === null || want !== cur) NetworkService.toggleWifi();
+            const next = want === null ? !cur : want;
+            return root._ok("system", action, next ? "Wi-Fi on" : "Wi-Fi off", { wifiEnabled: next });
+        }
+        if (action === "bluetooth") {
+            const want = root._wantBool(args);
+            const cur = !!BluetoothService.btEnabled;
+            if (want === null || want !== cur) BluetoothService.toggleBluetooth();
+            const next = want === null ? !cur : want;
+            return root._ok("system", action, next ? "Bluetooth on" : "Bluetooth off", { btEnabled: next });
+        }
+        if (action === "night_light") {
+            if (args.deltaK !== undefined && args.deltaK !== null && !isNaN(Number(args.deltaK))) {
+                PowerDisplayService.adjustNightLightTemp(Math.round(Number(args.deltaK)));
+                return root._ok("system", action, "Night Light temp adjusted", { nightLightTemp: PowerDisplayService.nightLightTemp });
+            }
+            const want = root._wantBool(args);
+            const cur = !!PowerDisplayService.nightLightEnabled;
+            if (want === null) PowerDisplayService.toggleNightLight();
+            else PowerDisplayService.setNightLight(want);
+            const next = want === null ? !cur : want;
+            return root._ok("system", action, next ? "Night Light on" : "Night Light off", { nightLightEnabled: next });
+        }
+        if (action === "stay_awake") {
+            const want = root._wantBool(args);
+            const cur = !!PowerDisplayService.stayAwakeEnabled;
+            if (want === null) PowerDisplayService.toggleStayAwake();
+            else PowerDisplayService.setStayAwake(want);
+            const next = want === null ? !cur : want;
+            return root._ok("system", action, next ? "Stay Awake on" : "Stay Awake off", { stayAwakeEnabled: next });
+        }
+        if (action === "power_saver") {
+            const want = root._wantBool(args);
+            const cur = !!PowerDisplayService.powerSaverActive;
+            if (want === null || want !== cur) PowerDisplayService.togglePowerSaver();
+            const next = want === null ? !cur : want;
+            return root._ok("system", action, next ? "Power Saver on" : "Power Saver off", { powerSaverActive: next });
+        }
+        if (action === "charge_limit") {
+            const want = root._wantBool(args);
+            const cur = !!PowerDisplayService.chargeLimitEnabled;
+            if (want === null) PowerDisplayService.toggleChargeLimit();
+            else PowerDisplayService.setChargeLimit(want);
+            const next = want === null ? !cur : want;
+            return root._ok("system", action, next ? "Charge Limit on" : "Charge Limit off", { chargeLimitEnabled: next });
+        }
+        if (action === "auto_rotate") {
+            const want = root._wantBool(args);
+            const cur = !!PowerDisplayService.autoRotateEnabled;
+            if (want === null || want !== cur) PowerDisplayService.toggleAutoRotate();
+            const next = want === null ? !cur : want;
+            return root._ok("system", action, next ? "Auto-rotate on" : "Auto-rotate off", { autoRotateEnabled: next });
+        }
+        if (action === "dnd") {
+            const want = root._wantBool(args);
+            const cur = !!NotifService.dnd;
+            if (want === null || want !== cur) NotifService.toggleDnd();
+            const next = want === null ? !cur : want;
+            return root._ok("system", action, next ? "DND on" : "DND off", { dnd: next });
+        }
+        if (action === "clear_notifs") {
+            const count = NotifService.count;
+            NotifService.clearAll();
+            return root._ok("system", action, "Cleared " + count + " notifications", { notifCount: 0 });
+        }
+        if (action === "display_mode") {
+            const m = String(args.mode || "").trim().toLowerCase();
+            if (["extend", "mirror", "external", "laptop"].indexOf(m) === -1) {
+                return root._err("Invalid display_mode. Use: extend, mirror, external, laptop.");
+            }
+            PowerDisplayService.setDisplayCastMode(m);
+            return root._ok("system", action, "Display mode: " + m, { displayCastMode: m });
+        }
+        if (action === "topbar") {
+            const want = root._wantBool(args);
+            Config.enableTopBar = (want === null) ? !Config.enableTopBar : want;
+            return root._ok("system", action, Config.enableTopBar ? "Top bar shown" : "Top bar hidden", { enableTopBar: !!Config.enableTopBar });
+        }
+        if (action === "keyboard_layout") {
+            DesktopService.switchKeyboardLayout();
+            return root._ok("system", action, "Switched keyboard layout", { keyboardLayout: String(DesktopService.keyboardLayout || "") });
+        }
+        return root._err("Unknown system action '" + action + "'.");
+    }
+
+    function _dispatchFocus(action, args) {
+        if (action === "start") {
+            const m = String(args.mode || "").trim().toLowerCase();
+            if (m === "focus" || m === "short" || m === "long") FocusService.setFocusMode(m);
+            if (!FocusService.focusRunning) FocusService.toggleFocus();
+            if (args.open === true) IslandState.openMode("focus");
+            return root._ok("focus", action, "Focus timer started (" + FocusService.focusTimeText + ")", root.buildNotchPageContent("focus"));
+        }
+        if (action === "pause") {
+            if (FocusService.focusRunning) FocusService.toggleFocus();
+            return root._ok("focus", action, "Focus timer paused", root.buildNotchPageContent("focus"));
+        }
+        if (action === "toggle") {
+            FocusService.toggleFocus();
+            return root._ok("focus", action, FocusService.focusRunning ? "Focus timer running" : "Focus timer paused", root.buildNotchPageContent("focus"));
+        }
+        if (action === "reset") {
+            FocusService.resetFocus();
+            return root._ok("focus", action, "Focus timer reset", root.buildNotchPageContent("focus"));
+        }
+        if (action === "set_mode") {
+            const m = String(args.mode || "").trim().toLowerCase();
+            if (m !== "focus" && m !== "short" && m !== "long") {
+                return root._err("Invalid focus mode. Use: focus, short, long.");
+            }
+            FocusService.setFocusMode(m);
+            return root._ok("focus", action, "Focus mode set to " + m, root.buildNotchPageContent("focus"));
+        }
+        if (action === "status") {
+            return root._ok("focus", action, FocusService.focusMode + " " + FocusService.focusTimeText, {
+                mode: String(FocusService.focusMode || "focus"),
+                running: !!FocusService.focusRunning,
+                remainingText: String(FocusService.focusTimeText || ""),
+                remainingSec: FocusService.focusRemainingSec,
+                totalSec: FocusService.focusTotalSec
+            });
+        }
+        return root._err("Unknown focus action '" + action + "'.");
+    }
+
+    function _dispatchCalendar(action, args) {
+        if (action === "list") {
+            const filterDate = String(args.date || "").trim();
+            const limit = Math.max(1, Math.min(30, Math.floor(Number(args.limit || 12))));
+            const items = CalendarService.calendarItems || [];
+            const today = CalendarService.todayDateString();
+            const out = [];
+            for (let i = 0; i < items.length && out.length < limit; i++) {
+                const it = items[i];
+                if (!it) continue;
+                const d = String(it.date || "");
+                if (filterDate && it.tag !== "special" && d !== filterDate) continue;
+                if (filterDate && it.tag === "special" && d.slice(5) !== filterDate.slice(5)) continue;
+                const doneMap = it.doneDates || {};
+                out.push({
+                    id: String(it.id || ""),
+                    title: root.clipText(it.title || "", 100),
+                    date: d || null,
+                    start: String(it.start || ""),
+                    end: String(it.end || ""),
+                    tag: String(it.tag || ""),
+                    note: root.clipText(it.note || "", 60),
+                    doneToday: !!doneMap[today]
+                });
+            }
+            return root._ok("calendar", action, out.length + " calendar items", { today: today, items: out });
+        }
+        if (action === "add") {
+            if (!CalendarService._loaded) {
+                CalendarService.refreshCalendar();
+                return root._err("Calendar is still loading. Try again in a moment.");
+            }
+            const rawTitle = String(args.title || "").trim();
+            if (!rawTitle) return root._err("Provide a title for the calendar item.");
+            const isSpecial = !!args.special;
+            const dateStr = String(args.date || "").trim() || CalendarService.todayDateString();
+            const iconTok = String(args.icon || "").trim().toLowerCase();
+            if (isSpecial) {
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return root._err("Special date must use YYYY-MM-DD (e.g. 2000-01-08).");
+                const fullTitle = iconTok ? (iconTok + " | " + rawTitle) : rawTitle;
+                const col = iconTok === "anni" ? String(Theme.red) : (iconTok === "bd" ? String(Theme.mauve) : String(Theme.accent));
+                const item = {
+                    id: "spec-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
+                    title: fullTitle,
+                    color: col,
+                    gcal: false,
+                    date: "2000-" + dateStr.slice(5),
+                    start: "",
+                    end: "",
+                    note: String(args.note || "").trim(),
+                    tag: "special",
+                    slots: [],
+                    doneDates: ({})
+                };
+                CalendarService.upsertCalendarItem(item);
+                return root._ok("calendar", action, "Added special date: " + rawTitle, { item: item });
+            }
+            const item = {
+                id: "cal-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
+                title: rawTitle,
+                color: String(Theme.accent),
+                gcal: false,
+                date: dateStr,
+                start: String(args.start || "").trim(),
+                end: String(args.end || "").trim(),
+                note: String(args.note || "").trim(),
+                tag: String(args.tag || "Personal").trim() || "Personal",
+                slots: [],
+                doneDates: ({})
+            };
+            CalendarService.upsertCalendarItem(item);
+            return root._ok("calendar", action, "Added: " + rawTitle, { item: item });
+        }
+        if (action === "toggle_done") {
+            const found = root._findCalendarItem(args);
+            if (!found.item) return root._err(found.error);
+            const doneKey = String(args.date || "").trim() || CalendarService.todayDateString();
+            CalendarService.toggleCalendarDoneKey(found.item.id, doneKey);
+            return root._ok("calendar", action, "Toggled done: " + found.item.title, { id: found.item.id, date: doneKey });
+        }
+        if (action === "delete") {
+            const found = root._findCalendarItem(args);
+            if (!found.item) return root._err(found.error);
+            CalendarService.deleteCalendarItem(found.item.id);
+            return root._ok("calendar", action, "Deleted: " + found.item.title, { id: found.item.id });
+        }
+        return root._err("Unknown calendar action '" + action + "'.");
+    }
+
+    function _dispatchMonitor(action, args) {
+        if (action === "summary") {
+            const plist = TaskMonitor.processes || [];
+            const topCpu = plist.slice().sort((a, b) => Number(b.cpu || 0) - Number(a.cpu || 0)).slice(0, 5).map(p => ({
+                pid: p.pid, name: String(p.comm || ""), cpuPct: Number(p.cpu || 0), ramMb: Math.round(Number(p.rssKb || 0) / 1024), gpuPct: Number(p.gpu || 0)
+            }));
+            const topRam = plist.slice().sort((a, b) => Number(b.rssKb || 0) - Number(a.rssKb || 0)).slice(0, 5).map(p => ({
+                pid: p.pid, name: String(p.comm || ""), ramMb: Math.round(Number(p.rssKb || 0) / 1024), cpuPct: Number(p.cpu || 0)
+            }));
+            return root._ok("monitor", action, "CPU " + Math.round(TaskMonitor.cpuPct) + "% · RAM " + Math.round(TaskMonitor.ramPct) + "% · GPU " + Math.round(TaskMonitor.gpuPct) + "%", {
+                cpuPct: Math.round(Number(TaskMonitor.cpuPct || 0) * 10) / 10,
+                ramPct: Math.round(Number(TaskMonitor.ramPct || 0) * 10) / 10,
+                ramUsedGb: Math.round(Number(TaskMonitor.ramUsedGb || 0) * 100) / 100,
+                ramTotalGb: Math.round(Number(TaskMonitor.ramTotalGb || 0) * 100) / 100,
+                gpuPct: Math.round(Number(TaskMonitor.gpuPct || 0) * 10) / 10,
+                tempC: TaskMonitor.tempC,
+                batWatts: Math.round(Number(TaskMonitor.batWatts || 0) * 10) / 10,
+                procsTotal: TaskMonitor.procsTotal,
+                paused: !!TaskMonitor.paused,
+                anomalies: TaskMonitor.procAnomalies || ({}),
+                nvmeSmart: TaskMonitor.nvmeSmart || ({}),
+                topCpu: topCpu,
+                topRam: topRam
+            });
+        }
+        if (action === "focus_metric") {
+            const m = String(args.metric || "").trim().toLowerCase();
+            if (["cpu", "memory", "disk", "network", "gpu", "overview", ""].indexOf(m) === -1) {
+                return root._err("Invalid metric. Use: cpu, memory, disk, network, gpu, overview.");
+            }
+            IslandState.monitorFocusMetric = (m === "overview") ? "" : m;
+            const r = String(args.range || "").trim().toLowerCase();
+            if (["3m", "15m", "1h", "24h"].indexOf(r) !== -1) IslandState.monitorRange = r;
+            IslandState.monitorCommandSerial += 1;
+            IslandState.openMode("apps");
+            return root._ok("monitor", action, "Monitor view: " + (m || "overview"), { metric: IslandState.monitorFocusMetric, range: IslandState.monitorRange });
+        }
+        if (action === "set_range") {
+            const r = String(args.range || "").trim().toLowerCase();
+            if (["3m", "15m", "1h", "24h"].indexOf(r) === -1) {
+                return root._err("Invalid range. Use: 3m, 15m, 1h, 24h.");
+            }
+            IslandState.monitorRange = r;
+            IslandState.monitorCommandSerial += 1;
+            return root._ok("monitor", action, "Monitor range: " + r, { range: r });
+        }
+        if (action === "filter") {
+            const q = String(args.query || "").trim();
+            IslandState.monitorFocusMetric = "";
+            IslandState.monitorFilterText = q;
+            IslandState.monitorCommandSerial += 1;
+            IslandState.openMode("apps");
+            return root._ok("monitor", action, q ? ("Filtered Monitor: " + q) : "Cleared Monitor filter", { query: q });
+        }
+        if (action === "pause") {
+            TaskMonitor.paused = true;
+            return root._ok("monitor", action, "Monitor paused", { paused: true });
+        }
+        if (action === "resume") {
+            TaskMonitor.paused = false;
+            TaskMonitor.requestFullSample(true);
+            return root._ok("monitor", action, "Monitor resumed", { paused: false });
+        }
+        if (action === "nvme_smart") {
+            TaskMonitor.fetchNvmeSmart(true);
+            return root._ok("monitor", action, "NVMe SMART refreshed", { nvmeSmart: TaskMonitor.nvmeSmart || ({}) });
+        }
+        if (action === "signal_process") {
+            const sigName = String(args.signal || "term").trim().toLowerCase();
+            let sigFlag = "-TERM";
+            if (sigName === "stop" || sigName === "suspend") sigFlag = "-STOP";
+            else if (sigName === "cont" || sigName === "resume") sigFlag = "-CONT";
+            else if (sigName !== "term" && sigName !== "kill") return root._err("Invalid signal. Use: term, stop, cont.");
+
+            const plist = TaskMonitor.processes || [];
+            let target = null;
+            if (args.pid !== undefined && args.pid !== null && !isNaN(Number(args.pid))) {
+                const wantPid = Math.floor(Number(args.pid));
+                if (wantPid <= 1) return root._err("Refusing to signal PID <= 1.");
+                for (let i = 0; i < plist.length; i++) {
+                    if (plist[i] && Number(plist[i].pid) === wantPid) { target = plist[i]; break; }
+                }
+                if (!target) target = { pid: wantPid, comm: "" };
+            } else {
+                const nameQ = String(args.name || "").trim().toLowerCase();
+                if (!nameQ) return root._err("Provide pid or process name.");
+                const matches = [];
+                for (let i = 0; i < plist.length; i++) {
+                    const p = plist[i];
+                    if (p && String(p.comm || "").toLowerCase() === nameQ) matches.push(p);
+                }
+                if (matches.length === 0) return root._err("No running process named '" + args.name + "'.");
+                if (matches.length > 1) return root._err("Multiple PIDs named '" + args.name + "'. Pass a specific pid.");
+                target = matches[0];
+            }
+            if (root._isProtectedProc(target.comm)) {
+                return root._err("Protected system process '" + target.comm + "' cannot be signaled.");
+            }
+            Quickshell.execDetached(["kill", sigFlag, String(target.pid)]);
+            return root._ok("monitor", action, "Sent " + sigFlag + " to PID " + target.pid + (target.comm ? (" (" + target.comm + ")") : ""), { pid: target.pid, comm: target.comm, signal: sigFlag });
+        }
+        return root._err("Unknown monitor action '" + action + "'.");
+    }
+
+    function _dispatchClip(action, args) {
+        if (action === "list" || action === "search") {
+            const q = String(args.query || "").trim().toLowerCase();
+            const f = String(args.filter || "all").trim().toLowerCase();
+            const limit = Math.max(1, Math.min(25, Math.floor(Number(args.limit || 10))));
+            const list = ClipboardService.items || [];
+            const out = [];
+            for (let i = 0; i < list.length && out.length < limit; i++) {
+                const it = list[i];
+                if (!it) continue;
+                if (f === "pinned" && !it.pinned) continue;
+                if (f === "images" && !it.isImage) continue;
+                if (f === "text" && it.isImage) continue;
+                if (q && (it.isImage || String(it.preview || "").toLowerCase().indexOf(q) === -1)) continue;
+                out.push({
+                    index: i,
+                    id: String(it.id || ""),
+                    isImage: !!it.isImage,
+                    pinned: !!it.pinned,
+                    preview: root.clipText(it.preview || "", 120)
+                });
+            }
+            return root._ok("clip", action, out.length + " clipboard items", { items: out });
+        }
+        if (action === "copy") {
+            const it = root._findClipItem(args);
+            if (!it) return root._err("Clipboard item not found.");
+            ClipboardService.copyItem(it);
+            return root._ok("clip", action, "Copied item to clipboard", { id: String(it.id || "") });
+        }
+        if (action === "pin" || action === "toggle_pin") {
+            const it = root._findClipItem(args);
+            if (!it) return root._err("Clipboard item not found.");
+            ClipboardService.togglePin(it);
+            return root._ok("clip", action, "Toggled pin on clipboard item", { id: String(it.id || "") });
+        }
+        if (action === "delete") {
+            const it = root._findClipItem(args);
+            if (!it) return root._err("Clipboard item not found.");
+            ClipboardService.deleteItem(it);
+            return root._ok("clip", action, "Deleted clipboard item", { id: String(it.id || "") });
+        }
+        if (action === "clear") {
+            if (args.confirm !== true) {
+                return root._err("Pass confirm=true after asking the user before clearing clipboard history.", { requiresConfirmation: true });
+            }
+            ClipboardService.clearHistory();
+            return root._ok("clip", action, "Clipboard history cleared", { count: 0 });
+        }
+        return root._err("Unknown clip action '" + action + "'.");
+    }
+
+    function _dispatchSearch(action, args) {
+        if (action === "calc") {
+            const expr = String(args.expression || "").trim();
+            if (!expr) return root._err("Provide a math expression.");
+            const arr = SearchService.evalCalc(expr);
+            const first = (arr && arr.length > 0) ? arr[0] : null;
+            const val = first && first.payload ? String(first.payload) : "";
+            if (!val) return root._err("Invalid math expression.");
+            return root._ok("search", action, expr + " = " + val, { expression: expr, result: val });
+        }
+        if (action === "query") {
+            const q = String(args.query || "").trim();
+            const hits = SearchService.queryResults(q).slice(0, 6).map(it => ({
+                kind: String(it.kind || ""),
+                title: root.clipText(it.title || "", 80),
+                subtitle: root.clipText(it.subtitle || "", 80)
+            }));
+            if (args.open === true) {
+                IslandState.openMode("search");
+                IslandState.initialQuery = q;
+            }
+            return root._ok("search", action, hits.length + " search results", { query: q, results: hits });
+        }
+        if (action === "run") {
+            const q = String(args.query || "").trim();
+            if (!q) return root._err("Provide a search query to run.");
+            const hits = SearchService.queryResults(q);
+            if (!hits || hits.length === 0) return root._err("No match found for '" + q + "'.");
+            SearchService.executeItem(hits[0]);
+            return root._ok("search", action, "Executed: " + String(hits[0].title || q), { title: String(hits[0].title || "") });
+        }
+        return root._err("Unknown search action '" + action + "'.");
+    }
+
+    function _dispatchAgentChat(action, args) {
+        if (action === "approve") {
+            const res = PromptController.handlePromptAction("accept");
+            return root._ok("agent_chat", action, "Approval accepted", { result: res });
+        }
+        if (action === "deny") {
+            const res = PromptController.handlePromptAction("deny");
+            return root._ok("agent_chat", action, "Approval denied", { result: res });
+        }
+        if (action === "skip_question") {
+            if (!MissionControlService.urgentQuestion) return root._err("No pending agent question.");
+            PromptController.skipQuestion(MissionControlService.urgentQuestion);
+            return root._ok("agent_chat", action, "Skipped agent question", {});
+        }
+        if (action === "new_chat") {
+            ChatService.createNewThread();
+            if (args.open === true) IslandState.openMode("chat");
+            return root._ok("agent_chat", action, "Started new chat thread", {});
+        }
+        if (action === "new_agent") {
+            AgentService.startNewAgentChat();
+            if (args.open === true) IslandState.openMode("agents");
+            return root._ok("agent_chat", action, "Started new agent session", {});
+        }
+        if (action === "switch_chat") {
+            const id = String(args.id || "").trim();
+            const titleQ = String(args.title || "").trim().toLowerCase();
+            const threads = ChatService.chatThreads || [];
+            let target = null;
+            for (let i = 0; i < threads.length; i++) {
+                const th = threads[i];
+                if (!th) continue;
+                if (id && String(th.id) === id) { target = th; break; }
+                if (titleQ && String(th.title || "").toLowerCase().indexOf(titleQ) !== -1) { target = th; break; }
+            }
+            if (!target) return root._err("No matching chat thread found.");
+            ChatService.selectThread(String(target.id));
+            if (args.open === true) IslandState.openMode("chat");
+            return root._ok("agent_chat", action, "Switched chat to " + String(target.title || target.id), { id: String(target.id) });
+        }
+        return root._err("Unknown agent_chat action '" + action + "'.");
+    }
+
+    function dispatchAction(payloadJson) {
+        let obj = null;
+        try {
+            obj = JSON.parse(String(payloadJson || "{}"));
+        } catch (e) {
+            return root._err("Invalid JSON payload: " + String(e));
+        }
+        if (!obj || typeof obj !== "object") return root._err("Action payload must be a JSON object.");
+        const domain = String(obj.domain || "").trim().toLowerCase();
+        const action = String(obj.action || "").trim().toLowerCase();
+        if (!domain || !action) return root._err("Both 'domain' and 'action' are required.");
+        if (domain === "system") return root._dispatchSystem(action, obj);
+        if (domain === "focus") return root._dispatchFocus(action, obj);
+        if (domain === "calendar") return root._dispatchCalendar(action, obj);
+        if (domain === "monitor") return root._dispatchMonitor(action, obj);
+        if (domain === "clip") return root._dispatchClip(action, obj);
+        if (domain === "search") return root._dispatchSearch(action, obj);
+        if (domain === "agent_chat") return root._dispatchAgentChat(action, obj);
+        return root._err("Unknown domain '" + domain + "'. Valid: system, focus, calendar, monitor, clip, search, agent_chat.");
+    }
+
     property IpcHandler handler: IpcHandler {
         target: "island"
+
+        function action(payloadJson: string): string {
+            return root.dispatchAction(payloadJson);
+        }
 
         function toggle(mode: string): string {
             IslandState.toggleMode(mode);
