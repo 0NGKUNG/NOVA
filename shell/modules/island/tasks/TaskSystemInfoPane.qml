@@ -116,7 +116,7 @@ Rectangle {
                             + (pane.tm.staticInfo.arch ? (" · " + pane.tm.staticInfo.arch) : ""),
                         sub: [
                             pane.tm.staticInfo.kernel ? String(pane.tm.staticInfo.kernel) : "",
-                            pane.tm.staticInfo.session ? String(pane.tm.staticInfo.session) : ""
+                            pane.tm.staticInfo.session ? String(pane.tm.staticInfo.session).replace(/\s*\([^)]*\)\s*$/, "") : ""
                         ].filter(s => s.length > 0).join(" · ")
                     },
                     {
