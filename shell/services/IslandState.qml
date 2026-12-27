@@ -17,6 +17,10 @@ Singleton {
     property bool highlightPower: false
     property string initialQuery: ""
     property int openSerial: 0
+    property string monitorFocusMetric: ""
+    property string monitorFilterText: ""
+    property string monitorRange: "3m"
+    property int monitorCommandSerial: 0
 
     // Transient non-focus-stealing pill morphs (workspace | volume | brightness | layout)
     property bool _ready: false
