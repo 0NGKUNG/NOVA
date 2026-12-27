@@ -305,7 +305,8 @@ Item {
                         }
 
                         // Single effort bar ONLY on selected standard model row
-                        AgentEffortPillBar {
+                        AgentEffortGauge {
+                            variant: "pill"
                             visible: mRow.kbSelected && mRow.efforts.length > 0
                             Layout.alignment: Qt.AlignVCenter
                             efforts: mRow.efforts

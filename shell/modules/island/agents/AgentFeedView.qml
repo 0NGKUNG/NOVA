@@ -1,16 +1,17 @@
 import QtQuick
 import QtQuick.Layouts
-import Quickshell
 import "../../../config"
+import "../../../components"
 import "../../../services"
 
-// Scrollable AGY conversation feed with detailed live process progress,
-// end-of-turn summary cards with inline diffs & code undo, and interactive queue.
+// Virtualized AGY conversation feed backed by an in-place synced ListModel + StickyScrollController.
+// Streaming updates to the active turn update bindings in-place without tearing down delegates.
 Item {
     id: feed
 
     property var session: null
     property bool showSteps: false
+    property string _syncedConvId: ""
     property bool _pendingBottomSnap: true
 
     signal rewindRequested(int turnIndex)
@@ -53,14 +54,55 @@ Item {
     readonly property string conversationId: feed.session ? String(feed.session.conversationId || "") : ""
     readonly property string workspacePath: feed.session ? String(feed.session.workspacePath || NovaDaemon.effectiveWorkspacePath) : NovaDaemon.effectiveWorkspacePath
 
+    ListModel {
+        id: turnModel
+    }
+
+    StickyScrollController {
+        id: sticky
+        flickable: turnList
+        threshold: 48
+    }
+
+    function syncTurnModel() {
+        const cid = feed.conversationId;
+        const list = feed.normalizedTurns;
+        if (cid !== feed._syncedConvId) {
+            turnModel.clear();
+            feed._syncedConvId = cid;
+        }
+        const common = Math.min(turnModel.count, list.length);
+        for (let i = 0; i < common; i++) {
+            const t = list[i];
+            const key = String((t && t.id) || (cid + "-t-" + i));
+            const row = turnModel.get(i);
+            if (row.turnKey !== key) turnModel.setProperty(i, "turnKey", key);
+            if (row.turnIdx !== i) turnModel.setProperty(i, "turnIdx", i);
+        }
+        for (let i = turnModel.count; i < list.length; i++) {
+            const t = list[i];
+            turnModel.append({
+                turnKey: String((t && t.id) || (cid + "-t-" + i)),
+                turnIdx: i
+            });
+        }
+        while (turnModel.count > list.length) {
+            turnModel.remove(turnModel.count - 1);
+        }
+    }
+
+    function turnByIndex(idx) {
+        const list = feed.normalizedTurns;
+        return (idx >= 0 && idx < list.length) ? list[idx] : null;
+    }
+
     function jumpToBottom() {
-        const maxY = Math.max(0, flick.contentHeight - flick.height);
-        if (flick.contentY !== maxY) flick.contentY = maxY;
+        sticky.jumpToBottom();
     }
 
     function scrollToBottom() {
         feed._pendingBottomSnap = true;
-        feed.jumpToBottom();
+        sticky.jumpToBottom();
         scrollTimer.restart();
         snapWindowTimer.restart();
     }
@@ -69,25 +111,26 @@ Item {
         feed._pendingBottomSnap = false;
         snapWindowTimer.stop();
         scrollTimer.stop();
-        const maxY = Math.max(0, flick.contentHeight - flick.height);
-        flick.contentY = Math.max(0, Math.min(maxY, flick.contentY + deltaPx));
+        sticky.scrollBy(deltaPx);
     }
 
     function scrollPage(direction) {
-        const step = Math.max(120, Math.round(flick.height * 0.8));
-        feed.scrollBy(direction * step);
+        feed._pendingBottomSnap = false;
+        snapWindowTimer.stop();
+        scrollTimer.stop();
+        sticky.scrollPage(direction);
     }
 
     function scrollToTop() {
         feed._pendingBottomSnap = false;
         snapWindowTimer.stop();
         scrollTimer.stop();
-        flick.contentY = 0;
+        sticky.scrollToTop();
     }
 
     function copyText(text) {
         if (!text) return;
-        Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" | wl-copy", "_", String(text)]);
+        ClipboardService.copyText(String(text));
         feed.toastRequested("Copied");
     }
 
@@ -95,7 +138,7 @@ Item {
         id: scrollTimer
         interval: 40
         onTriggered: {
-            if (feed._pendingBottomSnap) feed.jumpToBottom();
+            if (feed._pendingBottomSnap) sticky.jumpToBottom();
         }
     }
 
@@ -103,138 +146,149 @@ Item {
         id: snapWindowTimer
         interval: 420
         onTriggered: {
-            if (feed._pendingBottomSnap) feed.jumpToBottom();
+            if (feed._pendingBottomSnap) sticky.jumpToBottom();
             feed._pendingBottomSnap = false;
         }
     }
 
-    Component.onCompleted: feed.scrollToBottom()
+    Component.onCompleted: {
+        feed.syncTurnModel();
+        feed.scrollToBottom();
+    }
     onVisibleChanged: if (visible) feed.scrollToBottom()
-    onConversationIdChanged: feed.scrollToBottom()
-
-    onNormalizedTurnsChanged: {
-        if (feed._pendingBottomSnap || (flick.contentHeight - flick.height - flick.contentY) <= 48) {
-            feed.scrollToBottom();
-        }
+    onConversationIdChanged: {
+        feed.syncTurnModel();
+        feed.scrollToBottom();
     }
 
-    Flickable {
-        id: flick
+    onNormalizedTurnsChanged: {
+        const shouldFollow = feed._pendingBottomSnap || sticky.isNearBottom();
+        feed.syncTurnModel();
+        if (shouldFollow) feed.scrollToBottom();
+    }
+
+    ListView {
+        id: turnList
         anchors.fill: parent
+        topMargin: 8
+        bottomMargin: 8
+        leftMargin: 14
+        rightMargin: 14
+        spacing: 16
         clip: true
-        contentWidth: width
-        contentHeight: Math.max(height, feedCol.implicitHeight + 16)
+        cacheBuffer: 480
         boundsBehavior: Flickable.StopAtBounds
-        onContentHeightChanged: if (feed._pendingBottomSnap) feed.jumpToBottom()
-        onHeightChanged: if (feed._pendingBottomSnap) feed.jumpToBottom()
+        model: turnModel
+
+        onContentHeightChanged: if (feed._pendingBottomSnap) sticky.jumpToBottom()
+        onHeightChanged: if (feed._pendingBottomSnap) sticky.jumpToBottom()
         onMovementStarted: {
             feed._pendingBottomSnap = false;
             snapWindowTimer.stop();
             scrollTimer.stop();
+            sticky.updatePinnedFromScroll();
         }
+        onMovementEnded: sticky.updatePinnedFromScroll()
 
-        ColumnLayout {
-            id: feedCol
-            width: flick.width - 28
-            x: 14
-            y: 8
-            spacing: 16
+        delegate: ColumnLayout {
+            id: turnBlock
+            required property string turnKey
+            required property int turnIdx
 
-            Repeater {
-                model: feed.normalizedTurns
-                delegate: ColumnLayout {
-                    id: turnBlock
-                    required property var modelData
-                    required property int index
-                    readonly property bool isLatest: index === feed.normalizedTurns.length - 1
-                    readonly property bool isLiveTurn: isLatest && feed.isSessionLive
-                    readonly property string promptText: String((modelData && modelData.userPrompt) || "").trim()
-                    readonly property string assistantMd: {
-                        if (modelData && modelData.assistantOutput) return String(modelData.assistantOutput).trim();
-                        if (isLatest && feed.session && feed.session.latestOutput) return String(feed.session.latestOutput).trim();
-                        return "";
-                    }
+            readonly property var turnData: feed.turnByIndex(turnBlock.turnIdx)
+            readonly property bool isLatest: turnBlock.turnIdx === (feed.normalizedTurns.length - 1)
+            readonly property bool isLiveTurn: turnBlock.isLatest && feed.isSessionLive
+            readonly property string promptText: String((turnBlock.turnData && turnBlock.turnData.userPrompt) || "").trim()
+            readonly property string assistantMd: {
+                if (turnBlock.turnData && turnBlock.turnData.assistantOutput) return String(turnBlock.turnData.assistantOutput).trim();
+                if (turnBlock.isLatest && feed.session && feed.session.latestOutput) return String(feed.session.latestOutput).trim();
+                return "";
+            }
 
-                    Layout.fillWidth: true
-                    spacing: 8
+            width: turnList.width - turnList.leftMargin - turnList.rightMargin
+            spacing: 8
 
-                    // 1. User prompt pill (right-aligned borderless soft frosted pill)
-                    Item {
-                        visible: turnBlock.promptText.length > 0
-                        Layout.fillWidth: true
-                        implicitHeight: userBubble.height
+            // 1. User prompt pill
+            Item {
+                visible: turnBlock.promptText.length > 0
+                Layout.fillWidth: true
+                implicitHeight: userBubble.height
 
-                        Rectangle {
-                            id: userBubble
-                            anchors.right: parent.right
-                            width: Math.min(parent.width * 0.8, userTxt.implicitWidth + 24)
-                            height: userTxt.implicitHeight + 14
-                            radius: 10
-                            color: "#3a313244"
+                Rectangle {
+                    id: userBubble
+                    anchors.right: parent.right
+                    width: Math.min(parent.width * 0.8, userTxt.implicitWidth + 24)
+                    height: userTxt.implicitHeight + 14
+                    radius: 10
+                    color: Theme.alpha(Theme.textStrong, 0.14)
 
-                            Text {
-                                id: userTxt
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.leftMargin: 12
-                                anchors.rightMargin: 12
-                                text: turnBlock.promptText
-                                color: "#bcc4de"
-                                font.family: Theme.fontUI
-                                font.pixelSize: 12
-                                wrapMode: Text.WordWrap
-                            }
-                        }
-                    }
-
-                    // 2. Clean borderless AGY-style thinking & process block (ALWAYS ABOVE output)
-                    AgentLiveProcessCard {
-                        id: procBlock
-                        visible: procBlock.hasContent
-                        Layout.fillWidth: true
-                        session: feed.session
-                        turnData: turnBlock.modelData
-                        isLive: turnBlock.isLiveTurn
-                        isLatest: turnBlock.isLatest
-                        showSteps: feed.showSteps
-                        workspacePath: feed.workspacePath
-                        fallbackFocusGroups: (turnBlock.isLatest && feed.session) ? NovaDaemon.asList(feed.session.focusGroups) : []
-                        fallbackThinking: (turnBlock.isLatest && feed.session && feed.session.latestThinking) ? String(feed.session.latestThinking) : ""
-                    }
-
-                    // 3. Rich HTML Markdown assistant reply (soft prose, readable soft-blue links, borderless tables & code cards)
-                    AgentMarkdownView {
-                        visible: turnBlock.assistantMd.length > 0
-                        Layout.fillWidth: true
-                        markdownText: turnBlock.assistantMd
-                        onCopied: msg => feed.toastRequested(msg)
-                    }
-
-                    // 4. Slim post-output footer (changed files with inline Diff & Undo, artifacts, quiet actions)
-                    AgentTurnSummaryCard {
-                        visible: !turnBlock.isLiveTurn && (turnBlock.assistantMd.length > 0 || (turnBlock.modelData && NovaDaemon.asList(turnBlock.modelData.diffs).length > 0) || (turnBlock.isLatest && feed.session && NovaDaemon.asList(feed.session.diffs).length > 0))
-                        Layout.fillWidth: true
-                        turnData: turnBlock.modelData
-                        fallbackDiffs: (turnBlock.isLatest && feed.session) ? NovaDaemon.asList(feed.session.diffs) : []
-                        fallbackModelName: (feed.session && feed.session.modelName) ? String(feed.session.modelName) : ""
-                        assistantOutput: turnBlock.assistantMd
-                        turnIndex: turnBlock.index
-                        hasProcessAbove: procBlock.hasContent
-                        workspacePath: feed.workspacePath
-                        conversationId: feed.conversationId
-                        onRewindRequested: idx => feed.rewindRequested(idx)
-                        onArtifactRequested: art => feed.artifactRequested(art)
-                        onRevertDiffRequested: fp => feed.revertDiffRequested(fp)
-                        onCopyRequested: txt => feed.copyText(txt)
+                    Text {
+                        id: userTxt
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        text: turnBlock.promptText
+                        color: Theme.textStrong
+                        font.family: Theme.fontUI
+                        font.pixelSize: 12
+                        wrapMode: Text.WordWrap
                     }
                 }
             }
 
-            // Interactive queued messages strip (borderless)
+            // 2. Thinking & process block (always above output)
+            AgentLiveProcessCard {
+                id: procBlock
+                visible: procBlock.hasContent
+                Layout.fillWidth: true
+                session: feed.session
+                turnData: turnBlock.turnData
+                isLive: turnBlock.isLiveTurn
+                isLatest: turnBlock.isLatest
+                showSteps: feed.showSteps
+                workspacePath: feed.workspacePath
+                fallbackFocusGroups: (turnBlock.isLatest && feed.session) ? NovaDaemon.asList(feed.session.focusGroups) : []
+                fallbackThinking: (turnBlock.isLatest && feed.session && feed.session.latestThinking) ? String(feed.session.latestThinking) : ""
+            }
+
+            // 3. Rich Markdown assistant reply
+            AgentMarkdownView {
+                visible: turnBlock.assistantMd.length > 0
+                Layout.fillWidth: true
+                markdownText: turnBlock.assistantMd
+                onCopied: msg => feed.toastRequested(msg)
+            }
+
+            // 4. Slim post-output footer
+            AgentTurnSummaryCard {
+                visible: !turnBlock.isLiveTurn && (turnBlock.assistantMd.length > 0 || (turnBlock.turnData && NovaDaemon.asList(turnBlock.turnData.diffs).length > 0) || (turnBlock.isLatest && feed.session && NovaDaemon.asList(feed.session.diffs).length > 0))
+                Layout.fillWidth: true
+                turnData: turnBlock.turnData
+                fallbackDiffs: (turnBlock.isLatest && feed.session) ? NovaDaemon.asList(feed.session.diffs) : []
+                fallbackModelName: (feed.session && feed.session.modelName) ? String(feed.session.modelName) : ""
+                assistantOutput: turnBlock.assistantMd
+                turnIndex: turnBlock.turnIdx
+                hasProcessAbove: procBlock.hasContent
+                workspacePath: feed.workspacePath
+                conversationId: feed.conversationId
+                onRewindRequested: idx => feed.rewindRequested(idx)
+                onArtifactRequested: art => feed.artifactRequested(art)
+                onRevertDiffRequested: fp => feed.revertDiffRequested(fp)
+                onCopyRequested: txt => feed.copyText(txt)
+            }
+        }
+
+        footer: ColumnLayout {
+            width: turnList.width - turnList.leftMargin - turnList.rightMargin
+            spacing: 8
+
+            // Interactive queued messages strip
             ColumnLayout {
                 visible: feed.queuedMessages.length > 0
                 Layout.fillWidth: true
+                Layout.topMargin: turnModel.count > 0 ? 12 : 0
                 spacing: 4
 
                 Repeater {
@@ -245,7 +299,7 @@ Item {
                         Layout.fillWidth: true
                         height: 26
                         radius: 7
-                        color: "#1cf9e2af"
+                        color: Theme.alpha(Theme.yellow, 0.11)
 
                         RowLayout {
                             anchors.fill: parent
@@ -274,7 +328,8 @@ Item {
                                 height: 17
                                 radius: 4
                                 implicitWidth: snTxt.implicitWidth + 10
-                                color: snMouse.containsMouse ? "#3889b4fa" : "#2289b4fa"
+                                color: snMouse.containsMouse ? Theme.accentTintHover : Theme.accentTint
+
                                 Text {
                                     id: snTxt
                                     anchors.centerIn: parent
@@ -283,6 +338,7 @@ Item {
                                     font.family: Theme.fontUI
                                     font.pixelSize: 9
                                 }
+
                                 MouseArea {
                                     id: snMouse
                                     anchors.fill: parent
@@ -317,12 +373,13 @@ Item {
                 }
             }
 
-            // Last error banner (borderless subtle tint + thin left accent bar)
+            // Last error banner
             Rectangle {
                 visible: !!(feed.session && feed.session.lastError && String(feed.session.lastError).length > 0)
                 Layout.fillWidth: true
+                Layout.topMargin: (turnModel.count > 0 && feed.queuedMessages.length === 0) ? 12 : 0
                 radius: 7
-                color: "#1ef38ba8"
+                color: Theme.surfaceErrorBg
                 implicitHeight: errTxt.implicitHeight + 14
 
                 Rectangle {
@@ -332,7 +389,7 @@ Item {
                     anchors.margins: 4
                     width: 2
                     radius: 1
-                    color: "#e68ba4"
+                    color: Theme.redSoft
                 }
 
                 Text {
@@ -344,7 +401,7 @@ Item {
                     anchors.rightMargin: 8
                     anchors.topMargin: 7
                     text: String((feed.session && feed.session.lastError) || "")
-                    color: "#e68ba4"
+                    color: Theme.redSoft
                     font.family: Theme.fontIcon
                     font.pixelSize: 10
                     wrapMode: Text.WordWrap

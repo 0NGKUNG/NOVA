@@ -1,14 +1,13 @@
 import QtQuick
-import QtQuick.Layouts
 import "../../../config"
 
-// Compact inline monospace unified diff viewer with Catppuccin tints.
+// Virtualized inline monospace unified diff viewer with Catppuccin tints and zero binding loops.
 Rectangle {
     id: viewer
 
     property string unifiedDiff: ""
     property int maxHeight: 220
-    property int lineCap: 120
+    property int lineCap: 240
     property bool expandedAll: false
 
     readonly property var allLines: {
@@ -22,6 +21,17 @@ Rectangle {
     readonly property var visibleLines: viewer.isTruncated
         ? viewer.allLines.slice(0, viewer.lineCap)
         : viewer.allLines
+    readonly property int maxChars: {
+        let m = 0;
+        const arr = viewer.visibleLines;
+        for (let i = 0; i < arr.length; i++) {
+            const len = String(arr[i] || "").length;
+            if (len > m) m = len;
+        }
+        return m;
+    }
+    // Computed once from line length so ListView contentWidth has no width<->implicitWidth loop.
+    readonly property int estimatedRowWidth: Math.max(viewer.width - 8, Math.ceil(viewer.maxChars * 6.4) + 20)
 
     function lineKind(line) {
         const s = String(line || "");
@@ -33,87 +43,82 @@ Rectangle {
     }
 
     function lineBg(kind) {
-        if (kind === "add") return "#18a6e3a1";
-        if (kind === "del") return "#18f38ba8";
-        if (kind === "hunk") return "#1889b4fa";
+        if (kind === "add") return Theme.alpha(Theme.green, 0.09);
+        if (kind === "del") return Theme.alpha(Theme.red, 0.09);
+        if (kind === "hunk") return Theme.alpha(Theme.accent, 0.09);
         return "transparent";
     }
 
     function lineFg(kind) {
-        if (kind === "add") return "#a6e3a1";
-        if (kind === "del") return "#f38ba8";
-        if (kind === "hunk") return "#89b4fa";
-        if (kind === "meta") return "#7d86a4";
-        return "#a8b0cb";
+        if (kind === "add") return Theme.green;
+        if (kind === "del") return Theme.red;
+        if (kind === "hunk") return Theme.accent;
+        if (kind === "meta") return Theme.textMetaSubtle;
+        return Theme.textBody;
     }
 
     visible: viewer.allLines.length > 0
     radius: 6
-    color: "#40090912"
-    implicitHeight: Math.min(viewer.maxHeight, diffCol.implicitHeight + 8)
+    color: Theme.surfaceInset
+    implicitHeight: Math.min(viewer.maxHeight, (viewer.visibleLines.length * 15) + (viewer.isTruncated ? 22 : 0) + 8)
     clip: true
 
-    Flickable {
-        id: diffFlick
+    ListView {
+        id: diffList
         anchors.fill: parent
         anchors.margins: 4
-        contentWidth: Math.max(width, diffCol.implicitWidth)
-        contentHeight: diffCol.implicitHeight
+        model: viewer.visibleLines
+        contentWidth: viewer.estimatedRowWidth
+        flickableDirection: Flickable.AutoFlickIfNeeded
         boundsBehavior: Flickable.StopAtBounds
         clip: true
+        cacheBuffer: 240
 
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             onWheel: event => {
                 const dy = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y * 0.45;
                 const dx = event.pixelDelta.x !== 0 ? event.pixelDelta.x : event.angleDelta.x * 0.45;
-                const maxX = Math.max(0, diffFlick.contentWidth - diffFlick.width);
-                const maxY = Math.max(0, diffFlick.contentHeight - diffFlick.height);
+                const maxX = Math.max(0, diffList.contentWidth - diffList.width);
+                const maxY = Math.max(0, diffList.contentHeight - diffList.height);
                 if (event.modifiers & Qt.ShiftModifier) {
                     const step = dx !== 0 ? dx : dy;
-                    diffFlick.contentX = Math.max(0, Math.min(maxX, diffFlick.contentX - step));
+                    diffList.contentX = Math.max(0, Math.min(maxX, diffList.contentX - step));
                 } else {
-                    if (dy !== 0) diffFlick.contentY = Math.max(0, Math.min(maxY, diffFlick.contentY - dy));
-                    if (dx !== 0) diffFlick.contentX = Math.max(0, Math.min(maxX, diffFlick.contentX - dx));
+                    if (dy !== 0) diffList.contentY = Math.max(0, Math.min(maxY, diffList.contentY - dy));
+                    if (dx !== 0) diffList.contentX = Math.max(0, Math.min(maxX, diffList.contentX - dx));
                 }
                 event.accepted = true;
             }
         }
 
-        Column {
-            id: diffCol
-            width: Math.max(viewer.width - 8, implicitWidth)
-            spacing: 0
+        delegate: Rectangle {
+            required property var modelData
+            readonly property string kind: viewer.lineKind(modelData)
 
-            Repeater {
-                model: viewer.visibleLines
-                delegate: Rectangle {
-                    required property var modelData
-                    readonly property string kind: viewer.lineKind(modelData)
+            width: viewer.estimatedRowWidth
+            height: 15
+            color: viewer.lineBg(kind)
 
-                    width: diffCol.width
-                    implicitWidth: lineTxt.implicitWidth + 14
-                    height: 15
-                    color: viewer.lineBg(kind)
-
-                    Text {
-                        id: lineTxt
-                        anchors.left: parent.left
-                        anchors.leftMargin: 6
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: String(modelData || " ")
-                        textFormat: Text.PlainText
-                        color: viewer.lineFg(parent.kind)
-                        font.family: Theme.fontIcon
-                        font.pixelSize: 10
-                    }
-                }
+            Text {
+                anchors.left: parent.left
+                anchors.leftMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                text: String(modelData || " ")
+                textFormat: Text.PlainText
+                color: viewer.lineFg(parent.kind)
+                font.family: Theme.fontIcon
+                font.pixelSize: 10
             }
+        }
+
+        footer: Item {
+            width: viewer.estimatedRowWidth
+            height: viewer.isTruncated ? 22 : 0
+            visible: viewer.isTruncated
 
             Rectangle {
-                visible: viewer.isTruncated
-                width: diffCol.width
-                height: 22
+                anchors.fill: parent
                 color: showMoreMouse.containsMouse ? Theme.glassPillHover : "transparent"
 
                 Text {
@@ -138,13 +143,13 @@ Rectangle {
 
     // Subtle vertical scroll thumb
     Rectangle {
-        visible: diffFlick.contentHeight > diffFlick.height && diffFlick.height > 0
+        visible: diffList.contentHeight > diffList.height && diffList.height > 0
         anchors.right: parent.right
         anchors.rightMargin: 2
         width: 3
         radius: 2
-        color: "#44a8b0cb"
-        height: Math.max(18, (diffFlick.height / Math.max(1, diffFlick.contentHeight)) * diffFlick.height)
-        y: 4 + (diffFlick.contentY / Math.max(1, diffFlick.contentHeight - diffFlick.height)) * Math.max(0, diffFlick.height - height)
+        color: Theme.alpha(Theme.textBody, 0.27)
+        height: Math.max(18, (diffList.height / Math.max(1, diffList.contentHeight)) * diffList.height)
+        y: 4 + (diffList.contentY / Math.max(1, diffList.contentHeight - diffList.height)) * Math.max(0, diffList.height - height)
     }
 }

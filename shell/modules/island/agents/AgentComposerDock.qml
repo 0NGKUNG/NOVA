@@ -34,10 +34,10 @@ Item {
     implicitHeight: dockCol.implicitHeight + 14
 
     function effortLabel(eff) { return U.effortLabel(eff); }
-    function effortColor(eff) { return U.effortColor(eff); }
-    function quotaColor(pct) { return U.quotaColor(pct); }
-    function quotaGradStart(pct) { return U.quotaGradStart(pct); }
-    function quotaGradEnd(pct) { return U.quotaGradEnd(pct); }
+    function effortColor(eff) { return Theme.effortColor(eff); }
+    function quotaColor(pct) { return Theme.quotaColor(pct); }
+    function quotaGradStart(pct) { return Theme.quotaGradStart(pct); }
+    function quotaGradEnd(pct) { return Theme.quotaGradEnd(pct); }
     function formatCompactTokens(n) { return U.formatCompactTokens(n); }
 
     function parseRoleSlug(slug) {
@@ -379,7 +379,8 @@ Item {
                     anchors.centerIn: parent
                     spacing: 6
 
-                    AgentMiniEffortBar {
+                    AgentEffortGauge {
+                        variant: "mini"
                         Layout.alignment: Qt.AlignVCenter
                         effort: dock.currentEffort
                         segments: 4
@@ -438,7 +439,8 @@ Item {
                             font.weight: Font.Medium
                         }
 
-                        AgentMiniEffortBar {
+                        AgentEffortGauge {
+                        variant: "mini"
                             Layout.alignment: Qt.AlignVCenter
                             effort: dock.orchPlannerInfo.effort
                             segments: 4
@@ -468,7 +470,8 @@ Item {
                             font.weight: Font.Medium
                         }
 
-                        AgentMiniEffortBar {
+                        AgentEffortGauge {
+                        variant: "mini"
                             Layout.alignment: Qt.AlignVCenter
                             effort: dock.orchExecutorInfo.effort
                             segments: 4
