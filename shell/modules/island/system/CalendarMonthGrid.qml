@@ -103,15 +103,16 @@ Column {
                             border.width: 0
                             Behavior on color { ColorAnimation { duration: 110 } }
 
-                            Text {
+                            SpecialEventIcon {
                                 visible: dayCellWrap.specialEmote.length > 0
                                 anchors.top: parent.top
                                 anchors.right: parent.right
-                                anchors.topMargin: -4
-                                anchors.rightMargin: 2
-                                text: dayCellWrap.specialEmote
+                                anchors.topMargin: -1
+                                anchors.rightMargin: -1
+                                size: 12
+                                emote: dayCellWrap.specialEmote
+                                tintColor: dayCellWrap.specialColor
                                 opacity: dayCellWrap.modelData.muted ? 0.45 : 1.0
-                                font.pixelSize: 12
                             }
 
                             Text {

@@ -95,10 +95,83 @@ ColumnLayout {
             anchors.verticalCenter: parent.verticalCenter
             anchors.left: parent.left
             anchors.leftMargin: 10
-            text: "emote | content (e.g. 🎂 | Birthday)"
+            text: "Name (or bd | Birthday, anni | Anniversary)"
             color: Theme.textMuted
             font.family: Theme.fontUI
             font.pixelSize: 11
+        }
+    }
+
+    Row {
+        Layout.fillWidth: true
+        spacing: Theme.spaceSm
+
+        Repeater {
+            model: [
+                { label: "Birthday", token: "bd", kind: "birthday" },
+                { label: "Anniversary", token: "anni", kind: "anniversary" },
+                { label: "Dot", token: "", kind: "" }
+            ]
+            delegate: Rectangle {
+                id: iconChip
+                required property var modelData
+                readonly property string currentKind: CalLogic.specialIconKind(CalLogic.parseSpecialTitle(titleInput.text).emote)
+                readonly property string currentEmote: CalLogic.parseSpecialTitle(titleInput.text).emote
+                readonly property bool isActive: modelData.kind.length > 0
+                    ? currentKind === modelData.kind
+                    : (currentEmote.length === 0)
+                implicitWidth: chipRow.implicitWidth + 16
+                height: 24
+                radius: Theme.radiusMd
+                color: isActive
+                    ? Theme.alpha(editor._color, 0.22)
+                    : (chipMouse.containsMouse ? Theme.alpha(Theme.textPrimary, 0.12) : Theme.surfaceCard)
+                border.width: 0
+                Behavior on color { ColorAnimation { duration: 110 } }
+
+                RowLayout {
+                    id: chipRow
+                    anchors.centerIn: parent
+                    spacing: 5
+
+                    SpecialEventIcon {
+                        visible: iconChip.modelData.kind.length > 0
+                        Layout.alignment: Qt.AlignVCenter
+                        size: 13
+                        emote: iconChip.modelData.token
+                        tintColor: editor._color
+                    }
+
+                    Rectangle {
+                        visible: iconChip.modelData.kind.length === 0
+                        Layout.alignment: Qt.AlignVCenter
+                        width: 6
+                        height: 6
+                        radius: 3
+                        color: editor._color
+                    }
+
+                    Text {
+                        Layout.alignment: Qt.AlignVCenter
+                        text: iconChip.modelData.label
+                        color: iconChip.isActive ? Theme.textPrimary : Theme.textSecondary
+                        font.family: Theme.fontUI
+                        font.pixelSize: 10
+                        font.weight: iconChip.isActive ? Font.DemiBold : Font.Normal
+                    }
+                }
+
+                MouseArea {
+                    id: chipMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        titleInput.text = CalLogic.applySpecialEmote(titleInput.text, iconChip.modelData.token);
+                        titleInput.forceActiveFocus();
+                    }
+                }
+            }
         }
     }
 

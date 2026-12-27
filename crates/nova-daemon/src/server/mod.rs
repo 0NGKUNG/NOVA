@@ -11,6 +11,8 @@ mod voice;
 
 mod http;
 
+mod monitor;
+
 mod workspace;
 
 use http::err_response;
@@ -213,6 +215,8 @@ pub(crate) fn build_http_router(core: AppCore) -> Router {
         .route("/rules/add", post(api_add_rule))
         .route("/rules/delete", post(api_delete_rule))
         .route("/settings", post(api_save_settings))
+        .route("/monitor/ingest", post(monitor::api_monitor_ingest))
+        .route("/monitor/history", get(monitor::api_monitor_history))
         .route(
             "/calendar",
             get(calendar::api_get_calendar).post(calendar::api_save_calendar),

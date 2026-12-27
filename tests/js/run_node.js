@@ -43,6 +43,8 @@ const mods = {
         "slotMeta",
         "slotMatchesDate",
         "buildDateIndex",
+        "specialIconKind",
+        "applySpecialEmote",
         "computeTimelineLayout",
         "splitTimeline"
     ]),
@@ -92,7 +94,9 @@ const mods = {
         "metricValueForEntry",
         "findSnapshotForIndex",
         "topSpikesForMetric",
-        "indexFromX"
+        "indexFromX",
+        "findIndexByTs",
+        "updateAnomalyTracker"
     ])
 };
 

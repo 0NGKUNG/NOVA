@@ -93,6 +93,16 @@ function runAll(mods) {
     assert(idx && idx.dotsByDate["2026-12-15"] && idx.dotsByDate["2026-12-15"].length === 1, "Cal date index counts one-time dot");
     assert(!idx.dotsByDate["2026-12-20"], "Cal date index excludes repeating from month dots");
     assert(idx.specialsByDate["2026-12-27"] && idx.specialsByDate["2026-12-27"][0].yearsLabel === "6y", "Cal date index computes special date yearsLabel");
+    assertEq(Cal.specialIconKind("🎂"), "birthday", "Cal specialIconKind matches cake emoji");
+    assertEq(Cal.specialIconKind("bd"), "birthday", "Cal specialIconKind matches bd token");
+    assertEq(Cal.specialIconKind("💕"), "anniversary", "Cal specialIconKind matches two-hearts emoji");
+    assertEq(Cal.specialIconKind("❤️"), "anniversary", "Cal specialIconKind matches heart emoji with VS16");
+    assertEq(Cal.specialIconKind("anni"), "anniversary", "Cal specialIconKind matches anni token");
+    assertEq(Cal.specialIconKind("⭐"), "", "Cal specialIconKind returns empty for unknown emote");
+    assertEq(Cal.specialIconKind(""), "", "Cal specialIconKind returns empty for blank");
+    assertEq(Cal.applySpecialEmote("🎂 | My Birthday", "anni"), "anni | My Birthday", "Cal applySpecialEmote swaps existing prefix");
+    assertEq(Cal.applySpecialEmote("🎂 | My Birthday", ""), "My Birthday", "Cal applySpecialEmote strips prefix when token empty");
+    assertEq(Cal.applySpecialEmote("Mom's BD", "bd"), "bd | Mom's BD", "Cal applySpecialEmote adds prefix to plain name");
 
     var layout = Cal.computeTimelineLayout([
         { id: "a", startMin: 600, endMin: 720 },
@@ -369,6 +379,14 @@ function runAll(mods) {
     assertEq(top.network[0].label, "3 KB/s", "MonitorHistory network KB/s label");
     assertEq(top.gpu[0].comm, "hyprland", "MonitorHistory gpu sorted desc");
 
+    var gpuMix = MH.extractTopConsumers([
+        { pid: 1, comm: "comp", cpu: 0, rssKb: 0, diskReadBps: 0, diskWriteBps: 0, netRxBps: 0, netTxBps: 0, gpu: 58.0, vramKb: 512000 },
+        { pid: 2, comm: "term", cpu: 0, rssKb: 0, diskReadBps: 0, diskWriteBps: 0, netRxBps: 0, netTxBps: 0, gpu: 1.3, vramKb: 90000 },
+        { pid: 3, comm: "browser", cpu: 0, rssKb: 0, diskReadBps: 0, diskWriteBps: 0, netRxBps: 0, netTxBps: 0, gpu: 0, vramKb: 606000 }
+    ], 5).gpu;
+    assert(gpuMix[0].pct >= gpuMix[1].pct && gpuMix[1].pct >= gpuMix[2].pct, "MonitorHistory GPU bars stay monotonic");
+    assertEq(gpuMix[2].pct, 0, "MonitorHistory 0% GPU VRAM-only bar is 0 when active GPU present");
+
     assert(!MH.isSpikeSample({ cpu: 5, gpu: 4, diskMb: 0.2, netKb: 50, ram: 30 }), "MonitorHistory idle not a spike");
     assert(MH.isSpikeSample({ cpu: 32, gpu: 0, diskMb: 0, netKb: 0, ram: 20 }), "MonitorHistory cpu>=30 is spike");
     assert(MH.isSpikeSample({ cpu: 5, gpu: 40, diskMb: 0, netKb: 0, ram: 20 }), "MonitorHistory gpu>=35 is spike");
@@ -403,6 +421,34 @@ function runAll(mods) {
     assertEq(MH.indexFromX(0, 590, 10, 60), 0, "MonitorHistory indexFromX clamps partial left");
     assertEq(MH.indexFromX(590, 590, 10, 60), 9, "MonitorHistory indexFromX partial right");
     assertEq(MH.indexFromX(100, 590, 0, 60), -1, "MonitorHistory indexFromX empty returns -1");
+
+    var tsMeta = [
+        { tsMs: 1000 },
+        { tsMs: 2000 },
+        { tsMs: 3000 }
+    ];
+    assertEq(MH.findIndexByTs(tsMeta, 2000), 1, "MonitorHistory findIndexByTs finds exact timestamp");
+    assertEq(MH.findIndexByTs(tsMeta.slice(1), 2000), 0, "MonitorHistory findIndexByTs follows shifted timestamp");
+    assertEq(MH.findIndexByTs(tsMeta.slice(2), 2000), -1, "MonitorHistory findIndexByTs returns -1 once scrolled off");
+
+    // ---- 9. MonitorHistory anomaly tracker ----
+    var tr = {};
+    var res = null;
+    for (var ti = 0; ti < 5; ti++) {
+        res = MH.updateAnomalyTracker(tr, [
+            { pid: 101, rssKb: 200000 + ti * 12000, cpu: 5, gpu: 0, diskReadBps: 0, diskWriteBps: 0 },
+            { pid: 102, rssKb: 100000, cpu: 82, gpu: 0, diskReadBps: 0, diskWriteBps: 0 },
+            { pid: 103, rssKb: 100000, cpu: 5, gpu: 0, diskReadBps: 30000000, diskWriteBps: 0 },
+            { pid: 104, rssKb: 100000, cpu: 2, gpu: 0, diskReadBps: 0, diskWriteBps: 0 }
+        ], 100000 + ti * 6000);
+        tr = res.state;
+    }
+    assertEq(res.badges["101"], "LEAK", "Anomaly detects sustained RAM growth");
+    assertEq(res.badges["102"], "HOT", "Anomaly detects sustained CPU>=65");
+    assertEq(res.badges["103"], "IO", "Anomaly detects sustained disk I/O");
+    assertEq(res.badges["104"], undefined, "Anomaly does not flag stable process");
+    var pruned = MH.updateAnomalyTracker(tr, [{ pid: 104, rssKb: 100000, cpu: 1, gpu: 0, diskReadBps: 0, diskWriteBps: 0 }], 200000);
+    assertEq(pruned.state["101"], undefined, "Anomaly prunes exited PID");
 
     return { passed: passed, failed: failed, failures: failures };
 }

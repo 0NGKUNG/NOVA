@@ -114,6 +114,7 @@ struct SnapshotCache {
 pub struct AppCore {
     pub inner: Arc<Mutex<InnerState>>,
     pub events_tx: broadcast::Sender<Value>,
+    pub monitor_store: Arc<Mutex<crate::monitor_store::MonitorStore>>,
     snapshot_cache: Arc<Mutex<SnapshotCache>>,
 }
 
@@ -165,6 +166,9 @@ impl AppCore {
                 ipc_token,
             })),
             events_tx,
+            monitor_store: Arc::new(Mutex::new(crate::monitor_store::MonitorStore::load(
+                data_dir.join("monitor_history.json"),
+            ))),
             snapshot_cache: Arc::new(Mutex::new(SnapshotCache::default())),
         };
 
@@ -193,6 +197,9 @@ impl AppCore {
                 ipc_token: token.to_string(),
             })),
             events_tx,
+            monitor_store: Arc::new(Mutex::new(
+                crate::monitor_store::MonitorStore::new_in_memory(),
+            )),
             snapshot_cache: Arc::new(Mutex::new(SnapshotCache::default())),
         }
     }

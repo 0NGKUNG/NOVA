@@ -592,6 +592,12 @@ void emit_sample(const char *roots_arg, bool scan_gpu) {
         }
 
         g_last_gpu_pct = gpu_pct;
+        for (int e = 0; e < MAX_ENG; e++) {
+            double ev = eng_global_pct[e];
+            if (ev < 0.0) ev = 0.0;
+            if (ev > 100.0) ev = 100.0;
+            g_last_gpu_eng[e] = ev;
+        }
         g_last_gpu_vram_kb = gpu_total_vram_kb;
     } else {
         for (size_t i = 0; i < plen; i++) {
@@ -652,6 +658,10 @@ void emit_sample(const char *roots_arg, bool scan_gpu) {
     buf_append_scalars(&b, &sc, gpu_pct, gpu_total_vram_kb, true);
     buf_printf(&b, ",\"threadsTotal\":%d,\"procsTotal\":%zu", threads_total, plen);
     buf_append_core_pcts(&b, &sc);
+    double eng_video = g_last_gpu_eng[1] + g_last_gpu_eng[2];
+    if (eng_video > 100.0) eng_video = 100.0;
+    buf_printf(&b, ",\"gpuEngines\":{\"render\":%.1f,\"video\":%.1f,\"copy\":%.1f,\"compute\":%.1f}",
+               g_last_gpu_eng[0], eng_video, g_last_gpu_eng[3], g_last_gpu_eng[4]);
     buf_str(&b, ",\"tree\":{");
 
     int roots[64];

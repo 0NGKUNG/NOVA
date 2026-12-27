@@ -81,10 +81,11 @@ Item {
 
             Rectangle {
                 visible: tlRoot.selectedHoliday !== null
+                readonly property color holColor: (tlRoot.selectedHoliday && tlRoot.selectedHoliday.isPublic) ? Theme.red : Theme.yellow
                 Layout.fillWidth: true
-                Layout.preferredHeight: 20
+                Layout.preferredHeight: 22
                 radius: Theme.radiusSm
-                color: Theme.alpha(Theme.textPrimary, 0.07)
+                color: Theme.alpha(holColor, 0.15)
 
                 RowLayout {
                     anchors.fill: parent
@@ -97,12 +98,13 @@ Item {
                         width: 5
                         height: 5
                         radius: 2.5
-                        color: (tlRoot.selectedHoliday && tlRoot.selectedHoliday.isPublic) ? Theme.red : Theme.yellow
+                        color: parent.parent.holColor
                     }
 
                     Text {
                         Layout.fillWidth: true
                         Layout.alignment: Qt.AlignVCenter
+                        verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
                         text: tlRoot.selectedHoliday ? tlRoot.selectedHoliday.name : ""
                         color: (tlRoot.selectedHoliday && tlRoot.selectedHoliday.isPublic) ? Theme.redSoft : Theme.yellow
@@ -118,9 +120,9 @@ Item {
                 delegate: Rectangle {
                     required property var modelData
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 20
+                    Layout.preferredHeight: 22
                     radius: Theme.radiusSm
-                    color: Theme.alpha(Theme.textPrimary, 0.07)
+                    color: Theme.alpha(modelData.color, 0.15)
 
                     RowLayout {
                         anchors.fill: parent
@@ -128,11 +130,12 @@ Item {
                         anchors.rightMargin: 8
                         spacing: 5
 
-                        Text {
+                        SpecialEventIcon {
                             visible: !!(modelData.emote && modelData.emote.length > 0)
                             Layout.alignment: Qt.AlignVCenter
-                            text: modelData.emote || ""
-                            font.pixelSize: 12
+                            size: 14
+                            emote: modelData.emote || ""
+                            tintColor: modelData.color
                         }
 
                         Rectangle {
@@ -147,6 +150,7 @@ Item {
                         Text {
                             Layout.fillWidth: true
                             Layout.alignment: Qt.AlignVCenter
+                            verticalAlignment: Text.AlignVCenter
                             elide: Text.ElideRight
                             text: modelData.title
                             color: modelData.color
@@ -158,6 +162,7 @@ Item {
                         Text {
                             visible: !!(modelData.yearsLabel && modelData.yearsLabel.length > 0)
                             Layout.alignment: Qt.AlignVCenter
+                            verticalAlignment: Text.AlignVCenter
                             text: modelData.yearsLabel || ""
                             color: Theme.alpha(Theme.textSecondary, 0.60)
                             font.family: Theme.fontUI

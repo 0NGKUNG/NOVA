@@ -99,12 +99,23 @@ RowLayout {
             Layout.preferredWidth: 1
             Layout.fillHeight: true
             radius: 10
-            color: card.isFocused ? Theme.alpha(card.col, 0.14) : (cardHover.containsMouse ? Theme.islandPillHover : Theme.surfaceCard)
-            border.width: 1
-            border.color: card.isFocused ? card.col : (cardHover.containsMouse ? Theme.alpha(card.col, 0.27) : Theme.alpha(Theme.textWhite, 0.09))
+            color: card.isFocused ? Theme.alpha(card.col, 0.16) : (cardHover.containsMouse ? Theme.islandPillHover : Theme.surfaceCard)
+            border.width: 0
             clip: true
 
             Behavior on color { ColorAnimation { duration: 120 } }
+
+            Rectangle {
+                visible: card.isFocused
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 2
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 28
+                height: 2
+                radius: 1
+                z: 5
+                color: card.col
+            }
 
             Canvas {
                 id: sparkCanvas
@@ -167,15 +178,6 @@ RowLayout {
                         color: Theme.textMuted
                         font.family: Theme.fontUI
                         font.pixelSize: 9
-                    }
-
-                    Text {
-                        visible: card.isFocused
-                        text: "✕"
-                        color: card.col
-                        font.family: Theme.fontUI
-                        font.pixelSize: 9
-                        font.weight: Font.Bold
                     }
                 }
 
