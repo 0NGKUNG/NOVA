@@ -1,4 +1,4 @@
-# NOVA `v2.0.0`
+# NOVA `v0.2.0`
 
 A modular Linux desktop companion and Dynamic Island built for **Arch Linux + Hyprland** with **Quickshell (QML/JS)**, a **pure Rust** headless backend (`nova-daemon` + `nova-hook`), and a hardened C system monitor (`nova-sysmon`).
 
@@ -15,7 +15,7 @@ A modular Linux desktop companion and Dynamic Island built for **Arch Linux + Hy
 
 ```text
 NOVA/
-├── Cargo.toml                  # Pure Rust workspace (v2.0.0)
+├── Cargo.toml                  # Pure Rust workspace (v0.2.0)
 ├── Makefile                    # Unified build, lint, test, link & smoke targets
 ├── install.sh                  # Portable, idempotent installer script
 ├── packaging/
