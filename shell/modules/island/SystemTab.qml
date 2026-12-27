@@ -87,6 +87,7 @@ Item {
                 root._panelOpenedByCmd = false;
                 rightPanel.resetPanel();
             } else if (IslandState.open) {
+                if (!IslandState.hasPendingCalendarCommand) calendarCard.refresh();
                 mediaCard.snapLyricsToCurrent();
             }
         }

@@ -349,6 +349,7 @@ Rectangle {
         IslandState.calendarViewMode = card.viewMode;
         card._modeTransitioning = true;
         modeTransTimer.restart();
+        if (viewMode === "today") Qt.callLater(() => timeline.scrollTimelineSmart());
         if (viewMode !== "repeat") Qt.callLater(card.ensureNavFocus);
     }
 

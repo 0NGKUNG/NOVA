@@ -16,6 +16,7 @@ Item {
     property string expandedFlagTime: ""
     property var selectedHoliday: null
     property var selectedSpecials: []
+    property bool _pendingSmartScroll: false
 
     readonly property int timelineStartHour: 0
     readonly property int timelineEndHour: 24
@@ -47,6 +48,11 @@ Item {
 
     function scrollTimelineSmart() {
         const viewH = calTimelineFlick.height;
+        if (viewH <= 10 || calTimelineFlick.contentHeight <= 0) {
+            tlRoot._pendingSmartScroll = true;
+            return;
+        }
+        tlRoot._pendingSmartScroll = false;
         const maxY = Math.max(0, calTimelineFlick.contentHeight - viewH);
         let targetMin = -1;
         if (tlRoot.selectedDateKey === tlRoot.todayKey) {
@@ -59,6 +65,12 @@ Item {
         }
         const y = targetMin >= 0 ? (tlRoot.topPad + tlRoot.timelineY(targetMin)) : 0;
         calTimelineFlick.contentY = Math.max(0, Math.min(maxY, y));
+    }
+
+    onVisibleChanged: {
+        if (visible && tlRoot._pendingSmartScroll && calTimelineFlick.height > 10) {
+            Qt.callLater(tlRoot.scrollTimelineSmart);
+        }
     }
 
     function scrollByDelta(deltaPx) {
@@ -288,6 +300,7 @@ Item {
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 Component.onCompleted: Qt.callLater(tlRoot.scrollTimelineSmart)
+                onHeightChanged: if (tlRoot._pendingSmartScroll && height > 10) Qt.callLater(tlRoot.scrollTimelineSmart)
 
                 Item {
                     id: calTimelineCanvas
