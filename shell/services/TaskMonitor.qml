@@ -4,16 +4,19 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
+import "../config"
 import "."
 
 // Persistent ultra-light Task Manager telemetry singleton backed by native C nova-sysmon:
 // - When Tasks tab is closed: sends QUICK every 2s (< 0.5ms, ~0.007% CPU) so sparklines are ALWAYS full on open.
 // - When Tasks tab is open: sends SAMPLE (alternating SAMPLE_NOGPU on 0.5s mode for ultra-low overhead).
 // - When fullscreen is active: cleanly stops nova-sysmon (0% CPU / 0 KB RAM during games).
+// - Hosts lazy extra helpers (Services / Connections / Startup) with dedicated fetch & action processes.
 Singleton {
     id: root
 
-    readonly property string sysmonBin: Quickshell.env("HOME") + "/.config/quickshell/nova/scripts/nova-sysmon"
+    readonly property string sysmonBin: Config.scriptPath("nova-sysmon")
+    readonly property string extraScript: Config.scriptPath("nova-sysmon-extra.py")
     readonly property bool activeOpen: IslandState.open && IslandState.activeTab === "apps"
 
     // Controls
@@ -76,7 +79,16 @@ Singleton {
     property var netTxHist: []
     property int historyTick: 0
 
+    // Lazy extra views state (0 cost until visited)
+    property string serviceScope: "user"
+    property string loadedServiceScope: ""
+    property var servicesItems: []
+    property var connectionsItems: []
+    property var startupItems: []
+    property string extraStatusMsg: ""
+
     signal sampleUpdated()
+    signal extraActionCompleted(bool ok, string action, string unit)
 
     function numOr(v, fb) {
         const n = Number(v);
@@ -131,18 +143,75 @@ Singleton {
         const roots = rootWindowPidsArg();
         const cmd = useNoGpu ? "SAMPLE_NOGPU" : "SAMPLE";
         sysmonProc.write(roots.length > 0 ? (cmd + " " + roots + "\n") : (cmd + "\n"));
-        if (root.inspectedPid > 0) {
-            sysmonProc.write("INSPECT " + root.inspectedPid + "\n");
-        }
     }
 
     function inspectPid(pid) {
         const p = parseInt(pid, 10) || 0;
         root.inspectedPid = p;
         root.inspectData = ({});
-        if (p > 0 && sysmonProc.running) {
-            sysmonProc.write("INSPECT " + p + "\n");
+    }
+
+    // -------- Lazy On-Demand Extra Helpers (dedicated fetch & action processes) --------
+    Timer {
+        id: extraStatusTimer
+        interval: 2600
+        onTriggered: root.extraStatusMsg = ""
+    }
+
+    function _handleExtraJson(line) {
+        const s = String(line || "").trim();
+        if (!s) return;
+        let obj = null;
+        try { obj = JSON.parse(s); } catch (e) { return; }
+        if (!obj || !obj.type) return;
+        if (obj.type === "services") {
+            root.loadedServiceScope = String(obj.scope || root.serviceScope || "user");
+            root.servicesItems = Array.isArray(obj.items) ? obj.items : [];
+        } else if (obj.type === "connections") {
+            root.connectionsItems = Array.isArray(obj.items) ? obj.items : [];
+        } else if (obj.type === "startup") {
+            root.startupItems = Array.isArray(obj.items) ? obj.items : [];
+        } else if (obj.type === "action") {
+            const ok = !!obj.ok;
+            const act = String(obj.action || "");
+            const unit = String(obj.unit || "");
+            root.extraStatusMsg = ok ? ("Done: " + act + " " + unit) : (obj.error || "Action failed");
+            extraStatusTimer.restart();
+            root.extraActionCompleted(ok, act, unit);
         }
+    }
+
+    Process {
+        id: extraFetchProc
+        running: false
+        stdout: SplitParser {
+            onRead: line => root._handleExtraJson(line)
+        }
+    }
+
+    Process {
+        id: extraActionProc
+        running: false
+        stdout: SplitParser {
+            onRead: line => root._handleExtraJson(line)
+        }
+    }
+
+    function runExtraFetch(args) {
+        if (extraFetchProc.running) extraFetchProc.running = false;
+        extraFetchProc.command = ["python3", root.extraScript].concat(args);
+        extraFetchProc.running = true;
+    }
+
+    function fetchServices() { root.runExtraFetch(["services", root.serviceScope]); }
+    function fetchConnections() { root.runExtraFetch(["connections"]); }
+    function fetchStartup() { root.runExtraFetch(["startup"]); }
+
+    function runServiceAction(action, unit, scope) {
+        if (extraActionProc.running) return;
+        const sc = scope ? String(scope) : root.serviceScope;
+        extraActionProc.command = ["python3", root.extraScript, "service-action", String(action), String(unit), sc];
+        extraActionProc.running = true;
     }
 
     function cycleSampleRate() {

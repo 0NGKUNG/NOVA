@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Mpris
+import "../config"
 
 // Shared stereo PipeWire music visualizer feed for BOTH the collapsed notch and SystemTab.
 // Runs a single nova-viz.py process while playing and either collapsed or on SystemTab
@@ -55,9 +56,9 @@ Singleton {
     readonly property bool show: !IslandState.open && active
 
     // Song-theme palette (published by modules/island/MediaPalette.qml from the album art)
-    property color artCol1: "#89b4fa"
-    property color artCol2: "#b4befe"
-    property color artCol3: "#f5c2e7"
+    property color artCol1: Theme.accent
+    property color artCol2: Theme.lavender
+    property color artCol3: Theme.pink
     property bool isMonochromeArt: false
 
     Behavior on artCol1 { ColorAnimation { duration: 380; easing.type: Easing.OutCubic } }
@@ -65,7 +66,7 @@ Singleton {
     Behavior on artCol3 { ColorAnimation { duration: 380; easing.type: Easing.OutCubic } }
 
     function colorFor(idx) {
-        if (root.isMonochromeArt) return "#f5ffffff";
+        if (root.isMonochromeArt) return Theme.alpha(Theme.textWhite, 0.96);
         const t = Math.max(0, Math.min(1, idx / Math.max(1, barCount - 1)));
         const a = t <= 0.5 ? root.artCol1 : root.artCol2;
         const b = t <= 0.5 ? root.artCol2 : root.artCol3;
