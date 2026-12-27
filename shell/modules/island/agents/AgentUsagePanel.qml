@@ -15,7 +15,7 @@ Item {
     required property string activeModelLabel
     property int clockTick: 0
 
-    readonly property int authStripHeight: (NovaDaemon.agyAuthBusy || NovaDaemon.agyAuthError.length > 0) ? 30 : 0
+    readonly property int authStripHeight: (AgyAuthUsageService.agyAuthBusy || AgyAuthUsageService.agyAuthError.length > 0) ? 30 : 0
 
     implicitHeight: Math.min(320, (usageRoot.groupedWindows.length > 0 ? 312 : 192) + (usageRoot.authStripHeight > 0 ? usageRoot.authStripHeight + 9 : 0))
 
@@ -35,10 +35,10 @@ Item {
     readonly property int ctxPct: usageRoot.ctxWindow > 0
         ? Math.min(100, Math.max(0, Math.round((usageRoot.ctxUsed / usageRoot.ctxWindow) * 100)))
         : 0
-    readonly property int turnsCount: usageRoot.session ? NovaDaemon.asList(usageRoot.session.turns).length : 0
+    readonly property int turnsCount: usageRoot.session ? AgentService.asList(usageRoot.session.turns).length : 0
 
     readonly property var groupedWindows: {
-        const raw = NovaDaemon.agyUsage ? NovaDaemon.asList(NovaDaemon.agyUsage.windows) : [];
+        const raw = AgyAuthUsageService.agyUsage ? AgentService.asList(AgyAuthUsageService.agyUsage.windows) : [];
         if (raw.length === 0) return [];
         const order = [];
         const map = {};
@@ -88,7 +88,7 @@ Item {
 
         Keys.onPressed: event => {
             if (event.key === Qt.Key_R || event.key === Qt.Key_F5) {
-                NovaDaemon.refreshAgyUsage(true);
+                AgyAuthUsageService.refreshAgyUsage(true);
                 usageRoot.controller.showCliToast("Refreshing quota...");
                 event.accepted = true;
                 return;
@@ -130,7 +130,7 @@ Item {
             }
 
             Rectangle {
-                visible: NovaDaemon.agyAccountTier.length > 0 && NovaDaemon.agyAccountEmail.length > 0
+                visible: AgentService.agyAccountTier.length > 0 && AgyAuthUsageService.agyAccountEmail.length > 0
                 Layout.alignment: Qt.AlignVCenter
                 implicitWidth: tierLbl.implicitWidth + 12
                 height: 18
@@ -140,7 +140,7 @@ Item {
                 Text {
                     id: tierLbl
                     anchors.centerIn: parent
-                    text: NovaDaemon.agyAccountTier
+                    text: AgentService.agyAccountTier
                     color: Theme.link
                     font.family: Theme.fontUI
                     font.pixelSize: 10
@@ -150,8 +150,8 @@ Item {
 
             Text {
                 Layout.alignment: Qt.AlignVCenter
-                text: NovaDaemon.agyAccountEmail.length > 0 ? NovaDaemon.agyAccountEmail : "Signed out"
-                color: NovaDaemon.agyAccountEmail.length > 0 ? Theme.textStrong : Theme.textWarmNote
+                text: AgyAuthUsageService.agyAccountEmail.length > 0 ? AgyAuthUsageService.agyAccountEmail : "Signed out"
+                color: AgyAuthUsageService.agyAccountEmail.length > 0 ? Theme.textStrong : Theme.textWarmNote
                 font.family: Theme.fontUI
                 font.pixelSize: 11
                 font.weight: Font.Medium
@@ -160,9 +160,9 @@ Item {
             }
 
             Text {
-                visible: NovaDaemon.agyCliVersion.length > 0
+                visible: AgentService.agyCliVersion.length > 0
                 Layout.alignment: Qt.AlignVCenter
-                text: "v" + NovaDaemon.agyCliVersion
+                text: "v" + AgentService.agyCliVersion
                 color: Theme.textMetaDim
                 font.family: Theme.fontUI
                 font.pixelSize: 10
@@ -171,7 +171,7 @@ Item {
             Item { Layout.fillWidth: true }
 
             Text {
-                visible: NovaDaemon.agyUsageLoading && !!NovaDaemon.agyUsage
+                visible: AgyAuthUsageService.agyUsageLoading && !!AgyAuthUsageService.agyUsage
                 Layout.alignment: Qt.AlignVCenter
                 text: "Syncing…"
                 color: Theme.link
@@ -184,13 +184,13 @@ Item {
                 implicitWidth: switchLbl.implicitWidth + 12
                 height: 22
                 radius: 6
-                opacity: NovaDaemon.agyAuthBusy ? 0.5 : 1.0
+                opacity: AgyAuthUsageService.agyAuthBusy ? 0.5 : 1.0
                 color: switchMouse.containsMouse ? Theme.surfaceChip : "transparent"
 
                 Text {
                     id: switchLbl
                     anchors.centerIn: parent
-                    text: NovaDaemon.agyAccountEmail.length > 0 ? "Switch" : "Sign in"
+                    text: AgyAuthUsageService.agyAccountEmail.length > 0 ? "Switch" : "Sign in"
                     color: switchMouse.containsMouse ? Theme.textStrong : Theme.link
                     font.family: Theme.fontUI
                     font.pixelSize: 11
@@ -201,10 +201,10 @@ Item {
                     id: switchMouse
                     anchors.fill: parent
                     hoverEnabled: true
-                    enabled: !NovaDaemon.agyAuthBusy
+                    enabled: !AgyAuthUsageService.agyAuthBusy
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        NovaDaemon.startAgyLogin(res => {
+                        AgyAuthUsageService.startAgyLogin(res => {
                             if (res && res.status === "completed") usageRoot.controller.showCliToast("Signed in");
                             else if (res && res.error) usageRoot.controller.showCliToast(String(res.error));
                         });
@@ -213,12 +213,12 @@ Item {
             }
 
             Rectangle {
-                visible: NovaDaemon.agyAccountEmail.length > 0
+                visible: AgyAuthUsageService.agyAccountEmail.length > 0
                 Layout.alignment: Qt.AlignVCenter
                 implicitWidth: logoutLbl.implicitWidth + 12
                 height: 22
                 radius: 6
-                opacity: NovaDaemon.agyAuthBusy ? 0.5 : 1.0
+                opacity: AgyAuthUsageService.agyAuthBusy ? 0.5 : 1.0
                 color: logoutMouse.containsMouse ? Theme.dangerTint : "transparent"
 
                 Text {
@@ -235,10 +235,10 @@ Item {
                     id: logoutMouse
                     anchors.fill: parent
                     hoverEnabled: true
-                    enabled: !NovaDaemon.agyAuthBusy
+                    enabled: !AgyAuthUsageService.agyAuthBusy
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        NovaDaemon.logoutAgyAccount(res => {
+                        AgyAuthUsageService.logoutAgyAccount(res => {
                             usageRoot.controller.showCliToast(res && res.ok ? "Signed out of AGY" : ((res && res.error) || "Logout failed"));
                         });
                     }
@@ -268,8 +268,8 @@ Item {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        NovaDaemon.refreshAgyAccount();
-                        NovaDaemon.refreshAgyUsage(true);
+                        AgyAuthUsageService.refreshAgyAccount();
+                        AgyAuthUsageService.refreshAgyUsage(true);
                         usageRoot.controller.showCliToast("Refreshing quota…");
                         usageKeyHost.forceActiveFocus();
                     }
@@ -287,7 +287,7 @@ Item {
 
         // 1b. Auth status / error strip
         Rectangle {
-            visible: NovaDaemon.agyAuthBusy || NovaDaemon.agyAuthError.length > 0
+            visible: AgyAuthUsageService.agyAuthBusy || AgyAuthUsageService.agyAuthError.length > 0
             Layout.fillWidth: true
             Layout.preferredHeight: usageRoot.authStripHeight
             radius: 8
@@ -301,17 +301,17 @@ Item {
 
                 Text {
                     Layout.fillWidth: true
-                    text: NovaDaemon.agyAuthBusy
-                        ? (NovaDaemon.agyAuthStatus || "Working…")
-                        : NovaDaemon.agyAuthError
-                    color: NovaDaemon.agyAuthBusy ? Theme.textBody : Theme.red
+                    text: AgyAuthUsageService.agyAuthBusy
+                        ? (AgyAuthUsageService.agyAuthStatus || "Working…")
+                        : AgyAuthUsageService.agyAuthError
+                    color: AgyAuthUsageService.agyAuthBusy ? Theme.textBody : Theme.red
                     font.family: Theme.fontUI
                     font.pixelSize: 10
                     elide: Text.ElideRight
                 }
 
                 Text {
-                    visible: NovaDaemon.agyAuthLoggingIn && NovaDaemon.agyAuthUrl.length > 0
+                    visible: AgyAuthUsageService.agyAuthLoggingIn && AgyAuthUsageService.agyAuthUrl.length > 0
                     text: "Open browser"
                     color: openUrlMouse.containsMouse ? Theme.textPrimary : Theme.link
                     font.family: Theme.fontUI
@@ -325,14 +325,14 @@ Item {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            const url = String(NovaDaemon.agyAuthUrl || "").trim();
+                            const url = String(AgyAuthUsageService.agyAuthUrl || "").trim();
                             if (/^https?:\/\//i.test(url)) Quickshell.execDetached(["xdg-open", url]);
                         }
                     }
                 }
 
                 Text {
-                    visible: NovaDaemon.agyAuthLoggingIn
+                    visible: AgyAuthUsageService.agyAuthLoggingIn
                     text: "Cancel"
                     color: cancelAuthMouse.containsMouse ? Theme.textPrimary : Theme.textMuted
                     font.family: Theme.fontUI
@@ -345,14 +345,14 @@ Item {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            NovaDaemon.cancelAgyLogin();
+                            AgyAuthUsageService.cancelAgyLogin();
                             usageKeyHost.forceActiveFocus();
                         }
                     }
                 }
 
                 Text {
-                    visible: !NovaDaemon.agyAuthBusy && NovaDaemon.agyAuthError.length > 0
+                    visible: !AgyAuthUsageService.agyAuthBusy && AgyAuthUsageService.agyAuthError.length > 0
                     text: "×"
                     color: clrErrMouse.containsMouse ? Theme.textPrimary : Theme.textMuted
                     font.family: Theme.fontUI
@@ -364,7 +364,7 @@ Item {
                         anchors.margins: -4
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: NovaDaemon.agyAuthError = ""
+                        onClicked: AgyAuthUsageService.agyAuthError = ""
                     }
                 }
             }
@@ -398,7 +398,7 @@ Item {
 
             Text {
                 anchors.centerIn: parent
-                visible: usageRoot.groupedWindows.length === 0 && NovaDaemon.agyUsageLoading
+                visible: usageRoot.groupedWindows.length === 0 && AgyAuthUsageService.agyUsageLoading
                 text: "Fetching live quota from AGY…"
                 color: Theme.textMuted
                 font.family: Theme.fontUI
@@ -407,7 +407,7 @@ Item {
 
             Column {
                 anchors.centerIn: parent
-                visible: usageRoot.groupedWindows.length === 0 && !NovaDaemon.agyUsageLoading && NovaDaemon.agyAccountEmail.length === 0
+                visible: usageRoot.groupedWindows.length === 0 && !AgyAuthUsageService.agyUsageLoading && AgyAuthUsageService.agyAccountEmail.length === 0
                 spacing: 8
 
                 Text {
@@ -440,21 +440,21 @@ Item {
                         id: sgnBtnMouse
                         anchors.fill: parent
                         hoverEnabled: true
-                        enabled: !NovaDaemon.agyAuthBusy
+                        enabled: !AgyAuthUsageService.agyAuthBusy
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: NovaDaemon.startAgyLogin(null)
+                        onClicked: AgyAuthUsageService.startAgyLogin(null)
                     }
                 }
             }
 
             Column {
                 anchors.centerIn: parent
-                visible: usageRoot.groupedWindows.length === 0 && !NovaDaemon.agyUsageLoading && NovaDaemon.agyAccountEmail.length > 0
+                visible: usageRoot.groupedWindows.length === 0 && !AgyAuthUsageService.agyUsageLoading && AgyAuthUsageService.agyAccountEmail.length > 0
                 spacing: 4
 
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: NovaDaemon.agyUsageError || "Quota unavailable"
+                    text: AgyAuthUsageService.agyUsageError || "Quota unavailable"
                     color: Theme.red
                     font.family: Theme.fontUI
                     font.pixelSize: 12
@@ -482,9 +482,9 @@ Item {
             ctxPct: usageRoot.ctxPct
             turnsCount: usageRoot.turnsCount
             clockTick: usageRoot.clockTick
-            updatedAt: (NovaDaemon.agyUsage && NovaDaemon.agyUsage.updatedAt) ? String(NovaDaemon.agyUsage.updatedAt) : ""
+            updatedAt: (AgyAuthUsageService.agyUsage && AgyAuthUsageService.agyUsage.updatedAt) ? String(AgyAuthUsageService.agyUsage.updatedAt) : ""
             onCompactRequested: {
-                NovaDaemon.compactSession();
+                AgentService.compactSession();
                 usageRoot.controller.closePopover();
                 usageRoot.controller.showCliToast("Running /compact…");
             }

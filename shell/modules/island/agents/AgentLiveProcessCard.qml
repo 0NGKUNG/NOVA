@@ -77,10 +77,10 @@ ColumnLayout {
 
     readonly property var planSteps: {
         if (card.turnData && card.turnData.planSteps) {
-            const tp = NovaDaemon.asList(card.turnData.planSteps);
+            const tp = AgentService.asList(card.turnData.planSteps);
             if (tp.length > 0) return tp;
         }
-        return (card.isLive && card.session) ? NovaDaemon.asList(card.session.planSteps) : [];
+        return (card.isLive && card.session) ? AgentService.asList(card.session.planSteps) : [];
     }
     readonly property int planDoneCount: {
         let n = 0;
@@ -92,16 +92,16 @@ ColumnLayout {
     }
 
     readonly property var focusGroups: {
-        const tg = card.turnData ? NovaDaemon.asList(card.turnData.focusGroups) : [];
+        const tg = card.turnData ? AgentService.asList(card.turnData.focusGroups) : [];
         if (tg.length > 0) return tg;
-        const fb = NovaDaemon.asList(card.fallbackFocusGroups);
+        const fb = AgentService.asList(card.fallbackFocusGroups);
         if (fb.length > 0) return fb;
-        return ((card.isLive || card.isLatest) && card.session) ? NovaDaemon.asList(card.session.focusGroups) : [];
+        return ((card.isLive || card.isLatest) && card.session) ? AgentService.asList(card.session.focusGroups) : [];
     }
 
     readonly property var displayGroups: {
         if (card.focusGroups.length > 0) return card.focusGroups;
-        const raw = ((card.isLive || card.isLatest) && card.session) ? NovaDaemon.asList(card.session.steps) : [];
+        const raw = ((card.isLive || card.isLatest) && card.session) ? AgentService.asList(card.session.steps) : [];
         if (raw.length === 0) return [];
         return [{ id: "fallback", title: "", explicitFocus: false, steps: raw }];
     }
@@ -110,13 +110,13 @@ ColumnLayout {
         let total = 0;
         for (let g = 0; g < card.displayGroups.length; g++) {
             const grp = card.displayGroups[g];
-            if (grp) total += NovaDaemon.asList(grp.steps).length;
+            if (grp) total += AgentService.asList(grp.steps).length;
         }
         return total;
     }
 
-    readonly property var subagents: (card.isLive && card.session) ? NovaDaemon.asList(card.session.subagents) : []
-    readonly property var qaList: card.turnData ? NovaDaemon.asList(card.turnData.questionExchanges) : []
+    readonly property var subagents: (card.isLive && card.session) ? AgentService.asList(card.session.subagents) : []
+    readonly property var qaList: card.turnData ? AgentService.asList(card.turnData.questionExchanges) : []
 
     readonly property string thinkingText: {
         if (card.turnData && card.turnData.thinking) return String(card.turnData.thinking).trim();
@@ -462,7 +462,7 @@ ColumnLayout {
                         id: grpCol
                         required property var modelData
                         required property int index
-                        readonly property var grpSteps: grpCol.modelData ? NovaDaemon.asList(grpCol.modelData.steps) : []
+                        readonly property var grpSteps: grpCol.modelData ? AgentService.asList(grpCol.modelData.steps) : []
                         readonly property string grpKey: String((grpCol.modelData && grpCol.modelData.id) || ("g-" + grpCol.index))
                         readonly property string grpThinking: (grpCol.modelData && grpCol.modelData.thinking) ? String(grpCol.modelData.thinking).trim() : ""
                         readonly property string grpPreText: (grpCol.modelData && grpCol.modelData.preText) ? String(grpCol.modelData.preText).trim() : ""
@@ -553,7 +553,7 @@ ColumnLayout {
                         required property var modelData
                         Layout.fillWidth: true
                         text: {
-                            const ans = modelData ? NovaDaemon.asList(modelData.answers) : [];
+                            const ans = modelData ? AgentService.asList(modelData.answers) : [];
                             if (modelData && modelData.skipped) return "Q&A: Question skipped";
                             return "Q&A: " + ans.join(", ");
                         }

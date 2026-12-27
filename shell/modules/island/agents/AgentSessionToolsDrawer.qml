@@ -24,21 +24,21 @@ DrawerShell {
     readonly property var sessionArtifacts: {
         const out = [];
         if (!toolsDrawer.session) return out;
-        const top = NovaDaemon.asList(toolsDrawer.session.artifacts);
+        const top = AgentService.asList(toolsDrawer.session.artifacts);
         for (let i = 0; i < top.length; i++) if (top[i]) out.push(top[i]);
-        const turns = NovaDaemon.asList(toolsDrawer.session.turns);
+        const turns = AgentService.asList(toolsDrawer.session.turns);
         for (let t = turns.length - 1; t >= 0; t--) {
-            const ta = turns[t] ? NovaDaemon.asList(turns[t].artifacts) : [];
+            const ta = turns[t] ? AgentService.asList(turns[t].artifacts) : [];
             for (let j = 0; j < ta.length; j++) if (ta[j]) out.push(ta[j]);
         }
         return out;
     }
 
-    readonly property var queuedList: toolsDrawer.session ? NovaDaemon.asList(toolsDrawer.session.queuedMessages) : []
-    readonly property var subagentsList: toolsDrawer.session ? NovaDaemon.asList(toolsDrawer.session.subagents) : []
+    readonly property var queuedList: toolsDrawer.session ? AgentService.asList(toolsDrawer.session.queuedMessages) : []
+    readonly property var subagentsList: toolsDrawer.session ? AgentService.asList(toolsDrawer.session.subagents) : []
     readonly property var agentOptions: {
         const out = [{ id: "", label: "Default AGY Agent" }];
-        const list = NovaDaemon.asList(NovaDaemon.agyCustomAgents);
+        const list = AgentService.asList(AgentService.agyCustomAgents);
         for (let i = 0; i < list.length; i++) {
             const name = String(list[i] || "").trim();
             if (name) out.push({ id: name, label: name });
@@ -79,7 +79,7 @@ DrawerShell {
         toolsDrawer.artifactLoading = true;
         toolsDrawer.artifactContent = "";
         const convId = toolsDrawer.session ? String(toolsDrawer.session.conversationId || "") : "";
-        NovaDaemon.readArtifact(convId, p, res => {
+        AgentService.readArtifact(convId, p, res => {
             if (!toolsDrawer || !toolsDrawer._alive) return;
             toolsDrawer.artifactLoading = false;
             if (res && res.ok) toolsDrawer.artifactContent = String(res.content || "");
@@ -118,7 +118,7 @@ DrawerShell {
             if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                 const opt = toolsDrawer.agentOptions[toolsDrawer.selectedIndex];
                 if (opt) {
-                    NovaDaemon.setCustomAgent(opt.id);
+                    AgentService.setCustomAgent(opt.id);
                     toolsDrawer.controller.showCliToast("Agent: " + opt.label);
                 }
                 toolsDrawer.controller.closePopover();
@@ -151,7 +151,7 @@ DrawerShell {
                     const convId = toolsDrawer.session ? String(toolsDrawer.session.cliConversationId || toolsDrawer.session.conversationId || "") : "";
                     const ctrl = toolsDrawer.controller;
                     if (convId) {
-                        NovaDaemon.updateSessionMeta(convId, renameInput.text.trim(), null, res => {
+                        AgentService.updateSessionMeta(convId, renameInput.text.trim(), null, res => {
                             if (ctrl && typeof ctrl.showCliToast === "function") {
                                 ctrl.showCliToast((res && res.ok) ? "Conversation renamed" : ((res && res.error) ? String(res.error) : "Rename failed"));
                             }
@@ -192,7 +192,7 @@ DrawerShell {
                     Keys.onPressed: event => {
                         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                             const raw = U.expandHome(dirInput.text.trim(), Config.homeDir);
-                            if (raw && NovaDaemon.addExtraDir(raw)) {
+                            if (raw && AgentService.addExtraDir(raw)) {
                                 toolsDrawer.controller.showCliToast("Added dir: " + U.basename(raw));
                             }
                             dirInput.text = "";
@@ -221,7 +221,7 @@ DrawerShell {
                 Layout.fillHeight: true
                 clip: true
                 spacing: 2
-                model: NovaDaemon.asList(NovaDaemon.extraDirs)
+                model: AgentService.asList(AgentService.extraDirs)
 
                 delegate: Rectangle {
                     required property var modelData
@@ -248,7 +248,7 @@ DrawerShell {
                                 anchors.margins: -3
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: NovaDaemon.removeExtraDir(String(modelData || ""))
+                                onClicked: AgentService.removeExtraDir(String(modelData || ""))
                             }
                         }
                     }
@@ -268,7 +268,7 @@ DrawerShell {
             delegate: Rectangle {
                 required property var modelData
                 required property int index
-                readonly property bool isActive: NovaDaemon.selectedCustomAgent === String(modelData.id || "")
+                readonly property bool isActive: AgentService.selectedCustomAgent === String(modelData.id || "")
                 readonly property bool kbSelected: index === toolsDrawer.selectedIndex
                 width: parent ? parent.width : 0
                 height: 30
@@ -290,7 +290,7 @@ DrawerShell {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        NovaDaemon.setCustomAgent(modelData.id);
+                        AgentService.setCustomAgent(modelData.id);
                         toolsDrawer.controller.showCliToast("Agent: " + modelData.label);
                         toolsDrawer.controller.closePopover();
                     }
@@ -434,7 +434,7 @@ DrawerShell {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: NovaDaemon.mutateQueue(toolsDrawer.session.conversationId, "send_now", index, null, null)
+                                    onClicked: AgentService.mutateQueue(toolsDrawer.session.conversationId, "send_now", index, null, null)
                                 }
                             }
                             Text {
@@ -445,7 +445,7 @@ DrawerShell {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: NovaDaemon.mutateQueue(toolsDrawer.session.conversationId, "delete", index, null, null)
+                                    onClicked: AgentService.mutateQueue(toolsDrawer.session.conversationId, "delete", index, null, null)
                                 }
                             }
                         }

@@ -80,7 +80,7 @@ ColumnLayout {
         clip: true
         spacing: 2
         boundsBehavior: Flickable.StopAtBounds
-        model: NovaDaemon.asList(slashDrawer.items)
+        model: AgentService.asList(slashDrawer.items)
 
         delegate: Rectangle {
             required property var modelData

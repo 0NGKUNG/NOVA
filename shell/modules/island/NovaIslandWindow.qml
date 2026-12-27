@@ -33,8 +33,8 @@ PanelWindow {
     readonly property bool useGpuExpanded: win.effH > (win.baseBotR + win.baseEarH)
     readonly property bool questionInputActive: !win.hiddenForFullscreen
         && !IslandState.interactive
-        && NovaDaemon.urgentApproval === null
-        && NovaDaemon.urgentQuestion !== null
+        && MissionControlService.urgentApproval === null
+        && MissionControlService.urgentQuestion !== null
         && IslandState.questionFocused
 
     Timer {

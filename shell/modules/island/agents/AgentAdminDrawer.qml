@@ -32,14 +32,14 @@ DrawerShell {
     readonly property var currentItems: {
         const ov = adminDrawer.overview;
         if (!ov) return [];
-        if (adminDrawer.activeSection === "mcp") return NovaDaemon.asList(ov.mcpServers);
-        if (adminDrawer.activeSection === "plugins") return NovaDaemon.asList(ov.plugins);
-        if (adminDrawer.activeSection === "skills") return NovaDaemon.asList(ov.skills);
-        if (adminDrawer.activeSection === "hooks") return NovaDaemon.asList(ov.hookGroups);
+        if (adminDrawer.activeSection === "mcp") return AgentService.asList(ov.mcpServers);
+        if (adminDrawer.activeSection === "plugins") return AgentService.asList(ov.plugins);
+        if (adminDrawer.activeSection === "skills") return AgentService.asList(ov.skills);
+        if (adminDrawer.activeSection === "hooks") return AgentService.asList(ov.hookGroups);
         if (adminDrawer.activeSection === "config") {
             const p = ov.permissions || {};
-            const ws = NovaDaemon.effectiveWorkspacePath;
-            const trusted = NovaDaemon.asList(p.trustedWorkspaces);
+            const ws = AgentService.effectiveWorkspacePath;
+            const trusted = AgentService.asList(p.trustedWorkspaces);
             let isTrusted = false;
             for (let i = 0; i < trusted.length; i++) {
                 if (String(trusted[i]).toLowerCase() === ws.toLowerCase()) isTrusted = true;
@@ -47,7 +47,7 @@ DrawerShell {
             return [
                 { id: "telemetry", title: "Telemetry", subtitle: p.enableTelemetry ? "Enabled" : "Disabled", enabled: !!p.enableTelemetry },
                 { id: "trust_ws", title: "Trust current workspace", subtitle: ws, enabled: isTrusted },
-                { id: "sandbox", title: "Session Sandbox mode", subtitle: NovaDaemon.sandboxEnabled ? "Enabled for prompts" : "Disabled", enabled: NovaDaemon.sandboxEnabled },
+                { id: "sandbox", title: "Session Sandbox mode", subtitle: AgentService.sandboxEnabled ? "Enabled for prompts" : "Disabled", enabled: AgentService.sandboxEnabled },
                 { id: "cli_model", title: "CLI default model", subtitle: String(p.cliModel || "auto"), infoOnly: true },
                 { id: "settings_path", title: "Settings file", subtitle: String(p.settingsPath || ""), infoOnly: true }
             ];
@@ -77,7 +77,7 @@ DrawerShell {
     function loadAdmin() {
         adminDrawer.loading = true;
         adminDrawer.errorText = "";
-        NovaDaemon.fetchAgyAdmin(res => {
+        AgentService.fetchAgyAdmin(res => {
             if (!adminDrawer || !adminDrawer._alive) return;
             adminDrawer.loading = false;
             if (res && res.ok && res.overview) {
@@ -109,7 +109,7 @@ DrawerShell {
         if (sec === "mcp") {
             const action = item.enabled ? "disable" : "enable";
             const name = String(item.name || "");
-            NovaDaemon.manageAgyMcp({ action: action, name: name, workspacePath: NovaDaemon.effectiveWorkspacePath }, res => {
+            AgentService.manageAgyMcp({ action: action, name: name, workspacePath: AgentService.effectiveWorkspacePath }, res => {
                 if (!adminDrawer || !adminDrawer._alive) return;
                 if (res && res.ok) {
                     if (res.overview) adminDrawer.overview = res.overview;
@@ -121,7 +121,7 @@ DrawerShell {
         } else if (sec === "plugins") {
             const nextEn = !item.enabled;
             const name = String(item.name || "");
-            NovaDaemon.toggleAgyPlugin(name, nextEn, res => {
+            AgentService.toggleAgyPlugin(name, nextEn, res => {
                 if (!adminDrawer || !adminDrawer._alive) return;
                 if (res && res.ok) {
                     if (res.overview) adminDrawer.overview = res.overview;
@@ -133,7 +133,7 @@ DrawerShell {
         } else if (sec === "hooks") {
             const nextEn = !item.enabled;
             const name = String(item.name || "");
-            NovaDaemon.toggleAgyHookGroup(name, nextEn, res => {
+            AgentService.toggleAgyHookGroup(name, nextEn, res => {
                 if (!adminDrawer || !adminDrawer._alive) return;
                 if (res && res.ok) {
                     if (res.hookGroups) {
@@ -150,7 +150,7 @@ DrawerShell {
             if (item.infoOnly) return;
             if (item.id === "telemetry") {
                 const nextEn = !item.enabled;
-                NovaDaemon.updateAgyCliSettings({ action: "set_telemetry", enabled: nextEn }, res => {
+                AgentService.updateAgyCliSettings({ action: "set_telemetry", enabled: nextEn }, res => {
                     if (!adminDrawer || !adminDrawer._alive) return;
                     if (res && res.ok) {
                         adminDrawer.loadAdmin();
@@ -162,7 +162,7 @@ DrawerShell {
             } else if (item.id === "trust_ws") {
                 const nextTrust = !item.enabled;
                 const act = nextTrust ? "add_trusted" : "remove_trusted";
-                NovaDaemon.updateAgyCliSettings({ action: act, path: NovaDaemon.effectiveWorkspacePath }, res => {
+                AgentService.updateAgyCliSettings({ action: act, path: AgentService.effectiveWorkspacePath }, res => {
                     if (!adminDrawer || !adminDrawer._alive) return;
                     if (res && res.ok) {
                         adminDrawer.loadAdmin();
@@ -172,12 +172,12 @@ DrawerShell {
                     }
                 });
             } else if (item.id === "sandbox") {
-                const on = NovaDaemon.toggleSandbox();
+                const on = AgentService.toggleSandbox();
                 adminDrawer.controller.showCliToast("Sandbox " + (on ? "ON" : "OFF"));
             }
         } else if (sec === "remote") {
             const act = item.enabled ? "stop" : "start";
-            NovaDaemon.controlAgyRemote(act, "", false, res => {
+            AgentService.controlAgyRemote(act, "", false, res => {
                 if (!adminDrawer || !adminDrawer._alive) return;
                 if (res && res.ok) {
                     adminDrawer.loadAdmin();
@@ -340,7 +340,7 @@ DrawerShell {
                 required property int index
                 readonly property bool kbSelected: index === adminDrawer.selectedIndex
                 readonly property string rowTitle: String((modelData && (modelData.title || modelData.name)) || "")
-                readonly property string rowSub: String((modelData && (modelData.subtitle || modelData.description || modelData.command || modelData.url || (modelData.events ? NovaDaemon.asList(modelData.events).join(", ") : ""))) || "")
+                readonly property string rowSub: String((modelData && (modelData.subtitle || modelData.description || modelData.command || modelData.url || (modelData.events ? AgentService.asList(modelData.events).join(", ") : ""))) || "")
                 readonly property bool hasToggle: adminDrawer.activeSection !== "skills" && !(modelData && modelData.infoOnly)
                 readonly property bool isOn: !!(modelData && modelData.enabled)
 

@@ -11,7 +11,7 @@ Item {
     required property var controller
     readonly property var filteredWorkspaces: {
         const q = searchShell.filterText.trim().toLowerCase();
-        const all = NovaDaemon.asList(NovaDaemon.allWorkspaces);
+        const all = AgentService.asList(AgentService.allWorkspaces);
         if (!q) return all;
         const out = [];
         for (let i = 0; i < all.length; i++) {
@@ -34,14 +34,14 @@ Item {
         const raw = searchShell.filterText.trim();
         if (idx >= 0 && idx < projDrawer.filteredWorkspaces.length) {
             const ws = projDrawer.filteredWorkspaces[idx];
-            NovaDaemon.selectWorkspace(ws.path);
+            AgentService.selectWorkspace(ws.path);
             projDrawer.controller.showCliToast("Project: " + ws.name);
             projDrawer.controller.closePopover();
             return;
         }
         if (raw.indexOf("/") === 0 || raw.indexOf("~") === 0) {
             const expanded = U.expandHome(raw, Config.homeDir);
-            NovaDaemon.addWorkspace(expanded);
+            AgentService.addWorkspace(expanded);
             projDrawer.controller.showCliToast("Added: " + expanded);
             projDrawer.controller.closePopover();
         }
@@ -66,7 +66,7 @@ Item {
             required property var modelData
             required property int index
             readonly property bool kbSelected: index === searchShell.selectedIndex
-            readonly property bool isActive: NovaDaemon.effectiveWorkspacePath.toLowerCase() === String((modelData && modelData.path) || "").toLowerCase()
+            readonly property bool isActive: AgentService.effectiveWorkspacePath.toLowerCase() === String((modelData && modelData.path) || "").toLowerCase()
 
             width: searchShell.listView.width
             height: 32

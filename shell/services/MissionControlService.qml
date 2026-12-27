@@ -61,6 +61,18 @@ Singleton {
     readonly property var urgentApproval: pendingApprovals.length > 0 ? pendingApprovals[0] : null
     readonly property var urgentQuestion: pendingQuestions.length > 0 ? pendingQuestions[0] : null
 
+    readonly property string statusSummary: {
+        if (urgentApproval) return "Approve · " + (urgentApproval.toolName || "tool");
+        if (urgentQuestion) return "Question · " + (urgentQuestion.workspaceName || "agent");
+        if (VoiceService.voiceState === "recording") return "Rec · " + VoiceService.voiceActiveModeId;
+        if (VoiceService.voiceState === "transcribing") return "Transcribing…";
+        if (VoiceService.voiceState === "summarizing") return "Summarizing…";
+        if (VoiceService.voiceState === "live_talk") return "Live · quiz";
+        if (VoiceService.voiceState === "live_translate") return "Live · translate";
+        if (activeSessionCount > 0) return activeSessionCount + (activeSessionCount === 1 ? " agent active" : " agents active");
+        return "";
+    }
+
     Connections {
         target: DaemonClient
         function onApprovalsReceived(approvals, questions) {

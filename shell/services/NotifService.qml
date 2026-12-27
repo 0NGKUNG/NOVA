@@ -64,6 +64,7 @@ Singleton {
     }
 
     readonly property int count: notifications.length
+    readonly property string notifIcon: dnd ? "󰂛" : (count > 0 ? "󰅸" : "󰂚")
 
     Timer {
         id: toastTimer

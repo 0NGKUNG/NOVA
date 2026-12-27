@@ -24,11 +24,11 @@ Item {
     readonly property int ctxWindow: (dock.session && dock.session.contextWindowTokens) ? Number(dock.session.contextWindowTokens) : 0
     readonly property int ctxPct: ctxWindow > 0 ? Math.min(100, Math.max(0, Math.round((ctxUsed / ctxWindow) * 100))) : 0
 
-    readonly property string currentEffort: NovaDaemon.selectedEffort || "medium"
-    readonly property var extraDirsList: NovaDaemon.asList(NovaDaemon.extraDirs)
-    readonly property bool hasChipsStrip: NovaDaemon.asList(dock.pendingImages).length > 0
-        || NovaDaemon.sandboxEnabled
-        || NovaDaemon.selectedCustomAgent.length > 0
+    readonly property string currentEffort: AgentService.selectedEffort || "medium"
+    readonly property var extraDirsList: AgentService.asList(AgentService.extraDirs)
+    readonly property bool hasChipsStrip: AgentService.asList(dock.pendingImages).length > 0
+        || AgentService.sandboxEnabled
+        || AgentService.selectedCustomAgent.length > 0
         || dock.extraDirsList.length > 0
 
     implicitHeight: dockCol.implicitHeight + 14
@@ -53,13 +53,13 @@ Item {
         return { name: name, effort: effort };
     }
 
-    readonly property var orchPlannerInfo: dock.parseRoleSlug(NovaDaemon.selectedPlanner)
-    readonly property var orchExecutorInfo: dock.parseRoleSlug(NovaDaemon.selectedExecutor)
+    readonly property var orchPlannerInfo: dock.parseRoleSlug(AgentService.selectedPlanner)
+    readonly property var orchExecutorInfo: dock.parseRoleSlug(AgentService.selectedExecutor)
 
     readonly property var quotaPillData: {
-        const raw = NovaDaemon.agyUsage ? NovaDaemon.asList(NovaDaemon.agyUsage.windows) : [];
+        const raw = AgyAuthUsageService.agyUsage ? AgentService.asList(AgyAuthUsageService.agyUsage.windows) : [];
         if (raw.length === 0) return null;
-        const isClaude = String(NovaDaemon.selectedModelId || "").toLowerCase().indexOf("claude") === 0;
+        const isClaude = String(AgentService.selectedModelId || "").toLowerCase().indexOf("claude") === 0;
         const id5 = isClaude ? "3p-5h" : "gemini-5h";
         const idw = isClaude ? "3p-weekly" : "gemini-weekly";
         let w5 = null;
@@ -145,9 +145,9 @@ Item {
 
         // Inline daemon error strip (if any)
         Text {
-            visible: NovaDaemon.agentError.length > 0
+            visible: AgentService.agentError.length > 0
             Layout.fillWidth: true
-            text: NovaDaemon.agentError
+            text: AgentService.agentError
             color: Theme.red
             font.family: Theme.fontUI
             font.pixelSize: 11
@@ -161,7 +161,7 @@ Item {
             spacing: 5
 
             Repeater {
-                model: NovaDaemon.asList(dock.pendingImages)
+                model: AgentService.asList(dock.pendingImages)
                 delegate: Rectangle {
                     required property var modelData
                     required property int index
@@ -208,7 +208,7 @@ Item {
             }
 
             Rectangle {
-                visible: NovaDaemon.sandboxEnabled
+                visible: AgentService.sandboxEnabled
                 height: 20
                 radius: 5
                 implicitWidth: sbTxt.implicitWidth + 12
@@ -225,14 +225,14 @@ Item {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        const on = NovaDaemon.toggleSandbox();
+                        const on = AgentService.toggleSandbox();
                         dock.controller.showCliToast("Sandbox " + (on ? "ON" : "OFF"));
                     }
                 }
             }
 
             Rectangle {
-                visible: NovaDaemon.selectedCustomAgent.length > 0
+                visible: AgentService.selectedCustomAgent.length > 0
                 height: 20
                 radius: 5
                 implicitWidth: caTxt.implicitWidth + 12
@@ -240,7 +240,7 @@ Item {
                 Text {
                     id: caTxt
                     anchors.centerIn: parent
-                    text: "Agent: " + NovaDaemon.selectedCustomAgent
+                    text: "Agent: " + AgentService.selectedCustomAgent
                     color: Theme.mauve
                     font.family: Theme.fontUI
                     font.pixelSize: 9
@@ -311,7 +311,7 @@ Item {
                 visible: composerInput.text.length === 0
                 text: dock.isSessionLive
                     ? "Queue follow-up… (Enter queue · Ctrl+C stop)"
-                    : ("Message AGY in " + U.basename(NovaDaemon.effectiveWorkspacePath) + "… (/ cmd · @ file · ! shell)")
+                    : ("Message AGY in " + U.basename(AgentService.effectiveWorkspacePath) + "… (/ cmd · @ file · ! shell)")
                 color: Theme.textMuted
                 font.family: Theme.fontUI
                 font.pixelSize: 12
@@ -505,13 +505,13 @@ Item {
 
                     Text {
                         text: "󰒃"
-                        color: NovaDaemon.selectedPermission === "full_access" ? Theme.yellow : Theme.textSubtext0
+                        color: AgentService.selectedPermission === "full_access" ? Theme.yellow : Theme.textSubtext0
                         font.family: Theme.fontIcon
                         font.pixelSize: 11
                     }
                     Text {
                         text: dock.activePermissionLabel
-                        color: NovaDaemon.selectedPermission === "full_access" ? Theme.yellow : Theme.textSecondary
+                        color: AgentService.selectedPermission === "full_access" ? Theme.yellow : Theme.textSecondary
                         font.family: Theme.fontUI
                         font.pixelSize: 11
                     }
@@ -523,7 +523,7 @@ Item {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        NovaDaemon.cyclePermission();
+                        AgentService.cyclePermission();
                         dock.controller.showCliToast("Mode → " + dock.activePermissionLabel);
                     }
                 }
@@ -539,7 +539,7 @@ Item {
                 implicitWidth: quotaPillRow.implicitWidth + 12
                 height: 22
                 radius: 6
-                opacity: NovaDaemon.agyUsageLoading ? 0.72 : 1.0
+                opacity: AgyAuthUsageService.agyUsageLoading ? 0.72 : 1.0
                 color: dock.controller.activePopover === "usage"
                     ? Theme.islandPill
                     : (quotaMouse.containsMouse ? Theme.glassPillHover : "transparent")
@@ -714,7 +714,7 @@ Item {
             // Send / Queue / Stop button
             Rectangle {
                 id: actionBtn
-                readonly property bool hasPayload: composerInput.text.trim().length > 0 || NovaDaemon.asList(dock.pendingImages).length > 0
+                readonly property bool hasPayload: composerInput.text.trim().length > 0 || AgentService.asList(dock.pendingImages).length > 0
                 readonly property bool showStop: dock.isSessionLive && !actionBtn.hasPayload
                 readonly property bool canSend: actionBtn.hasPayload
 
@@ -747,7 +747,7 @@ Item {
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
                         if (actionBtn.showStop && dock.session) {
-                            NovaDaemon.stopSession(dock.session.conversationId);
+                            AgentService.stopSession(dock.session.conversationId);
                             dock.controller.showCliToast("Stopping agent…");
                         } else {
                             dock.controller.submitComposer();

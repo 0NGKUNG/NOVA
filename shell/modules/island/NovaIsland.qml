@@ -66,7 +66,8 @@ Rectangle {
     }
 
     function handleSlotLoaded(loaderRef) {
-        if (loaderRef && loaderRef.item && "panelWindow" in loaderRef.item) {
+        if (!loaderRef) return;
+        if (loaderRef.item && "panelWindow" in loaderRef.item) {
             loaderRef.item.panelWindow = root.panelWindow;
         }
         if (!root.expanded || loaderRef !== root.activeLoader) return;
@@ -194,7 +195,7 @@ Rectangle {
 
     readonly property bool hasUrgentAgent: MissionControlService.waitingCount > 0
     readonly property bool hasActiveAgent: MissionControlService.activeSessionCount > 0
-    readonly property bool showAgentSummary: (hasUrgentAgent || hasActiveAgent) && NovaDaemon.statusSummary.length > 0
+    readonly property bool showAgentSummary: (hasUrgentAgent || hasActiveAgent) && MissionControlService.statusSummary.length > 0
     readonly property bool showFocusBadge: !showAgentSummary && FocusService.focusRunning
 
     // ---- Liquid sizing math ----

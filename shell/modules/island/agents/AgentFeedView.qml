@@ -33,7 +33,7 @@ Item {
 
     readonly property var normalizedTurns: {
         if (!feed.session) return [];
-        const raw = NovaDaemon.asList(feed.session.turns);
+        const raw = AgentService.asList(feed.session.turns);
         if (raw.length > 0) return raw;
         const u = String(feed.session.lastUserInput || "").trim();
         const o = String(feed.session.latestOutput || "").trim();
@@ -45,19 +45,19 @@ Item {
             assistantOutput: o || null,
             thinking: t || null,
             modelName: feed.session.modelName || null,
-            focusGroups: NovaDaemon.asList(feed.session.focusGroups),
-            diffs: NovaDaemon.asList(feed.session.diffs),
-            artifacts: NovaDaemon.asList(feed.session.artifacts),
-            questionExchanges: NovaDaemon.asList(feed.session.questionExchanges),
+            focusGroups: AgentService.asList(feed.session.focusGroups),
+            diffs: AgentService.asList(feed.session.diffs),
+            artifacts: AgentService.asList(feed.session.artifacts),
+            questionExchanges: AgentService.asList(feed.session.questionExchanges),
             startedAt: feed.session.startedAt || null,
             completedAt: feed.isSessionLive ? null : (feed.session.updatedAt || null),
             isActive: feed.isSessionLive
         }];
     }
 
-    readonly property var queuedMessages: feed.session ? NovaDaemon.asList(feed.session.queuedMessages) : []
+    readonly property var queuedMessages: feed.session ? AgentService.asList(feed.session.queuedMessages) : []
     readonly property string conversationId: feed.session ? String(feed.session.conversationId || "") : ""
-    readonly property string workspacePath: feed.session ? String(feed.session.workspacePath || NovaDaemon.effectiveWorkspacePath) : NovaDaemon.effectiveWorkspacePath
+    readonly property string workspacePath: feed.session ? String(feed.session.workspacePath || AgentService.effectiveWorkspacePath) : AgentService.effectiveWorkspacePath
 
     ListModel {
         id: turnModel
@@ -71,16 +71,16 @@ Item {
 
     function _turnSignature(t, cid, idx) {
         if (!t) return cid + ":" + idx + ":null";
-        const diffs = NovaDaemon.asList(t.diffs);
+        const diffs = AgentService.asList(t.diffs);
         let revertedCount = 0;
         for (let d = 0; d < diffs.length; d++) {
             if (diffs[d] && diffs[d].reverted) revertedCount++;
         }
-        const fgs = NovaDaemon.asList(t.focusGroups);
+        const fgs = AgentService.asList(t.focusGroups);
         let lastFgInfo = "0:0:0:0::0:0";
         if (fgs.length > 0) {
             const lg = fgs[fgs.length - 1];
-            const steps = lg ? NovaDaemon.asList(lg.steps) : [];
+            const steps = lg ? AgentService.asList(lg.steps) : [];
             const thLen = (lg && lg.thinking) ? String(lg.thinking).length : 0;
             const preLen = (lg && lg.preText) ? String(lg.preText).length : 0;
             let lsStatus = "";
@@ -103,9 +103,9 @@ Item {
             t.isActive ? "1" : "0",
             diffs.length,
             revertedCount,
-            NovaDaemon.asList(t.artifacts).length,
-            NovaDaemon.asList(t.questionExchanges).length,
-            NovaDaemon.asList(t.planSteps).length,
+            AgentService.asList(t.artifacts).length,
+            AgentService.asList(t.questionExchanges).length,
+            AgentService.asList(t.planSteps).length,
             fgs.length,
             lastFgInfo
         ].join("|");
@@ -314,7 +314,7 @@ Item {
                 isLatest: turnBlock.isLatest
                 showSteps: feed.showSteps
                 workspacePath: feed.workspacePath
-                fallbackFocusGroups: (turnBlock.isLatest && feed.session) ? NovaDaemon.asList(feed.session.focusGroups) : []
+                fallbackFocusGroups: (turnBlock.isLatest && feed.session) ? AgentService.asList(feed.session.focusGroups) : []
                 fallbackThinking: turnBlock.isLatest ? feed.latestFallbackThinking : ""
             }
 
@@ -328,10 +328,10 @@ Item {
 
             // 4. Slim post-output footer
             AgentTurnSummaryCard {
-                visible: !turnBlock.isLiveTurn && (turnBlock.assistantMd.length > 0 || (turnBlock.turnData && NovaDaemon.asList(turnBlock.turnData.diffs).length > 0) || (turnBlock.isLatest && feed.session && NovaDaemon.asList(feed.session.diffs).length > 0))
+                visible: !turnBlock.isLiveTurn && (turnBlock.assistantMd.length > 0 || (turnBlock.turnData && AgentService.asList(turnBlock.turnData.diffs).length > 0) || (turnBlock.isLatest && feed.session && AgentService.asList(feed.session.diffs).length > 0))
                 Layout.fillWidth: true
                 turnData: turnBlock.turnData
-                fallbackDiffs: (turnBlock.isLatest && feed.session) ? NovaDaemon.asList(feed.session.diffs) : []
+                fallbackDiffs: (turnBlock.isLatest && feed.session) ? AgentService.asList(feed.session.diffs) : []
                 fallbackModelName: feed.sessionModelName
                 assistantOutput: turnBlock.assistantMd
                 turnIndex: turnBlock.turnIdx
@@ -410,7 +410,7 @@ Item {
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
-                                        NovaDaemon.mutateQueue(feed.conversationId, "send_now", index, null, res => {
+                                        AgentService.mutateQueue(feed.conversationId, "send_now", index, null, res => {
                                             if (res && res.ok) feed.toastRequested("Sent queued prompt");
                                         });
                                     }
@@ -429,7 +429,7 @@ Item {
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
-                                        NovaDaemon.mutateQueue(feed.conversationId, "delete", index, null, null);
+                                        AgentService.mutateQueue(feed.conversationId, "delete", index, null, null);
                                     }
                                 }
                             }

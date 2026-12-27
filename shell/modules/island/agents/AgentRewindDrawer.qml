@@ -21,10 +21,10 @@ Item {
 
     Component.onDestruction: rewindDrawer._alive = false
 
-    readonly property var turns: rewindDrawer.session ? NovaDaemon.asList(rewindDrawer.session.turns) : []
+    readonly property var turns: rewindDrawer.session ? AgentService.asList(rewindDrawer.session.turns) : []
     readonly property string conversationId: rewindDrawer.session ? String(rewindDrawer.session.conversationId || "") : ""
-    readonly property var revertFiles: rewindDrawer.preview ? NovaDaemon.asList(rewindDrawer.preview.filesToRevert) : []
-    readonly property var deleteFiles: rewindDrawer.preview ? NovaDaemon.asList(rewindDrawer.preview.filesToDelete) : []
+    readonly property var revertFiles: rewindDrawer.preview ? AgentService.asList(rewindDrawer.preview.filesToRevert) : []
+    readonly property var deleteFiles: rewindDrawer.preview ? AgentService.asList(rewindDrawer.preview.filesToDelete) : []
     readonly property bool canRevertCode: !!(rewindDrawer.preview && rewindDrawer.preview.canRevertCode)
 
     implicitHeight: rewindDrawer.turns.length === 0 ? 84 : 292
@@ -44,7 +44,7 @@ Item {
         }
         const seq = ++rewindDrawer._previewSeq;
         rewindDrawer.previewLoading = true;
-        NovaDaemon.previewSessionRewind(rewindDrawer.conversationId, idx, res => {
+        AgentService.previewSessionRewind(rewindDrawer.conversationId, idx, res => {
             if (!rewindDrawer || !rewindDrawer._alive || seq !== rewindDrawer._previewSeq) return;
             rewindDrawer.previewLoading = false;
             if (res && res.ok && res.preview) {
@@ -61,7 +61,7 @@ Item {
         const idx = Math.max(0, Math.min(rewindDrawer.turns.length - 1, rewindDrawer.selectedIndex));
         const doCode = rewindDrawer.canRevertCode && rewindDrawer.revertCode;
         rewindDrawer.executing = true;
-        NovaDaemon.rewindSession(rewindDrawer.conversationId, idx, doCode, res => {
+        AgentService.rewindSession(rewindDrawer.conversationId, idx, doCode, res => {
             if (!rewindDrawer || !rewindDrawer._alive) return;
             rewindDrawer.executing = false;
             if (res && res.ok && res.result) {
@@ -69,7 +69,7 @@ Item {
                 if (r.restoredPrompt && String(r.restoredPrompt).length > 0) {
                     rewindDrawer.controller.setComposerText(String(r.restoredPrompt));
                 }
-                const revCount = NovaDaemon.asList(r.revertedFiles).length + NovaDaemon.asList(r.deletedFiles).length;
+                const revCount = AgentService.asList(r.revertedFiles).length + AgentService.asList(r.deletedFiles).length;
                 rewindDrawer.controller.showCliToast(revCount > 0 ? ("Rewound + reverted " + revCount + " files") : "Rewound conversation");
                 rewindDrawer.controller.closePopover();
             } else {
@@ -192,7 +192,7 @@ Item {
                     required property var modelData
                     required property int index
                     readonly property bool kbSelected: index === rewindDrawer.selectedIndex
-                    readonly property int diffCount: modelData ? NovaDaemon.asList(modelData.diffs).length : 0
+                    readonly property int diffCount: modelData ? AgentService.asList(modelData.diffs).length : 0
 
                     width: parent ? parent.width : 0
                     height: 36

@@ -206,7 +206,7 @@ RowLayout {
         onRightClicked: NotifService.toggleDnd()
 
         BarLabel {
-            text: SystemState.notifIcon
+            text: NotifService.notifIcon
             color: {
                 if (NotifService.dnd) return Theme.textMuted;
                 if (NotifService.count > 0) return Theme.accent;
