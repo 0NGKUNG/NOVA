@@ -251,6 +251,16 @@ function indexFromX(x, width, count, maxPts) {
     return rawIdx;
 }
 
+function findIndexByTs(metaList, tsMs) {
+    var target = Number(tsMs) || 0;
+    if (!Array.isArray(metaList) || target <= 0) return -1;
+    for (var i = 0; i < metaList.length; i++) {
+        var e = metaList[i];
+        if (e && Number(e.tsMs) === target) return i;
+    }
+    return -1;
+}
+
 function updateAnomalyTracker(tracker, procs, nowMs) {
     var prevState = tracker || {};
     var nextState = {};

@@ -13,11 +13,10 @@ Item {
     id: root
 
     readonly property int preferredWidth: 1060
-    readonly property int preferredHeight: 580
+    readonly property int preferredHeight: 540
     property var panelWindow: null
 
     // View & UI state
-    property string subView: "processes" // "processes" | "services" | "connections" | "startup"
     property string focusedMetric: ""    // "" | "cpu" | "memory" | "disk" | "network" | "gpu"
     property var _iconCache: ({})
     property string sortBy: "cpu"        // "cpu" | "ram" | "disk" | "gpu" | "name"
@@ -180,12 +179,9 @@ Item {
     Connections {
         target: TaskMonitor
         function onSampleUpdated() {
-            if (!root.listMoving && root.subView === "processes" && root.focusedMetric === "") {
+            if (!root.listMoving && root.focusedMetric === "") {
                 root.syncUnifiedModel();
             }
-        }
-        function onExtraActionCompleted() {
-            postActionRefresh.restart();
         }
     }
 
@@ -194,7 +190,7 @@ Item {
         interval: 200
         repeat: false
         onTriggered: {
-            if (root.subView === "processes") root.syncUnifiedModel();
+            if (root.focusedMetric === "") root.syncUnifiedModel();
         }
     }
 
@@ -207,30 +203,17 @@ Item {
     Timer {
         id: postActionRefresh
         interval: 450
-        onTriggered: {
-            root.sendSample();
-            if (root.subView === "services") TaskMonitor.fetchServices();
-            else if (root.subView === "connections") TaskMonitor.fetchConnections();
-            else if (root.subView === "startup") TaskMonitor.fetchStartup();
-        }
-    }
-
-    onSubViewChanged: {
-        root.confirmKillKey = "";
-        if (subView !== "processes") root.focusedMetric = "";
-        if (subView === "services") TaskMonitor.fetchServices();
-        else if (subView === "connections") TaskMonitor.fetchConnections();
-        else if (subView === "startup") TaskMonitor.fetchStartup();
-        else if (subView === "processes" && root.focusedMetric === "") root.syncUnifiedModel();
+        onTriggered: root.sendSample()
     }
 
     onFocusedMetricChanged: {
-        if (root.focusedMetric === "" && root.subView === "processes") {
+        root.confirmKillKey = "";
+        if (root.focusedMetric === "") {
             root.syncUnifiedModel();
         }
     }
 
-    onFilterTextChanged: if (subView === "processes") root.syncUnifiedModel()
+    onFilterTextChanged: if (root.focusedMetric === "") root.syncUnifiedModel()
     onSortByChanged: root.syncUnifiedModel()
     onSortAscChanged: root.syncUnifiedModel()
     onGroupAppsOpenChanged: root.syncUnifiedModel()
@@ -462,14 +445,8 @@ Item {
     }
 
     // -------- NovaIsland keyboard interface --------
-    function stepSubTab(delta) {
-        const order = ["processes", "services", "connections", "startup"];
-        let idx = order.indexOf(root.subView);
-        if (idx < 0) idx = 0;
-        root.subView = order[(idx + delta + order.length) % order.length];
-    }
-
     function focusContent(ch) {
+        if (root.focusedMetric.length > 0) root.focusedMetric = "";
         if (ch && ch.length > 0) filterInput.text += ch;
         filterInput.cursorPosition = filterInput.text.length;
         filterInput.forceActiveFocus();
@@ -512,7 +489,7 @@ Item {
                 root.confirmKillKey = "";
                 Hyprland.refreshToplevels();
                 TaskMonitor.ensureRunning();
-                if (root.subView === "processes" && root.focusedMetric === "") {
+                if (root.focusedMetric === "") {
                     root.syncUnifiedModel();
                 }
                 toplevelSyncTimer.restart();
@@ -523,93 +500,39 @@ Item {
     // ======================== LAYOUT ========================
     ColumnLayout {
         anchors.fill: parent
-        anchors.leftMargin: 14
-        anchors.rightMargin: 14
-        anchors.topMargin: 8
-        anchors.bottomMargin: 6
+        anchors.margins: 12
         spacing: 8
 
-        // 1. Top Bar: 5 Sub-Tabs + Inline Search + Toolbar
+        // 1. Always-pinned 5 telemetry cards (borderless glass)
+        TaskSparkStrip {
+            tm: root
+            focusedMetric: root.focusedMetric
+            onMetricClicked: metricId => {
+                root.focusedMetric = (root.focusedMetric === metricId) ? "" : metricId;
+            }
+        }
+
+        // 2. Slim Processes Toolbar (hidden when focused on a metric chart)
         RowLayout {
+            visible: root.focusedMetric === ""
             Layout.fillWidth: true
             Layout.fillHeight: false
-            Layout.minimumHeight: 32
-            Layout.preferredHeight: 32
-            Layout.maximumHeight: 32
+            Layout.minimumHeight: 28
+            Layout.preferredHeight: 28
+            Layout.maximumHeight: 28
             spacing: 6
 
-            Repeater {
-                model: [
-                    { id: "processes",   label: "Processes" },
-                    { id: "services",    label: "Services" },
-                    { id: "connections", label: "Connections" },
-                    { id: "startup",     label: "Startup" }
-                ]
-
-                delegate: Rectangle {
-                    id: tPill
-                    required property var modelData
-                    readonly property bool active: root.subView === modelData.id
-                    readonly property bool navFocused: tPill.active && IslandState.navZone === "sub"
-
-                    implicitWidth: tTxt.implicitWidth + 16
-                    implicitHeight: 26
-                    radius: 7
-                    color: tPill.navFocused
-                        ? Theme.alpha(Theme.textWhite, 0.20)
-                        : (tPill.active ? Theme.islandPill : (tMouse.containsMouse ? Theme.glassPillHover : "transparent"))
-                    Behavior on color { ColorAnimation { duration: 120 } }
-
-                    Rectangle {
-                        visible: tPill.navFocused
-                        anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 2
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: 14; height: 2; radius: 1; color: Theme.accent
-                    }
-
-                    Text {
-                        id: tTxt
-                        anchors.centerIn: parent
-                        text: modelData.label
-                        color: tPill.active ? Theme.textPrimary : Theme.textSecondary
-                        font.family: Theme.fontUI
-                        font.pixelSize: 11
-                        font.weight: tPill.active ? Font.DemiBold : Font.Medium
-                    }
-
-                    MouseArea {
-                        id: tMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (modelData.id === "processes" && root.focusedMetric.length > 0) {
-                                root.focusedMetric = "";
-                            }
-                            root.subView = modelData.id;
-                            IslandState.navZone = "sub";
-                        }
-                    }
-                }
-            }
-
-            Item { Layout.fillWidth: true }
-
-            // Inline Search Pill
+            // Search Pill
             Rectangle {
-                visible: !(root.subView === "processes" && root.focusedMetric.length > 0)
-                Layout.preferredWidth: 230
-                Layout.preferredHeight: 26
+                Layout.fillWidth: true
+                Layout.preferredHeight: 28
                 radius: 8
                 color: Theme.surfaceCard
-                border.width: 1
-                border.color: filterInput.activeFocus ? Theme.selectionBg : Theme.surfaceChip
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 8
-                    anchors.rightMargin: 8
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
                     spacing: 6
 
                     Text {
@@ -639,11 +562,7 @@ Item {
                         Text {
                             visible: filterInput.text.length === 0
                             anchors.verticalCenter: parent.verticalCenter
-                            text: root.subView === "processes"
-                                ? "Search name or PID…"
-                                : (root.subView === "services"
-                                    ? "Filter services…"
-                                    : (root.subView === "connections" ? "Filter port or proc…" : "Filter startup…"))
+                            text: "Search process name or PID…"
                             color: Theme.textMuted
                             font.family: Theme.fontUI
                             font.pixelSize: 10
@@ -668,8 +587,7 @@ Item {
 
             // Expand/Collapse Groups toggle
             Rectangle {
-                visible: root.subView === "processes" && root.focusedMetric === ""
-                width: 28; height: 26; radius: 7
+                width: 28; height: 28; radius: 7
                 color: grpMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceCard
                 Text {
                     anchors.centerIn: parent
@@ -686,11 +604,8 @@ Item {
 
             // Inspector Pane toggle
             Rectangle {
-                visible: root.subView === "processes" && root.focusedMetric === ""
-                width: 28; height: 26; radius: 7
+                width: 28; height: 28; radius: 7
                 color: root.inspectorOpen ? Theme.accentTint : (insMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceCard)
-                border.width: root.inspectorOpen ? 1 : 0
-                border.color: Theme.alpha(Theme.accent, 0.27)
                 Text {
                     anchors.centerIn: parent
                     text: "󰡎"
@@ -703,151 +618,72 @@ Item {
                     onClicked: root.inspectorOpen = !root.inspectorOpen
                 }
             }
-        }
 
-        // 2. Main View Area
-        ColumnLayout {
-            visible: root.subView === "processes"
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            spacing: 8
-
-            TaskSparkStrip {
-                tm: root
-                focusedMetric: root.focusedMetric
-                onMetricClicked: metricId => {
-                    root.focusedMetric = (root.focusedMetric === metricId) ? "" : metricId;
-                }
-            }
-
-            TaskProcessesView {
-                id: procView
-                visible: root.focusedMetric === ""
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                tm: root
-                unifiedModel: unifiedModel
-            }
-
-            Loader {
-                id: focusLoader
-                active: root.subView === "processes" && root.focusedMetric.length > 0
-                visible: active
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                sourceComponent: Component {
-                    MonitorFocusView {
-                        tm: root
-                        metric: root.focusedMetric
-                        onCloseRequested: Qt.callLater(() => { root.focusedMetric = ""; })
-                        onFilterProcessRequested: procName => {
-                            filterInput.text = procName;
-                            root.filterText = procName;
-                            Qt.callLater(() => { root.focusedMetric = ""; });
-                        }
-                    }
-                }
-            }
-        }
-
-        Loader {
-            active: root.subView === "services"
-            visible: active
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            sourceComponent: Component { TaskServicesView { tm: root } }
-        }
-
-        Loader {
-            active: root.subView === "connections"
-            visible: active
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            sourceComponent: Component { TaskConnectionsView { tm: root } }
-        }
-
-        Loader {
-            active: root.subView === "startup"
-            visible: active
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            sourceComponent: Component { TaskStartupView { tm: root } }
-        }
-
-        // 3. Bottom Status Bar
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.fillHeight: false
-            Layout.minimumHeight: 26
-            Layout.preferredHeight: 26
-            Layout.maximumHeight: 26
-            radius: 8
-            color: Theme.alpha(Theme.textWhite, 0.06)
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
-                spacing: 12
-
+            // Compact refresh interval cycler
+            Rectangle {
+                implicitWidth: rateTxt.implicitWidth + 14
+                implicitHeight: 28
+                radius: 7
+                color: rateMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceCard
                 Text {
-                    text: "Threads " + root.threadsTotal
-                        + "  ·  Processes " + root.procsTotal
-                        + "  ·  Cached " + root.cachedGb.toFixed(1) + " GB"
-                        + "  ·  Up " + root.formatUptime(root.uptimeSec)
-                    color: Theme.textMuted
+                    id: rateTxt
+                    anchors.centerIn: parent
+                    text: root.paused ? "Paused" : ((root.sampleIntervalMs % 1000 === 0 ? (root.sampleIntervalMs / 1000.0).toFixed(0) : (root.sampleIntervalMs / 1000.0).toFixed(1)) + "s")
+                    color: root.paused ? Theme.yellow : Theme.textSecondary
                     font.family: Theme.fontUI
-                    font.pixelSize: 9
+                    font.pixelSize: 10
+                    font.weight: Font.Medium
                 }
-
-                Item { Layout.fillWidth: true }
-
-                // Refresh interval cycler
-                Rectangle {
-                    implicitWidth: rateTxt.implicitWidth + 12
-                    implicitHeight: 18
-                    radius: 5
-                    color: rateMouse.containsMouse ? Theme.alpha(Theme.textWhite, 0.13) : "transparent"
-                    RowLayout {
-                        anchors.centerIn: parent
-                        spacing: 4
-                        Rectangle { width: 5; height: 5; radius: 3; color: root.paused ? Theme.yellow : Theme.accent }
-                        Text {
-                            id: rateTxt
-                            text: root.paused ? "Paused" : ("Updates every " + (root.sampleIntervalMs % 1000 === 0 ? (root.sampleIntervalMs / 1000.0).toFixed(0) : (root.sampleIntervalMs / 1000.0).toFixed(1)) + "s")
-                            color: root.paused ? Theme.yellow : Theme.textSecondary
-                            font.family: Theme.fontUI
-                            font.pixelSize: 9
-                        }
-                    }
-                    MouseArea {
-                        id: rateMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                        onClicked: root.cycleSampleRate()
-                    }
+                MouseArea {
+                    id: rateMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    onClicked: root.cycleSampleRate()
                 }
+            }
 
-                // Pause/Resume button
-                Rectangle {
-                    width: 22; height: 18; radius: 5
-                    color: pauseMouse.containsMouse ? Theme.islandPill : "transparent"
-                    Text {
-                        anchors.centerIn: parent
-                        text: root.paused ? "▶" : "⏸"
-                        color: root.paused ? Theme.green : Theme.textSecondary
-                        font.family: Theme.fontUI
-                        font.pixelSize: 9
-                    }
-                    MouseArea {
-                        id: pauseMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                        onClicked: root.togglePaused()
-                    }
-                }
-
+            // Pause/Resume button
+            Rectangle {
+                width: 28; height: 28; radius: 7
+                color: root.paused ? Theme.alpha(Theme.yellow, 0.22) : (pauseMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceCard)
                 Text {
-                    text: "nova-sysmon"
-                    color: Theme.textDim
-                    font.family: Theme.fontIcon
-                    font.pixelSize: 9
+                    anchors.centerIn: parent
+                    text: root.paused ? "▶" : "⏸"
+                    color: root.paused ? Theme.yellow : Theme.textSecondary
+                    font.family: Theme.fontUI
+                    font.pixelSize: 10
+                }
+                MouseArea {
+                    id: pauseMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    onClicked: root.togglePaused()
+                }
+            }
+        }
+
+        // 3. Main Area: Processes + Inspector OR Focused Metric History
+        TaskProcessesView {
+            id: procView
+            visible: root.focusedMetric === ""
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            tm: root
+            unifiedModel: unifiedModel
+        }
+
+        Loader {
+            id: focusLoader
+            active: root.focusedMetric.length > 0
+            visible: active
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            sourceComponent: Component {
+                MonitorFocusView {
+                    tm: root
+                    metric: root.focusedMetric
+                    onCloseRequested: Qt.callLater(() => { root.focusedMetric = ""; })
+                    onFilterProcessRequested: procName => {
+                        filterInput.text = procName;
+                        root.filterText = procName;
+                        Qt.callLater(() => { root.focusedMetric = ""; });
+                    }
                 }
             }
         }

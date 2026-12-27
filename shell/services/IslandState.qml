@@ -78,7 +78,6 @@ Singleton {
     function hasSubTabs(tabName) {
         return tabName === "agents"
             || tabName === "chat"
-            || tabName === "apps"
             || tabName === "focus"
             || tabName === "clip";
     }
