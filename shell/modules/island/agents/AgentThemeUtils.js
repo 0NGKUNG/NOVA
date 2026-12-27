@@ -1,19 +1,7 @@
 .pragma library
 
-// Shared stateless helpers for the NOVA Agent tab (effort, quota, tokens, time, roles, keys).
-
-// Soft, calm AGY-style feed palette tokens (low-glare Catppuccin Mocha).
-var C = {
-    textBody:   "#a8b0cb",
-    textStrong: "#bcc4de",
-    textSubtle: "#8e96b3",
-    textMuted:  "#78809e",
-    textFaint:  "#5d6582",
-    link:       "#7da8f0",
-    rail:       "#24cdd6f4",
-    railAccent: "#3889b4fa",
-    railThink:  "#30cba6f7"
-};
+// Shared stateless helpers for the NOVA Agent tab (effort, tokens, time, roles, keys).
+// All colors live in shell/config/Theme.qml.
 
 function effortLabel(eff) {
     const e = String(eff || "").toLowerCase();
@@ -34,42 +22,10 @@ function effortLevel(eff) {
     return 2;
 }
 
-// Effort colors strictly follow user spec: Grey · Yellow · Blue · Purple.
-function effortColor(eff) {
-    const e = String(eff || "").toLowerCase();
-    if (e === "low") return "#a6adc8";
-    if (e === "medium" || e === "med") return "#f9e2af";
-    if (e === "high") return "#89b4fa";
-    if (e === "xhigh" || e === "max") return "#cba6f7";
-    return "#f9e2af";
-}
-
 function effortFillFraction(eff, count) {
     const max = (count && count > 0) ? count : 4;
     const lvl = effortLevel(eff);
     return Math.max(0.25, Math.min(1.0, lvl / max));
-}
-
-function quotaColor(pct) {
-    const p = Number(pct);
-    if (isNaN(p) || p <= 0) return "#f38ba8";
-    if (p >= 50) return "#a6e3a1";
-    if (p >= 25) return "#f9e2af";
-    return "#f38ba8";
-}
-
-function quotaGradStart(pct) {
-    const p = Number(pct);
-    if (isNaN(p) || p >= 50) return "#89dceb";
-    if (p >= 25) return "#fab387";
-    return "#eba0ac";
-}
-
-function quotaGradEnd(pct) {
-    const p = Number(pct);
-    if (isNaN(p) || p >= 50) return "#a6e3a1";
-    if (p >= 25) return "#f9e2af";
-    return "#f38ba8";
 }
 
 function formatCompactTokens(n) {
@@ -231,16 +187,6 @@ function dedupeDiffs(session) {
         }
     }
     return out;
-}
-
-function verbColor(verb) {
-    const v = String(verb || "").toLowerCase();
-    if (v === "run" || v === "ran" || v === "exec" || v === "shell" || v === "bash" || v === "cmd") return "#e8ab82";
-    if (v === "edit" || v === "edited" || v === "write" || v === "wrote" || v === "patch" || v === "patched" || v === "create" || v === "created") return "#9ad697";
-    if (v === "read" || v === "analyzed" || v === "view" || v === "viewed" || v === "open" || v === "opened") return "#89b4fa";
-    if (v === "search" || v === "searched" || v === "grep" || v === "grepped" || v === "find" || v === "found" || v === "list" || v === "listed" || v === "fetch" || v === "fetched") return "#bfa0eb";
-    if (v === "delete" || v === "deleted" || v === "remove" || v === "removed") return "#e68ba4";
-    return "#8ad1c6";
 }
 
 function processSummaryLabel(stepsCount, hasThinking, elapsedLabel) {
