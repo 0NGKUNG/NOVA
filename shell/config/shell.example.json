@@ -1,0 +1,22 @@
+{
+  "barHeight": 32,
+  "barMarginX": 0,
+  "barMarginTop": 0,
+  "persistentWorkspaces": 5,
+  "enableBuiltinIsland": true,
+  "enableTopBar": false,
+  "daemonBaseUrl": "http://127.0.0.1:47920",
+  "terminalBin": "kitty",
+  "volumeStep": 5,
+  "brightnessStep": 5,
+  "maxNotifHistory": 80,
+  "taskHistoryLen": 36,
+  "defaultInternalMonitor": "eDP-1",
+  "internalModeNormal": "2880x1800@120",
+  "internalModeSaver": "2880x1800@48",
+  "internalScale": 2,
+  "powerSaverScript": "~/.config/hypr/scripts/power-saver.sh",
+  "accentPreset": "blue",
+  "fontUI": "Adwaita Sans",
+  "fontMono": "JetBrainsMono Nerd Font"
+}

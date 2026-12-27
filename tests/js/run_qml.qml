@@ -3,6 +3,7 @@ import "../../shell/utils/MathEval.js" as MathEval
 import "../../shell/utils/CalendarLogic.js" as CalendarLogic
 import "../../shell/modules/island/agents/AgentMarkdownHtml.js" as AgentMarkdownHtml
 import "../../shell/modules/island/agents/AgentThemeUtils.js" as AgentThemeUtils
+import "../../shell/config/ConfigLoader.js" as ConfigLoader
 import "suite.js" as Suite
 
 // Headless Qt 6 V4 JS unit test runner:
@@ -13,7 +14,8 @@ QtObject {
             MathEval: MathEval,
             CalendarLogic: CalendarLogic,
             AgentMarkdownHtml: AgentMarkdownHtml,
-            AgentThemeUtils: AgentThemeUtils
+            AgentThemeUtils: AgentThemeUtils,
+            ConfigLoader: ConfigLoader
         });
         for (var i = 0; i < res.failures.length; i++) {
             console.error(res.failures[i]);
