@@ -4,6 +4,7 @@ import Quickshell.Wayland
 import Quickshell.Hyprland
 import "../../config"
 import "../../services"
+import "notch"
 
 // Independent Overlay Layer positioned ON TOP of TopBar — hosts the flush-top concave-ear NOVA Notch
 PanelWindow {
@@ -271,9 +272,6 @@ PanelWindow {
             y: 0
             anchors.horizontalCenter: novaIsland.horizontalCenter
 
-            property real prevClearX: 0
-            property real prevClearW: 0
-
             width: Math.min(parent.width, Math.ceil(win.effW + win.baseEarW * 4 + 16))
             height: Math.max(48, Math.ceil(win.baseBotR + win.baseEarH + 10))
 
@@ -291,21 +289,17 @@ PanelWindow {
                 function onLiquidHChanged() { compactNotch.repaintCompact(); }
             }
 
-            onWidthChanged: { prevClearX = 0; prevClearW = width; repaintCompact(); }
-            onHeightChanged: { prevClearX = 0; prevClearW = width; repaintCompact(); }
-            onVisibleChanged: { prevClearX = 0; prevClearW = width; repaintCompact(); }
-            Component.onCompleted: { prevClearX = 0; prevClearW = width; repaintCompact(); }
+            onWidthChanged: repaintCompact()
+            onHeightChanged: repaintCompact()
+            onVisibleChanged: repaintCompact()
+            Component.onCompleted: repaintCompact()
 
             onPaint: {
                 const ctx = getContext("2d");
                 ctx.clearRect(0, 0, width, height);
 
                 const H = win.effH;
-                if (H < 0.25) {
-                    prevClearX = 0;
-                    prevClearW = 0;
-                    return;
-                }
+                if (H < 0.25) return;
 
                 const hR = Math.max(0.0, Math.min(1.0, win.liquidH));
                 const W = win.effW;
@@ -373,12 +367,8 @@ PanelWindow {
                 );
                 ctx.closePath();
 
-                const c = Theme.glassPanel;
-                ctx.fillStyle = "rgba(" + Math.round(c.r * 255) + ", " + Math.round(c.g * 255) + ", " + Math.round(c.b * 255) + ", " + c.a.toFixed(3) + ")";
+                ctx.fillStyle = Theme.toCanvasRgba(Theme.glassPanel);
                 ctx.fill();
-
-                prevClearX = Math.max(0, Math.floor(cx - xTop - 4));
-                prevClearW = Math.min(width - prevClearX, Math.ceil((xTop + 4) * 2));
             }
         }
 
@@ -402,76 +392,22 @@ PanelWindow {
                 color: Theme.glassPanel
             }
 
-            Canvas {
-                id: leftEar
+            ConcaveEar {
                 y: 0
                 anchors.right: gpuBody.left
-                antialiasing: true
                 width: Math.round(win.baseEarW)
                 height: Math.round(win.baseEarH)
-
-                onWidthChanged: if (visible) requestPaint()
-                onHeightChanged: if (visible) requestPaint()
-                onVisibleChanged: if (visible) requestPaint()
-                Component.onCompleted: if (visible) requestPaint()
-
-                onPaint: {
-                    const ctx = getContext("2d");
-                    ctx.clearRect(0, 0, width, height);
-                    const ew = width;
-                    const eh = height;
-                    const k = (4 / 3) * Math.tan(Math.PI / 8);
-
-                    ctx.beginPath();
-                    ctx.moveTo(ew, 0);
-                    ctx.lineTo(0, 0);
-                    ctx.bezierCurveTo(
-                        k * ew * 1.02, 0,
-                        ew, eh - k * eh,
-                        ew, eh
-                    );
-                    ctx.closePath();
-
-                    const c = Theme.glassPanel;
-                ctx.fillStyle = "rgba(" + Math.round(c.r * 255) + ", " + Math.round(c.g * 255) + ", " + Math.round(c.b * 255) + ", " + c.a.toFixed(3) + ")";
-                    ctx.fill();
-                }
+                mirrored: false
+                fillColor: Theme.glassPanel
             }
 
-            Canvas {
-                id: rightEar
+            ConcaveEar {
                 y: 0
                 anchors.left: gpuBody.right
-                antialiasing: true
                 width: Math.round(win.baseEarW)
                 height: Math.round(win.baseEarH)
-
-                onWidthChanged: if (visible) requestPaint()
-                onHeightChanged: if (visible) requestPaint()
-                onVisibleChanged: if (visible) requestPaint()
-                Component.onCompleted: if (visible) requestPaint()
-
-                onPaint: {
-                    const ctx = getContext("2d");
-                    ctx.clearRect(0, 0, width, height);
-                    const ew = width;
-                    const eh = height;
-                    const k = (4 / 3) * Math.tan(Math.PI / 8);
-
-                    ctx.beginPath();
-                    ctx.moveTo(0, 0);
-                    ctx.lineTo(ew, 0);
-                    ctx.bezierCurveTo(
-                        ew - k * ew * 1.02, 0,
-                        0, eh - k * eh,
-                        0, eh
-                    );
-                    ctx.closePath();
-
-                    const c = Theme.glassPanel;
-                ctx.fillStyle = "rgba(" + Math.round(c.r * 255) + ", " + Math.round(c.g * 255) + ", " + Math.round(c.b * 255) + ", " + c.a.toFixed(3) + ")";
-                    ctx.fill();
-                }
+                mirrored: true
+                fillColor: Theme.glassPanel
             }
         }
 

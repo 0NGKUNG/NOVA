@@ -1,25 +1,18 @@
 import QtQuick
+import "../../config"
 import "../../services"
 
 // Extracts a 3-color palette from the current track's album art and publishes it to MediaViz
-// (same algorithm as the expanded media card in SystemTab) so the collapsed notch bars match the song.
+// so the collapsed notch bars match the song. Fixed HiDPI sampling via canvasSize: 24x24
+// and artUrl-only caching to avoid redundant reloads across tracks on the same album.
 Item {
     id: pal
     width: 0
     height: 0
 
     readonly property var pl: MediaViz.activePlayer
-    readonly property real dpr: Math.max(1.0, Number(Screen.devicePixelRatio) || 1.0)
     property bool _directArtFailed: false
     property string _loadedUrl: ""
-
-    onDprChanged: if (_loadedUrl && cv.isImageLoaded(_loadedUrl)) cv.requestPaint()
-
-    function ytThumb(rawUrl) {
-        const u = String(rawUrl || "").trim();
-        const m = u.match(/(?:youtube\.com\/(?:watch\?(?:[^#&]*&)*v=|shorts\/|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
-        return m ? ("https://i.ytimg.com/vi/" + m[1] + "/mqdefault.jpg") : "";
-    }
 
     readonly property string directArtUrl: {
         if (!pl) return "";
@@ -32,16 +25,15 @@ Item {
         }
         return "";
     }
-    readonly property string fallbackArtUrl: (pl && pl.metadata) ? ytThumb(pl.metadata["xesam:url"]) : ""
+    readonly property string fallbackArtUrl: (pl && pl.metadata) ? MediaArtService.extractYoutubeFallback(pl.metadata["xesam:url"]) : ""
     readonly property string artUrl: (!_directArtFailed && directArtUrl.length > 0) ? directArtUrl : fallbackArtUrl
-    readonly property string identityKey: pl ? (String(pl.trackTitle || "") + "|" + String(pl.trackArtist || "") + "|" + artUrl) : ""
 
     onPlChanged: _directArtFailed = false
     onDirectArtUrlChanged: _directArtFailed = false
-    onIdentityKeyChanged: sync(true)
+    onArtUrlChanged: sync(false)
     Component.onCompleted: sync(false)
 
-    function hslToHex(h, s, l) {
+    function hslToColor(h, s, l) {
         const hh = ((h % 360) + 360) % 360;
         const c = (1 - Math.abs(2 * l - 1)) * s;
         const x = c * (1 - Math.abs(((hh / 60) % 2) - 1));
@@ -53,25 +45,27 @@ Item {
         else if (hh < 240) { g = x; b = c; }
         else if (hh < 300) { r = x; b = c; }
         else { r = c; b = x; }
-        const toHex = v => {
-            const n = Math.max(0, Math.min(255, Math.round((v + m) * 255)));
-            return (n < 16 ? "0" : "") + n.toString(16);
-        };
-        return "#" + toHex(r) + toHex(g) + toHex(b);
+        return Qt.rgba(
+            Math.max(0, Math.min(1, r + m)),
+            Math.max(0, Math.min(1, g + m)),
+            Math.max(0, Math.min(1, b + m)),
+            1.0
+        );
     }
 
     function resetDefault() {
         MediaViz.isMonochromeArt = false;
-        MediaViz.artCol1 = "#89b4fa";
-        MediaViz.artCol2 = "#b4befe";
-        MediaViz.artCol3 = "#f5c2e7";
+        MediaViz.artCol1 = Theme.accent;
+        MediaViz.artCol2 = Theme.lavender;
+        MediaViz.artCol3 = Theme.pink;
     }
 
     function resetMono() {
         MediaViz.isMonochromeArt = true;
-        MediaViz.artCol1 = "#f5ffffff";
-        MediaViz.artCol2 = "#f5ffffff";
-        MediaViz.artCol3 = "#f5ffffff";
+        const white = Theme.alpha(Theme.textPrimary, 0.96);
+        MediaViz.artCol1 = white;
+        MediaViz.artCol2 = white;
+        MediaViz.artCol3 = white;
     }
 
     function sync(force) {
@@ -79,6 +73,10 @@ Item {
         if (!url) {
             if (_loadedUrl) { cv.unloadImage(_loadedUrl); _loadedUrl = ""; }
             resetDefault();
+            return;
+        }
+        if (_loadedUrl && _loadedUrl === url && !force) {
+            if (cv.isImageLoaded(url)) cv.requestPaint();
             return;
         }
         if (_loadedUrl && (_loadedUrl !== url || force)) cv.unloadImage(_loadedUrl);
@@ -91,13 +89,16 @@ Item {
         id: cv
         width: 24
         height: 24
+        canvasSize: Qt.size(24, 24)
         opacity: 0
+
         onAvailableChanged: {
             const url = pal._loadedUrl;
             if (!available || !url) return;
             if (cv.isImageLoaded(url)) requestPaint();
             else if (!cv.isImageLoading(url)) cv.loadImage(url, Qt.size(48, 48));
         }
+
         onImageLoaded: {
             const url = pal._loadedUrl;
             if (!url || cv.isImageError(url)) {
@@ -109,14 +110,14 @@ Item {
                 requestPaint();
             }
         }
+
         onPaint: {
             const url = pal._loadedUrl;
             if (!url || !cv.isImageLoaded(url)) return;
             try {
                 const ctx = getContext("2d");
-                const drawSpan = 24.0 / pal.dpr;
                 ctx.clearRect(0, 0, 24, 24);
-                ctx.drawImage(url, 0, 0, drawSpan, drawSpan);
+                ctx.drawImage(url, 0, 0, 24, 24);
                 const data = ctx.getImageData(0, 0, 24, 24).data;
 
                 const buckets = [];
@@ -175,14 +176,10 @@ Item {
 
                 let stop1, stop2, stop3;
                 if (c1 && c2) {
-                    // Keep dominant color centered when all 3 hues are genuinely present
-                    stop1 = c1;
-                    stop2 = c0;
-                    stop3 = c2;
+                    stop1 = c1; stop2 = c0; stop3 = c2;
                 } else if (c1) {
                     stop1 = c0;
                     if (hueDist(c0.h, c1.h) > 75) {
-                        // Avoid inventing fake midpoint hues (e.g. blue + gold -> magenta!)
                         stop2 = { h: c0.h, s: c0.s * 0.65, l: Math.min(0.86, c0.l + 0.14) };
                     } else {
                         stop2 = { h: (c0.h + c1.h) * 0.5, s: (c0.s + c1.s) * 0.5, l: (c0.l + c1.l) * 0.5 };
@@ -196,9 +193,9 @@ Item {
                 }
 
                 MediaViz.isMonochromeArt = false;
-                MediaViz.artCol1 = pal.hslToHex(stop1.h, clamp(stop1.s, 0.36, 0.72), clamp(stop1.l, 0.68, 0.80));
-                MediaViz.artCol2 = pal.hslToHex(stop2.h, clamp(stop2.s, 0.36, 0.72), clamp(stop2.l, 0.70, 0.84));
-                MediaViz.artCol3 = pal.hslToHex(stop3.h, clamp(stop3.s, 0.36, 0.72), clamp(stop3.l, 0.68, 0.80));
+                MediaViz.artCol1 = pal.hslToColor(stop1.h, clamp(stop1.s, 0.36, 0.72), clamp(stop1.l, 0.68, 0.80));
+                MediaViz.artCol2 = pal.hslToColor(stop2.h, clamp(stop2.s, 0.36, 0.72), clamp(stop2.l, 0.70, 0.84));
+                MediaViz.artCol3 = pal.hslToColor(stop3.h, clamp(stop3.s, 0.36, 0.72), clamp(stop3.l, 0.68, 0.80));
             } catch (e) {
                 pal.resetDefault();
             }
