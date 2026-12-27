@@ -8,6 +8,7 @@ RowLayout {
     id: strip
 
     required property var tm
+    property string focusedMetric: ""
 
     Layout.fillWidth: true
     Layout.fillHeight: false
@@ -92,14 +93,15 @@ RowLayout {
             id: card
             required property string modelData
             readonly property color col: strip.accentFor(card.modelData)
+            readonly property bool isFocused: strip.focusedMetric === card.modelData
 
             Layout.fillWidth: true
             Layout.preferredWidth: 1
             Layout.fillHeight: true
             radius: 10
-            color: cardHover.containsMouse ? Theme.islandPillHover : Theme.surfaceCard
+            color: card.isFocused ? Theme.alpha(card.col, 0.14) : (cardHover.containsMouse ? Theme.islandPillHover : Theme.surfaceCard)
             border.width: 1
-            border.color: cardHover.containsMouse ? Theme.alpha(card.col, 0.27) : Theme.alpha(Theme.textWhite, 0.09)
+            border.color: card.isFocused ? card.col : (cardHover.containsMouse ? Theme.alpha(card.col, 0.27) : Theme.alpha(Theme.textWhite, 0.09))
             clip: true
 
             Behavior on color { ColorAnimation { duration: 120 } }
@@ -165,6 +167,15 @@ RowLayout {
                         color: Theme.textMuted
                         font.family: Theme.fontUI
                         font.pixelSize: 9
+                    }
+
+                    Text {
+                        visible: card.isFocused
+                        text: "✕"
+                        color: card.col
+                        font.family: Theme.fontUI
+                        font.pixelSize: 9
+                        font.weight: Font.Bold
                     }
                 }
 

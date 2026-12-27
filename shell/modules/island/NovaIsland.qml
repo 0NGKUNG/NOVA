@@ -28,7 +28,7 @@ Rectangle {
         { id: "agents", icon: "󰚩", label: "Agent",  src: "AgentsTab.qml" },
         { id: "chat",   icon: "󰭹", label: "Chat",   src: "ChatTab.qml" },
         { id: "system", icon: "󰒓", label: "System", src: "SystemTab.qml" },
-        { id: "apps",   icon: "󱂬", label: "Tasks",  src: "AppsTab.qml" },
+        { id: "apps",   icon: "󱂬", label: "Monitor", src: "AppsTab.qml" },
         { id: "focus",  icon: "󱎫", label: "Focus",  src: "FocusTab.qml" },
         { id: "clip",   icon: "󰅍", label: "Clip",   src: "ClipboardTab.qml" }
     ]

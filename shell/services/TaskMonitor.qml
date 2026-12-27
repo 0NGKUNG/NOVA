@@ -5,11 +5,14 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import "../config"
+import "../modules/island/tasks/MonitorHistory.js" as History
 import "."
 
-// On-demand ultra-light Task Manager telemetry singleton backed by native C nova-sysmon:
-// - When Tasks tab is open: sends SAMPLE (alternating SAMPLE_NOGPU on 0.5s mode for ultra-low overhead).
-// - When Tasks tab is closed or fullscreen is active: cleanly stops nova-sysmon (0% CPU / 0 KB RAM).
+// Ultra-light Monitor telemetry singleton backed by native C nova-sysmon:
+// - When Monitor tab is closed: sends QUICK every 3s (< 0.5ms) so 60-point graphs are always filled on open,
+//   and triggers a smart SAMPLE snapshot on spikes (or periodically) for time-travel culprit inspection.
+// - When Monitor tab is open: sends SAMPLE (alternating SAMPLE_NOGPU on 0.5s mode for low overhead).
+// - When fullscreen is active: cleanly stops nova-sysmon (0% CPU / 0 KB RAM during games).
 // - Hosts lazy extra helpers (Services / Connections / Startup) with dedicated fetch & action processes.
 Singleton {
     id: root
@@ -66,7 +69,7 @@ Singleton {
     property var topGpuProcs: []
     property var inspectData: ({})
 
-    // Rolling 36-sample ring buffers (kept warm even when Tasks tab is closed)
+    // Rolling 60-sample ring buffers (kept warm even when Monitor tab is closed)
     property var cpuHist: []
     property var ramHist: []
     property var gpuHist: []
@@ -76,7 +79,13 @@ Singleton {
     property var netHist: []
     property var netRxHist: []
     property var netTxHist: []
+    property var historyMeta: []
     property int historyTick: 0
+
+    // Background smart spike snapshot state
+    property double _lastBgSnapMs: 0
+    property bool _pendingBgSnap: false
+    property int _bgTickCount: 0
 
     // Lazy extra views state (0 cost until visited)
     property string serviceScope: "user"
@@ -95,7 +104,7 @@ Singleton {
     }
 
     function pushHist(arr, val) {
-        const next = arr.slice(-35);
+        const next = arr.slice(-(History.HISTORY_MAX - 1));
         next.push(val);
         return next;
     }
@@ -120,10 +129,14 @@ Singleton {
         if (!DesktopService.fullscreenActive && !sysmonProc.running) {
             sysmonProc.running = true;
         }
-        if (!root.activeOpen) idleStopTimer.restart();
     }
 
     property bool _procReady: false
+
+    function sendQuick() {
+        if (!sysmonProc.running || !root._procReady || DesktopService.fullscreenActive) return;
+        sysmonProc.write("QUICK\n");
+    }
 
     function requestFullSample(forceGpu) {
         if (DesktopService.fullscreenActive) return;
@@ -214,7 +227,7 @@ Singleton {
         root.sampleIntervalMs = rates[(idx + 1) % rates.length];
     }
 
-    function applyScalarsAndPushHistory(obj, isQuick) {
+    function applyScalarsAndPushHistory(obj, isQuick, procsForSnap) {
         root.cpuPct = numOr(obj.cpuPct, 0);
         root.cpuGhz = numOr(obj.cpuGhz, 0);
         root.tempC = Math.round(numOr(obj.tempC, 0));
@@ -263,7 +276,43 @@ Singleton {
         root.netHist = pushHist(root.netHist, rxKb + txKb);
         root.netRxHist = pushHist(root.netRxHist, rxKb);
         root.netTxHist = pushHist(root.netTxHist, txKb);
+
+        const tsMs = Date.now();
+        const entry = {
+            tsMs: tsMs,
+            timeLabel: History.formatTimeLabel(tsMs),
+            cpu: root.cpuPct,
+            ram: root.ramPct,
+            ramGb: root.ramUsedGb,
+            diskMb: drMb + dwMb,
+            diskReadMb: drMb,
+            diskWriteMb: dwMb,
+            netKb: rxKb + txKb,
+            netRxKb: rxKb,
+            netTxKb: txKb,
+            gpu: root.gpuPct,
+            gpuMhz: root.gpuCurMhz,
+            hasTop: false,
+            top: null
+        };
+        if (!isQuick && Array.isArray(procsForSnap) && procsForSnap.length > 0) {
+            entry.top = History.extractTopConsumers(procsForSnap, 5);
+            entry.hasTop = true;
+        }
+        root.historyMeta = pushHist(root.historyMeta, entry);
         root.historyTick += 1;
+
+        if (isQuick && !root.activeOpen && sysmonProc.running && root._procReady && !DesktopService.fullscreenActive) {
+            root._bgTickCount += 1;
+            const spike = History.isSpikeSample(entry);
+            const periodic = (root._bgTickCount % 6 === 1);
+            const minGap = spike ? 6000 : 18000;
+            if ((spike || periodic) && !root._pendingBgSnap && (tsMs - root._lastBgSnapMs >= minGap)) {
+                root._pendingBgSnap = true;
+                root._lastBgSnapMs = tsMs;
+                sysmonProc.write("SAMPLE\n");
+            }
+        }
     }
 
     function handleLine(rawLine) {
@@ -285,7 +334,7 @@ Singleton {
             return;
         }
         if (obj.type === "quick") {
-            applyScalarsAndPushHistory(obj, true);
+            applyScalarsAndPushHistory(obj, true, null);
             return;
         }
         if (obj.type !== "sample") return;
@@ -293,13 +342,33 @@ Singleton {
         root.threadsTotal = Math.round(numOr(obj.threadsTotal, 0));
         root.procsTotal = Math.round(numOr(obj.procsTotal, 0));
         root.pidTreeStats = (obj.tree && typeof obj.tree === "object") ? obj.tree : ({});
+        if (obj.gpuVramKb !== undefined) {
+            root.gpuVramKb = numOr(obj.gpuVramKb, root.gpuVramKb);
+        }
         if (Array.isArray(obj.procs)) {
             root.processes = obj.procs;
             const gp = obj.procs.filter(p => p && (Number(p.gpu || 0) > 0 || Number(p.vramKb || 0) > 0));
             gp.sort((a, b) => (Number(b.gpu || 0) - Number(a.gpu || 0)) || (Number(b.vramKb || 0) - Number(a.vramKb || 0)));
             root.topGpuProcs = gp.slice(0, 5);
         }
-        applyScalarsAndPushHistory(obj, false);
+
+        if (!root.activeOpen && root._pendingBgSnap) {
+            root._pendingBgSnap = false;
+            if (root.historyMeta.length > 0 && Array.isArray(root.processes) && root.processes.length > 0) {
+                const copy = root.historyMeta.slice();
+                const last = Object.assign({}, copy[copy.length - 1], {
+                    top: History.extractTopConsumers(root.processes, 5),
+                    hasTop: true
+                });
+                copy[copy.length - 1] = last;
+                root.historyMeta = copy;
+                root.historyTick += 1;
+            }
+            return;
+        }
+
+        root._pendingBgSnap = false;
+        applyScalarsAndPushHistory(obj, false, root.processes);
         root.sampleUpdated();
     }
 
@@ -311,17 +380,21 @@ Singleton {
 
         onStarted: {
             root._procReady = true;
+            root._pendingBgSnap = false;
             if (!root.staticInfo || !root.staticInfo.hostModel) {
                 sysmonProc.write("STATIC\n");
             }
             if (root.activeOpen) {
                 root.requestFullSample(true);
-                warmupTimer.restart();
+            } else {
+                root.sendQuick();
             }
+            warmupTimer.restart();
         }
 
         onExited: {
             root._procReady = false;
+            root._pendingBgSnap = false;
         }
 
         stdout: SplitParser {
@@ -331,28 +404,25 @@ Singleton {
 
     Timer {
         id: warmupTimer
-        interval: 320
+        interval: 350
         repeat: false
         onTriggered: {
             if (DesktopService.fullscreenActive || !sysmonProc.running) return;
             if (root.activeOpen && !root.paused) root.requestFullSample(true);
+            else if (!root.activeOpen) root.sendQuick();
         }
     }
 
-    // Stop nova-sysmon shortly after Tasks closes (0 background CPU/RAM)
+    // Lightweight background QUICK ticker (3s) so 60-point sparklines are always filled on open
     Timer {
-        id: idleStopTimer
-        interval: 4000
-        repeat: false
-        onTriggered: {
-            if (!root.activeOpen && sysmonProc.running) {
-                sysmonProc.write("QUIT\n");
-                sysmonProc.running = false;
-            }
-        }
+        id: backgroundTimer
+        interval: 3000
+        repeat: true
+        running: !root.activeOpen && !DesktopService.fullscreenActive && sysmonProc.running
+        onTriggered: root.sendQuick()
     }
 
-    // Foreground full sampler while Tasks tab is open
+    // Foreground full sampler while Monitor tab is open
     Timer {
         id: sampleTimer
         interval: root.sampleIntervalMs
@@ -368,17 +438,13 @@ Singleton {
             warmupTimer.stop();
             root.inspectedPid = 0;
             root.listMoving = false;
-            idleStopTimer.restart();
-        } else {
-            idleStopTimer.stop();
+            return;
         }
-        if (root.activeOpen) {
-            Hyprland.refreshToplevels();
-            root.ensureRunning();
-            root._fastTickCount = 0;
-            root.requestFullSample(true);
-            warmupTimer.restart();
-        }
+        Hyprland.refreshToplevels();
+        root.ensureRunning();
+        root._fastTickCount = 0;
+        root.requestFullSample(true);
+        warmupTimer.restart();
     }
 
     Connections {
@@ -386,11 +452,12 @@ Singleton {
         function onFullscreenActiveChanged() {
             if (DesktopService.fullscreenActive) {
                 warmupTimer.stop();
+                root._pendingBgSnap = false;
                 if (sysmonProc.running) {
                     sysmonProc.write("QUIT\n");
                     sysmonProc.running = false;
                 }
-            } else if (root.activeOpen) {
+            } else {
                 root.ensureRunning();
             }
         }
@@ -398,5 +465,6 @@ Singleton {
 
     Component.onCompleted: {
         Hyprland.refreshToplevels();
+        root.ensureRunning();
     }
 }
