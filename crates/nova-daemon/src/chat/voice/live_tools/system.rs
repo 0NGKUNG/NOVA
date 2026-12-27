@@ -257,6 +257,7 @@ pub(super) fn exec_system_tool(
                 } else {
                     "Start recording".to_string()
                 },
+                inline_image: None,
             }
         }
         "remember_fact" => {
@@ -276,12 +277,14 @@ pub(super) fn exec_system_tool(
                         response: json!({ "ok": true, "saved": fact }),
                         post_action: None,
                         summary: format!("Remember: {fact}"),
+                        inline_image: None,
                     }
                 }
                 Err(e) => LiveToolOutcome {
                     response: json!({ "ok": false, "error": e }),
                     post_action: None,
                     summary: format!("Remember failed: {e}"),
+                    inline_image: None,
                 },
             }
         }
@@ -304,12 +307,14 @@ pub(super) fn exec_system_tool(
                         response: json!({ "ok": true, "removed": removed }),
                         post_action: None,
                         summary: format!("Forget '{kw}' ({removed})"),
+                        inline_image: None,
                     }
                 }
                 Err(e) => LiveToolOutcome {
                     response: json!({ "ok": false, "error": e }),
                     post_action: None,
                     summary: format!("Forget failed: {e}"),
+                    inline_image: None,
                 },
             }
         }
@@ -318,11 +323,13 @@ pub(super) fn exec_system_tool(
                 response: json!({ "ok": true, "result": msg }),
                 post_action: None,
                 summary: msg,
+                inline_image: None,
             },
             Err(e) => LiveToolOutcome {
                 response: json!({ "ok": false, "error": e }),
                 post_action: None,
                 summary: e,
+                inline_image: None,
             },
         },
         "open_app" => {
@@ -337,6 +344,7 @@ pub(super) fn exec_system_tool(
                     response: json!({ "ok": false, "error": format!("App '{app}' is not in the allowed launcher list.") }),
                     post_action: None,
                     summary: format!("Blocked/unknown app: {app}"),
+                    inline_image: None,
                 };
             };
             match spawn_detached_app(bin) {
@@ -344,11 +352,13 @@ pub(super) fn exec_system_tool(
                     response: json!({ "ok": true, "launched": bin }),
                     post_action: None,
                     summary: format!("Opened {bin}"),
+                    inline_image: None,
                 },
                 Err(e) => LiveToolOutcome {
                     response: json!({ "ok": false, "error": e }),
                     post_action: None,
                     summary: e,
+                    inline_image: None,
                 },
             }
         }
@@ -358,17 +368,20 @@ pub(super) fn exec_system_tool(
                     response: json!({ "ok": true, "opened": target }),
                     post_action: None,
                     summary: format!("Opened URL: {target}"),
+                    inline_image: None,
                 },
                 Err(e) => LiveToolOutcome {
                     response: json!({ "ok": false, "error": e }),
                     post_action: None,
                     summary: e,
+                    inline_image: None,
                 },
             },
             Err(e) => LiveToolOutcome {
                 response: json!({ "ok": false, "error": e }),
                 post_action: None,
                 summary: e,
+                inline_image: None,
             },
         },
         "open_agy_terminal" => {
@@ -380,6 +393,7 @@ pub(super) fn exec_system_tool(
                         response: json!({ "ok": false, "error": e }),
                         post_action: None,
                         summary: e,
+                        inline_image: None,
                     };
                 }
             };
@@ -418,11 +432,13 @@ pub(super) fn exec_system_tool(
                     }),
                     post_action: None,
                     summary: format!("Opened AGY terminal ({proj_label})"),
+                    inline_image: None,
                 },
                 Err(e) => LiveToolOutcome {
                     response: json!({ "ok": false, "error": format!("Failed launching kitty agy: {e}") }),
                     post_action: None,
                     summary: format!("AGY terminal failed: {e}"),
+                    inline_image: None,
                 },
             }
         }
@@ -438,6 +454,7 @@ pub(super) fn exec_system_tool(
                     response: json!({ "ok": false, "error": "Prompt cannot be empty." }),
                     post_action: None,
                     summary: "AGY prompt was empty".to_string(),
+                    inline_image: None,
                 };
             }
             let project = call.args.get("project").and_then(Value::as_str);
@@ -448,6 +465,7 @@ pub(super) fn exec_system_tool(
                         response: json!({ "ok": false, "error": e }),
                         post_action: None,
                         summary: e,
+                        inline_image: None,
                     };
                 }
             };
@@ -494,11 +512,13 @@ pub(super) fn exec_system_tool(
                     }),
                     post_action: None,
                     summary: format!("Sent AGY prompt ({proj_label})"),
+                    inline_image: None,
                 },
                 Err(e) => LiveToolOutcome {
                     response: json!({ "ok": false, "error": e }),
                     post_action: None,
                     summary: format!("AGY dispatch failed: {e}"),
+                    inline_image: None,
                 },
             }
         }
@@ -517,6 +537,7 @@ pub(super) fn exec_system_tool(
                         response: json!({ "ok": false, "error": format!("Unknown media action '{other}'.") }),
                         post_action: None,
                         summary: format!("Unknown media action: {other}"),
+                        inline_image: None,
                     };
                 }
             };
@@ -532,12 +553,14 @@ pub(super) fn exec_system_tool(
                     response: json!({ "ok": true, "action": pctl_arg }),
                     post_action: None,
                     summary: format!("Media: {pctl_arg}"),
+                    inline_image: None,
                 }
             } else {
                 LiveToolOutcome {
                     response: json!({ "ok": false, "error": "playerctl failed or no active media player." }),
                     post_action: None,
                     summary: "No active media player".to_string(),
+                    inline_image: None,
                 }
             }
         }
@@ -548,6 +571,7 @@ pub(super) fn exec_system_tool(
             }),
             post_action: Some(LivePostAction::StopSession),
             summary: "End live session".to_string(),
+            inline_image: None,
         },
         _ => unreachable!(),
     }

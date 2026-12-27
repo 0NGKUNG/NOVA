@@ -257,6 +257,7 @@ pub(super) fn exec_notch_action_tool(call: &LiveFunctionCall) -> LiveToolOutcome
                 response: json!({ "ok": false, "error": e }),
                 post_action: None,
                 summary: e,
+                inline_image: None,
             };
         }
     };
@@ -275,6 +276,7 @@ pub(super) fn exec_notch_action_tool(call: &LiveFunctionCall) -> LiveToolOutcome
                     response: parsed,
                     post_action: None,
                     summary,
+                    inline_image: None,
                 }
             }
             Err(e) => {
@@ -283,6 +285,7 @@ pub(super) fn exec_notch_action_tool(call: &LiveFunctionCall) -> LiveToolOutcome
                     response: json!({ "ok": false, "error": msg, "raw": raw }),
                     post_action: None,
                     summary: msg,
+                    inline_image: None,
                 }
             }
         },
@@ -290,6 +293,7 @@ pub(super) fn exec_notch_action_tool(call: &LiveFunctionCall) -> LiveToolOutcome
             response: json!({ "ok": false, "error": e }),
             post_action: None,
             summary: e,
+            inline_image: None,
         },
     }
 }

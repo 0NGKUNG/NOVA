@@ -152,6 +152,7 @@ pub(super) fn exec_control_notch(call: &super::schema::LiveFunctionCall) -> Live
                                 response: json!({ "ok": false, "error": e }),
                                 post_action: None,
                                 summary: e,
+                                inline_image: None,
                             };
                         }
                     };
@@ -206,12 +207,14 @@ pub(super) fn exec_control_notch(call: &super::schema::LiveFunctionCall) -> Live
                         }),
                         post_action: None,
                         summary,
+                        inline_image: None,
                     }
                 }
                 Err(e) => LiveToolOutcome {
                     response: json!({ "ok": false, "error": e }),
                     post_action: None,
                     summary: format!("Notch {action} failed"),
+                    inline_image: None,
                 },
             }
         }
@@ -230,6 +233,7 @@ pub(super) fn exec_get_notch_state(call: &super::schema::LiveFunctionCall) -> Li
                         response: json!({ "ok": false, "error": e }),
                         post_action: None,
                         summary: e,
+                        inline_image: None,
                     };
                 }
             };
@@ -250,12 +254,14 @@ pub(super) fn exec_get_notch_state(call: &super::schema::LiveFunctionCall) -> Li
                         response: json!({ "ok": true, "notch": snapshot }),
                         post_action: None,
                         summary: format!("Read notch ({page})"),
+                        inline_image: None,
                     }
                 }
                 Err(e) => LiveToolOutcome {
                     response: json!({ "ok": false, "error": e }),
                     post_action: None,
                     summary: "Read notch failed".to_string(),
+                    inline_image: None,
                 },
             }
         }

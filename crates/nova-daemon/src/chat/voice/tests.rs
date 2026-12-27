@@ -541,3 +541,128 @@ fn parses_wav_duration_including_extra_chunks_and_validates_ids() {
         "API key not valid. Please pass a valid API key."
     ));
 }
+
+#[test]
+fn desktop_awareness_phase1_builders_and_validators() {
+    // Hyprland window builders & injection guards
+    assert_eq!(
+        build_hypr_focus_direction_lua("left").unwrap(),
+        "hl.dsp.focus({ direction = \"left\" })"
+    );
+    assert!(build_hypr_focus_direction_lua("left; os.execute('x')").is_err());
+    assert_eq!(
+        build_hypr_focus_window_lua("0xdeadbeef").unwrap(),
+        "hl.dsp.focus({ window = \"address:0xdeadbeef\" })"
+    );
+    assert!(build_hypr_focus_window_lua("0x1); bad()").is_err());
+    assert_eq!(
+        build_hypr_move_window_lua(3, true, Some("0xabc")).unwrap(),
+        "hl.dsp.window.move({ workspace = 3, silent = true, window = \"address:0xabc\" })"
+    );
+    assert_eq!(
+        build_hypr_move_window_lua(5, false, None).unwrap(),
+        "hl.dsp.window.move({ workspace = 5, silent = false })"
+    );
+    assert!(build_hypr_move_window_lua(11, false, None).is_err());
+    assert_eq!(
+        build_hypr_swap_lua("right").unwrap(),
+        "hl.dsp.window.swap({ direction = \"right\" })"
+    );
+    assert_eq!(
+        build_hypr_float_lua(None).unwrap(),
+        "hl.dsp.window.float({ action = \"toggle\" })"
+    );
+    assert_eq!(
+        build_hypr_float_lua(Some("on")).unwrap(),
+        "hl.dsp.window.float({ action = \"set\" })"
+    );
+    assert_eq!(
+        build_hypr_float_lua(Some("off")).unwrap(),
+        "hl.dsp.window.float({ action = \"unset\" })"
+    );
+    assert!(build_hypr_float_lua(Some("boom")).is_err());
+
+    // Hyprland monitor validation, builders & preset inference
+    assert!(is_safe_monitor_name("eDP-1"));
+    assert!(is_safe_monitor_name("HDMI-A-1"));
+    assert!(!is_safe_monitor_name("HDMI\"; bad()"));
+    assert_eq!(
+        build_hypr_focus_monitor_lua("eDP-1").unwrap(),
+        "hl.dsp.focus({ monitor = \"eDP-1\" })"
+    );
+    assert_eq!(
+        build_hypr_focus_monitor_lua("right").unwrap(),
+        "hl.dsp.focus({ monitor = \"right\" })"
+    );
+    assert_eq!(
+        build_hypr_move_workspace_to_monitor_lua(Some(2), "HDMI-A-1").unwrap(),
+        "hl.dsp.workspace.move({ workspace = 2, monitor = \"HDMI-A-1\" })"
+    );
+    assert_eq!(
+        build_hypr_move_workspace_to_monitor_lua(None, "left").unwrap(),
+        "hl.dsp.workspace.move({ monitor = \"left\" })"
+    );
+
+    let laptop_only = json!([
+        { "name": "eDP-1", "disabled": false, "mirrorOf": "none", "width": 2880, "height": 1800, "refreshRate": 120.0 }
+    ]);
+    assert_eq!(
+        summarize_monitors_json(&laptop_only)["displayMode"],
+        "laptop"
+    );
+    assert_eq!(
+        summarize_monitors_json(&laptop_only)["hasExternalMonitor"],
+        false
+    );
+
+    let extend = json!([
+        { "name": "eDP-1", "disabled": false, "mirrorOf": "none" },
+        { "name": "HDMI-A-1", "disabled": false, "mirrorOf": "none" }
+    ]);
+    assert_eq!(summarize_monitors_json(&extend)["displayMode"], "extend");
+
+    let mirror = json!([
+        { "name": "eDP-1", "disabled": false, "mirrorOf": "none" },
+        { "name": "HDMI-A-1", "disabled": false, "mirrorOf": "eDP-1" }
+    ]);
+    assert_eq!(summarize_monitors_json(&mirror)["displayMode"], "mirror");
+
+    let external = json!([
+        { "name": "eDP-1", "disabled": true, "mirrorOf": "none" },
+        { "name": "HDMI-A-1", "disabled": false, "mirrorOf": "none" }
+    ]);
+    assert_eq!(
+        summarize_monitors_json(&external)["displayMode"],
+        "external"
+    );
+
+    // On-demand grim capture helpers
+    assert_eq!(
+        build_grim_geometry(10, 20, 800, 600).unwrap(),
+        "10,20 800x600"
+    );
+    assert!(build_grim_geometry(0, 0, 0, 600).is_err());
+    assert!(build_grim_geometry(0, 0, 800, -10).is_err());
+    assert_eq!(
+        build_grim_args(&GrimTarget::Output("eDP-1".into()), "1", "80"),
+        vec!["-t", "jpeg", "-q", "80", "-s", "1", "-o", "eDP-1", "-"]
+    );
+    assert_eq!(
+        build_grim_args(&GrimTarget::Geometry("10,20 800x600".into()), "1.5", "86"),
+        vec![
+            "-t",
+            "jpeg",
+            "-q",
+            "86",
+            "-s",
+            "1.5",
+            "-g",
+            "10,20 800x600",
+            "-"
+        ]
+    );
+    assert_eq!(
+        build_grim_args(&GrimTarget::All, "1", "80"),
+        vec!["-t", "jpeg", "-q", "80", "-s", "1", "-"]
+    );
+}
