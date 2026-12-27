@@ -61,6 +61,7 @@ Rectangle {
 
     function switchToActiveTab(newTab) {
         root.lastTabIndex = tabIndexFor(newTab);
+        root.displayedTab = newTab;
         root.isTabSwitching = true;
         tabSwitchSizingTimer.restart();
 
@@ -68,7 +69,6 @@ Rectangle {
         if (!targetLoader) return;
         if (!targetLoader.active) targetLoader.active = true;
         if (targetLoader.status === Loader.Ready) {
-            root.displayedTab = newTab;
             Qt.callLater(() => root.handleSlotLoaded(targetLoader));
         }
     }
@@ -122,11 +122,12 @@ Rectangle {
         onTriggered: {
             if (!root.expanded || !root.pendingExpandReveal) return;
             const cur = root.activeLoader;
+            if (cur && !cur.active) cur.active = true;
             if (cur && cur.status !== Loader.Ready) {
                 console.warn("[NOVA] Expand reveal fallback — tab status:", IslandState.activeTab, cur.status);
             }
             root.pendingExpandReveal = false;
-            if (cur && cur.status === Loader.Ready) root.displayedTab = IslandState.activeTab;
+            root.displayedTab = IslandState.activeTab;
             expandedEnterAnim.start();
             Qt.callLater(() => { if (root.expanded) root.handleSlotLoaded(root.activeLoader); });
         }
@@ -392,8 +393,16 @@ Rectangle {
     Connections {
         target: IslandState
         function onActiveTabChanged() {
-            if (root.expanded && !root.pendingExpandReveal) root.switchToActiveTab(IslandState.activeTab);
-            else root.lastTabIndex = root.tabIndexFor(IslandState.activeTab);
+            root.lastTabIndex = root.tabIndexFor(IslandState.activeTab);
+            if (!root.expanded) return;
+            if (root.pendingExpandReveal) {
+                root.displayedTab = IslandState.activeTab;
+                const tl = root.loaderForTab(IslandState.activeTab);
+                if (tl && !tl.active) tl.active = true;
+                root.tryStartExpandReveal();
+            } else {
+                root.switchToActiveTab(IslandState.activeTab);
+            }
         }
         function onNavZoneChanged() { if (IslandState.navZone !== "content") root.focusNavHost(); }
         function onOpenSerialChanged() { if (IslandState.navZone !== "content") root.focusNavHost(); }
@@ -550,12 +559,12 @@ Rectangle {
             root.isTabSwitching = false;
             const targetTab = IslandState.activeTab;
             root.lastTabIndex = root.tabIndexFor(targetTab);
+            root.displayedTab = targetTab;
             root.pendingExpandReveal = true;
             root.revealLeadElapsed = false;
 
             const targetLoader = root.loaderForTab(targetTab);
             if (targetLoader && !targetLoader.active) targetLoader.active = true;
-            if (targetLoader && targetLoader.status === Loader.Ready) root.displayedTab = targetTab;
             revealLeadTimer.restart();
             revealSafetyTimer.restart();
             root.tryStartExpandReveal();
