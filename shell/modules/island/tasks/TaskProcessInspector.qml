@@ -58,7 +58,7 @@ Rectangle {
         insp.syncSelectedCores();
     }
 
-    Layout.preferredWidth: 262
+    Layout.preferredWidth: 201
     Layout.fillHeight: true
     radius: 11
     color: Theme.surfaceCard
@@ -173,7 +173,7 @@ Rectangle {
         // 4 sub-tabs
         RowLayout {
             Layout.fillWidth: true
-            spacing: 4
+            spacing: 3
 
             Repeater {
                 model: [
@@ -326,14 +326,14 @@ Rectangle {
                     anchors.leftMargin: 6
                     anchors.rightMargin: 6
                     spacing: 5
-                    Text { text: String(modelData.fd); color: Theme.textDim; font.family: Theme.fontUI; font.pixelSize: 8; Layout.preferredWidth: 20 }
+                    Text { text: String(modelData.fd); color: Theme.textDim; font.family: Theme.fontUI; font.pixelSize: 8; Layout.preferredWidth: 18 }
                     Text {
                         text: String(modelData.kind || "file").toUpperCase()
                         color: modelData.kind === "socket" ? Theme.green : (modelData.kind === "pipe" ? Theme.yellow : Theme.accent)
                         font.family: Theme.fontUI
                         font.pixelSize: 7
                         font.weight: Font.Bold
-                        Layout.preferredWidth: 34
+                        Layout.preferredWidth: 30
                     }
                     Text { Layout.fillWidth: true; text: String(modelData.target || ""); color: Theme.textSecondary; font.family: Theme.fontUI; font.pixelSize: 8; elide: Text.ElideMiddle }
                 }

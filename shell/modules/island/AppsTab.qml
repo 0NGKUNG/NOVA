@@ -22,7 +22,6 @@ Item {
     property string sortBy: "cpu"        // "cpu" | "ram" | "disk" | "gpu" | "name"
     property bool sortAsc: false
     property string filterText: ""
-    property bool inspectorOpen: true
     property bool groupAppsOpen: true
     property bool groupBgOpen: true
     property bool expandedAppsReady: false
@@ -330,12 +329,6 @@ Item {
         else root.groupBgOpen = !root.groupBgOpen;
     }
 
-    function toggleAllGroups() {
-        const openAll = !(root.groupAppsOpen && root.groupBgOpen);
-        root.groupAppsOpen = openAll;
-        root.groupBgOpen = openAll;
-    }
-
     function selectRow(rowKey, kind, pid, name, badge, winAddr, isTray, state, cpu, rssKb, diskBps, netBps, netRxBps, netTxBps, gpu, vramKb) {
         if (root.selectedRowKey === rowKey) {
             clearSelection();
@@ -347,7 +340,6 @@ Item {
             isTray: isTray, state: state, cpu: cpu, rssKb: rssKb, diskBps: diskBps,
             netBps: netBps, netRxBps: netRxBps, netTxBps: netTxBps, gpu: gpu, vramKb: vramKb
         };
-        root.inspectorOpen = true;
         if (Number(pid || 0) > 0) TaskMonitor.fetchProcDetails(pid);
     }
 
@@ -440,16 +432,10 @@ Item {
         postActionRefresh.restart();
     }
 
-    function cycleSampleRate() {
-        TaskMonitor.cycleSampleRate();
-    }
-
     // -------- NovaIsland keyboard interface --------
     function focusContent(ch) {
         if (root.focusedMetric.length > 0) root.focusedMetric = "";
-        if (ch && ch.length > 0) filterInput.text += ch;
-        filterInput.cursorPosition = filterInput.text.length;
-        filterInput.forceActiveFocus();
+        if (procView && typeof procView.focusSearch === "function") procView.focusSearch(ch);
     }
 
     function handleEscape() {
@@ -463,9 +449,7 @@ Item {
         if (procView && typeof procView.closeContextMenu === "function" && procView.closeContextMenu()) {
             return true;
         }
-        if (filterInput.text.length > 0) {
-            filterInput.text = "";
-            root.filterText = "";
+        if (procView && typeof procView.clearSearch === "function" && procView.clearSearch()) {
             return true;
         }
         if (root.selectedRowKey.length > 0) {
@@ -512,153 +496,7 @@ Item {
             }
         }
 
-        // 2. Slim Processes Toolbar (hidden when focused on a metric chart)
-        RowLayout {
-            visible: root.focusedMetric === ""
-            Layout.fillWidth: true
-            Layout.fillHeight: false
-            Layout.minimumHeight: 28
-            Layout.preferredHeight: 28
-            Layout.maximumHeight: 28
-            spacing: 6
-
-            // Search Pill
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 28
-                radius: 8
-                color: Theme.surfaceCard
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
-                    spacing: 6
-
-                    Text {
-                        text: ""
-                        color: filterInput.text.length > 0 ? Theme.accent : Theme.textMuted
-                        font.family: Theme.fontIcon
-                        font.pixelSize: 10
-                    }
-
-                    Item {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        TextInput {
-                            id: filterInput
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            color: Theme.textPrimary
-                            selectionColor: Theme.selectionBg
-                            selectedTextColor: Theme.textPrimary
-                            font.family: Theme.fontUI
-                            font.pixelSize: 11
-                            clip: true
-                            onTextChanged: root.filterText = text
-                            onActiveFocusChanged: if (activeFocus) IslandState.navZone = "content"
-                        }
-                        Text {
-                            visible: filterInput.text.length === 0
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "Search process name or PID…"
-                            color: Theme.textMuted
-                            font.family: Theme.fontUI
-                            font.pixelSize: 10
-                        }
-                    }
-
-                    Text {
-                        visible: filterInput.text.length > 0
-                        text: "×"
-                        color: Theme.textSecondary
-                        font.family: Theme.fontUI
-                        font.pixelSize: 13
-                        MouseArea {
-                            anchors.fill: parent
-                            anchors.margins: -4
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: { filterInput.text = ""; root.filterText = ""; }
-                        }
-                    }
-                }
-            }
-
-            // Expand/Collapse Groups toggle
-            Rectangle {
-                width: 28; height: 28; radius: 7
-                color: grpMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceCard
-                Text {
-                    anchors.centerIn: parent
-                    text: (root.groupAppsOpen && root.groupBgOpen) ? "󰘕" : "󰘖"
-                    color: Theme.textSecondary
-                    font.family: Theme.fontIcon
-                    font.pixelSize: 13
-                }
-                MouseArea {
-                    id: grpMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: root.toggleAllGroups()
-                }
-            }
-
-            // Inspector Pane toggle
-            Rectangle {
-                width: 28; height: 28; radius: 7
-                color: root.inspectorOpen ? Theme.accentTint : (insMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceCard)
-                Text {
-                    anchors.centerIn: parent
-                    text: "󰡎"
-                    color: root.inspectorOpen ? Theme.accent : Theme.textSecondary
-                    font.family: Theme.fontIcon
-                    font.pixelSize: 13
-                }
-                MouseArea {
-                    id: insMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: root.inspectorOpen = !root.inspectorOpen
-                }
-            }
-
-            // Compact refresh interval cycler
-            Rectangle {
-                implicitWidth: rateTxt.implicitWidth + 14
-                implicitHeight: 28
-                radius: 7
-                color: rateMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceCard
-                Text {
-                    id: rateTxt
-                    anchors.centerIn: parent
-                    text: root.paused ? "Paused" : ((root.sampleIntervalMs % 1000 === 0 ? (root.sampleIntervalMs / 1000.0).toFixed(0) : (root.sampleIntervalMs / 1000.0).toFixed(1)) + "s")
-                    color: root.paused ? Theme.yellow : Theme.textSecondary
-                    font.family: Theme.fontUI
-                    font.pixelSize: 10
-                    font.weight: Font.Medium
-                }
-                MouseArea {
-                    id: rateMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: root.cycleSampleRate()
-                }
-            }
-
-            // Pause/Resume button
-            Rectangle {
-                width: 28; height: 28; radius: 7
-                color: root.paused ? Theme.alpha(Theme.yellow, 0.22) : (pauseMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceCard)
-                Text {
-                    anchors.centerIn: parent
-                    text: root.paused ? "▶" : "⏸"
-                    color: root.paused ? Theme.yellow : Theme.textSecondary
-                    font.family: Theme.fontUI
-                    font.pixelSize: 10
-                }
-                MouseArea {
-                    id: pauseMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: root.togglePaused()
-                }
-            }
-        }
-
-        // 3. Main Area: Processes + Inspector OR Focused Metric History
+        // 2. Main Area: Processes (with scoped search bar) + Info Pane OR Focused Metric History
         TaskProcessesView {
             id: procView
             visible: root.focusedMetric === ""
@@ -680,8 +518,11 @@ Item {
                     metric: root.focusedMetric
                     onCloseRequested: Qt.callLater(() => { root.focusedMetric = ""; })
                     onFilterProcessRequested: procName => {
-                        filterInput.text = procName;
-                        root.filterText = procName;
+                        if (procView && typeof procView.setSearchText === "function") {
+                            procView.setSearchText(procName);
+                        } else {
+                            root.filterText = procName;
+                        }
                         Qt.callLater(() => { root.focusedMetric = ""; });
                     }
                 }
