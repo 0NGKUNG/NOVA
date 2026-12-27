@@ -56,11 +56,11 @@ Rectangle {
         color: Theme.alpha(Theme.textOnAccent, 0.22)
 
         Timer {
-            interval: 40
+            interval: 100
             repeat: true
             running: batWaveCard.charging && IslandState.open && IslandState.activeTab === "system" && !DesktopService.fullscreenActive
             onTriggered: {
-                batWaveCard.wavePhase = (batWaveCard.wavePhase + 0.14) % (Math.PI * 200);
+                batWaveCard.wavePhase = (batWaveCard.wavePhase + 0.30) % (Math.PI * 200);
                 batWaveCanvas.requestPaint();
             }
         }
