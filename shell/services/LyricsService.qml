@@ -19,19 +19,27 @@ Singleton {
         const src = root.syncedLyrics;
         if (!src || src.length === 0) return [];
         const out = [];
+        if (src[0] && Number(src[0].t || 0) >= 2.0) {
+            out.push({ t: 0.0, text: "♪  ·  ·  ·", isBreak: true });
+        }
         for (let i = 0; i < src.length; i++) {
             const cur = src[i];
             if (!cur) continue;
             const text = String(cur.text || "").trim();
             if (text.length === 0) {
-                out.push({ t: Number(cur.t || 0), text: "♪  ·  ·  ·", isBreak: true });
+                if (out.length > 0 && !out[out.length - 1].isBreak) {
+                    out.push({ t: Number(cur.t || 0), text: "♪  ·  ·  ·", isBreak: true });
+                }
                 continue;
             }
             out.push({ t: Number(cur.t || 0), text: text, isBreak: false });
-            if (i + 1 < src.length && src[i + 1]) {
-                const gap = Number(src[i + 1].t || 0) - Number(cur.t || 0);
-                if (gap >= 10.0 && String(src[i + 1].text || "").trim().length > 0) {
-                    out.push({ t: Number(cur.t || 0) + 5.0, text: "♪  ·  ·  ·", isBreak: true });
+            const next = (i + 1 < src.length) ? src[i + 1] : null;
+            if (next && String(next.text || "").trim().length > 0) {
+                const gap = Number(next.t || 0) - Number(cur.t || 0);
+                // Estimate how long this line is actually sung so slow/long lines don't falsely flip to ♪ · · ·
+                const estSing = Math.max(3.2, Math.min(7.5, text.length * 0.12 + 2.0));
+                if (gap >= 8.0 && (gap - estSing) >= 4.5) {
+                    out.push({ t: Math.round((Number(cur.t || 0) + estSing + 0.8) * 100) / 100, text: "♪  ·  ·  ·", isBreak: true });
                 }
             }
         }
