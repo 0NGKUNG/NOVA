@@ -26,11 +26,11 @@ Item {
     readonly property var allThreadsList: ChatService.chatThreads || []
     readonly property var threadsList: {
         const all = root.allThreadsList;
-        const hidden = ChatService.hiddenChatTabIds || ({});
+        const open = ChatService.openChatTabIds || ({});
         const out = [];
         for (let i = 0; i < all.length; i++) {
             const t = all[i];
-            if (t && !hidden[t.id]) out.push(t);
+            if (t && open[t.id] === true) out.push(t);
         }
         return out;
     }

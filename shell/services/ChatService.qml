@@ -7,12 +7,13 @@ import "../config"
 import "."
 
 // Daemon-backed Quick Chat threads, streaming state (with streamingThreadId), and shared memory.
-// Uses native FileView for hidden_chat_tabs.json.
+// Uses native FileView on XDG_RUNTIME_DIR (tmpfs) so open tabs reset automatically on reboot
+// while full conversation history remains saved in the daemon.
 Singleton {
     id: root
 
     property var chatThreads: []
-    property var hiddenChatTabIds: ({})
+    property var openChatTabIds: ({})
     property string activeThreadId: ""
     property bool chatStreaming: false
     property string chatRunId: ""
@@ -24,57 +25,67 @@ Singleton {
     property string chatProvider: "cli_agy"
     property string memoryNotice: ""
 
-    readonly property string hiddenTabsPath: Config.dataDir + "/hidden_chat_tabs.json"
+    readonly property string openTabsPath: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/nova-open-chat-tabs.json"
 
     Component.onCompleted: {
         if (DaemonClient.tokenReady) root.refreshChatThreads();
     }
 
     FileView {
-        id: hiddenChatTabsFile
-        path: root.hiddenTabsPath
+        id: openChatTabsFile
+        path: root.openTabsPath
         preload: true
         atomicWrites: true
         printErrors: false
         onLoaded: {
-            const raw = String(hiddenChatTabsFile.text() || "").trim();
+            const raw = String(openChatTabsFile.text() || "").trim();
             if (!raw) return;
             try {
                 const parsed = JSON.parse(raw);
                 if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-                    const merged = Object.assign({}, parsed, root.hiddenChatTabIds);
-                    root.hiddenChatTabIds = merged;
-                    if (root.activeThreadId && merged[root.activeThreadId]) {
-                        let nextId = "";
+                    const merged = Object.assign({}, parsed, root.openChatTabIds);
+                    root.openChatTabIds = merged;
+                    if (!root.activeThreadId && root.chatThreads.length > 0) {
                         for (let i = 0; i < root.chatThreads.length; i++) {
                             const th = root.chatThreads[i];
-                            if (th && !merged[th.id]) {
-                                nextId = th.id;
+                            if (th && merged[th.id] === true) {
+                                root.activeThreadId = th.id;
+                                if (th.personaId) root.chatPersonaId = th.personaId;
                                 break;
                             }
                         }
-                        root.activeThreadId = nextId;
                     }
                 }
             } catch (e) {}
         }
     }
 
-    function _saveHiddenChatTabIds() {
+    function _saveOpenChatTabIds() {
         try {
-            hiddenChatTabsFile.setText(JSON.stringify(root.hiddenChatTabIds || ({})));
+            openChatTabsFile.setText(JSON.stringify(root.openChatTabIds || ({})));
         } catch (e) {}
     }
 
+    function _markTabOpen(id) {
+        if (!id || id === "draft-thread") return;
+        if (root.openChatTabIds && root.openChatTabIds[id] === true) return;
+        const copy = Object.assign({}, root.openChatTabIds || ({}));
+        copy[id] = true;
+        root.openChatTabIds = copy;
+        root._saveOpenChatTabIds();
+    }
+
     readonly property var activeThread: {
-        for (let i = 0; i < chatThreads.length; i++) {
-            if (chatThreads[i] && chatThreads[i].id === activeThreadId) {
-                return chatThreads[i];
+        if (activeThreadId) {
+            for (let i = 0; i < chatThreads.length; i++) {
+                if (chatThreads[i] && chatThreads[i].id === activeThreadId) {
+                    return chatThreads[i];
+                }
             }
         }
-        const hidden = hiddenChatTabIds || ({});
+        const open = openChatTabIds || ({});
         for (let i = 0; i < chatThreads.length; i++) {
-            if (chatThreads[i] && !hidden[chatThreads[i].id]) {
+            if (chatThreads[i] && open[chatThreads[i].id] === true) {
                 return chatThreads[i];
             }
         }
@@ -163,10 +174,10 @@ Singleton {
             if (res && Array.isArray(res.threads)) {
                 root.chatThreads = res.threads;
                 if (!root.activeThreadId && res.threads.length > 0) {
-                    const hidden = root.hiddenChatTabIds || ({});
+                    const open = root.openChatTabIds || ({});
                     for (let i = 0; i < res.threads.length; i++) {
                         const th = res.threads[i];
-                        if (th && !hidden[th.id]) {
+                        if (th && open[th.id] === true) {
                             root.activeThreadId = th.id;
                             if (th.personaId) root.chatPersonaId = th.personaId;
                             break;
@@ -184,7 +195,10 @@ Singleton {
     function ensureChatThread() {
         let tid = root.activeThreadId;
         for (let i = 0; i < chatThreads.length; i++) {
-            if (chatThreads[i] && chatThreads[i].id === tid) return tid;
+            if (chatThreads[i] && chatThreads[i].id === tid) {
+                root._markTabOpen(tid);
+                return tid;
+            }
         }
         return createNewThread();
     }
@@ -208,6 +222,7 @@ Singleton {
             messages: []
         };
         root.chatThreads = [t].concat(root.chatThreads);
+        root._markTabOpen(tid);
         root.activeThreadId = tid;
         root.chatError = "";
         saveChatThreads();
@@ -273,6 +288,7 @@ Singleton {
             messages: []
         };
         root.chatThreads = [t].concat(root.chatThreads);
+        root._markTabOpen(tid);
         root.activeThreadId = tid;
         root.chatError = "";
         saveChatThreads();
@@ -280,12 +296,8 @@ Singleton {
     }
 
     function selectThread(id) {
-        if (root.hiddenChatTabIds && root.hiddenChatTabIds[id]) {
-            const copy = Object.assign({}, root.hiddenChatTabIds);
-            delete copy[id];
-            root.hiddenChatTabIds = copy;
-            root._saveHiddenChatTabIds();
-        }
+        if (!id || id === "draft-thread") return;
+        root._markTabOpen(id);
         root.activeThreadId = id;
         root.chatError = "";
         for (let i = 0; i < chatThreads.length; i++) {
@@ -298,15 +310,15 @@ Singleton {
 
     function closeChatTab(id) {
         if (!id || id === "draft-thread") return;
-        const copy = Object.assign({}, root.hiddenChatTabIds || ({}));
-        copy[id] = true;
-        root.hiddenChatTabIds = copy;
-        root._saveHiddenChatTabIds();
+        const copy = Object.assign({}, root.openChatTabIds || ({}));
+        delete copy[id];
+        root.openChatTabIds = copy;
+        root._saveOpenChatTabIds();
         if (root.activeThreadId === id) {
             let nextId = "";
             for (let i = 0; i < chatThreads.length; i++) {
                 const th = chatThreads[i];
-                if (th && !copy[th.id]) {
+                if (th && copy[th.id] === true) {
                     nextId = th.id;
                     break;
                 }
@@ -321,17 +333,17 @@ Singleton {
             if (chatThreads[i] && chatThreads[i].id !== id) next.push(chatThreads[i]);
         }
         root.chatThreads = next;
-        if (root.hiddenChatTabIds && root.hiddenChatTabIds[id]) {
-            const copy = Object.assign({}, root.hiddenChatTabIds);
+        if (root.openChatTabIds && root.openChatTabIds[id]) {
+            const copy = Object.assign({}, root.openChatTabIds);
             delete copy[id];
-            root.hiddenChatTabIds = copy;
-            root._saveHiddenChatTabIds();
+            root.openChatTabIds = copy;
+            root._saveOpenChatTabIds();
         }
         if (root.activeThreadId === id) {
-            const hidden = root.hiddenChatTabIds || ({});
+            const open = root.openChatTabIds || ({});
             let nextId = "";
             for (let i = 0; i < next.length; i++) {
-                if (next[i] && !hidden[next[i].id]) {
+                if (next[i] && open[next[i].id] === true) {
                     nextId = next[i].id;
                     break;
                 }

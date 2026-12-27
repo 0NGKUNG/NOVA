@@ -1417,11 +1417,11 @@ QtObject {
         if (action === "close_chat_tab") {
             const threads = ChatService.chatThreads || [];
             if (args.all === true) {
-                const hidden = ChatService.hiddenChatTabIds || ({});
+                const open = ChatService.openChatTabIds || ({});
                 let closed = 0;
                 for (let i = 0; i < threads.length; i++) {
                     const th = threads[i];
-                    if (th && th.id && !hidden[th.id]) {
+                    if (th && th.id && open[th.id] === true) {
                         ChatService.closeChatTab(String(th.id));
                         closed += 1;
                     }
