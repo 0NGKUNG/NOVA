@@ -43,6 +43,8 @@ const mods = {
         "slotMeta",
         "slotMatchesDate",
         "buildDateIndex",
+        "specialIconKind",
+        "applySpecialEmote",
         "computeTimelineLayout",
         "splitTimeline"
     ]),
