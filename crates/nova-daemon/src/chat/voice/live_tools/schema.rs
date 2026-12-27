@@ -373,7 +373,7 @@ pub fn live_function_declarations() -> Vec<Value> {
                     "tag": { "type": "STRING" },
                     "note": { "type": "STRING", "description": "Optional note or birth/start year for special dates." },
                     "special": { "type": "BOOLEAN", "description": "True for yearly birthday/anniversary." },
-                    "icon": { "type": "STRING", "enum": ["bd", "anni", ""], "description": "Custom Catppuccin icon token for special dates." },
+                    "icon": { "type": "STRING", "enum": ["bd", "anni"], "description": "Optional custom Catppuccin icon token for special dates (omit for none)." },
                     "limit": { "type": "INTEGER" }
                 },
                 "required": ["action"]

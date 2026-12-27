@@ -883,3 +883,37 @@ fn computer_use_phase3_safety_builders_and_approval_gate() {
     assert_eq!(core.cancel_local_approvals(), 1);
     assert!(!handle2.join().unwrap().unwrap());
 }
+
+#[test]
+fn live_tool_declarations_have_no_empty_enum_values() {
+    fn check(val: &Value, path: &str) {
+        match val {
+            Value::Object(map) => {
+                for (k, v) in map {
+                    let next = format!("{path}.{k}");
+                    if k == "enum" {
+                        let arr = v
+                            .as_array()
+                            .unwrap_or_else(|| panic!("{next} must be an array"));
+                        assert!(!arr.is_empty(), "{next} must not be empty");
+                        for (i, item) in arr.iter().enumerate() {
+                            let s = item
+                                .as_str()
+                                .unwrap_or_else(|| panic!("{next}[{i}] must be a string"));
+                            assert!(!s.trim().is_empty(), "{next}[{i}] cannot be empty");
+                        }
+                    } else {
+                        check(v, &next);
+                    }
+                }
+            }
+            Value::Array(arr) => {
+                for (i, v) in arr.iter().enumerate() {
+                    check(v, &format!("{path}[{i}]"));
+                }
+            }
+            _ => {}
+        }
+    }
+    check(&Value::Array(live_function_declarations()), "declarations");
+}

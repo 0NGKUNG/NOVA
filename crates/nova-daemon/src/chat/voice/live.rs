@@ -501,6 +501,7 @@ pub fn spawn_live_session(
             match connect_live_ws_with_setup(&setup, "Live session").await {
                 Ok(res) => res,
                 Err(msg) => {
+                    eprintln!("[nova-live] setup failed mode={}: {msg}", mode.id);
                     emit_live_event(
                         &core,
                         json!({
