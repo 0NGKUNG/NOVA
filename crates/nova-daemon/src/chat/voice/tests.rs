@@ -1,0 +1,543 @@
+use super::*;
+use serde_json::json;
+
+#[test]
+fn parses_jarvis_commands_including_natural_and_thai_phrases() {
+    assert_eq!(
+        parse_jarvis_command("record"),
+        JarvisCommand::StartRecord {
+            mode_id: "note-record".to_string(),
+            title: None,
+            dispatch_command: false,
+        }
+    );
+    assert_eq!(
+        parse_jarvis_command("/record lecture OS Scheduling!"),
+        JarvisCommand::StartRecord {
+            mode_id: "note-record".to_string(),
+            title: Some("OS Scheduling".to_string()),
+            dispatch_command: false,
+        }
+    );
+    assert_eq!(
+        parse_jarvis_command("start recording meeting Sprint 4."),
+        JarvisCommand::StartRecord {
+            mode_id: "meeting-note".to_string(),
+            title: Some("Sprint 4".to_string()),
+            dispatch_command: false,
+        }
+    );
+    assert_eq!(
+        parse_jarvis_command("draft SE presentation intro"),
+        JarvisCommand::StartRecord {
+            mode_id: "idea-summary".to_string(),
+            title: Some("SE presentation intro".to_string()),
+            dispatch_command: false,
+        }
+    );
+    assert_eq!(
+        parse_jarvis_command("ptt"),
+        JarvisCommand::StartRecord {
+            mode_id: "ptt".to_string(),
+            title: None,
+            dispatch_command: true,
+        }
+    );
+    assert_eq!(parse_jarvis_command("Stop."), JarvisCommand::Stop);
+    assert_eq!(parse_jarvis_command("หยุด"), JarvisCommand::Stop);
+    assert_eq!(parse_jarvis_command("cancel"), JarvisCommand::Cancel);
+    assert_eq!(
+        parse_jarvis_command("read"),
+        JarvisCommand::Speak { text: None }
+    );
+    assert_eq!(
+        parse_jarvis_command("speak Hello NOVA"),
+        JarvisCommand::Speak {
+            text: Some("Hello NOVA".to_string())
+        }
+    );
+    assert_eq!(
+        parse_jarvis_command("start talk session Distributed Systems"),
+        JarvisCommand::StartLive {
+            mode_id: "quiz".to_string(),
+            topic: Some("Distributed Systems".to_string()),
+            target_language_code: None,
+        }
+    );
+    assert_eq!(
+        parse_jarvis_command("translate to Thai"),
+        JarvisCommand::StartLive {
+            mode_id: "translate".to_string(),
+            topic: None,
+            target_language_code: Some("th".to_string()),
+        }
+    );
+    assert_eq!(
+        parse_jarvis_command("autospeak on"),
+        JarvisCommand::SetAutoSpeak { enabled: true }
+    );
+    assert_eq!(
+        parse_jarvis_command("toggle meeting"),
+        JarvisCommand::Toggle {
+            mode_id: Some("meeting-note".to_string())
+        }
+    );
+    assert_eq!(
+        parse_jarvis_command("explain quicksort complexity"),
+        JarvisCommand::Chat {
+            prompt: "explain quicksort complexity".to_string()
+        }
+    );
+
+    // Natural EN & TH phrasing for start / stop / cancel
+    assert_eq!(
+        parse_jarvis_command("hey can you record my meeting please?"),
+        JarvisCommand::StartRecord {
+            mode_id: "meeting-note".to_string(),
+            title: None,
+            dispatch_command: false,
+        }
+    );
+    assert_eq!(
+        parse_jarvis_command("เริ่มอัดเสียงประชุมหน่อยค่ะ"),
+        JarvisCommand::StartRecord {
+            mode_id: "meeting-note".to_string(),
+            title: None,
+            dispatch_command: false,
+        }
+    );
+    assert_eq!(
+        parse_jarvis_command("อัดเลคเชอร์หน่อย"),
+        JarvisCommand::StartRecord {
+            mode_id: "note-record".to_string(),
+            title: None,
+            dispatch_command: false,
+        }
+    );
+    assert_eq!(
+        parse_jarvis_command("อยากเก็บไอเดียพรีเซนต์"),
+        JarvisCommand::StartRecord {
+            mode_id: "idea-summary".to_string(),
+            title: Some("พรีเซนต์".to_string()),
+            dispatch_command: false,
+        }
+    );
+    assert_eq!(
+        parse_jarvis_command("quiz me on Operating Systems please"),
+        JarvisCommand::StartLive {
+            mode_id: "quiz".to_string(),
+            topic: Some("Operating Systems".to_string()),
+            target_language_code: None,
+        }
+    );
+    assert_eq!(
+        parse_jarvis_command("ซ้อมสอบเรื่อง Graphs หน่อย"),
+        JarvisCommand::StartLive {
+            mode_id: "quiz".to_string(),
+            topic: Some("Graphs".to_string()),
+            target_language_code: None,
+        }
+    );
+    assert_eq!(
+        parse_jarvis_command("คุยสดกันหน่อย"),
+        JarvisCommand::StartLive {
+            mode_id: "live".to_string(),
+            topic: None,
+            target_language_code: None,
+        }
+    );
+    assert_eq!(
+        parse_jarvis_command("แปลเป็นภาษาอังกฤษหน่อย"),
+        JarvisCommand::StartLive {
+            mode_id: "translate".to_string(),
+            topic: None,
+            target_language_code: Some("en".to_string()),
+        }
+    );
+    assert_eq!(
+        parse_jarvis_command("that's all, thanks"),
+        JarvisCommand::Stop
+    );
+    assert_eq!(parse_jarvis_command("hang up please"), JarvisCommand::Stop);
+    assert_eq!(parse_jarvis_command("พอแล้วค่ะ"), JarvisCommand::Stop);
+    assert_eq!(parse_jarvis_command("ปิดสายได้เลย"), JarvisCommand::Stop);
+    assert_eq!(
+        parse_jarvis_command("ยกเลิกอัดเสียงหน่อย"),
+        JarvisCommand::Cancel
+    );
+    assert_eq!(parse_jarvis_command("never mind"), JarvisCommand::Cancel);
+
+    // Non-command questions must still go to Chat
+    assert_eq!(
+        parse_jarvis_command("how do I record my screen in Hyprland"),
+        JarvisCommand::Chat {
+            prompt: "how do I record my screen in Hyprland".to_string()
+        }
+    );
+    assert_eq!(
+        parse_jarvis_command("what is a quiz"),
+        JarvisCommand::Chat {
+            prompt: "what is a quiz".to_string()
+        }
+    );
+}
+
+#[test]
+fn builds_transcribe_tts_and_live_payloads_matching_v1beta_schemas() {
+    let smart = build_transcribe_body(
+        json!({"type": "audio", "uri": "https://example/file", "mime_type": "audio/mp3"}),
+        "smart",
+        false,
+        &["th-TH".to_string(), "en-US".to_string()],
+        &["Hyprland".to_string(), "NOVA".to_string()],
+        None,
+        true,
+    );
+    assert_eq!(smart["model"], DEFAULT_TRANSCRIBE_MODEL);
+    assert_eq!(smart["background"], true);
+    assert_eq!(
+        smart["generation_config"]["transcription_config"]["mode"],
+        "smart"
+    );
+    assert_eq!(
+        smart["generation_config"]["transcription_config"]["custom_vocabulary"],
+        json!(["Hyprland", "NOVA"])
+    );
+
+    let diarize = build_transcribe_body(
+        json!({"type": "audio", "data": "AAA=", "mime_type": "audio/wav"}),
+        "smart", // diarization must override to verbatim
+        true,
+        &[],
+        &[],
+        None,
+        false,
+    );
+    assert_eq!(
+        diarize["generation_config"]["transcription_config"]["mode"],
+        json!({"type": "verbatim", "diarization_mode": "speaker"})
+    );
+    assert!(diarize.get("background").is_none());
+
+    let tts = build_tts_body(DEFAULT_TTS_MODEL, "สวัสดีครับ", "Kore", Some("calm"));
+    assert_eq!(tts["model"], DEFAULT_TTS_MODEL);
+    assert_eq!(tts["response_format"]["type"], "audio");
+    assert_eq!(
+        tts["generation_config"]["speech_config"][0]["voice"],
+        "Kore"
+    );
+    assert_eq!(
+        tts["input"][0]["content"][0]["annotations"][0]["type"],
+        "speech_metadata"
+    );
+
+    let quiz_mode = find_voice_mode("quiz").expect("quiz built-in exists");
+    let quiz_tok = build_ephemeral_token_body(&quiz_mode, Some("Graphs"), None, None, 20).unwrap();
+    assert_eq!(quiz_tok["uses"], 1);
+    assert_eq!(
+        quiz_tok["bidiGenerateContentSetup"]["model"],
+        "models/gemini-live-1"
+    );
+    assert_eq!(
+        quiz_tok["bidiGenerateContentSetup"]["generationConfig"]["responseModalities"],
+        json!(["AUDIO"])
+    );
+    assert_eq!(
+        quiz_tok["bidiGenerateContentSetup"]["inputAudioTranscription"]["languageCodes"],
+        json!(["th-TH", "en-US"])
+    );
+
+    let trans_mode = find_voice_mode("translate").expect("translate built-in exists");
+    let trans_setup = build_live_setup_object(&trans_mode, None, Some("th"), Some("Kore")).unwrap();
+    assert_eq!(trans_setup["model"], "models/gemini-4-live-translate");
+    // speechConfig must be a sibling of translationConfig inside generationConfig
+    assert_eq!(
+        trans_setup["generationConfig"]["translationConfig"]["targetLanguageCode"],
+        "th"
+    );
+    assert!(trans_setup["generationConfig"]["translationConfig"]
+        .get("speechConfig")
+        .is_none());
+    assert_eq!(
+        trans_setup["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]
+            ["voiceName"],
+        "Kore"
+    );
+}
+
+#[test]
+fn extracts_text_audio_and_live_server_messages() {
+    let text_resp = json!({
+        "steps": [
+            { "type": "thought", "content": [{ "type": "text", "text": "hidden" }] },
+            { "type": "model_output", "content": [{ "type": "text", "text": "Line 1" }] },
+            { "type": "model_output", "content": [{ "type": "text", "text": "Line 2" }] }
+        ]
+    });
+    assert_eq!(
+        extract_interaction_output_text(&text_resp),
+        "Line 1\nLine 2"
+    );
+
+    let audio_resp = json!({
+        "steps": [
+            {
+                "type": "model_output",
+                "content": [{ "type": "audio", "mime_type": "audio/wav", "data": "UklGRg==" }]
+            }
+        ]
+    });
+    assert_eq!(
+        extract_interaction_output_audio(&audio_resp),
+        Some(("audio/wav".to_string(), "UklGRg==".to_string()))
+    );
+
+    let live_raw = json!({
+        "setupComplete": {},
+        "goAway": { "timeLeft": "45s" },
+        "usageMetadata": { "promptTokenCount": 1200, "cachedContentTokenCount": 800, "responseTokenCount": 300, "totalTokenCount": 1500 },
+        "serverContent": {
+            "interrupted": true,
+            "turnComplete": true,
+            "inputTranscription": { "text": "Hi " },
+            "outputTranscription": { "text": "Hello!" },
+            "modelTurn": {
+                "parts": [{ "inlineData": { "data": "AQID" } }]
+            }
+        }
+    })
+    .to_string();
+    let evs = parse_live_server_message(&live_raw);
+    assert!(evs.contains(&ParsedLiveEvent::SetupComplete));
+    assert!(evs.contains(&ParsedLiveEvent::GoAway(Some("45s".to_string()))));
+    assert!(evs.contains(&ParsedLiveEvent::Interrupted));
+    assert!(evs.contains(&ParsedLiveEvent::AudioChunk(vec![1, 2, 3])));
+    assert!(evs.contains(&ParsedLiveEvent::InputTranscript("Hi ".to_string())));
+    assert!(evs.contains(&ParsedLiveEvent::OutputTranscript("Hello!".to_string())));
+    assert!(evs.contains(&ParsedLiveEvent::TurnComplete));
+    assert!(evs
+        .iter()
+        .any(|e| matches!(e, ParsedLiveEvent::Usage(u) if u["totalTokenCount"] == 1500)));
+}
+
+#[test]
+fn parses_wav_duration_including_extra_chunks_and_validates_ids() {
+    // 16 kHz, mono, 16-bit PCM => byte_rate = 32000 bytes/sec, 2 sec data = 64000 bytes
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&0u32.to_le_bytes());
+    wav.extend_from_slice(b"WAVE");
+    wav.extend_from_slice(b"JUNK");
+    wav.extend_from_slice(&3u32.to_le_bytes()); // odd chunk len to test padding
+    wav.extend_from_slice(&[0u8; 4]);
+    wav.extend_from_slice(b"fmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+    wav.extend_from_slice(&16000u32.to_le_bytes()); // sample rate
+    wav.extend_from_slice(&32000u32.to_le_bytes()); // byte rate
+    wav.extend_from_slice(&2u16.to_le_bytes()); // block align
+    wav.extend_from_slice(&16u16.to_le_bytes()); // bits
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&64000u32.to_le_bytes());
+    wav.extend(std::iter::repeat_n(0u8, 64000));
+
+    let dur = parse_wav_duration_bytes(&wav).expect("valid wav duration");
+    assert!((dur - 2.0).abs() < 0.001);
+
+    assert_eq!(sanitize_mode_id(" Standup Note! ").unwrap(), "standup-note");
+    assert!(sanitize_mode_id("   ").is_err());
+    assert_eq!(validate_language_code("th-TH").unwrap(), "th-TH");
+    assert!(validate_language_code("th;rm").is_err());
+    assert!(find_voice_mode("meeting").is_some());
+    assert!(find_voice_mode("lecture").is_some());
+    assert!(find_voice_mode("draft").is_some());
+    assert!(parse_wpctl_is_muted("Volume: 1.00 [MUTED]\n"));
+    assert!(!parse_wpctl_is_muted("Volume: 0.85\n"));
+    assert_eq!(compute_pcm16_level(&[]), 0.0);
+    assert_eq!(compute_pcm16_level(&[0, 0, 0, 0]), 0.0);
+    let loud = 12000i16.to_le_bytes();
+    let lvl = compute_pcm16_level(&[loud[0], loud[1], loud[0], loud[1]]);
+    assert!(lvl > 0.5 && lvl <= 1.0);
+    let hiss = 250i16.to_le_bytes(); // quiet room hiss below noise floor
+    assert_eq!(
+        compute_pcm16_level(&[hiss[0], hiss[1], hiss[0], hiss[1]]),
+        0.0
+    );
+    assert_eq!(
+        pick_clean_mic_from_pactl("61\talsa_input.mic\tPipeWire\n70\tnova_voice_clean\tPipeWire\n"),
+        Some("nova_voice_clean".to_string())
+    );
+    assert_eq!(
+        pick_clean_mic_from_pactl("70\tnova_voice_clean\tPipeWire\n71\trnnoise_source\tPipeWire\n"),
+        Some("rnnoise_source".to_string())
+    );
+    assert_eq!(
+        pick_echo_cancel_sink_from_pactl(
+            "42\tnova_voice_echo_ref\tPipeWire\n72\talsa_output.speaker\tPipeWire\n"
+        ),
+        Some("nova_voice_echo_ref".to_string())
+    );
+    assert_eq!(
+        pick_echo_cancel_sink_from_pactl("72\talsa_output.speaker\tPipeWire\n"),
+        None
+    );
+    // Silence returns all-zero spectrum bands (bars stay flat on idle).
+    assert_eq!(
+        compute_pcm16_bands(&[0u8; 1024], 16000.0),
+        [0u16; LIVE_BAND_COUNT]
+    );
+    assert_eq!(compute_pcm16_rms(&[0u8; 1024]), 0.0);
+    let loud_pcm: Vec<u8> = (0..160).flat_map(|_| (12000i16).to_le_bytes()).collect();
+    assert!(compute_pcm16_rms(&loud_pcm) > 0.35);
+    // Pure low tone (187 Hz) drives center-inner bass bands much higher than outer treble bands.
+    let mut low_pcm = Vec::with_capacity(1024);
+    for i in 0..512 {
+        let s = (2.0 * std::f64::consts::PI * 187.0 * i as f64 / 16000.0).sin();
+        low_pcm.extend_from_slice(&((s * 16000.0) as i16).to_le_bytes());
+    }
+    let low_bands = compute_pcm16_bands(&low_pcm, 16000.0);
+    assert!(low_bands[7] > low_bands[0] + 200, "low_bands={low_bands:?}");
+    // Pure high tone (4200 Hz) drives outer treble bands much higher than center bass bands.
+    let mut high_pcm = Vec::with_capacity(1024);
+    for i in 0..512 {
+        let s = (2.0 * std::f64::consts::PI * 4200.0 * i as f64 / 16000.0).sin();
+        high_pcm.extend_from_slice(&((s * 16000.0) as i16).to_le_bytes());
+    }
+    let high_bands = compute_pcm16_bands(&high_pcm, 16000.0);
+    assert!(
+        high_bands[0] > high_bands[8] + 200,
+        "high_bands={high_bands:?}"
+    );
+    let wrapped = wrap_pcm16_as_wav(&[0u8; 48000], 24000);
+    assert!((parse_wav_duration_bytes(&wrapped).unwrap() - 1.0).abs() < 0.001);
+    assert!(find_voice_mode("live").is_some());
+
+    // Live API toolCall parsing + LiveTalk setup declares safe voice tools (LiveTranslate does not).
+    let tc_frame = json!({
+        "toolCall": {
+            "functionCalls": [
+                { "id": "call-1", "name": "start_recording", "args": { "diarize": true, "title": "Sprint sync" } }
+            ]
+        }
+    })
+    .to_string();
+    let tc_events = parse_live_server_message(&tc_frame);
+    assert_eq!(
+        tc_events,
+        vec![ParsedLiveEvent::ToolCall(vec![LiveFunctionCall {
+            id: "call-1".to_string(),
+            name: "start_recording".to_string(),
+            args: json!({ "diarize": true, "title": "Sprint sync" }),
+        }])]
+    );
+    let live_mode = find_voice_mode("live").expect("live built-in exists");
+    let live_setup = build_live_setup_object(&live_mode, None, None, None).unwrap();
+    assert_eq!(
+        live_setup["contextWindowCompression"]["triggerTokens"],
+        12000
+    );
+    assert_eq!(
+        live_setup["contextWindowCompression"]["slidingWindow"]["targetTokens"],
+        4000
+    );
+    let decls = live_setup["tools"][0]["functionDeclarations"]
+        .as_array()
+        .expect("LiveTalk setup must declare functionDeclarations");
+    assert!(decls.iter().any(|d| d["name"] == "start_recording"));
+    assert!(decls.iter().any(|d| d["name"] == "remember_fact"));
+    assert!(decls.iter().any(|d| d["name"] == "open_url"));
+    assert!(decls.iter().any(|d| d["name"] == "open_agy_terminal"));
+    assert!(decls.iter().any(|d| d["name"] == "send_agy_prompt"));
+    assert!(decls.iter().any(|d| d["name"] == "list_workspaces"));
+    assert!(decls.iter().any(|d| d["name"] == "switch_workspace"));
+    assert!(decls.iter().any(|d| d["name"] == "close_window"));
+    assert!(decls.iter().any(|d| d["name"] == "close_tab"));
+    assert!(decls.iter().any(|d| d["name"] == "control_notch"));
+    assert!(decls.iter().any(|d| d["name"] == "get_notch_state"));
+    assert!(decls.iter().any(|d| d["name"] == "stop_session"));
+    assert_eq!(normalize_notch_page("", false).unwrap(), "current");
+    assert_eq!(
+        normalize_notch_page("notifications", false).unwrap(),
+        "notifs"
+    );
+    assert_eq!(normalize_notch_page("calendar", false).unwrap(), "calendar");
+    assert_eq!(normalize_notch_page("clipboard", false).unwrap(), "clip");
+    assert_eq!(normalize_notch_page("tasks", false).unwrap(), "apps");
+    assert_eq!(normalize_notch_page("all", true).unwrap(), "all");
+    assert!(normalize_notch_page("all", false).is_err());
+    assert!(normalize_notch_page("rm -rf /", true).is_err());
+    update_notch_context(true, "system", "notifs");
+    update_notch_context(true, "focus", "controls");
+    update_notch_context(false, "focus", "controls");
+    let snap = notch_context_snapshot();
+    assert_eq!(snap["lastOpen"], false);
+    assert_eq!(snap["lastTab"], "focus");
+    assert!(snap["recentTransitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == "switched to focus"));
+    assert_eq!(
+        build_hypr_close_lua(Some("0xabc123")).unwrap(),
+        "hl.dsp.window.close({ window = \"address:0xabc123\" })"
+    );
+    assert_eq!(
+        build_hypr_close_tab_lua(Some("0xabc123")).unwrap(),
+        "hl.dsp.send_shortcut({ mods = \"CTRL\", key = \"w\", window = \"address:0xabc123\" })"
+    );
+    assert!(build_hypr_close_lua(Some("0x1); os.execute('x')")).is_err());
+    assert_eq!(
+        resolve_workspace_target(&json!({ "workspace": 3 })).unwrap(),
+        "3"
+    );
+    assert_eq!(
+        resolve_workspace_target(&json!({ "direction": "next" })).unwrap(),
+        "e+1"
+    );
+    assert_eq!(
+        resolve_workspace_target(&json!({ "direction": "previous" })).unwrap(),
+        "e-1"
+    );
+    assert_eq!(
+        build_hypr_workspace_lua("3", false),
+        "hl.dsp.focus({ workspace = 3 })"
+    );
+    assert_eq!(
+        build_hypr_workspace_lua("e+1", false),
+        "hl.dsp.focus({ workspace = \"e+1\" })"
+    );
+    assert_eq!(
+        build_hypr_workspace_lua("2", true),
+        "hl.dsp.window.move({ workspace = 2 })"
+    );
+    assert_eq!(
+        compute_free_workspaces(&[1, 2, 3]),
+        vec![4, 5, 6, 7, 8, 9, 10]
+    );
+    assert!(resolve_workspace_target(&json!({ "workspace": 99 })).is_err());
+    assert_eq!(
+        build_open_target_url(&json!({ "site": "youtube" })).unwrap(),
+        "https://www.youtube.com"
+    );
+    assert_eq!(
+        build_open_target_url(&json!({ "youtube_search": "lofi hip hop" })).unwrap(),
+        "https://www.youtube.com/results?search_query=lofi+hip+hop"
+    );
+    assert!(resolve_project_dir_in_home(Some("../etc")).is_err());
+    let trans_mode = find_voice_mode("translate").expect("translate built-in exists");
+    let trans_setup = build_live_setup_object(&trans_mode, None, Some("th"), None).unwrap();
+    assert!(trans_setup.get("tools").is_none());
+    assert!(resolve_safe_app_binary("rm -rf /").is_none());
+    assert!(crate::chat::storage::is_valid_secret_provider(
+        "gemini_free"
+    ));
+    assert!(is_gemini_quota_error("HTTP 429 Too Many Requests"));
+    assert!(is_gemini_quota_error("RESOURCE_EXHAUSTED: quota exceeded"));
+    assert!(is_gemini_quota_error(
+        "Live session rejected during setup: WS 1008 quota"
+    ));
+    assert!(!is_gemini_quota_error(
+        "API key not valid. Please pass a valid API key."
+    ));
+}

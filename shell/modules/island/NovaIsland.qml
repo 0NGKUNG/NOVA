@@ -1,0 +1,588 @@
+import QtQuick
+import QtQuick.Layouts
+import Quickshell
+import Quickshell.Hyprland
+import "../../config"
+import "../../services"
+import "notch"
+
+// Single morphing NOVA Island pill — orchestrates CollapsedPillBar, ToastPill,
+// ApprovalCard, QuestionCard, IslandHeaderTabs, and the persistent 7-tab stage.
+Rectangle {
+    id: root
+
+    required property bool expanded
+    property var panelWindow: null
+    property int baseTop: Config.barMarginTop
+    property int maxWidth: 1100
+
+    property bool keepContentAlive: false
+    readonly property bool isCollapsing: !root.expanded && root.keepContentAlive
+    property string pendingInputText: ""
+    property bool pendingExpandReveal: false
+    property bool revealLeadElapsed: false
+    readonly property real animSlowMo: 1.0
+
+    readonly property var tabMeta: [
+        { id: "search", icon: "", label: "Search", src: "SearchTab.qml" },
+        { id: "agents", icon: "󰚩", label: "Agent",  src: "AgentsTab.qml" },
+        { id: "chat",   icon: "󰭹", label: "Chat",   src: "ChatTab.qml" },
+        { id: "system", icon: "󰒓", label: "System", src: "SystemTab.qml" },
+        { id: "apps",   icon: "󱂬", label: "Tasks",  src: "AppsTab.qml" },
+        { id: "focus",  icon: "󱎫", label: "Focus",  src: "FocusTab.qml" },
+        { id: "clip",   icon: "󰅍", label: "Clip",   src: "ClipboardTab.qml" }
+    ]
+    property string displayedTab: IslandState.activeTab
+    property int lastTabIndex: 0
+    property bool isTabSwitching: false
+    readonly property var activeLoader: tabSlots.itemAt(activeTabIndex)
+    readonly property int activeTabIndex: tabIndexFor(IslandState.activeTab)
+    readonly property var displayedLoader: tabSlots.itemAt(tabIndexFor(root.displayedTab))
+
+    function loaderForTab(tabId) { return tabSlots.itemAt(tabIndexFor(tabId)); }
+    function tabIndexFor(tabId) {
+        for (let i = 0; i < tabMeta.length; i++) if (tabMeta[i].id === tabId) return i;
+        return 0;
+    }
+
+    Timer {
+        id: tabSwitchSizingTimer
+        interval: 260
+        onTriggered: root.isTabSwitching = false
+    }
+
+    function switchToActiveTab(newTab) {
+        root.lastTabIndex = tabIndexFor(newTab);
+        root.isTabSwitching = true;
+        tabSwitchSizingTimer.restart();
+
+        const targetLoader = root.loaderForTab(newTab);
+        if (!targetLoader) return;
+        if (!targetLoader.active) targetLoader.active = true;
+        if (targetLoader.status === Loader.Ready) {
+            root.displayedTab = newTab;
+            Qt.callLater(() => root.handleSlotLoaded(targetLoader));
+        }
+    }
+
+    function handleSlotLoaded(loaderRef) {
+        if (!loaderRef) return;
+        if (loaderRef.item && "panelWindow" in loaderRef.item) {
+            loaderRef.item.panelWindow = root.panelWindow;
+        }
+        if (!root.expanded || loaderRef !== root.activeLoader) return;
+        if (IslandState.navZone === "content" && loaderRef.item && typeof loaderRef.item.focusContent === "function") {
+            loaderRef.item.focusContent(root.pendingInputText);
+            root.pendingInputText = "";
+        } else {
+            root.focusNavHost();
+        }
+    }
+
+    function refocusActive() {
+        if (!root.expanded) return;
+        root.handleSlotLoaded(root.activeLoader);
+    }
+
+    function tryStartExpandReveal() {
+        const cur = root.activeLoader;
+        if (root.expanded && root.pendingExpandReveal && root.revealLeadElapsed && cur && cur.status === Loader.Ready && cur.slotTab === IslandState.activeTab) {
+            revealSafetyTimer.stop();
+            root.pendingExpandReveal = false;
+            root.displayedTab = IslandState.activeTab;
+            expandedEnterAnim.start();
+            Qt.callLater(() => { if (root.expanded) root.handleSlotLoaded(root.activeLoader); });
+        }
+    }
+
+    Timer {
+        id: revealLeadTimer
+        interval: Math.round(25 * root.animSlowMo)
+        onTriggered: {
+            root.revealLeadElapsed = true;
+            root.tryStartExpandReveal();
+        }
+    }
+
+    Timer {
+        id: revealSafetyTimer
+        interval: Math.round(260 * root.animSlowMo)
+        repeat: false
+        onTriggered: {
+            if (!root.expanded || !root.pendingExpandReveal) return;
+            const cur = root.activeLoader;
+            if (cur && cur.status !== Loader.Ready) {
+                console.warn("[NOVA] Expand reveal fallback — tab status:", IslandState.activeTab, cur.status);
+            }
+            root.pendingExpandReveal = false;
+            if (cur && cur.status === Loader.Ready) root.displayedTab = IslandState.activeTab;
+            expandedEnterAnim.start();
+            Qt.callLater(() => { if (root.expanded) root.handleSlotLoaded(root.activeLoader); });
+        }
+    }
+
+    // Gently pre-warm the heaviest tab (System) once after startup
+    Timer {
+        id: prewarmTimer
+        interval: 1200
+        running: true
+        repeat: false
+        onTriggered: {
+            const sysLoader = root.loaderForTab("system");
+            if (!root.expanded && sysLoader && !sysLoader.active) sysLoader.active = true;
+        }
+    }
+
+    function focusNavHost() {
+        Qt.callLater(() => {
+            if (root.expanded && IslandState.navZone !== "content") navKeyHost.forceActiveFocus();
+        });
+    }
+
+    function enterContent(initialText) {
+        IslandState.navZone = "content";
+        const ch = initialText || "";
+        if (activeLoader && activeLoader.status === Loader.Ready && activeLoader.item && typeof activeLoader.item.focusContent === "function") {
+            activeLoader.item.focusContent(ch);
+        } else if (ch.length > 0) {
+            root.pendingInputText += ch;
+        }
+    }
+
+    function fallbackWidthForTab(tab) {
+        if (tab === "agents" || tab === "chat") return 920;
+        if (tab === "clip") return 840;
+        if (tab === "apps") return 1060;
+        if (tab === "system") return 988;
+        return 620;
+    }
+
+    function fallbackHeightForTab(tab) {
+        if (tab === "agents" || tab === "chat") return 460;
+        if (tab === "apps") return 580;
+        if (tab === "system") return 370;
+        if (tab === "clip") return 470;
+        if (tab === "focus") return 200;
+        return 398;
+    }
+
+    function handleEscapeKey() {
+        if (activeLoader && activeLoader.status === Loader.Ready
+            && activeLoader.item
+            && typeof activeLoader.item.handleEscape === "function"
+            && activeLoader.item.handleEscape()) {
+            return;
+        }
+        if (IslandState.navZone === "sub") IslandState.navZone = "main";
+    }
+
+    // ---- Pill state priority ----
+    readonly property bool showingApproval: !root.expanded && MissionControlService.urgentApproval !== null
+    readonly property bool showingQuestion: !root.expanded && !showingApproval && MissionControlService.urgentQuestion !== null
+    readonly property bool showingToast: !root.expanded && !showingApproval && !showingQuestion && NotifService.activeToast !== null
+    readonly property bool showingWorkspace: !root.expanded && !showingApproval && !showingQuestion && !showingToast && IslandState.transientKind === "workspace"
+    readonly property bool showingVolume: !root.expanded && !showingApproval && !showingQuestion && !showingToast && IslandState.transientKind === "volume"
+    readonly property bool showingBrightness: !root.expanded && !showingApproval && !showingQuestion && !showingToast && IslandState.transientKind === "brightness"
+    readonly property bool showingLayout: !root.expanded && !showingApproval && !showingQuestion && !showingToast && IslandState.transientKind === "layout"
+    readonly property bool audioStatusActive: AudioService.audioMuted || AudioService.micActive
+    readonly property bool liveVoiceActive: VoiceService.voiceState === "live_talk" || VoiceService.voiceState === "live_translate"
+    readonly property bool recordingVoiceActive: VoiceService.voiceState === "recording" || VoiceService.voiceState === "transcribing"
+    readonly property bool showingLiveVoice: !root.expanded && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && liveVoiceActive
+    readonly property bool showingRecordingVoice: !root.expanded && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && !showingLiveVoice && recordingVoiceActive
+    readonly property bool showingAudioStatus: !root.expanded && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && !showingLiveVoice && !showingRecordingVoice && audioStatusActive
+    readonly property bool showingVisualizer: !root.expanded && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && !showingLiveVoice && !showingRecordingVoice && !showingAudioStatus && MediaViz.active
+    readonly property bool showingIdle: !root.expanded && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && !showingLiveVoice && !showingRecordingVoice && !showingAudioStatus && !showingVisualizer
+
+    readonly property bool hasUrgentAgent: MissionControlService.waitingCount > 0
+    readonly property bool hasActiveAgent: MissionControlService.activeSessionCount > 0
+    readonly property bool showAgentSummary: (hasUrgentAgent || hasActiveAgent) && MissionControlService.statusSummary.length > 0
+    readonly property bool showFocusBadge: !showAgentSummary && FocusService.focusRunning
+
+    // ---- Liquid sizing math ----
+    readonly property int headerHeight: 46
+    readonly property int foldedHeight: 26
+    readonly property int transientHeight: 26
+    readonly property int foldedWidth: collapsedBar.foldedWidth
+    readonly property real notchCurveRadius: 18
+    property real notchRadius: notchCurveRadius
+    property real notchEarW: notchCurveRadius
+    property real notchEarH: notchCurveRadius
+    property bool _readyForAnim: false
+    property bool _openingAnim: false
+
+    readonly property int approvalWidth: Math.min(maxWidth, 580)
+    readonly property int approvalHeight: approvalCard.cardHeight
+    readonly property int questionWidth: Math.min(maxWidth, 580)
+    readonly property int questionHeight: questionCard.cardHeight
+    readonly property int toastWidth: Math.min(maxWidth, 400)
+    readonly property bool displayedSlotReady: !!(displayedLoader && displayedLoader.status === Loader.Ready && displayedLoader.item !== null)
+    readonly property int expandedWidth: Math.min(
+        maxWidth,
+        (displayedSlotReady && displayedLoader.item.preferredWidth)
+            ? displayedLoader.item.preferredWidth
+            : fallbackWidthForTab(root.displayedTab)
+    )
+    readonly property int expandedHeight: headerHeight + (
+        displayedSlotReady
+            ? displayedLoader.item.preferredHeight
+            : fallbackHeightForTab(root.displayedTab)
+    )
+
+    readonly property real targetWidth: {
+        if (expanded) return expandedWidth;
+        if (showingApproval) return approvalWidth;
+        if (showingQuestion) return questionWidth;
+        if (showingToast) return toastWidth;
+        if (showingWorkspace) return collapsedBar.wsCount <= Config.persistentWorkspaces ? foldedWidth : Math.max(foldedWidth, Math.round(collapsedBar.wsMorphImplicitWidth + 26));
+        return foldedWidth;
+    }
+    readonly property real targetHeight: {
+        if (expanded) return expandedHeight;
+        if (showingApproval) return approvalHeight;
+        if (showingQuestion) return questionHeight;
+        if (showingToast) return 58;
+        if (showingWorkspace || showingVolume || showingBrightness || showingLayout) return transientHeight;
+        return foldedHeight;
+    }
+    readonly property real targetRadius: expanded ? 16 : ((showingApproval || showingQuestion) ? 15 : (showingToast ? 14 : (Config.enableTopBar ? 9 : 13)))
+
+    Timer { id: openingAnimTimer; interval: Math.round(240 * root.animSlowMo); onTriggered: root._openingAnim = false }
+    Timer { id: collapseTimer; interval: Math.round(260 * root.animSlowMo); onTriggered: { root.keepContentAlive = false; root.isTabSwitching = false; } }
+
+    SequentialAnimation { id: widthSeq; PauseAnimation { id: widthPause; duration: 0 } NumberAnimation { id: widthAnim; target: root; property: "width"; easing.type: Easing.BezierSpline } }
+    SequentialAnimation { id: heightSeq; PauseAnimation { id: heightPause; duration: 0 } NumberAnimation { id: heightAnim; target: root; property: "height"; easing.type: Easing.BezierSpline } }
+    NumberAnimation { id: radiusAnim; target: root; property: "radius"; easing.type: Easing.BezierSpline }
+    NumberAnimation { id: notchRadiusAnim; target: root; property: "notchRadius"; easing.type: Easing.BezierSpline }
+    NumberAnimation { id: notchEarWAnim; target: root; property: "notchEarW"; easing.type: Easing.BezierSpline }
+    NumberAnimation { id: notchEarHAnim; target: root; property: "notchEarH"; easing.type: Easing.BezierSpline }
+
+    function animateAxis(seq, pauseObj, animObj, propName, targetVal, delayMs, dur, curve) {
+        if (!root._readyForAnim) { root[propName] = targetVal; return; }
+        seq.stop();
+        pauseObj.duration = Math.round(delayMs * root.animSlowMo);
+        animObj.duration = Math.round(dur * root.animSlowMo);
+        animObj.easing.bezierCurve = curve;
+        animObj.to = targetVal;
+        seq.start();
+    }
+
+    function animateGeometry(anim, propName, targetVal, dur, curve) {
+        if (!root._readyForAnim) { root[propName] = targetVal; return; }
+        anim.stop();
+        anim.duration = Math.round(dur * root.animSlowMo);
+        anim.easing.bezierCurve = curve;
+        anim.to = targetVal;
+        anim.start();
+    }
+
+    function geomTiming(axis) {
+        const expanding = root.expanded && (!root.keepContentAlive || root._openingAnim);
+        const collapsing = !root.expanded && root.keepContentAlive;
+        if (expanding) {
+            if (axis === "width")  return { delay: 0, dur: 220, curve: [0.18, 0.96, 0.24, 1.0, 1.0, 1.0] };
+            if (axis === "height") return { delay: 0, dur: 220, curve: [0.30, 0.82, 0.26, 1.0, 1.0, 1.0] };
+            return { delay: 0, dur: 220, curve: [0.24, 0.89, 0.25, 1.0, 1.0, 1.0] };
+        }
+        if (collapsing) {
+            if (axis === "height") return { delay: 0, dur: 200, curve: [0.18, 0.96, 0.24, 1.0, 1.0, 1.0] };
+            if (axis === "width")  return { delay: 0, dur: 200, curve: [0.30, 0.82, 0.26, 1.0, 1.0, 1.0] };
+            return { delay: 0, dur: 200, curve: [0.24, 0.89, 0.25, 1.0, 1.0, 1.0] };
+        }
+        if (root.expanded) return { delay: 0, dur: 220, curve: [0.22, 0.90, 0.26, 1.0, 1.0, 1.0] };
+        return { delay: 0, dur: 190, curve: [0.20, 0.92, 0.26, 1.0, 1.0, 1.0] };
+    }
+
+    onTargetWidthChanged:  { const t = root.geomTiming("width");  root.animateAxis(widthSeq, widthPause, widthAnim, "width", root.targetWidth, t.delay, t.dur, t.curve); }
+    onTargetHeightChanged: { const t = root.geomTiming("height"); root.animateAxis(heightSeq, heightPause, heightAnim, "height", root.targetHeight, t.delay, t.dur, t.curve); }
+    onTargetRadiusChanged: { const t = root.geomTiming("radius"); root.animateGeometry(radiusAnim, "radius", root.targetRadius, t.dur, t.curve); }
+
+    onExpandedChanged: {
+        if (expanded) {
+            collapseTimer.stop();
+            root._openingAnim = true;
+            openingAnimTimer.restart();
+            keepContentAlive = true;
+            NotifService.dismissToast();
+            if (IslandState.navZone !== "content") root.focusNavHost();
+        } else {
+            root._openingAnim = false;
+            openingAnimTimer.stop();
+            root.pendingInputText = "";
+            collapseTimer.restart();
+        }
+    }
+
+    Component.onCompleted: {
+        root.width = root.targetWidth;
+        root.height = root.targetHeight;
+        root.radius = root.targetRadius;
+        root.notchRadius = root.notchCurveRadius;
+        root.notchEarW = root.notchCurveRadius;
+        root.notchEarH = root.notchCurveRadius;
+        root._readyForAnim = true;
+        if (root.expanded) {
+            root.keepContentAlive = true;
+            root._openingAnim = true;
+            openingAnimTimer.restart();
+            NotifService.dismissToast();
+            expandedBody.startExpandContent();
+            if (IslandState.navZone !== "content") root.focusNavHost();
+        }
+    }
+
+    Connections {
+        target: Hyprland
+        function onFocusedWorkspaceChanged() { IslandState.showTransient("workspace", 1450); }
+    }
+
+    Connections {
+        target: IslandState
+        function onActiveTabChanged() {
+            if (root.expanded && !root.pendingExpandReveal) root.switchToActiveTab(IslandState.activeTab);
+            else root.lastTabIndex = root.tabIndexFor(IslandState.activeTab);
+        }
+        function onNavZoneChanged() { if (IslandState.navZone !== "content") root.focusNavHost(); }
+        function onOpenSerialChanged() { if (IslandState.navZone !== "content") root.focusNavHost(); }
+    }
+
+    // Single global Escape & Alt+1..7 / Alt+Arrow router when Island is expanded
+    Shortcut { enabled: root.expanded; sequence: "Escape"; onActivated: root.handleEscapeKey() }
+    Shortcut { enabled: root.expanded; sequence: "Alt+1"; onActivated: IslandState.switchTab("search") }
+    Shortcut { enabled: root.expanded; sequence: "Alt+2"; onActivated: IslandState.switchTab("agents") }
+    Shortcut { enabled: root.expanded; sequence: "Alt+3"; onActivated: IslandState.switchTab("chat") }
+    Shortcut { enabled: root.expanded; sequence: "Alt+4"; onActivated: IslandState.switchTab("system") }
+    Shortcut { enabled: root.expanded; sequence: "Alt+5"; onActivated: IslandState.switchTab("apps") }
+    Shortcut { enabled: root.expanded; sequence: "Alt+6"; onActivated: IslandState.switchTab("focus") }
+    Shortcut { enabled: root.expanded; sequence: "Alt+7"; onActivated: IslandState.switchTab("clip") }
+    Shortcut { enabled: root.expanded; sequence: "Alt+Left"; onActivated: IslandState.stepMainTab(-1) }
+    Shortcut { enabled: root.expanded; sequence: "Alt+Right"; onActivated: IslandState.stepMainTab(1) }
+
+    // Keyboard navigation host for Main Tabs & Sub-Tabs zones
+    Item {
+        id: navKeyHost
+        focus: root.expanded && IslandState.navZone !== "content"
+        Keys.onPressed: event => {
+            const isPrintable = event.text
+                && event.text.length === 1
+                && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+                && event.key !== Qt.Key_Space
+                && event.key !== Qt.Key_Tab
+                && event.key !== Qt.Key_Backspace
+                && event.key !== Qt.Key_Delete
+                && event.text >= " ";
+
+            if (IslandState.navZone === "main") {
+                if (event.key === Qt.Key_Left) { event.accepted = true; IslandState.stepMainTab(-1); }
+                else if (event.key === Qt.Key_Right) { event.accepted = true; IslandState.stepMainTab(1); }
+                else if (event.key === Qt.Key_Down) {
+                    event.accepted = true;
+                    if (IslandState.hasSubTabs(IslandState.activeTab)) IslandState.navZone = "sub";
+                    else root.enterContent("");
+                } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    event.accepted = true;
+                    if (IslandState.activeTab === "system") IslandState.navZone = "sub";
+                    else root.enterContent("");
+                } else if (isPrintable && IslandState.activeTab !== "system") {
+                    event.accepted = true;
+                    root.enterContent(event.text);
+                }
+            } else if (IslandState.navZone === "sub") {
+                if (event.key === Qt.Key_Left) {
+                    event.accepted = true;
+                    if (activeLoader && activeLoader.item && typeof activeLoader.item.stepSubTab === "function") activeLoader.item.stepSubTab(-1);
+                } else if (event.key === Qt.Key_Right) {
+                    event.accepted = true;
+                    if (activeLoader && activeLoader.item && typeof activeLoader.item.stepSubTab === "function") activeLoader.item.stepSubTab(1);
+                } else if (event.key === Qt.Key_Up) {
+                    event.accepted = true;
+                    IslandState.navZone = "main";
+                } else if (event.key === Qt.Key_Down || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    event.accepted = true;
+                    if (IslandState.activeTab !== "system") root.enterContent("");
+                } else if (isPrintable && IslandState.activeTab !== "system") {
+                    event.accepted = true;
+                    root.enterContent(event.text);
+                }
+            }
+        }
+    }
+
+    // Publishes album-art palette to MediaViz
+    MediaPalette { id: mediaPalette }
+
+    y: Config.enableTopBar ? (baseTop + 3) : 0
+    border.width: 0
+    clip: true
+    color: Config.enableTopBar ? Theme.glassPanel : "transparent"
+
+    CollapsedPillBar {
+        id: collapsedBar
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: parent.width
+        expanded: root.expanded
+        keepContentAlive: root.keepContentAlive
+        animSlowMo: root.animSlowMo
+        foldedHeight: root.foldedHeight
+        transientHeight: root.transientHeight
+        showingIdle: root.showingIdle
+        showingVisualizer: root.showingVisualizer
+        showingLiveVoice: root.showingLiveVoice
+        showingRecordingVoice: root.showingRecordingVoice
+        showingAudioStatus: root.showingAudioStatus
+        showingWorkspace: root.showingWorkspace
+        showingVolume: root.showingVolume
+        showingBrightness: root.showingBrightness
+        showingLayout: root.showingLayout
+        hasUrgentAgent: root.hasUrgentAgent
+        hasActiveAgent: root.hasActiveAgent
+        showAgentSummary: root.showAgentSummary
+        showFocusBadge: root.showFocusBadge
+    }
+
+    ToastPill {
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.max(0, root.toastWidth - 22)
+        shown: root.showingToast
+        expanded: root.expanded
+        animSlowMo: root.animSlowMo
+    }
+
+    ApprovalCard {
+        id: approvalCard
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: root.approvalWidth
+        shown: root.showingApproval
+    }
+
+    QuestionCard {
+        id: questionCard
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: root.questionWidth
+        panelWindow: root.panelWindow
+        shown: root.showingQuestion
+    }
+
+    // Absorb clicks inside the expanded pill
+    MouseArea {
+        anchors.fill: parent
+        enabled: root.expanded
+        onClicked: mouse => mouse.accepted = true
+    }
+
+    // Fixed-size expanded content stage (GPU layer composited only during motion)
+    Item {
+        id: expandedBody
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: root.expandedWidth
+        height: root.expandedHeight
+        opacity: 0.0
+        visible: root.expanded || opacity > 0.01
+        layer.enabled: opacity > 0.01 && opacity < 0.999
+        layer.smooth: true
+
+        NumberAnimation { id: expandedEnterAnim; target: expandedBody; property: "opacity"; from: 0.0; to: 1.0; duration: Math.round(195 * root.animSlowMo); easing.type: Easing.BezierSpline; easing.bezierCurve: [0.38, 0.0, 0.22, 1.0, 1.0, 1.0] }
+        NumberAnimation { id: expandedExitAnim; target: expandedBody; property: "opacity"; to: 0.0; duration: Math.round(80 * root.animSlowMo); easing.type: Easing.OutCubic }
+
+        function startExpandContent() {
+            prewarmTimer.stop(); revealLeadTimer.stop();
+            expandedExitAnim.stop(); expandedEnterAnim.stop();
+            tabSwitchSizingTimer.stop();
+            expandedBody.opacity = 0.0;
+            root.isTabSwitching = false;
+            const targetTab = IslandState.activeTab;
+            root.lastTabIndex = root.tabIndexFor(targetTab);
+            root.pendingExpandReveal = true;
+            root.revealLeadElapsed = false;
+
+            const targetLoader = root.loaderForTab(targetTab);
+            if (targetLoader && !targetLoader.active) targetLoader.active = true;
+            if (targetLoader && targetLoader.status === Loader.Ready) root.displayedTab = targetTab;
+            revealLeadTimer.restart();
+            revealSafetyTimer.restart();
+            root.tryStartExpandReveal();
+            if (targetLoader && targetLoader.status === Loader.Ready) {
+                Qt.callLater(() => { if (root.expanded) root.handleSlotLoaded(targetLoader); });
+            }
+        }
+
+        Connections {
+            target: root
+            function onExpandedChanged() {
+                if (root.expanded) {
+                    expandedBody.startExpandContent();
+                } else {
+                    revealLeadTimer.stop(); revealSafetyTimer.stop();
+                    expandedEnterAnim.stop(); tabSwitchSizingTimer.stop();
+                    root.pendingExpandReveal = false;
+                    root.isTabSwitching = false;
+                    expandedExitAnim.start();
+                }
+            }
+        }
+
+        IslandHeaderTabs {
+            id: tabHeader
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: root.headerHeight
+            tabMeta: root.tabMeta
+        }
+
+        Item {
+            id: contentStage
+            anchors.top: tabHeader.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+
+            Repeater {
+                id: tabSlots
+                model: root.tabMeta
+
+                delegate: Loader {
+                    id: tabSlotLoader
+                    required property var modelData
+                    readonly property string slotTab: modelData.id
+                    readonly property bool isDisplayed: root.displayedTab === slotTab && status === Loader.Ready
+
+                    anchors.top: parent.top
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Math.min(root.maxWidth, (item && item.preferredWidth) ? item.preferredWidth : root.fallbackWidthForTab(slotTab))
+                    height: item ? item.preferredHeight : root.fallbackHeightForTab(slotTab)
+                    source: modelData.src
+                    asynchronous: true
+                    active: false
+                    z: isDisplayed ? 2 : 1
+                    opacity: isDisplayed ? 1.0 : 0.0
+                    visible: active && opacity > 0.01
+                    enabled: isDisplayed && root.expanded
+
+                    Behavior on opacity {
+                        NumberAnimation { duration: root.isTabSwitching ? 120 : 0; easing.type: Easing.OutCubic }
+                    }
+
+                    onStatusChanged: {
+                        if (status === Loader.Error) {
+                            console.warn("[NOVA] Tab failed to load:", slotTab, modelData.src);
+                        } else if (status === Loader.Ready && slotTab === IslandState.activeTab) {
+                            if (root.pendingExpandReveal) {
+                                root.tryStartExpandReveal();
+                            } else {
+                                root.displayedTab = slotTab;
+                                Qt.callLater(() => root.handleSlotLoaded(tabSlotLoader));
+                            }
+                        }
+                    }
+
+                    onLoaded: root.handleSlotLoaded(tabSlotLoader)
+                }
+            }
+        }
+    }
+}

@@ -1,5 +1,18 @@
-node_modules/
-dist/
+# Rust build artifacts
 target/
+
+# Shell C binary & Python bytecode
+shell/scripts/nova-sysmon
+shell/scripts/nova-sysmon.new
+shell/scripts/build/
+__pycache__/
+*.py[cod]
+
+# Backup, logs & editor files
+*.bak
+*.bak-*
+*.bak.*
 *.log
+*~
+*.swp
 .DS_Store

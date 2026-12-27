@@ -1,0 +1,108 @@
+//@ pragma UseQApplication
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import Quickshell.Hyprland
+import "./config"
+import "./services"
+import "./modules/bar"
+import "./modules/island"
+
+// NOVA Shell Entry Point: Thin bootstrap composing TopBar, IslandHost, and IPC
+ShellRoot {
+    id: root
+
+    // Guarantee only one `qs -c nova` instance runs (newer launch gracefully retires older ones)
+    Process {
+        id: singleInstanceGuard
+        running: true
+        command: [
+            "python3", "-c",
+            "import os, re, signal, subprocess\n" +
+            "me = os.getppid()\n" +
+            "def start_time(pid):\n" +
+            "    try:\n" +
+            "        raw = open(f'/proc/{pid}/stat').read()\n" +
+            "        return int(raw.rsplit(')', 1)[1].split()[19])\n" +
+            "    except Exception:\n" +
+            "        return None\n" +
+            "my_st = start_time(me)\n" +
+            "if my_st is None: raise SystemExit(0)\n" +
+            "out = subprocess.check_output(['qs', 'list', '-c', 'nova'], text=True, stderr=subprocess.DEVNULL)\n" +
+            "for m in re.finditer(r'Process ID:\\s*(\\d+)', out):\n" +
+            "    pid = int(m.group(1))\n" +
+            "    if pid == me: continue\n" +
+            "    st = start_time(pid)\n" +
+            "    if st is None: continue\n" +
+            "    if st < my_st or (st == my_st and pid < me):\n" +
+            "        try: os.kill(pid, signal.SIGTERM)\n" +
+            "        except OSError: pass\n"
+        ]
+    }
+
+    // 1. Optional continuous floating bar (per-monitor fullscreen hiding without recreating all monitors)
+    Variants {
+        model: Config.enableTopBar ? Quickshell.screens : []
+
+        TopBar {
+            required property var modelData
+            screen: modelData
+        }
+    }
+
+    readonly property bool islandWanted: Config.enableBuiltinIsland && (!DesktopService.fullscreenActive || IslandState.open)
+    property bool islandMounted: true
+
+    Component.onCompleted: {
+        root.islandMounted = root.islandWanted;
+    }
+
+    onIslandWantedChanged: {
+        if (root.islandWanted) {
+            fullscreenUnloadTimer.stop();
+            root.islandMounted = true;
+        } else {
+            fullscreenUnloadTimer.restart();
+        }
+    }
+
+    Timer {
+        id: fullscreenUnloadTimer
+        interval: 330
+        repeat: false
+        onTriggered: {
+            if (!root.islandWanted) {
+                root.islandMounted = false;
+            }
+        }
+    }
+
+    // 2. Special Overlay NOVA Island (flows up into top bezel on fullscreen, then unloads for direct scanout)
+    LazyLoader {
+        id: islandLoader
+        active: root.islandMounted
+
+        NovaIslandWindow {
+            visible: true
+            hiddenForFullscreen: !root.islandWanted
+            screen: {
+                const fm = Hyprland.focusedMonitor;
+                const list = Quickshell.screens;
+                if (fm) {
+                    for (let i = 0; i < list.length; i++) {
+                        if (list[i].name === fm.name) return list[i];
+                    }
+                }
+                return list.length > 0 ? list[0] : null;
+            }
+        }
+    }
+
+    // 3. Cross-service coordinator (hardware signals -> UI state)
+    ShellCoordinator {}
+
+    // 4. IPC handler & state snapshotter
+    IslandIpc {
+        islandLoader: islandLoader
+    }
+}
