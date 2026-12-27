@@ -89,7 +89,7 @@ Singleton {
         const item = {
             id: "cal-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
             title: clean,
-            color: String(Theme.blue),
+            color: String(Theme.accent),
             gcal: false,
             date: todayDateString(),
             start: startTime || "",

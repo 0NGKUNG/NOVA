@@ -15,10 +15,13 @@ Singleton {
     property string _buf: ""
 
     function extractYoutubeFallback(rawUrl) {
-        const u = String(rawUrl || "");
-        const m = u.match(/i\.ytimg\.com\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\//);
-        if (!m) return "";
-        return "https://i.ytimg.com/vi/" + m[1] + "/hqdefault.jpg";
+        const u = String(rawUrl || "").trim();
+        if (!u) return "";
+        const m1 = u.match(/i\.ytimg\.com\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\//);
+        if (m1) return "https://i.ytimg.com/vi/" + m1[1] + "/hqdefault.jpg";
+        const m2 = u.match(/(?:youtube\.com\/(?:watch\?(?:[^#&]*&)*v=|shorts\/|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+        if (m2) return "https://i.ytimg.com/vi/" + m2[1] + "/mqdefault.jpg";
+        return "";
     }
 
     function clear() {
