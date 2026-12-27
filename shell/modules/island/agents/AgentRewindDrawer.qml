@@ -249,9 +249,9 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: 8
-                color: "#44090910"
+                color: Theme.surfaceInset
                 border.width: 1
-                border.color: "#1acdd6f4"
+                border.color: Theme.alpha(Theme.textSecondary, 0.10)
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -342,7 +342,7 @@ Item {
                             radius: 6
                             implicitWidth: chkRow.implicitWidth + 14
                             opacity: rewindDrawer.canRevertCode ? 1.0 : 0.45
-                            color: (rewindDrawer.canRevertCode && rewindDrawer.revertCode) ? "#28a6e3a1" : "#22cdd6f4"
+                            color: (rewindDrawer.canRevertCode && rewindDrawer.revertCode) ? Theme.successTint : Theme.alpha(Theme.textSecondary, 0.14)
 
                             Row {
                                 id: chkRow
@@ -379,12 +379,12 @@ Item {
                             height: 24
                             radius: 6
                             implicitWidth: goTxt.implicitWidth + 18
-                            color: rewindDrawer.executing ? "#40f9e2af" : (goMouse.containsMouse ? "#f5c2e7" : Theme.yellow)
+                            color: rewindDrawer.executing ? Theme.alpha(Theme.yellow, 0.25) : (goMouse.containsMouse ? Theme.pink : Theme.yellow)
                             Text {
                                 id: goTxt
                                 anchors.centerIn: parent
                                 text: rewindDrawer.executing ? "Rewinding..." : "Rewind"
-                                color: "#11111b"
+                                color: Theme.textOnAccent
                                 font.family: Theme.fontUI
                                 font.pixelSize: 10
                                 font.weight: Font.Bold

@@ -130,7 +130,7 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         height: 1
-        color: "#18ffffff"
+        color: Theme.surfaceChip
     }
 
     ColumnLayout {
@@ -168,7 +168,7 @@ Item {
                     height: 22
                     radius: 6
                     implicitWidth: imgChipRow.implicitWidth + 10
-                    color: "#2489b4fa"
+                    color: Theme.accentTint
 
                     Row {
                         id: imgChipRow
@@ -212,7 +212,7 @@ Item {
                 height: 20
                 radius: 5
                 implicitWidth: sbTxt.implicitWidth + 12
-                color: "#26a6e3a1"
+                color: Theme.successTint
                 Text {
                     id: sbTxt
                     anchors.centerIn: parent
@@ -236,12 +236,12 @@ Item {
                 height: 20
                 radius: 5
                 implicitWidth: caTxt.implicitWidth + 12
-                color: "#26cba6f7"
+                color: Theme.mauveTint
                 Text {
                     id: caTxt
                     anchors.centerIn: parent
                     text: "Agent: " + NovaDaemon.selectedCustomAgent
-                    color: "#cba6f7"
+                    color: Theme.mauve
                     font.family: Theme.fontUI
                     font.pixelSize: 9
                 }
@@ -257,7 +257,7 @@ Item {
                 height: 20
                 radius: 5
                 implicitWidth: edTxt.implicitWidth + 12
-                color: "#22f9e2af"
+                color: Theme.warnTint
                 Text {
                     id: edTxt
                     anchors.centerIn: parent
@@ -289,8 +289,8 @@ Item {
                 width: inputFlick.width
                 y: 4
                 wrapMode: TextEdit.Wrap
-                color: composerInput.text.indexOf("!") === 0 ? "#fab387" : Theme.textPrimary
-                selectionColor: "#5589b4fa"
+                color: composerInput.text.indexOf("!") === 0 ? Theme.peach : Theme.textPrimary
+                selectionColor: Theme.selectionBg
                 selectedTextColor: Theme.textPrimary
                 font.family: composerInput.text.indexOf("!") === 0 ? Theme.fontIcon : Theme.fontUI
                 font.pixelSize: 13
@@ -311,7 +311,7 @@ Item {
                 visible: composerInput.text.length === 0
                 text: dock.isSessionLive
                     ? "Queue follow-up… (Enter queue · Ctrl+C stop)"
-                    : ("Message AGY in " + NovaDaemon.basenameOf(NovaDaemon.effectiveWorkspacePath) + "… (/ cmd · @ file · ! shell)")
+                    : ("Message AGY in " + U.basename(NovaDaemon.effectiveWorkspacePath) + "… (/ cmd · @ file · ! shell)")
                 color: Theme.textMuted
                 font.family: Theme.fontUI
                 font.pixelSize: 12
@@ -573,7 +573,7 @@ Item {
                             width: parent.width
                             height: 5
                             radius: 3
-                            color: "#5c06060c"
+                            color: Theme.surfaceEffortDarkTrack
                         }
 
                         Rectangle {
@@ -666,14 +666,16 @@ Item {
                             const r = 4.6;
                             ctx.lineWidth = 1.5;
                             ctx.beginPath();
-                            ctx.strokeStyle = "#30cdd6f4";
+                            ctx.strokeStyle = Theme.toCanvasRgba(Theme.textSecondary, 0.19);
                             ctx.arc(cx, cy, r, 0, Math.PI * 2, false);
                             ctx.stroke();
 
                             if (dock.ctxUsed > 0) {
                                 const frac = Math.max(0.08, dock.ctxPct / 100.0);
                                 ctx.beginPath();
-                                ctx.strokeStyle = dock.ctxPct >= 88 ? "#f38ba8" : (dock.ctxPct >= 70 ? "#f9e2af" : "#89b4fa");
+                                ctx.strokeStyle = dock.ctxPct >= 88
+                                    ? Theme.toCanvasRgba(Theme.red, 1.0)
+                                    : (dock.ctxPct >= 70 ? Theme.toCanvasRgba(Theme.yellow, 1.0) : Theme.toCanvasRgba(Theme.accent, 1.0));
                                 ctx.lineCap = "round";
                                 ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac, false);
                                 ctx.stroke();
@@ -721,7 +723,7 @@ Item {
                 height: 24
                 radius: 7
                 color: actionBtn.showStop
-                    ? (actionMouse.containsMouse ? "#45f38ba8" : "#28f38ba8")
+                    ? (actionMouse.containsMouse ? Theme.dangerTintHover : Theme.dangerTint)
                     : (actionBtn.canSend
                         ? (actionMouse.containsMouse ? Theme.islandPillHover : Theme.islandPill)
                         : (actionMouse.containsMouse ? Theme.glassPillHover : "transparent"))

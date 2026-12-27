@@ -168,7 +168,7 @@ Item {
                     width: 22
                     height: 22
                     radius: 5
-                    color: delMouse.containsMouse ? "#28f38ba8" : "transparent"
+                    color: delMouse.containsMouse ? Theme.dangerTint : "transparent"
                     Text {
                         anchors.centerIn: parent
                         text: "󰆴"

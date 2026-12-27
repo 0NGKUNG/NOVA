@@ -18,16 +18,16 @@ ColumnLayout {
 
     function badgeColor(badge) {
         const b = String(badge || "AGY");
-        if (b === "Skill" || b === "Voice") return "#cba6f7";
+        if (b === "Skill" || b === "Voice") return Theme.mauve;
         if (b === "Tab" || b === "Chat") return Theme.textDim;
         return Theme.accent;
     }
 
     function badgeBg(badge) {
         const b = String(badge || "AGY");
-        if (b === "Skill" || b === "Voice") return "#1ecba6f7";
-        if (b === "Tab" || b === "Chat") return "#18cdd6f4";
-        return "#1e89b4fa";
+        if (b === "Skill" || b === "Voice") return Theme.alpha(Theme.mauve, 0.12);
+        if (b === "Tab" || b === "Chat") return Theme.surfaceDivider;
+        return Theme.alpha(Theme.accent, 0.12);
     }
 
     onSelectedIndexChanged: {

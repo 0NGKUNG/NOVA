@@ -1,12 +1,13 @@
 import QtQuick
 import QtQuick.Layouts
 import "../../../config"
+import "../../../components"
 import "../../../services"
 import "AgentThemeUtils.js" as U
 
-// Unified inline /model drawer (all 7 models visible, live-select green halo dot,
+// Unified inline /model drawer (ListView prevents overflow clipping, live-select green halo dot,
 // single effort bar on active model, inline Orchestrator Planner -> Executor troughs).
-Item {
+DrawerShell {
     id: modelDrawer
 
     required property var controller
@@ -34,10 +35,12 @@ Item {
         modelDrawer.executorsList
     )
 
-    implicitHeight: Math.min(296, mdlHeader.implicitHeight + 12 + modelDrawer.modelMenuEntries.length * 36)
+    title: "Model"
+    hintText: "↑↓ model · Tab slot · ↔ pick · 1-4 effort · ↵ · Esc"
+    implicitHeight: Math.min(296, 30 + modelDrawer.modelMenuEntries.length * 36)
 
     function focusModal() {
-        modelKeyHost.forceActiveFocus();
+        modelDrawer.focusDrawer();
     }
 
     function ensureOrchSelected() {
@@ -53,43 +56,50 @@ Item {
         return 0;
     }
 
-    function stepRoleModel(role, delta) {
+    function stepRoleModel(role, delta, wrap) {
         modelDrawer.ensureOrchSelected();
         const list = role === "planner" ? modelDrawer.plannersList : modelDrawer.executorsList;
         if (list.length === 0) return;
         const parsed = role === "planner" ? modelDrawer.activePlannerParsed : modelDrawer.activeExecutorParsed;
         const curIdx = modelDrawer.idxOfRole(list, parsed.modelId);
-        const nextIdx = Math.max(0, Math.min(list.length - 1, curIdx + delta));
+        const nextIdx = wrap
+            ? (curIdx + delta + list.length) % list.length
+            : Math.max(0, Math.min(list.length - 1, curIdx + delta));
         if (nextIdx === curIdx) return;
         const next = list[nextIdx];
         const kept = NovaDaemon.savedRoleEffort(next);
         NovaDaemon.setOrchestratorRole(role, next.id + (kept ? ("-" + kept) : ""));
     }
 
-    function stepRoleEffort(role, delta) {
+    function stepRoleEffort(role, delta, wrap) {
         modelDrawer.ensureOrchSelected();
         const parsed = role === "planner" ? modelDrawer.activePlannerParsed : modelDrawer.activeExecutorParsed;
         if (!parsed.roleObj) return;
         const effs = NovaDaemon.asList(parsed.roleObj.supportedEfforts);
         if (effs.length === 0) return;
         const curIdx = Math.max(0, effs.indexOf(parsed.effort));
-        const nextIdx = Math.max(0, Math.min(effs.length - 1, curIdx + delta));
+        const nextIdx = wrap
+            ? (curIdx + delta + effs.length) % effs.length
+            : Math.max(0, Math.min(effs.length - 1, curIdx + delta));
         if (nextIdx === curIdx) return;
         NovaDaemon.setOrchestratorRole(role, parsed.roleObj.id + "-" + String(effs[nextIdx]));
     }
 
-    function handleKey(event) {
-        if ((event.modifiers & Qt.AltModifier) && !(event.modifiers & Qt.ControlModifier)) {
-            const num = event.key - Qt.Key_1;
-            if (num >= 0 && num < 8 && typeof IslandState !== "undefined") {
-                IslandState.selectTabIndex(num);
-                event.accepted = true;
-                return;
-            }
+    onSelIdxChanged: {
+        if (modelDrawer.selIdx >= 0 && modelDrawer.selIdx < modelList.count) {
+            modelList.positionViewAtIndex(modelDrawer.selIdx, ListView.Contain);
         }
+    }
+
+    onCloseRequested: modelDrawer.controller.closePopover()
+    onTabSwitchRequested: index => {
+        if (typeof IslandState !== "undefined") IslandState.selectTabIndex(index);
+    }
+    onKeyPressed: event => modelDrawer.handleKey(event)
+
+    function handleKey(event) {
         const entries = modelDrawer.modelMenuEntries;
         if (entries.length === 0) {
-            if (event.key === Qt.Key_Escape) modelDrawer.controller.closePopover();
             if (U.isNavKey(event.key)) event.accepted = true;
             return;
         }
@@ -123,10 +133,10 @@ Item {
             const delta = event.key === Qt.Key_Right ? 1 : -1;
             if (isOrch) {
                 const z = modelDrawer.focusZone;
-                if (z === 1) modelDrawer.stepRoleModel("planner", delta);
-                else if (z === 2) modelDrawer.stepRoleEffort("planner", delta);
-                else if (z === 3) modelDrawer.stepRoleModel("executor", delta);
-                else if (z === 4) modelDrawer.stepRoleEffort("executor", delta);
+                if (z === 1) modelDrawer.stepRoleModel("planner", delta, false);
+                else if (z === 2) modelDrawer.stepRoleEffort("planner", delta, false);
+                else if (z === 3) modelDrawer.stepRoleModel("executor", delta, false);
+                else if (z === 4) modelDrawer.stepRoleEffort("executor", delta, false);
             } else if (curModel) {
                 const effs = NovaDaemon.asList(curModel.supportedEfforts);
                 if (effs.length > 0) {
@@ -176,205 +186,161 @@ Item {
             return;
         }
 
-        if (event.key === Qt.Key_Escape) {
-            modelDrawer.controller.closePopover();
-            event.accepted = true;
-            return;
-        }
-
         if (U.isNavKey(event.key)) event.accepted = true;
     }
 
-    FocusScope {
-        id: modelKeyHost
-        width: 0
-        height: 0
-        focus: true
-        Keys.onPressed: event => modelDrawer.handleKey(event)
-    }
+    ListView {
+        id: modelList
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        clip: true
+        spacing: 2
+        boundsBehavior: Flickable.StopAtBounds
+        model: modelDrawer.modelMenuEntries
 
-    ColumnLayout {
-        anchors.fill: parent
-        spacing: 6
+        delegate: Rectangle {
+            id: mRow
+            required property var modelData
+            required property int index
+            readonly property bool activeModel: NovaDaemon.selectedModelId === mRow.modelData.id
+            readonly property bool kbSelected: index === modelDrawer.selIdx
+            readonly property var efforts: NovaDaemon.asList(mRow.modelData.supportedEfforts)
+            readonly property string curEff: mRow.activeModel
+                ? (NovaDaemon.selectedEffort || NovaDaemon.effortForModel(mRow.modelData))
+                : NovaDaemon.effortForModel(mRow.modelData)
 
-        RowLayout {
-            id: mdlHeader
-            Layout.fillWidth: true
-            Layout.leftMargin: 4
-            Layout.rightMargin: 4
+            width: modelList.width
+            height: 34
+            radius: 8
+            color: mRow.kbSelected
+                ? Theme.islandPill
+                : (mMouse.containsMouse ? Theme.glassPillHover : "transparent")
 
-            Text {
-                text: "Model"
-                color: Theme.textMuted
-                font.family: Theme.fontUI
-                font.pixelSize: 10
-                font.weight: Font.DemiBold
+            MouseArea {
+                id: mMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    modelDrawer.controller.modelSelectedIndex = mRow.index;
+                    NovaDaemon.selectModel(mRow.modelData.id);
+                    modelDrawer.controller.modelFocusZone = mRow.modelData.orchestrator ? 1 : 0;
+                    if (!mRow.modelData.orchestrator) modelDrawer.controller.closePopover();
+                    else modelDrawer.focusDrawer();
+                }
             }
 
-            Item { Layout.fillWidth: true }
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                spacing: 8
 
-            Text {
-                text: "↑↓ model · Tab slot · ↔ pick · 1-4 effort · ↵ · Esc"
-                color: Theme.textDim
-                font.family: Theme.fontIcon
-                font.pixelSize: 9
-            }
-        }
+                Item {
+                    Layout.preferredWidth: 14
+                    Layout.fillHeight: true
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 12
+                        height: 12
+                        radius: 6
+                        color: mRow.activeModel ? Theme.successTint : "transparent"
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 6
+                            height: 6
+                            radius: 3
+                            color: mRow.activeModel ? Theme.green : "transparent"
+                        }
+                    }
+                }
 
-        Column {
-            Layout.fillWidth: true
-            spacing: 2
+                Text {
+                    Layout.preferredWidth: 148
+                    text: String(mRow.modelData.name || mRow.modelData.id || "")
+                    color: (mRow.kbSelected || mRow.activeModel) ? Theme.textPrimary : Theme.textSecondary
+                    font.family: Theme.fontUI
+                    font.pixelSize: 12
+                    font.weight: (mRow.kbSelected || mRow.activeModel) ? Font.DemiBold : Font.Normal
+                    elide: Text.ElideRight
+                }
 
-            Repeater {
-                model: modelDrawer.modelMenuEntries
-                delegate: Rectangle {
-                    id: mRow
-                    required property var modelData
-                    required property int index
-                    readonly property bool activeModel: NovaDaemon.selectedModelId === mRow.modelData.id
-                    readonly property bool kbSelected: index === modelDrawer.selIdx
-                    readonly property var efforts: NovaDaemon.asList(mRow.modelData.supportedEfforts)
-                    readonly property string curEff: mRow.activeModel
-                        ? (NovaDaemon.selectedEffort || NovaDaemon.effortForModel(mRow.modelData))
-                        : NovaDaemon.effortForModel(mRow.modelData)
+                Text {
+                    Layout.fillWidth: true
+                    text: U.modelHint(mRow.modelData)
+                    color: Theme.textMuted
+                    font.family: Theme.fontUI
+                    font.pixelSize: 10
+                    elide: Text.ElideRight
+                }
 
-                    width: parent.width
-                    height: 34
-                    radius: 8
-                    color: mRow.kbSelected
-                        ? Theme.islandPill
-                        : (mMouse.containsMouse ? Theme.glassPillHover : "transparent")
+                AgentEffortGauge {
+                    variant: "pill"
+                    visible: mRow.kbSelected && mRow.efforts.length > 0
+                    Layout.alignment: Qt.AlignVCenter
+                    efforts: mRow.efforts
+                    currentEffort: mRow.curEff
+                    onEffortPicked: eff => {
+                        modelDrawer.controller.modelFocusZone = 0;
+                        modelDrawer.controller.modelSelectedIndex = mRow.index;
+                        NovaDaemon.selectModel(mRow.modelData.id);
+                        NovaDaemon.setEffort(eff);
+                        modelDrawer.controller.showCliToast((mRow.modelData.name || mRow.modelData.id) + " · " + U.effortLabel(eff));
+                        modelDrawer.focusDrawer();
+                    }
+                }
 
-                    MouseArea {
-                        id: mMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
+                RowLayout {
+                    visible: mRow.kbSelected && !!mRow.modelData.orchestrator
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 6
+
+                    AgentOrchRoleTrough {
+                        roleLabel: U.shortRoleName(modelDrawer.activePlannerParsed.roleObj)
+                        accentColor: Theme.accent
+                        modelFocused: mRow.kbSelected && modelDrawer.focusZone === 1
+                        effortFocused: mRow.kbSelected && modelDrawer.focusZone === 2
+                        currentEffort: modelDrawer.activePlannerParsed.effort
+                        segments: Math.max(3, (modelDrawer.activePlannerParsed.roleObj ? NovaDaemon.asList(modelDrawer.activePlannerParsed.roleObj.supportedEfforts).length : 4))
+                        onModelClicked: {
                             modelDrawer.controller.modelSelectedIndex = mRow.index;
-                            NovaDaemon.selectModel(mRow.modelData.id);
-                            modelDrawer.controller.modelFocusZone = mRow.modelData.orchestrator ? 1 : 0;
-                            if (!mRow.modelData.orchestrator) modelDrawer.controller.closePopover();
-                            else modelKeyHost.forceActiveFocus();
+                            modelDrawer.controller.modelFocusZone = 1;
+                            modelDrawer.stepRoleModel("planner", 1, true);
+                            modelDrawer.focusDrawer();
+                        }
+                        onEffortClicked: {
+                            modelDrawer.controller.modelSelectedIndex = mRow.index;
+                            modelDrawer.controller.modelFocusZone = 2;
+                            modelDrawer.stepRoleEffort("planner", 1, true);
+                            modelDrawer.focusDrawer();
                         }
                     }
 
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
-                        spacing: 8
+                    Text {
+                        text: "→"
+                        color: Theme.textDim
+                        font.family: Theme.fontUI
+                        font.pixelSize: 11
+                    }
 
-                        // Fixed 14px green halo dot slot
-                        Item {
-                            Layout.preferredWidth: 14
-                            Layout.fillHeight: true
-                            Rectangle {
-                                anchors.centerIn: parent
-                                width: 12
-                                height: 12
-                                radius: 6
-                                color: mRow.activeModel ? "#28a6e3a1" : "transparent"
-                                Rectangle {
-                                    anchors.centerIn: parent
-                                    width: 6
-                                    height: 6
-                                    radius: 3
-                                    color: mRow.activeModel ? Theme.green : "transparent"
-                                }
-                            }
+                    AgentOrchRoleTrough {
+                        roleLabel: U.shortRoleName(modelDrawer.activeExecutorParsed.roleObj)
+                        accentColor: Theme.cyan
+                        modelFocused: mRow.kbSelected && modelDrawer.focusZone === 3
+                        effortFocused: mRow.kbSelected && modelDrawer.focusZone === 4
+                        currentEffort: modelDrawer.activeExecutorParsed.effort
+                        segments: Math.max(3, (modelDrawer.activeExecutorParsed.roleObj ? NovaDaemon.asList(modelDrawer.activeExecutorParsed.roleObj.supportedEfforts).length : 4))
+                        onModelClicked: {
+                            modelDrawer.controller.modelSelectedIndex = mRow.index;
+                            modelDrawer.controller.modelFocusZone = 3;
+                            modelDrawer.stepRoleModel("executor", 1, true);
+                            modelDrawer.focusDrawer();
                         }
-
-                        Text {
-                            Layout.preferredWidth: 148
-                            text: String(mRow.modelData.name || mRow.modelData.id || "")
-                            color: (mRow.kbSelected || mRow.activeModel) ? Theme.textPrimary : Theme.textSecondary
-                            font.family: Theme.fontUI
-                            font.pixelSize: 12
-                            font.weight: (mRow.kbSelected || mRow.activeModel) ? Font.DemiBold : Font.Normal
-                            elide: Text.ElideRight
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: U.modelHint(mRow.modelData)
-                            color: Theme.textMuted
-                            font.family: Theme.fontUI
-                            font.pixelSize: 10
-                            elide: Text.ElideRight
-                        }
-
-                        // Single effort bar ONLY on selected standard model row
-                        AgentEffortGauge {
-                            variant: "pill"
-                            visible: mRow.kbSelected && mRow.efforts.length > 0
-                            Layout.alignment: Qt.AlignVCenter
-                            efforts: mRow.efforts
-                            currentEffort: mRow.curEff
-                            onEffortPicked: eff => {
-                                modelDrawer.controller.modelFocusZone = 0;
-                                modelDrawer.controller.modelSelectedIndex = mRow.index;
-                                NovaDaemon.selectModel(mRow.modelData.id);
-                                NovaDaemon.setEffort(eff);
-                                modelDrawer.controller.showCliToast((mRow.modelData.name || mRow.modelData.id) + " · " + U.effortLabel(eff));
-                                modelKeyHost.forceActiveFocus();
-                            }
-                        }
-
-                        // Inline Orchestrator: Planner trough -> Executor trough
-                        RowLayout {
-                            visible: mRow.kbSelected && !!mRow.modelData.orchestrator
-                            Layout.alignment: Qt.AlignVCenter
-                            spacing: 6
-
-                            AgentOrchRoleTrough {
-                                roleLabel: U.shortRoleName(modelDrawer.activePlannerParsed.roleObj)
-                                accentColor: Theme.accent
-                                modelFocused: mRow.kbSelected && modelDrawer.focusZone === 1
-                                effortFocused: mRow.kbSelected && modelDrawer.focusZone === 2
-                                currentEffort: modelDrawer.activePlannerParsed.effort
-                                segments: Math.max(3, (modelDrawer.activePlannerParsed.roleObj ? NovaDaemon.asList(modelDrawer.activePlannerParsed.roleObj.supportedEfforts).length : 4))
-                                onModelClicked: {
-                                    modelDrawer.controller.modelSelectedIndex = mRow.index;
-                                    modelDrawer.controller.modelFocusZone = 1;
-                                    modelDrawer.stepRoleModel("planner", 1);
-                                    modelKeyHost.forceActiveFocus();
-                                }
-                                onEffortClicked: {
-                                    modelDrawer.controller.modelSelectedIndex = mRow.index;
-                                    modelDrawer.controller.modelFocusZone = 2;
-                                    modelDrawer.stepRoleEffort("planner", 1);
-                                    modelKeyHost.forceActiveFocus();
-                                }
-                            }
-
-                            Text {
-                                text: "→"
-                                color: Theme.textDim
-                                font.family: Theme.fontUI
-                                font.pixelSize: 11
-                            }
-
-                            AgentOrchRoleTrough {
-                                roleLabel: U.shortRoleName(modelDrawer.activeExecutorParsed.roleObj)
-                                accentColor: "#89dceb"
-                                modelFocused: mRow.kbSelected && modelDrawer.focusZone === 3
-                                effortFocused: mRow.kbSelected && modelDrawer.focusZone === 4
-                                currentEffort: modelDrawer.activeExecutorParsed.effort
-                                segments: Math.max(3, (modelDrawer.activeExecutorParsed.roleObj ? NovaDaemon.asList(modelDrawer.activeExecutorParsed.roleObj.supportedEfforts).length : 4))
-                                onModelClicked: {
-                                    modelDrawer.controller.modelSelectedIndex = mRow.index;
-                                    modelDrawer.controller.modelFocusZone = 3;
-                                    modelDrawer.stepRoleModel("executor", 1);
-                                    modelKeyHost.forceActiveFocus();
-                                }
-                                onEffortClicked: {
-                                    modelDrawer.controller.modelSelectedIndex = mRow.index;
-                                    modelDrawer.controller.modelFocusZone = 4;
-                                    modelDrawer.stepRoleEffort("executor", 1);
-                                    modelKeyHost.forceActiveFocus();
-                                }
-                            }
+                        onEffortClicked: {
+                            modelDrawer.controller.modelSelectedIndex = mRow.index;
+                            modelDrawer.controller.modelFocusZone = 4;
+                            modelDrawer.stepRoleEffort("executor", 1, true);
+                            modelDrawer.focusDrawer();
                         }
                     }
                 }

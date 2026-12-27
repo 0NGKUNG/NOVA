@@ -1,11 +1,12 @@
 import QtQuick
 import QtQuick.Layouts
 import "../../../config"
+import "../../../components"
 import "../../../services"
 import "AgentThemeUtils.js" as U
 
 // Compact multi-mode inline drawer for: rename | add_dir | agents | artifact | tasks
-Item {
+DrawerShell {
     id: toolsDrawer
 
     required property var controller
@@ -16,6 +17,7 @@ Item {
     property bool artifactLoading: false
     property int selectedIndex: 0
     property bool _alive: true
+    property string _loadedArtifactPath: ""
 
     Component.onDestruction: toolsDrawer._alive = false
 
@@ -44,6 +46,14 @@ Item {
         return out;
     }
 
+    title: {
+        if (toolsDrawer.mode === "rename") return "Rename Conversation";
+        if (toolsDrawer.mode === "add_dir") return "Extra Session Directories";
+        if (toolsDrawer.mode === "agents") return "Custom Agent Profile";
+        if (toolsDrawer.mode === "artifact") return toolsDrawer.selectedArtifact ? ("Artifact · " + String(toolsDrawer.selectedArtifact.fileName || U.basename(toolsDrawer.selectedArtifact.path))) : "Session Artifacts";
+        return "Tasks, Queue & Subagents";
+    }
+    hintText: toolsDrawer.mode === "rename" || toolsDrawer.mode === "add_dir" ? "↵ save · Esc" : "Esc"
     implicitHeight: {
         if (toolsDrawer.mode === "rename") return 82;
         if (toolsDrawer.mode === "add_dir") return 196;
@@ -54,16 +64,22 @@ Item {
     function focusModal() {
         if (toolsDrawer.mode === "rename") renameInput.forceActiveFocus();
         else if (toolsDrawer.mode === "add_dir") dirInput.forceActiveFocus();
-        else listKeyHost.forceActiveFocus();
+        else toolsDrawer.focusDrawer();
     }
 
     function openArtifact(art) {
         if (!art) return;
+        const p = String(art.path || "");
+        // Guard against double IPC from Component.onCompleted + onSelectedArtifactChanged
+        if (p && p === toolsDrawer._loadedArtifactPath && (toolsDrawer.artifactLoading || toolsDrawer.artifactContent.length > 0)) {
+            return;
+        }
+        toolsDrawer._loadedArtifactPath = p;
         toolsDrawer.selectedArtifact = art;
         toolsDrawer.artifactLoading = true;
         toolsDrawer.artifactContent = "";
         const convId = toolsDrawer.session ? String(toolsDrawer.session.conversationId || "") : "";
-        NovaDaemon.readArtifact(convId, String(art.path || ""), res => {
+        NovaDaemon.readArtifact(convId, p, res => {
             if (!toolsDrawer || !toolsDrawer._alive) return;
             toolsDrawer.artifactLoading = false;
             if (res && res.ok) toolsDrawer.artifactContent = String(res.content || "");
@@ -87,106 +103,69 @@ Item {
         }
     }
 
-    FocusScope {
-        id: listKeyHost
-        width: 0
-        height: 0
-        focus: toolsDrawer.mode !== "rename" && toolsDrawer.mode !== "add_dir"
-        Keys.onPressed: event => {
-            if (event.key === Qt.Key_Escape) {
+    onCloseRequested: toolsDrawer.controller.closePopover()
+    onTabSwitchRequested: index => {
+        if (typeof IslandState !== "undefined") IslandState.selectTabIndex(index);
+    }
+    onKeyPressed: event => {
+        if (toolsDrawer.mode === "agents") {
+            const n = toolsDrawer.agentOptions.length;
+            if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
+                toolsDrawer.selectedIndex = Math.max(0, Math.min(n - 1, toolsDrawer.selectedIndex + (event.key === Qt.Key_Down ? 1 : -1)));
+                event.accepted = true;
+                return;
+            }
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                const opt = toolsDrawer.agentOptions[toolsDrawer.selectedIndex];
+                if (opt) {
+                    NovaDaemon.setCustomAgent(opt.id);
+                    toolsDrawer.controller.showCliToast("Agent: " + opt.label);
+                }
                 toolsDrawer.controller.closePopover();
                 event.accepted = true;
                 return;
             }
-            if (toolsDrawer.mode === "agents") {
-                const n = toolsDrawer.agentOptions.length;
-                if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
-                    toolsDrawer.selectedIndex = Math.max(0, Math.min(n - 1, toolsDrawer.selectedIndex + (event.key === Qt.Key_Down ? 1 : -1)));
-                    event.accepted = true;
-                    return;
-                }
-                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                    const opt = toolsDrawer.agentOptions[toolsDrawer.selectedIndex];
-                    if (opt) {
-                        NovaDaemon.setCustomAgent(opt.id);
-                        toolsDrawer.controller.showCliToast("Agent: " + opt.label);
-                    }
-                    toolsDrawer.controller.closePopover();
-                    event.accepted = true;
-                    return;
-                }
-            }
-            if (U.isNavKey(event.key)) event.accepted = true;
         }
+        if (U.isNavKey(event.key)) event.accepted = true;
     }
 
-    ColumnLayout {
-        anchors.fill: parent
-        anchors.topMargin: 8
-        anchors.bottomMargin: 8
-        anchors.leftMargin: 12
-        anchors.rightMargin: 12
-        spacing: 8
+    // ---- RENAME MODE ----
+    Rectangle {
+        visible: toolsDrawer.mode === "rename"
+        Layout.fillWidth: true
+        height: 32
+        radius: 8
+        color: Theme.surfaceRecessed
 
-        RowLayout {
-            Layout.fillWidth: true
-            Text {
-                text: {
-                    if (toolsDrawer.mode === "rename") return "Rename Conversation";
-                    if (toolsDrawer.mode === "add_dir") return "Extra Session Directories";
-                    if (toolsDrawer.mode === "agents") return "Custom Agent Profile";
-                    if (toolsDrawer.mode === "artifact") return toolsDrawer.selectedArtifact ? ("Artifact · " + String(toolsDrawer.selectedArtifact.fileName || U.basename(toolsDrawer.selectedArtifact.path))) : "Session Artifacts";
-                    return "Tasks, Queue & Subagents";
-                }
-                color: Theme.textMuted
-                font.family: Theme.fontUI
-                font.pixelSize: 10
-                font.weight: Font.DemiBold
-            }
-            Item { Layout.fillWidth: true }
-            Text {
-                text: toolsDrawer.mode === "rename" || toolsDrawer.mode === "add_dir" ? "↵ save · Esc" : "Esc"
-                color: Theme.textDim
-                font.family: Theme.fontIcon
-                font.pixelSize: 9
-            }
-        }
-
-        // ---- RENAME MODE ----
-        Rectangle {
-            visible: toolsDrawer.mode === "rename"
-            Layout.fillWidth: true
-            height: 32
-            radius: 8
-            color: "#4d080810"
-
-            TextInput {
-                id: renameInput
-                anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
-                verticalAlignment: TextInput.AlignVCenter
-                color: Theme.textPrimary
-                font.family: Theme.fontUI
-                font.pixelSize: 12
-                Keys.onPressed: event => {
-                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                        const convId = toolsDrawer.session ? String(toolsDrawer.session.cliConversationId || toolsDrawer.session.conversationId || "") : "";
-                        if (convId) {
-                            NovaDaemon.updateSessionMeta(convId, renameInput.text.trim(), null, () => {
-                                if (!toolsDrawer || !toolsDrawer._alive) return;
-                                toolsDrawer.controller.showCliToast("Conversation renamed");
-                            });
-                        }
-                        toolsDrawer.controller.closePopover();
-                        event.accepted = true;
-                    } else if (event.key === Qt.Key_Escape) {
-                        toolsDrawer.controller.closePopover();
-                        event.accepted = true;
+        TextInput {
+            id: renameInput
+            anchors.fill: parent
+            anchors.leftMargin: 10
+            anchors.rightMargin: 10
+            verticalAlignment: TextInput.AlignVCenter
+            color: Theme.textPrimary
+            font.family: Theme.fontUI
+            font.pixelSize: 12
+            Keys.onPressed: event => {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    const convId = toolsDrawer.session ? String(toolsDrawer.session.cliConversationId || toolsDrawer.session.conversationId || "") : "";
+                    const ctrl = toolsDrawer.controller;
+                    if (convId) {
+                        NovaDaemon.updateSessionMeta(convId, renameInput.text.trim(), null, res => {
+                            if (ctrl && typeof ctrl.showCliToast === "function") {
+                                ctrl.showCliToast((res && res.ok) ? "Conversation renamed" : ((res && res.error) ? String(res.error) : "Rename failed"));
+                            }
+                        });
                     }
+                    ctrl.closePopover();
+                    event.accepted = true;
+                } else if (event.key === Qt.Key_Escape) {
+                    toolsDrawer.controller.closePopover();
+                    event.accepted = true;
                 }
             }
         }
+    }
 
         // ---- ADD_DIR MODE ----
         ColumnLayout {
@@ -199,7 +178,7 @@ Item {
                 Layout.fillWidth: true
                 height: 30
                 radius: 8
-                color: "#4d080810"
+                color: Theme.surfaceRecessed
 
                 TextInput {
                     id: dirInput
@@ -212,7 +191,7 @@ Item {
                     font.pixelSize: 11
                     Keys.onPressed: event => {
                         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                            const raw = dirInput.text.trim().replace(/^~/, "/home/user");
+                            const raw = U.expandHome(dirInput.text.trim(), Config.homeDir);
                             if (raw && NovaDaemon.addExtraDir(raw)) {
                                 toolsDrawer.controller.showCliToast("Added dir: " + U.basename(raw));
                             }
@@ -345,7 +324,7 @@ Item {
                         height: 22
                         radius: 6
                         implicitWidth: aTxt.implicitWidth + 12
-                        color: (toolsDrawer.selectedArtifact && toolsDrawer.selectedArtifact.path === modelData.path) ? "#3089b4fa" : "#1c89b4fa"
+                        color: (toolsDrawer.selectedArtifact && toolsDrawer.selectedArtifact.path === modelData.path) ? Theme.accentTintHover : Theme.accentTint
                         Text {
                             id: aTxt
                             anchors.centerIn: parent
@@ -368,7 +347,7 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: 7
-                color: "#44090910"
+                color: Theme.surfaceInset
                 clip: true
 
                 Flickable {
@@ -420,12 +399,12 @@ Item {
                         Layout.fillWidth: true
                         height: 26
                         radius: 6
-                        color: "#22cba6f7"
+                        color: Theme.mauveTint
                         RowLayout {
                             anchors.fill: parent
                             anchors.leftMargin: 9
                             anchors.rightMargin: 9
-                            Text { Layout.fillWidth: true; text: String((modelData && modelData.role) || "Subagent"); color: "#cba6f7"; font.family: Theme.fontUI; font.pixelSize: 10; font.weight: Font.Medium }
+                            Text { Layout.fillWidth: true; text: String((modelData && modelData.role) || "Subagent"); color: Theme.mauve; font.family: Theme.fontUI; font.pixelSize: 10; font.weight: Font.Medium }
                             Text { text: String((modelData && modelData.status) || "running"); color: Theme.textMuted; font.family: Theme.fontIcon; font.pixelSize: 9 }
                         }
                     }
@@ -439,7 +418,7 @@ Item {
                         Layout.fillWidth: true
                         height: 26
                         radius: 6
-                        color: "#22f9e2af"
+                        color: Theme.warnTint
                         RowLayout {
                             anchors.fill: parent
                             anchors.leftMargin: 9
@@ -474,5 +453,4 @@ Item {
                 }
             }
         }
-    }
 }

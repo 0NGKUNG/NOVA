@@ -74,7 +74,7 @@ Rectangle {
         : (strip.isApproval ? (approvalCol.implicitHeight + 18) : (qCol.implicitHeight + 18))
     radius: 10
     clip: true
-    color: strip.isApproval ? "#18f9e2af" : "#1689b4fa"
+    color: strip.isApproval ? Theme.alpha(Theme.yellow, 0.09) : Theme.alpha(Theme.accent, 0.09)
 
     function riskColor(level) {
         const l = String(level || "").toLowerCase();
@@ -126,7 +126,7 @@ Rectangle {
                 width: 20
                 height: 20
                 radius: 6
-                color: "#24f9e2af"
+                color: Theme.warnTint
 
                 Text {
                     anchors.centerIn: parent
@@ -144,7 +144,7 @@ Rectangle {
                 text: strip.sessionApproval
                     ? ((strip.sessionApproval.toolName || "Tool") + " · " + (strip.sessionApproval.workspaceName || "workspace"))
                     : ""
-                color: "#e6ebf8"
+                color: Theme.textNoticeTitle
                 font.family: Theme.fontUI
                 font.pixelSize: 12
                 font.weight: Font.DemiBold
@@ -155,7 +155,7 @@ Rectangle {
                 implicitWidth: riskTxt.implicitWidth + 10
                 implicitHeight: 18
                 radius: 5
-                color: "#26080810"
+                color: Theme.alpha(Theme.surfaceRecessed, 0.5)
 
                 Text {
                     id: riskTxt
@@ -176,7 +176,7 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             radius: 7
-            color: "#4d080810"
+            color: Theme.surfaceRecessed
             implicitHeight: Math.min(110, Math.max(26, apprCmdTxt.implicitHeight + 10))
             clip: true
 
@@ -198,7 +198,7 @@ Rectangle {
                         ? String(strip.sessionApproval.commandLine || strip.sessionApproval.targetFile || "Requires confirmation")
                         : ""
                     textFormat: Text.PlainText
-                    color: U.C.textBody
+                    color: Theme.textBody
                     font.family: Theme.fontIcon
                     font.pixelSize: 10
                     wrapMode: Text.WrapAnywhere
@@ -214,7 +214,7 @@ Rectangle {
                 implicitWidth: a1Txt.implicitWidth + 14
                 implicitHeight: 24
                 radius: 7
-                color: a1Mouse.containsMouse ? "#3ea6e3a1" : "#24a6e3a1"
+                color: a1Mouse.containsMouse ? Theme.successTintHover : Theme.successTint
                 Text {
                     id: a1Txt
                     anchors.centerIn: parent
@@ -288,7 +288,7 @@ Rectangle {
                 implicitWidth: dTxt.implicitWidth + 14
                 implicitHeight: 24
                 radius: 7
-                color: dMouse.containsMouse ? "#3ef38ba8" : "#24f38ba8"
+                color: dMouse.containsMouse ? Theme.dangerTintHover : Theme.dangerTint
                 Text {
                     id: dTxt
                     anchors.centerIn: parent
@@ -343,7 +343,7 @@ Rectangle {
                 width: 20
                 height: 20
                 radius: 6
-                color: "#2689b4fa"
+                color: Theme.accentTint
 
                 Text {
                     anchors.centerIn: parent
@@ -358,7 +358,7 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignVCenter
                 text: qCol.firstQ ? String(qCol.firstQ.question || "Agent question") : "Agent question"
-                color: "#e6ebf8"
+                color: Theme.textNoticeTitle
                 font.family: Theme.fontUI
                 font.pixelSize: 12
                 font.weight: Font.Medium
@@ -372,7 +372,7 @@ Rectangle {
                 height: 18
                 radius: 5
                 implicitWidth: qCountTxt.implicitWidth + 10
-                color: "#26080810"
+                color: Theme.alpha(Theme.surfaceRecessed, 0.5)
 
                 Text {
                     id: qCountTxt
@@ -413,8 +413,8 @@ Rectangle {
                     implicitHeight: Math.max(28, optRowInner.implicitHeight + 10)
                     radius: 7
                     color: optMouse.containsMouse
-                        ? "#2c89b4fa"
-                        : (optRow.parsed.recommended ? "#1e89b4fa" : "#12ffffff")
+                        ? Theme.alpha(Theme.accent, 0.17)
+                        : (optRow.parsed.recommended ? Theme.alpha(Theme.accent, 0.12) : Theme.alpha(Theme.textWhite, 0.07))
 
                     Behavior on color { ColorAnimation { duration: 110 } }
 
@@ -433,12 +433,12 @@ Rectangle {
                             width: 19
                             height: 19
                             radius: 5
-                            color: optMouse.containsMouse ? "#3889b4fa" : "#2289b4fa"
+                            color: optMouse.containsMouse ? Theme.accentTintHover : Theme.accentTint
 
                             Text {
                                 anchors.centerIn: parent
                                 text: String(optRow.index + 1)
-                                color: optMouse.containsMouse ? "#f2f5ff" : Theme.accent
+                                color: optMouse.containsMouse ? Theme.textNoticeTitle : Theme.accent
                                 font.family: Theme.fontIcon
                                 font.pixelSize: 10
                                 font.weight: Font.DemiBold
@@ -450,7 +450,7 @@ Rectangle {
                             Layout.fillWidth: true
                             Layout.alignment: Qt.AlignVCenter
                             text: optRow.parsed.text
-                            color: optMouse.containsMouse ? "#f2f5ff" : "#dce3f5"
+                            color: optMouse.containsMouse ? Theme.textNoticeTitle : Theme.textNoticeBody
                             font.family: Theme.fontUI
                             font.pixelSize: 11
                             lineHeight: 1.32
@@ -464,13 +464,13 @@ Rectangle {
                             height: 17
                             radius: 4
                             implicitWidth: recTxt.implicitWidth + 10
-                            color: "#20a6e3a1"
+                            color: Theme.successTint
 
                             Text {
                                 id: recTxt
                                 anchors.centerIn: parent
                                 text: "Recommended"
-                                color: "#8fd492"
+                                color: Theme.greenSoft
                                 font.family: Theme.fontUI
                                 font.pixelSize: 9
                                 font.weight: Font.Medium
@@ -499,7 +499,7 @@ Rectangle {
                 Layout.fillWidth: true
                 height: 28
                 radius: 7
-                color: "#4d080810"
+                color: Theme.surfaceRecessed
 
                 TextInput {
                     id: qAnswerInput
@@ -508,7 +508,7 @@ Rectangle {
                     anchors.rightMargin: 10
                     verticalAlignment: TextInput.AlignVCenter
                     color: Theme.textPrimary
-                    selectionColor: "#5589b4fa"
+                    selectionColor: Theme.selectionBg
                     selectedTextColor: Theme.textPrimary
                     font.family: Theme.fontUI
                     font.pixelSize: 11

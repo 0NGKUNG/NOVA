@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import "../../../config"
 import "../../../services"
+import "AgentThemeUtils.js" as U
 
 // Flush inline /projects workspace switcher & add-path drawer built on AgentSearchDrawer.
 Item {
@@ -39,7 +40,7 @@ Item {
             return;
         }
         if (raw.indexOf("/") === 0 || raw.indexOf("~") === 0) {
-            const expanded = raw.replace(/^~/, "/home/user");
+            const expanded = U.expandHome(raw, Config.homeDir);
             NovaDaemon.addWorkspace(expanded);
             projDrawer.controller.showCliToast("Added: " + expanded);
             projDrawer.controller.closePopover();
