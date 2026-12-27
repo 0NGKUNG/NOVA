@@ -39,6 +39,10 @@ pub fn live_tool_system_hint() -> &'static str {
         "hypr_window (list/active/focus/move_workspace/swap/float/fullscreen/center/pin/toggle_split windows), ",
         "hypr_monitor (list monitors, preset laptop/extend/mirror/external, focus monitor, move_workspace to monitor, swap_monitors), ",
         "see_screen (capture current screen/active_window/window/all ONLY when the user asks you to look at, read, or check what is on their screen — never unprompted), ",
+        "zen_browser (list_tabs from Zen recovery.jsonlz4, search_history, search_bookmarks, open URL/search/PDF, tab_control focus/new_tab/reopen_tab/next_tab/prev_tab/reload/close_tab), ",
+        "desktop_files (find via fd, grep via rg, read_text including PDFs via pdftotext, open with default/rnote/nautilus/zen — contained inside ~ and blocks secrets), ",
+        "voice_notes (list/search/read/create markdown notes in ~/.local/share/nova/voice_notes), ",
+        "dev_apps (open_in_ide in Antigravity IDE or Kitty, media_info with track/timestamp, media_seek, media_action via playerctl), ",
         "close_window (closes focused window, OR a uniquely matched window by app/workspace), close_tab (sends Ctrl+W to close active/matched tab), ",
         "open_agy_terminal (opens a NEW kitty window running interactive agy CLI), ",
         "send_agy_prompt (dispatches a prompt headlessly to NOVA's notch Agent tab, NOT a terminal window), ",
@@ -495,6 +499,97 @@ pub fn live_function_declarations() -> Vec<Value> {
                         "description": "Capture detail level (normal default; high for small text)."
                     }
                 }
+            }
+        }),
+        json!({
+            "name": "zen_browser",
+            "behavior": "BLOCKING",
+            "description": "Integrate directly with Zen Browser: list open tabs from recovery.jsonlz4, search browsing history or bookmarks (read-only), open a URL/search/local PDF, or control tabs (focus, new_tab, reopen_tab, next_tab, prev_tab, reload, close_tab).",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "enum": ["list_tabs", "search_history", "search_bookmarks", "open", "tab_control"]
+                    },
+                    "query": { "type": "STRING", "description": "Optional filter/search text for list_tabs, search_history, search_bookmarks, or web search query for open." },
+                    "url": { "type": "STRING", "description": "HTTP/HTTPS URL for action='open'." },
+                    "path": { "type": "STRING", "description": "Safe local PDF/HTML/image path inside ~ for action='open'." },
+                    "command": {
+                        "type": "STRING",
+                        "enum": ["focus", "new_tab", "reopen_tab", "next_tab", "prev_tab", "reload", "close_tab"],
+                        "description": "Shortcut command for action='tab_control'."
+                    },
+                    "limit": { "type": "INTEGER", "description": "Optional max results." }
+                },
+                "required": ["action"]
+            }
+        }),
+        json!({
+            "name": "desktop_files",
+            "behavior": "BLOCKING",
+            "description": "Fast on-demand file & lecture lookup inside ~ (blocks secrets/tokens): find files with fd, search text with rg, read text or extract PDF lecture slides with pdftotext, or open files/folders with default app, Rnote, Nautilus, or Zen Browser.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "enum": ["find", "grep", "read_text", "open"]
+                    },
+                    "query": { "type": "STRING", "description": "Filename pattern (find) or literal text (grep)." },
+                    "scope": { "type": "STRING", "description": "Optional scope: all (default), documents, downloads, projects, desktop, notes, or a subfolder inside ~." },
+                    "extension": { "type": "STRING", "description": "Optional extension filter for find (e.g. pdf, md, rnote, docx)." },
+                    "changed_within": { "type": "STRING", "description": "Optional recency filter for find (e.g. 24h, 7d, 2w)." },
+                    "path": { "type": "STRING", "description": "File or folder path inside ~ for read_text or open." },
+                    "app": { "type": "STRING", "enum": ["default", "rnote", "nautilus", "zen"], "description": "App to open path with (action='open')." },
+                    "page_start": { "type": "INTEGER", "description": "Optional 1-based start page for PDF extraction." },
+                    "page_end": { "type": "INTEGER", "description": "Optional 1-based end page for PDF extraction." },
+                    "max_chars": { "type": "INTEGER", "description": "Max characters to return from read_text (default 4000)." }
+                },
+                "required": ["action"]
+            }
+        }),
+        json!({
+            "name": "voice_notes",
+            "behavior": "BLOCKING",
+            "description": "Manage NOVA saved lecture/meeting/voice notes in ~/.local/share/nova/voice_notes: list recent notes, search note text, read a note to summarize or quiz the user, or create a new markdown note.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "enum": ["list", "search", "read", "create"]
+                    },
+                    "query": { "type": "STRING", "description": "Search text (search) or substring match (read)." },
+                    "filename": { "type": "STRING", "description": "Exact .md filename for action='read'." },
+                    "title": { "type": "STRING", "description": "Optional note title for action='create'." },
+                    "content": { "type": "STRING", "description": "Markdown body for action='create'." },
+                    "limit": { "type": "INTEGER", "description": "Max results for list/search." },
+                    "max_chars": { "type": "INTEGER", "description": "Max characters for read (default 6000)." }
+                },
+                "required": ["action"]
+            }
+        }),
+        json!({
+            "name": "dev_apps",
+            "behavior": "BLOCKING",
+            "description": "Launch projects/files in Antigravity IDE or Kitty, inspect active media players (track/artist/timestamp), seek forward/back or jump to position, and send targeted playerctl actions.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "enum": ["open_in_ide", "media_info", "media_seek", "media_action"]
+                    },
+                    "project": { "type": "STRING", "description": "Project folder name under ~/Projects for open_in_ide." },
+                    "path": { "type": "STRING", "description": "Optional specific file or directory path inside ~ for open_in_ide." },
+                    "target": { "type": "STRING", "enum": ["ide", "kitty"], "description": "Open in Antigravity IDE (default) or Kitty." },
+                    "player": { "type": "STRING", "description": "Optional MPRIS player name (e.g. firefox, mpv)." },
+                    "delta_seconds": { "type": "INTEGER", "description": "Relative seek seconds (-3600..3600, non-zero) for media_seek." },
+                    "position_seconds": { "type": "INTEGER", "description": "Absolute seek position in seconds (0..86400) for media_seek." },
+                    "command": { "type": "STRING", "enum": ["play_pause", "play", "pause", "next", "previous"], "description": "Playback command for media_action." }
+                },
+                "required": ["action"]
             }
         }),
         json!({

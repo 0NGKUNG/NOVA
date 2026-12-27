@@ -108,7 +108,7 @@ pub fn chat_tool_system_hint() -> &'static str {
         "LOCAL NOVA TOOLS: You share the same local tool belt as Live Voice. Call tools directly when asked to inspect or control NOVA:\n",
         "- Notch/UI: control_notch, get_notch_state, notch_system, notch_focus, notch_calendar, notch_monitor, notch_utility.\n",
         "- Self-Knowledge: nova_knowledge (wiki pages, architecture, notch features, shortcuts, recent git commits).\n",
-        "- Desktop & Memory: list_workspaces, switch_workspace, hypr_window, hypr_monitor, close_window, close_tab, see_screen (ONLY when the user asks you to look at/read/check their screen or window — never unprompted), set_volume, open_app, open_url, open_agy_terminal, send_agy_prompt, media_control, remember_fact, forget_memory.\n",
+        "- Desktop & Memory: list_workspaces, switch_workspace, hypr_window, hypr_monitor, close_window, close_tab, see_screen (ONLY when the user asks you to look at/read/check their screen or window — never unprompted), zen_browser, desktop_files, voice_notes, dev_apps, set_volume, open_app, open_url, open_agy_terminal, send_agy_prompt, media_control, remember_fact, forget_memory.\n",
         "SAFETY & HONESTY: Ask the user for explicit confirmation before calling clip_clear (confirm=true) or signaling/killing a process. Never claim you ran an action unless a tool returned ok=true."
     )
 }
@@ -175,6 +175,10 @@ mod tests {
             "hypr_window",
             "hypr_monitor",
             "see_screen",
+            "zen_browser",
+            "desktop_files",
+            "voice_notes",
+            "dev_apps",
         ] {
             assert!(
                 gem.iter().any(|t| t["name"] == required),
