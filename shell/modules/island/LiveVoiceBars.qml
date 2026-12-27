@@ -3,13 +3,33 @@ import "../../config"
 import "../../services"
 
 // Collapsed-notch low-latency 18-band speech spectrum visualizer.
-// Single unified color, zero fake idle animation, zero per-frame JS array allocations:
-// each bar interpolates directly toward its target band with smooth GPU-driven damping.
+// Speaker-reactive palette (NOVA blue gradient / User white gradient), zero fake idle animation,
+// zero per-frame JS array allocations: each bar interpolates directly toward its target band.
 Item {
     id: lv
 
     property int barCount: 18
-    property color barColor: Theme.accent
+    property color barColor: Theme.textWhite
+    property bool useSpeakerPalette: true
+
+    readonly property bool isNovaSpeaking: VoiceService.voiceLiveSpeaker === "nova"
+
+    property color col1: lv.isNovaSpeaking ? Theme.cyan : Theme.textSecondary
+    property color col2: lv.isNovaSpeaking ? Theme.blue : Theme.textWhite
+    property color col3: lv.isNovaSpeaking ? Theme.lavender : Theme.textSecondary
+
+    Behavior on col1 { ColorAnimation { duration: 220; easing.type: Easing.OutCubic } }
+    Behavior on col2 { ColorAnimation { duration: 220; easing.type: Easing.OutCubic } }
+    Behavior on col3 { ColorAnimation { duration: 220; easing.type: Easing.OutCubic } }
+
+    function colorFor(idx) {
+        if (!lv.useSpeakerPalette) return lv.barColor;
+        const t = Math.max(0, Math.min(1, idx / Math.max(1, lv.barCount - 1)));
+        const a = t <= 0.5 ? lv.col1 : lv.col2;
+        const b = t <= 0.5 ? lv.col2 : lv.col3;
+        const u = t <= 0.5 ? t * 2.0 : (t - 0.5) * 2.0;
+        return Qt.rgba(a.r + (b.r - a.r) * u, a.g + (b.g - a.g) * u, a.b + (b.b - a.b) * u, 1.0);
+    }
 
     implicitWidth: 112
     implicitHeight: 20
@@ -41,6 +61,7 @@ Item {
                     return v;
                 }
 
+                readonly property color barCol: lv.colorFor(index)
                 property real barH: Math.max(3, 3 + (height - 2) * slot.norm)
 
                 // Fast GPU-composited smoothing per bar (zero array cloning, zero binding loops).
@@ -60,7 +81,7 @@ Item {
                     width: lv.barWidth + 3
                     height: mainBar.height + 5
                     radius: Math.max(3, width * 0.5)
-                    color: lv.barColor
+                    color: slot.barCol
                     opacity: Math.max(0.0, (slot.norm - 0.16) * 0.38)
                 }
 
@@ -71,7 +92,7 @@ Item {
                     width: lv.barWidth
                     height: slot.barH
                     radius: width * 0.5
-                    color: lv.barColor
+                    color: slot.barCol
                     opacity: 0.45 + 0.55 * slot.norm
                 }
             }
