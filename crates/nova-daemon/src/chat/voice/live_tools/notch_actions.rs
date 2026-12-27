@@ -1,0 +1,384 @@
+use super::notch::call_island_ipc;
+use super::schema::{LiveFunctionCall, LiveToolOutcome};
+use serde_json::{json, Map, Value};
+
+const SYSTEM_ACTIONS: &[&str] = &[
+    "brightness",
+    "volume",
+    "mute",
+    "mic_mute",
+    "audio_sink",
+    "wifi",
+    "bluetooth",
+    "night_light",
+    "stay_awake",
+    "power_saver",
+    "charge_limit",
+    "auto_rotate",
+    "dnd",
+    "clear_notifs",
+    "display_mode",
+    "topbar",
+    "keyboard_layout",
+];
+
+const FOCUS_ACTIONS: &[&str] = &["start", "pause", "toggle", "reset", "set_mode", "status"];
+
+const CALENDAR_ACTIONS: &[&str] = &["list", "add", "toggle_done", "delete"];
+
+const MONITOR_ACTIONS: &[&str] = &[
+    "summary",
+    "focus_metric",
+    "set_range",
+    "filter",
+    "pause",
+    "resume",
+    "nvme_smart",
+    "signal_process",
+];
+
+const PROTECTED_PROCS: &[&str] = &[
+    "systemd",
+    "hyprland",
+    "qs",
+    "quickshell",
+    "nova-daemon",
+    "dbus-broker",
+    "dbus-broker-lau",
+    "pipewire",
+    "wireplumber",
+    "xwayland",
+    "login",
+    "sddm",
+    "agetty",
+    "kwin",
+    "init",
+];
+
+fn is_protected_process(name: &str) -> bool {
+    let low = name.trim().to_ascii_lowercase();
+    PROTECTED_PROCS.contains(&low.as_str())
+}
+
+fn copy_optional_fields(src: &Value, dst: &mut Map<String, Value>, keys: &[&str]) {
+    let Some(obj) = src.as_object() else {
+        return;
+    };
+    for &k in keys {
+        if let Some(v) = obj.get(k) {
+            if !v.is_null() {
+                dst.insert(k.to_string(), v.clone());
+            }
+        }
+    }
+}
+
+/// Validates and normalizes a grouped `notch_*` live tool call into an `island action <json>` payload.
+pub fn build_notch_action_payload(tool_name: &str, args: &Value) -> Result<Value, String> {
+    let raw_action = args
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if raw_action.is_empty() {
+        return Err(format!("Missing required 'action' for {tool_name}."));
+    }
+
+    let mut payload = Map::new();
+
+    match tool_name {
+        "notch_system" => {
+            if !SYSTEM_ACTIONS.contains(&raw_action.as_str()) {
+                return Err(format!(
+                    "Invalid notch_system action '{raw_action}'. Valid: {}.",
+                    SYSTEM_ACTIONS.join(", ")
+                ));
+            }
+            payload.insert("domain".into(), json!("system"));
+            payload.insert("action".into(), json!(raw_action));
+            copy_optional_fields(
+                args,
+                &mut payload,
+                &["value", "delta", "deltaK", "enabled", "mode", "name"],
+            );
+            if raw_action == "brightness" {
+                if let Some(v) = payload.get("value").and_then(Value::as_f64) {
+                    payload.insert("value".into(), json!(v.round().clamp(5.0, 100.0) as i64));
+                }
+            }
+            if raw_action == "volume" {
+                if let Some(v) = payload.get("value").and_then(Value::as_f64) {
+                    payload.insert("value".into(), json!(v.round().clamp(0.0, 150.0) as i64));
+                }
+            }
+            if raw_action == "display_mode" {
+                let m = payload
+                    .get("mode")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                if !matches!(m.as_str(), "extend" | "mirror" | "external" | "laptop") {
+                    return Err(
+                        "Invalid display_mode. Use: extend, mirror, external, laptop.".into(),
+                    );
+                }
+                payload.insert("mode".into(), json!(m));
+            }
+        }
+        "notch_focus" => {
+            if !FOCUS_ACTIONS.contains(&raw_action.as_str()) {
+                return Err(format!(
+                    "Invalid notch_focus action '{raw_action}'. Valid: {}.",
+                    FOCUS_ACTIONS.join(", ")
+                ));
+            }
+            payload.insert("domain".into(), json!("focus"));
+            payload.insert("action".into(), json!(raw_action));
+            copy_optional_fields(args, &mut payload, &["mode", "open"]);
+        }
+        "notch_calendar" => {
+            if !CALENDAR_ACTIONS.contains(&raw_action.as_str()) {
+                return Err(format!(
+                    "Invalid notch_calendar action '{raw_action}'. Valid: {}.",
+                    CALENDAR_ACTIONS.join(", ")
+                ));
+            }
+            payload.insert("domain".into(), json!("calendar"));
+            payload.insert("action".into(), json!(raw_action));
+            copy_optional_fields(
+                args,
+                &mut payload,
+                &[
+                    "id", "title", "date", "start", "end", "tag", "note", "special", "icon",
+                    "limit",
+                ],
+            );
+        }
+        "notch_monitor" => {
+            if !MONITOR_ACTIONS.contains(&raw_action.as_str()) {
+                return Err(format!(
+                    "Invalid notch_monitor action '{raw_action}'. Valid: {}.",
+                    MONITOR_ACTIONS.join(", ")
+                ));
+            }
+            if raw_action == "signal_process" {
+                if let Some(pid) = args.get("pid").and_then(Value::as_i64) {
+                    if pid <= 1 {
+                        return Err("Refusing to signal PID <= 1.".into());
+                    }
+                }
+                if let Some(name) = args.get("name").and_then(Value::as_str) {
+                    if is_protected_process(name) {
+                        return Err(format!(
+                            "Protected system process '{name}' cannot be signaled."
+                        ));
+                    }
+                }
+            }
+            payload.insert("domain".into(), json!("monitor"));
+            payload.insert("action".into(), json!(raw_action));
+            copy_optional_fields(
+                args,
+                &mut payload,
+                &["metric", "range", "query", "pid", "name", "signal"],
+            );
+        }
+        "notch_utility" => match raw_action.as_str() {
+            "clip_list" | "clip_search" => {
+                payload.insert("domain".into(), json!("clip"));
+                payload.insert("action".into(), json!("search"));
+                copy_optional_fields(args, &mut payload, &["query", "filter", "limit"]);
+            }
+            "clip_copy" => {
+                payload.insert("domain".into(), json!("clip"));
+                payload.insert("action".into(), json!("copy"));
+                copy_optional_fields(args, &mut payload, &["index", "id", "query"]);
+            }
+            "clip_pin" => {
+                payload.insert("domain".into(), json!("clip"));
+                payload.insert("action".into(), json!("pin"));
+                copy_optional_fields(args, &mut payload, &["index", "id", "query"]);
+            }
+            "clip_delete" => {
+                payload.insert("domain".into(), json!("clip"));
+                payload.insert("action".into(), json!("delete"));
+                copy_optional_fields(args, &mut payload, &["index", "id"]);
+            }
+            "clip_clear" => {
+                if args.get("confirm").and_then(Value::as_bool) != Some(true) {
+                    return Err(
+                        "Clearing clipboard history requires confirm=true after asking the user."
+                            .into(),
+                    );
+                }
+                payload.insert("domain".into(), json!("clip"));
+                payload.insert("action".into(), json!("clear"));
+                payload.insert("confirm".into(), json!(true));
+            }
+            "calc" => {
+                payload.insert("domain".into(), json!("search"));
+                payload.insert("action".into(), json!("calc"));
+                copy_optional_fields(args, &mut payload, &["expression"]);
+            }
+            "search_query" => {
+                payload.insert("domain".into(), json!("search"));
+                payload.insert("action".into(), json!("query"));
+                copy_optional_fields(args, &mut payload, &["query", "open"]);
+            }
+            "search_run" => {
+                payload.insert("domain".into(), json!("search"));
+                payload.insert("action".into(), json!("run"));
+                copy_optional_fields(args, &mut payload, &["query"]);
+            }
+            "approve" | "deny" | "skip_question" | "new_chat" | "new_agent" | "switch_chat" => {
+                payload.insert("domain".into(), json!("agent_chat"));
+                payload.insert("action".into(), json!(raw_action));
+                copy_optional_fields(args, &mut payload, &["id", "title", "open"]);
+            }
+            other => {
+                return Err(format!(
+                    "Invalid notch_utility action '{other}'. Valid: clip_list, clip_search, clip_copy, clip_pin, clip_delete, clip_clear, calc, search_query, search_run, approve, deny, skip_question, new_chat, new_agent, switch_chat."
+                ));
+            }
+        },
+        other => return Err(format!("Unsupported notch action tool '{other}'.")),
+    }
+
+    Ok(Value::Object(payload))
+}
+
+pub(super) fn exec_notch_action_tool(call: &LiveFunctionCall) -> LiveToolOutcome {
+    let payload = match build_notch_action_payload(&call.name, &call.args) {
+        Ok(p) => p,
+        Err(e) => {
+            return LiveToolOutcome {
+                response: json!({ "ok": false, "error": e }),
+                post_action: None,
+                summary: e,
+            };
+        }
+    };
+
+    let json_str = payload.to_string();
+    match call_island_ipc(&["action", &json_str]) {
+        Ok(raw) => match serde_json::from_str::<Value>(&raw) {
+            Ok(parsed) => {
+                let summary = parsed
+                    .get("summary")
+                    .or_else(|| parsed.get("error"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("Done")
+                    .to_string();
+                LiveToolOutcome {
+                    response: parsed,
+                    post_action: None,
+                    summary,
+                }
+            }
+            Err(e) => {
+                let msg = format!("Invalid island action JSON: {e}");
+                LiveToolOutcome {
+                    response: json!({ "ok": false, "error": msg, "raw": raw }),
+                    post_action: None,
+                    summary: msg,
+                }
+            }
+        },
+        Err(e) => LiveToolOutcome {
+            response: json!({ "ok": false, "error": e }),
+            post_action: None,
+            summary: e,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_and_clamps_system_and_focus_payloads() {
+        let br = build_notch_action_payload(
+            "notch_system",
+            &json!({ "action": "brightness", "value": 150 }),
+        )
+        .unwrap();
+        assert_eq!(br["domain"], "system");
+        assert_eq!(br["value"], 100);
+
+        let vol =
+            build_notch_action_payload("notch_system", &json!({ "action": "volume", "value": -5 }))
+                .unwrap();
+        assert_eq!(vol["value"], 0);
+
+        let bad_disp = build_notch_action_payload(
+            "notch_system",
+            &json!({ "action": "display_mode", "mode": "tv" }),
+        );
+        assert!(bad_disp.is_err());
+
+        let focus = build_notch_action_payload(
+            "notch_focus",
+            &json!({ "action": "start", "mode": "short", "open": true }),
+        )
+        .unwrap();
+        assert_eq!(focus["domain"], "focus");
+        assert_eq!(focus["mode"], "short");
+        assert_eq!(focus["open"], true);
+    }
+
+    #[test]
+    fn enforces_safety_gates_for_monitor_and_clipboard() {
+        let bad_pid = build_notch_action_payload(
+            "notch_monitor",
+            &json!({ "action": "signal_process", "pid": 1, "signal": "term" }),
+        );
+        assert!(bad_pid.is_err());
+
+        let protected = build_notch_action_payload(
+            "notch_monitor",
+            &json!({ "action": "signal_process", "name": "Hyprland", "signal": "term" }),
+        );
+        assert!(protected.is_err());
+
+        let unconfirmed =
+            build_notch_action_payload("notch_utility", &json!({ "action": "clip_clear" }));
+        assert!(unconfirmed.is_err());
+
+        let confirmed = build_notch_action_payload(
+            "notch_utility",
+            &json!({ "action": "clip_clear", "confirm": true }),
+        )
+        .unwrap();
+        assert_eq!(confirmed["domain"], "clip");
+        assert_eq!(confirmed["action"], "clear");
+        assert_eq!(confirmed["confirm"], true);
+    }
+
+    #[test]
+    fn maps_calendar_and_utility_domains_cleanly() {
+        let cal = build_notch_action_payload(
+            "notch_calendar",
+            &json!({ "action": "add", "title": "Team Sync", "date": "2026-10-15", "special": true, "icon": "bd" }),
+        )
+        .unwrap();
+        assert_eq!(cal["domain"], "calendar");
+        assert_eq!(cal["special"], true);
+        assert_eq!(cal["icon"], "bd");
+
+        let calc = build_notch_action_payload(
+            "notch_utility",
+            &json!({ "action": "calc", "expression": "2^10" }),
+        )
+        .unwrap();
+        assert_eq!(calc["domain"], "search");
+        assert_eq!(calc["action"], "calc");
+
+        let appr =
+            build_notch_action_payload("notch_utility", &json!({ "action": "approve" })).unwrap();
+        assert_eq!(appr["domain"], "agent_chat");
+        assert_eq!(appr["action"], "approve");
+    }
+}

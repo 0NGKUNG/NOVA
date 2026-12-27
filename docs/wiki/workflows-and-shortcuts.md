@@ -5,6 +5,7 @@
 - `toggle <mode>` / `open <mode>` / `close` — expand, switch, or collapse (`search`, `agents`, `chat`, `system`, `apps`, `focus`, `clip`).
 - `step <delta>` — cycle main tabs (`1` next, `-1` previous).
 - `state <page>` / `snapshot` — return JSON snapshot of live notch state (`current`, `all`, or specific page).
+- `action '<json>'` — unified JSON command bus across all 7 tabs (`system`, `focus`, `calendar`, `monitor`, `clip`, `search`, `agent_chat`), returning `{ ok, domain, action, summary, state }`.
 - `topbar` — toggle the optional flush top bar.
 - `osd <kind>` / `focus` / `prompt <action>` — trigger OSDs, focus input, or handle urgent approval prompts.
 
@@ -14,6 +15,11 @@
 - **Current Live Voice Tools:**
   - `nova_knowledge` — look up NOVA's own wiki pages, architecture, notch features, shortcuts, or recent git commits.
   - `control_notch` / `get_notch_state` — open/close/switch/read any notch page.
+  - `notch_system` — brightness, volume/mute/mic/sink, Wi-Fi, Bluetooth, Night Light, Stay Awake, Power Saver, Charge Limit, Auto-Rotate, DND, clear notifications, display mode, topbar, keyboard layout.
+  - `notch_focus` — start/pause/toggle/reset/set_mode/status Pomodoro timer.
+  - `notch_calendar` — list/add/toggle_done/delete events & special BD/Anni dates.
+  - `notch_monitor` — summary, focus chart (`cpu`/`memory`/`disk`/`network`/`gpu`/`overview`), range (`3m`–`24h`), filter, pause/resume, NVMe SMART, signal non-protected process.
+  - `notch_utility` — clipboard (`list`/`copy`/`pin`/`delete`/`clear` w/ confirm), search (`calc`/`query`/`run`), Agent/Chat (`approve`/`deny`/`skip_question`/`new_chat`/`new_agent`/`switch_chat`).
   - `list_workspaces` / `switch_workspace` / `close_window` / `close_tab` — Hyprland window & workspace control.
   - `set_volume` / `media_control` / `open_app` / `open_url` — audio, playback, apps, and URLs/YouTube search.
   - `open_agy_terminal` / `send_agy_prompt` — launch interactive `agy` terminal or send headless prompt to Agent tab.

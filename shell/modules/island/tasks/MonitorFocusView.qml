@@ -258,6 +258,21 @@ RowLayout {
         if (focusRoot.metric === "disk") TaskMonitor.fetchNvmeSmart(false);
         if (visible) mainChart.requestPaint();
     }
+
+    Component.onCompleted: {
+        if (IslandState.monitorRange && IslandState.monitorRange !== focusRoot.activeRange) {
+            focusRoot.selectRange(IslandState.monitorRange);
+        }
+    }
+
+    Connections {
+        target: IslandState
+        function onMonitorCommandSerialChanged() {
+            if (IslandState.monitorRange && IslandState.monitorRange !== focusRoot.activeRange) {
+                focusRoot.selectRange(IslandState.monitorRange);
+            }
+        }
+    }
     onActiveIdxChanged: if (visible) mainChart.requestPaint()
     onPinnedIdxChanged: if (visible) mainChart.requestPaint()
     onActiveMetaChanged: if (visible) mainChart.requestPaint()
