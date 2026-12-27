@@ -18,6 +18,7 @@ Singleton {
     readonly property string sysmonBin: Config.scriptPath("nova-sysmon")
     readonly property string extraScript: Config.scriptPath("nova-sysmon-extra.py")
     readonly property bool activeOpen: IslandState.open && IslandState.activeTab === "apps"
+    readonly property bool systemOpen: IslandState.open && IslandState.activeTab === "system"
 
     // Controls
     property bool paused: false
@@ -121,7 +122,7 @@ Singleton {
         if (!DesktopService.fullscreenActive && !sysmonProc.running) {
             sysmonProc.running = true;
         }
-        if (!root.activeOpen) idleStopTimer.restart();
+        if (!root.activeOpen && !root.systemOpen) idleStopTimer.restart();
     }
 
     property bool _procReady: false
@@ -348,25 +349,34 @@ Singleton {
         }
     }
 
-    // Background 2s scalar ticker (< 0.5ms, keeps all 5 sparklines pre-filled while Tasks is closed)
+    // Scalar ticker only while System tab is visible (0% idle background CPU when Island is closed)
     Timer {
         id: quickTimer
-        interval: 2000
+        interval: 3000
         repeat: true
-        running: !root.activeOpen && !DesktopService.fullscreenActive && sysmonProc.running
+        running: root.systemOpen && !root.activeOpen && !DesktopService.fullscreenActive && sysmonProc.running
         onTriggered: root.sendQuick()
     }
 
-    // Stop nova-sysmon shortly after the Tasks/System tab closes (0 background CPU/RAM)
+    // Stop nova-sysmon shortly after Tasks/System closes (0 background CPU/RAM)
     Timer {
         id: idleStopTimer
-        interval: 6000
+        interval: 4000
         repeat: false
         onTriggered: {
-            if (!root.activeOpen && sysmonProc.running) {
+            if (!root.activeOpen && !root.systemOpen && sysmonProc.running) {
                 sysmonProc.write("QUIT\n");
                 sysmonProc.running = false;
             }
+        }
+    }
+
+    onSystemOpenChanged: {
+        if (root.systemOpen) {
+            idleStopTimer.stop();
+            root.ensureRunning();
+        } else if (!root.activeOpen) {
+            idleStopTimer.restart();
         }
     }
 

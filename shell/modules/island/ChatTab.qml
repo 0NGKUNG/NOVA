@@ -93,7 +93,13 @@ Item {
         const chrome = topBar.height + composerDock.implicitHeight
             + (root.anyDrawerOpen ? inlineDrawer.implicitHeight : 0);
         if (!root.hasMessagesOrState) return Math.min(460, chrome);
-        return Math.min(460, chrome + feedView.estimatedContentHeight);
+        const estFeed = Math.max(
+            140,
+            root.threadMessages.length * 76
+                + (root.streamingForActiveThread ? 120 : 0)
+                + (ChatService.chatError.length > 0 || ChatService.memoryNotice.length > 0 ? 56 : 0)
+        );
+        return Math.min(460, chrome + estFeed);
     }
 
     implicitWidth: root.preferredWidth

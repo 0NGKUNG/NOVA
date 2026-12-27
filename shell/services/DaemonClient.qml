@@ -80,12 +80,12 @@ Singleton {
         }
     }
 
-    // Persistent NDJSON event stream via curl -K - (keeps token out of argv)
+    // Persistent NDJSON event stream via bash exec curl -K - (no idle shell parent, token kept out of argv)
     Process {
         id: streamProc
         command: [
-            "sh", "-c",
-            "tok=$(tr -d '\\r\\n' < \"$1\" 2>/dev/null); [ -n \"$tok\" ] || exit 1; printf 'header = \"X-Nova-Token: %s\"\\n' \"$tok\" | exec curl -sN --no-buffer --connect-timeout 5 --keepalive-time 15 -K - \"$2/api/events?compact=1\"",
+            "bash", "-c",
+            "tok=$(tr -d '\\r\\n' < \"$1\" 2>/dev/null); [ -n \"$tok\" ] || exit 1; exec curl -sN --no-buffer --connect-timeout 5 --keepalive-time 15 -K - \"$2/api/events?compact=1\" <<< \"header = \\\"X-Nova-Token: $tok\\\"\"",
             "_",
             Config.daemonTokenPath,
             Config.daemonBaseUrl

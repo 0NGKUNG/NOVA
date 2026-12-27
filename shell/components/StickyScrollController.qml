@@ -25,10 +25,11 @@ QtObject {
 
     function jumpToBottom() {
         if (!ctrl.flickable || ctrl._jumping) return;
+        if (ctrl.flickable.width <= 0 || ctrl.flickable.height <= 0) return;
         ctrl._jumping = true;
         try {
             ctrl.pinnedToBottom = true;
-            if (typeof ctrl.flickable.positionViewAtEnd === "function") {
+            if (typeof ctrl.flickable.positionViewAtEnd === "function" && Number(ctrl.flickable.count || 0) > 0) {
                 ctrl.flickable.positionViewAtEnd();
                 const maxY = ctrl.maxContentY();
                 if (ctrl.flickable.contentY < maxY) {
