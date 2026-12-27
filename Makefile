@@ -3,10 +3,12 @@ CFLAGS  := -O2 -Wall -Wextra -Werror=format-security -fstack-protector-strong -D
 LDFLAGS := -pie -Wl,-z,relro,-z,now
 LDLIBS  := -lm
 
-SHELL_DIR  := shell
-SYSMON_SRC := $(SHELL_DIR)/scripts/nova-sysmon.c
-SYSMON_BIN := $(SHELL_DIR)/scripts/nova-sysmon
-SYSMON_TMP := $(SHELL_DIR)/scripts/nova-sysmon.new
+SHELL_DIR   := shell
+SYSMON_DIR  := $(SHELL_DIR)/scripts/sysmon
+SYSMON_SRCS := $(wildcard $(SYSMON_DIR)/*.c)
+SYSMON_HDRS := $(wildcard $(SYSMON_DIR)/*.h)
+SYSMON_BIN  := $(SHELL_DIR)/scripts/nova-sysmon
+SYSMON_TMP  := $(SHELL_DIR)/scripts/nova-sysmon.new
 QS_LINK    := $(HOME)/.config/quickshell/nova
 BIN_DIR    := $(HOME)/.local/share/nova/bin
 
@@ -14,8 +16,8 @@ BIN_DIR    := $(HOME)/.local/share/nova/bin
 
 all: build-sysmon build-daemon
 
-build-sysmon: $(SYSMON_SRC)
-	$(CC) $(CFLAGS) -o $(SYSMON_TMP) $(SYSMON_SRC) $(LDFLAGS) $(LDLIBS)
+build-sysmon: $(SYSMON_SRCS) $(SYSMON_HDRS)
+	$(CC) $(CFLAGS) -I$(SYSMON_DIR) -o $(SYSMON_TMP) $(SYSMON_SRCS) $(LDFLAGS) $(LDLIBS)
 	mv -f $(SYSMON_TMP) $(SYSMON_BIN)
 
 build-daemon:
