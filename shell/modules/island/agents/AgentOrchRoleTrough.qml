@@ -19,7 +19,7 @@ Rectangle {
     implicitWidth: row.implicitWidth + 6
     height: 26
     radius: 7
-    color: "#4d080810"
+    color: Theme.surfaceRecessed
 
     Row {
         id: row
@@ -28,7 +28,6 @@ Rectangle {
         height: 20
         spacing: 2
 
-        // Model slot
         Rectangle {
             width: modelTxt.implicitWidth + 14
             height: 20
@@ -66,7 +65,6 @@ Rectangle {
             }
         }
 
-        // Effort slot
         Rectangle {
             width: effInner.implicitWidth + 14
             height: 20
@@ -83,14 +81,15 @@ Rectangle {
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: U.effortLabel(trough.currentEffort)
-                    color: U.effortColor(trough.currentEffort)
+                    color: Theme.effortColor(trough.currentEffort)
                     font.family: Theme.fontUI
                     font.pixelSize: 10
                     font.weight: Font.DemiBold
                     Behavior on color { ColorAnimation { duration: 150 } }
                 }
 
-                AgentMiniEffortBar {
+                AgentEffortGauge {
+                    variant: "mini"
                     anchors.verticalCenter: parent.verticalCenter
                     effort: trough.currentEffort
                     segments: trough.segments
@@ -106,7 +105,7 @@ Rectangle {
                 width: Math.max(18, parent.width - 10)
                 height: 2
                 radius: 1
-                color: U.effortColor(trough.currentEffort)
+                color: Theme.effortColor(trough.currentEffort)
             }
 
             MouseArea {
