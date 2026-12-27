@@ -1,133 +1,42 @@
 use super::*;
 
 impl AppCore {
-    /// Processes a normalized hook event from `nova-hook.exe`.
-    pub async fn handle_hook_event(&self, env: NormalizedHookEnvelope) -> HookRelayResponse {
-        if crate::chat::is_chat_sandbox_path(&env.workspace_path) {
-            if env.event.eq_ignore_ascii_case("PreToolUse")
-                || env.event.eq_ignore_ascii_case("BeforeTool")
-            {
-                return HookRelayResponse {
-                    decision: Some("allow".to_string()),
-                    ..Default::default()
-                };
-            }
-            return HookRelayResponse::default();
-        }
-        let now = chrono::Utc::now().to_rfc3339();
-        let workspace_name = Path::new(&env.workspace_path)
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| env.workspace_path.clone());
-
-        let tool_name = env.tool_name.clone().unwrap_or_default();
-        let formatted_step = format_tool_step(
-            &tool_name,
-            &env.tool_args,
-            env.command_line.as_deref(),
-            env.target_file.as_deref(),
-        );
-        let focus_override = if tool_name == "update_focus" {
-            extract_focus_phrase(&env.tool_args)
-        } else {
-            None
+    pub(super) fn apply_hook_session_update(&self, ctx: &mut HookContext) -> SessionUpdateOutcome {
+        let env = &ctx.env;
+        let now = &ctx.now;
+        let workspace_name = &ctx.workspace_name;
+        let tool_name = &ctx.tool_name;
+        let formatted_step = ctx.formatted_step.take();
+        let focus_override = ctx.focus_override.take();
+        let steps_override = ctx.steps_override.take();
+        let resolved_transcript = ctx.resolved_transcript.take();
+        let cli_hook_event = ctx.cli_hook_event;
+        let transcript_insights = ctx.transcript_insights.take();
+        let cleaned_prompt = &ctx.cleaned_prompt;
+        let cleaned_model = &ctx.cleaned_model;
+        let diff_preview = &ctx.diff_preview;
+        let is_pre_tool = ctx.is_pre_tool;
+        let is_post_tool = ctx.is_post_tool;
+        let is_pre_inv = ctx.is_pre_inv;
+        let is_post_inv = ctx.is_post_inv;
+        let is_stop = ctx.is_stop;
+        let has_error = ctx.has_error;
+        let dummy_risk = || crate::models::RiskAssessment {
+            score: 0,
+            level: "safe".into(),
+            reasons: Vec::new(),
+            tags: Vec::new(),
+            suggested_rule_pattern: None,
         };
-        let steps_override = if tool_name == "update_steps" {
-            extract_plan_steps(&env.tool_args)
-        } else {
-            None
+        let early_return = |reply: HookRelayResponse| SessionUpdateOutcome {
+            early_reply: Some(reply),
+            matched_rule_action: None,
+            auto_safe_pass: false,
+            cli_permission_preset: "auto".into(),
+            agy_approve_enabled: false,
+            is_nova_owned_cli: false,
+            risk: dummy_risk(),
         };
-
-        let resolved_transcript = discover_transcript_path(
-            &env.conversation_id,
-            env.transcript_path.as_deref(),
-            &env.raw_payload,
-        );
-        let cli_hook_event = is_cli_hook_event(&env, resolved_transcript.as_deref());
-        let transcript_insights = if let Some(tp) = resolved_transcript.clone() {
-            tokio::task::spawn_blocking(move || read_transcript_insights(&tp))
-                .await
-                .ok()
-                .flatten()
-        } else {
-            None
-        };
-
-        let cleaned_prompt = env.last_user_input.as_deref().and_then(clean_user_prompt);
-        let cleaned_model = env.model_name.as_deref().and_then(humanize_model_name);
-
-        let diff_preview =
-            build_file_diff_preview(&tool_name, env.target_file.as_deref(), &env.tool_args);
-
-        let ev_lower = env.event.to_ascii_lowercase();
-        let is_pre_tool = ev_lower == "pretooluse" || ev_lower == "beforetool";
-        let is_post_tool = ev_lower == "posttooluse" || ev_lower == "aftertool";
-        let is_pre_inv = ev_lower == "preinvocation";
-        let is_post_inv = ev_lower == "postinvocation";
-        let is_stop = ev_lower == "stop";
-        let has_error = env.error.as_deref().is_some_and(|e| !e.trim().is_empty());
-
-        // NOVA-owned ACP sessions stream live telemetry and native `session/request_permission`
-        // directly over JSON-RPC stdio. Pass hooks through cleanly to prevent duplicate steps
-        // or double-prompting, while still honoring explicit custom NOVA Deny rules and
-        // `ask_question` prompts if the ACP runtime delegates them through hooks.
-        let (is_nova_acp_session, acp_deny_rule) = {
-            let g = self.inner.lock().unwrap();
-            let owned = g.acp_workers.contains_key(&env.conversation_id)
-                || g.acp_workers.values().any(|w| {
-                    w.acp_session_id == env.conversation_id
-                        || env
-                            .process_chain
-                            .iter()
-                            .any(|proc_node| proc_node.pid == w.client.pid())
-                });
-            let deny_hit = if owned && is_pre_tool {
-                let cand = env
-                    .command_line
-                    .as_deref()
-                    .or(env.target_file.as_deref())
-                    .unwrap_or(&tool_name);
-                g.approval_rules.iter().any(|rule| {
-                    rule.action == "deny"
-                        && (rule.tool_matcher == "*" || rule.tool_matcher == tool_name)
-                        && match rule.scope.as_str() {
-                            "session" => rule.scope_target.as_deref() == Some(&env.conversation_id),
-                            "workspace" => {
-                                rule.scope_target.as_deref() == Some(&env.workspace_path)
-                            }
-                            _ => true,
-                        }
-                        && cand
-                            .to_ascii_lowercase()
-                            .contains(&rule.pattern.to_ascii_lowercase())
-                })
-            } else {
-                false
-            };
-            (owned, deny_hit)
-        };
-
-        if is_nova_acp_session {
-            if !is_pre_tool {
-                return HookRelayResponse::default();
-            }
-            if acp_deny_rule {
-                self.broadcast_snapshot(Some("denied"));
-                return HookRelayResponse {
-                    decision: Some("deny".into()),
-                    reason: Some("Blocked by NOVA deny rule".into()),
-                    ..Default::default()
-                };
-            }
-            if !matches!(tool_name.as_str(), "ask_question" | "AskUserQuestion") {
-                return HookRelayResponse {
-                    decision: Some("allow".into()),
-                    ..Default::default()
-                };
-            }
-        }
-
         // Update session Workspace state + evaluate two-way control & permission gate
         let (
             immediate_hook_reply,
@@ -157,7 +66,7 @@ impl AppCore {
             };
 
             let mut risk = assess_tool_risk(
-                &tool_name,
+                tool_name,
                 env.command_line.as_deref(),
                 env.target_file.as_deref(),
             );
@@ -431,10 +340,10 @@ impl AppCore {
                 }
                 if (is_pre_tool || is_post_tool) && !has_error {
                     if let Some(art) = extract_artifact_metadata(
-                        &tool_name,
+                        tool_name,
                         &env.tool_args,
                         env.target_file.as_deref(),
-                        &now,
+                        now,
                     ) {
                         upsert_session_artifact(&mut sess.artifacts, art);
                     }
@@ -663,7 +572,7 @@ impl AppCore {
                                     if let Some(slot) = grp.steps.iter_mut().find(|st| {
                                         st.call_id.is_none()
                                             && st.event == "Transcript"
-                                            && step_matches_meta(st, &tool_name, &meta)
+                                            && step_matches_meta(st, tool_name, &meta)
                                     }) {
                                         let saved_diff = slot.unified_diff.take();
                                         *slot = new_step.clone();
@@ -811,7 +720,7 @@ impl AppCore {
                                 grp.steps.iter().position(|st| {
                                     st.call_id.is_none()
                                         && st.event == "Transcript"
-                                        && step_matches_meta(st, &tool_name, &meta)
+                                        && step_matches_meta(st, tool_name, &meta)
                                 })
                             });
 
@@ -941,13 +850,13 @@ impl AppCore {
                 .command_line
                 .as_deref()
                 .or(env.target_file.as_deref())
-                .unwrap_or(&tool_name);
+                .unwrap_or(tool_name);
 
             let matched_rule_action = g
                 .approval_rules
                 .iter()
                 .find(|rule| {
-                    let tool_ok = rule.tool_matcher == "*" || rule.tool_matcher == tool_name;
+                    let tool_ok = rule.tool_matcher == "*" || rule.tool_matcher == *tool_name;
                     let scope_ok = match rule.scope.as_str() {
                         "session" => rule.scope_target.as_deref() == Some(&env.conversation_id),
                         "workspace" => rule.scope_target.as_deref() == Some(&env.workspace_path),
@@ -995,7 +904,7 @@ impl AppCore {
         if let Some(reply) = immediate_hook_reply {
             self.persist();
             self.broadcast_snapshot(Some("step"));
-            return reply;
+            return early_return(reply);
         }
 
         if is_stop {
@@ -1048,396 +957,22 @@ impl AppCore {
                 self.persist();
                 self.broadcast_snapshot(None);
             }
-            return HookRelayResponse::default();
+            return early_return(HookRelayResponse::default());
         }
 
         if !is_pre_tool {
             self.broadcast_snapshot(None);
-            return HookRelayResponse::default();
+            return early_return(HookRelayResponse::default());
         }
 
-        // 0. Interactive `ask_question` / `AskUserQuestion` interception:
-        //    Always surface multi-choice / open questions directly inside NOVA (even in `follow_agy`
-        //    or `turbo` permission modes, and crucially in headless `agy.exe` stream-json runs where
-        //    no IDE dialog exists!). Users can answer, dictate, skip, or click "Reply in IDE".
-        if matches!(tool_name.as_str(), "ask_question" | "AskUserQuestion") {
-            if let Some(questions) = extract_question_items(&env.tool_args) {
-                let question_id = uuid::Uuid::new_v4().to_string();
-                let (q_tx, q_rx) = oneshot::channel::<HookRelayResponse>();
-                let target_conv_id = {
-                    let mut g = self.inner.lock().unwrap();
-                    let resolved_cid = g
-                        .sessions
-                        .iter()
-                        .find(|s| {
-                            s.conversation_id == env.conversation_id
-                                || s.cli_conversation_id.as_deref()
-                                    == Some(env.conversation_id.as_str())
-                        })
-                        .map(|s| s.conversation_id.clone())
-                        .unwrap_or_else(|| env.conversation_id.clone());
-
-                    let is_headless_cli = g.warm_workers.contains_key(&resolved_cid)
-                        || g.acp_workers.contains_key(&resolved_cid)
-                        || g.bg_pids.contains_key(&resolved_cid)
-                        || g.sessions
-                            .iter()
-                            .find(|s| s.conversation_id == resolved_cid)
-                            .is_some_and(|s| s.bg_running);
-
-                    if let Some(sess) = g
-                        .sessions
-                        .iter_mut()
-                        .find(|s| s.conversation_id == resolved_cid)
-                    {
-                        sess.status = "waiting_approval".into();
-                        sess.phase = "waiting_approval".into();
-                        if let Some(st) = sess.steps.first_mut() {
-                            if st.status == "running" {
-                                st.status = "waiting".into();
-                            }
-                        }
-                        for fg in sess.focus_groups.iter_mut().rev() {
-                            if let Some(st) = fg.steps.last_mut() {
-                                if st.status == "running" {
-                                    st.status = "waiting".into();
-                                    break;
-                                }
-                            }
-                        }
-                    }
-
-                    g.pending_questions.push(PendingQuestion {
-                        id: question_id.clone(),
-                        conversation_id: resolved_cid.clone(),
-                        agent: env.agent.clone(),
-                        workspace_path: env.workspace_path.clone(),
-                        workspace_name: workspace_name.clone(),
-                        git_branch: env.git_branch.clone(),
-                        questions,
-                        created_at: now.clone(),
-                        expires_in_sec: 280,
-                        is_headless_cli,
-                    });
-                    g.question_waiters.insert(question_id.clone(), q_tx);
-                    resolved_cid
-                };
-
-                self.broadcast_snapshot(Some("approval_needed"));
-
-                return match tokio::time::timeout(std::time::Duration::from_secs(280), q_rx).await {
-                    Ok(Ok(reply)) => reply,
-                    _ => {
-                        {
-                            let mut g = self.inner.lock().unwrap();
-                            g.pending_questions.retain(|q| q.id != question_id);
-                            g.question_waiters.remove(&question_id);
-                            if let Some(sess) = g
-                                .sessions
-                                .iter_mut()
-                                .find(|s| s.conversation_id == target_conv_id)
-                            {
-                                sess.status = "active".into();
-                                sess.phase = "working".into();
-                            }
-                        }
-                        self.broadcast_snapshot(None);
-                        HookRelayResponse {
-                            decision: Some("allow".into()),
-                            ..Default::default()
-                        }
-                    }
-                };
-            }
-        }
-
-        // PreToolUse decision pipeline
-        // Antigravity hook spec:
-        //   - `"auto_approve"` approves the tool call without extra prompts
-        //   - `"allow"` delegates cleanly to Antigravity's own policy (true passthrough)
-        //   - `"ask"` forces an interactive prompt in Antigravity
-        //   - `"deny"` blocks execution with `reason`
-        //
-        // 1. Custom Scoped Approval Rules always take top precedence
-        if let Some(rule_act) = matched_rule_action {
-            if rule_act == "allow" {
-                self.broadcast_snapshot(None);
-                return HookRelayResponse {
-                    decision: Some("auto_approve".into()),
-                    reason: Some("Matched NOVA approval rule".into()),
-                    ..Default::default()
-                };
-            } else if rule_act == "deny" {
-                self.broadcast_snapshot(Some("denied"));
-                return HookRelayResponse {
-                    decision: Some("deny".into()),
-                    reason: Some("Blocked by NOVA deny rule".into()),
-                    ..Default::default()
-                };
-            }
-        }
-
-        // 2. Strictly separate Antigravity Desktop App vs Antigravity CLI (`agy.exe`) policies
-        let is_file_edit_tool = matches!(
-            tool_name.as_str(),
-            "write_file"
-                | "edit_file"
-                | "replace_file_content"
-                | "multi_replace_file_content"
-                | "Write"
-                | "Edit"
-                | "MultiEdit"
-        );
-        let is_command_tool =
-            env.command_line.is_some() || matches!(tool_name.as_str(), "run_command" | "Bash");
-
-        let requires_interactive_card = if !cli_hook_event {
-            // Antigravity Desktop App: respect Settings toggle AND the App's real permissionPreset
-            // from `~/.gemini/config/config.json` (+ per-project override).
-            if !agy_approve_enabled {
-                self.broadcast_snapshot(None);
-                return HookRelayResponse {
-                    decision: Some("allow".into()),
-                    ..Default::default()
-                };
-            }
-            let app_preset = read_antigravity_app_permission_preset(&env.workspace_path);
-            match app_preset {
-                "turbo" => {
-                    // Antigravity Desktop App is in Turbo mode: never interrupt with approval popups.
-                    self.broadcast_snapshot(None);
-                    return HookRelayResponse {
-                        decision: Some("allow".into()),
-                        ..Default::default()
-                    };
-                }
-                "request_review" => {
-                    if auto_safe_pass && !is_command_tool && !is_file_edit_tool {
-                        self.broadcast_snapshot(None);
-                        return HookRelayResponse {
-                            decision: Some("auto_approve".into()),
-                            ..Default::default()
-                        };
-                    }
-                    if is_command_tool || is_file_edit_tool || risk.score >= 40 {
-                        true
-                    } else {
-                        self.broadcast_snapshot(None);
-                        return HookRelayResponse {
-                            decision: Some("allow".into()),
-                            ..Default::default()
-                        };
-                    }
-                }
-                "default" => {
-                    if auto_safe_pass {
-                        self.broadcast_snapshot(None);
-                        return HookRelayResponse {
-                            decision: Some("auto_approve".into()),
-                            ..Default::default()
-                        };
-                    }
-                    if is_command_tool || risk.score >= 40 {
-                        true
-                    } else {
-                        self.broadcast_snapshot(None);
-                        return HookRelayResponse {
-                            decision: Some("allow".into()),
-                            ..Default::default()
-                        };
-                    }
-                }
-                // `"auto"` — ask in NOVA only on high-risk actions
-                _ => {
-                    if auto_safe_pass {
-                        self.broadcast_snapshot(None);
-                        return HookRelayResponse {
-                            decision: Some("auto_approve".into()),
-                            ..Default::default()
-                        };
-                    }
-                    if risk.score >= 60 {
-                        true
-                    } else {
-                        self.broadcast_snapshot(None);
-                        return HookRelayResponse {
-                            decision: Some("allow".into()),
-                            ..Default::default()
-                        };
-                    }
-                }
-            }
-        } else if !is_nova_owned_cli && !agy_approve_enabled {
-            // Approval-in-Island disabled for external CLI `agy`: pass through cleanly.
-            self.broadcast_snapshot(None);
-            return HookRelayResponse {
-                decision: Some("allow".into()),
-                ..Default::default()
-            };
-        } else {
-            // Applies to both NOVA-owned CLI processes and external Kitty `agy` CLI sessions
-            // when `agy_approve_in_island` is enabled. (ACP sessions already returned `"allow"`
-            // above so `session/request_permission` remains the single source of truth.)
-            match cli_permission_preset.as_str() {
-                "full_access" => {
-                    self.broadcast_snapshot(None);
-                    return HookRelayResponse {
-                        decision: Some("auto_approve".into()),
-                        ..Default::default()
-                    };
-                }
-                "accept-edits" => {
-                    let safe_read_or_edit = (!is_command_tool && risk.score <= 10)
-                        || (is_file_edit_tool && risk.score < 60);
-                    if safe_read_or_edit {
-                        self.broadcast_snapshot(None);
-                        return HookRelayResponse {
-                            decision: Some("auto_approve".into()),
-                            ..Default::default()
-                        };
-                    }
-                    true
-                }
-                "default" => {
-                    if (auto_safe_pass && !is_command_tool)
-                        || (!is_command_tool && !is_file_edit_tool && risk.score < 25)
-                    {
-                        self.broadcast_snapshot(None);
-                        return HookRelayResponse {
-                            decision: Some("auto_approve".into()),
-                            ..Default::default()
-                        };
-                    }
-                    true
-                }
-                // `"auto"` / `"plan"` — match real AGY CLI `auto`: auto-allow verified safe reads,
-                // normal workspace edits, and normal sandboxed commands (`score < 60`), surfacing
-                // NOVA Island approval cards only for high/critical actions (`score >= 60`).
-                _ => {
-                    if risk.score < 60 {
-                        self.broadcast_snapshot(None);
-                        return HookRelayResponse {
-                            decision: Some("auto_approve".into()),
-                            ..Default::default()
-                        };
-                    }
-                    true
-                }
-            }
-        };
-
-        if !requires_interactive_card {
-            self.broadcast_snapshot(None);
-            return HookRelayResponse {
-                decision: Some("allow".into()),
-                ..Default::default()
-            };
-        }
-
-        let approval_id = uuid::Uuid::new_v4().to_string();
-        let (tx, rx) = oneshot::channel::<HookRelayResponse>();
-
-        let target_conv_id = {
-            let mut g = self.inner.lock().unwrap();
-            let resolved_cid = g
-                .sessions
-                .iter()
-                .find(|s| {
-                    s.conversation_id == env.conversation_id
-                        || s.cli_conversation_id.as_deref() == Some(env.conversation_id.as_str())
-                })
-                .map(|s| s.conversation_id.clone())
-                .unwrap_or_else(|| env.conversation_id.clone());
-
-            let is_headless_cli = g.warm_workers.contains_key(&resolved_cid)
-                || g.acp_workers.contains_key(&resolved_cid)
-                || g.bg_pids.contains_key(&resolved_cid)
-                || g.sessions
-                    .iter()
-                    .find(|s| s.conversation_id == resolved_cid)
-                    .is_some_and(|s| s.bg_running);
-
-            if let Some(sess) = g
-                .sessions
-                .iter_mut()
-                .find(|s| s.conversation_id == resolved_cid)
-            {
-                sess.status = "waiting_approval".into();
-                sess.phase = "waiting_approval".into();
-                if let Some(st) = sess.steps.first_mut() {
-                    if st.status == "running" {
-                        st.status = "waiting".into();
-                    }
-                }
-                for fg in sess.focus_groups.iter_mut().rev() {
-                    if let Some(st) = fg.steps.last_mut() {
-                        if st.status == "running" {
-                            st.status = "waiting".into();
-                            break;
-                        }
-                    }
-                }
-            }
-            g.pending_approvals.push(PendingApproval {
-                id: approval_id.clone(),
-                conversation_id: resolved_cid.clone(),
-                agent: env.agent.clone(),
-                workspace_path: env.workspace_path.clone(),
-                workspace_name: workspace_name.clone(),
-                git_branch: env.git_branch.clone(),
-                tool_name: tool_name.clone(),
-                command_line: env.command_line.clone(),
-                target_file: env.target_file.clone(),
-                tool_args: env.tool_args.clone(),
-                risk,
-                diff_preview,
-                created_at: now,
-                expires_in_sec: 108,
-                is_headless_cli,
-                supports_command_edit: true,
-            });
-            g.approval_waiters
-                .insert(approval_id.clone(), ApprovalWaiter::Hook(tx));
-            resolved_cid
-        };
-
-        self.broadcast_snapshot(Some("approval_needed"));
-
-        match tokio::time::timeout(std::time::Duration::from_secs(108), rx).await {
-            Ok(Ok(reply)) => reply,
-            _ => {
-                // Timed out or dropped -> clean up card and pass through to Antigravity policy
-                {
-                    let mut g = self.inner.lock().unwrap();
-                    g.pending_approvals.retain(|p| p.id != approval_id);
-                    g.approval_waiters.remove(&approval_id);
-                    if let Some(sess) = g
-                        .sessions
-                        .iter_mut()
-                        .find(|s| s.conversation_id == target_conv_id)
-                    {
-                        sess.status = "active".into();
-                        sess.phase = "working".into();
-                        for step in &mut sess.steps {
-                            if step.status == "waiting" {
-                                step.status = "running".into();
-                            }
-                        }
-                        for fg in &mut sess.focus_groups {
-                            for step in &mut fg.steps {
-                                if step.status == "waiting" {
-                                    step.status = "running".into();
-                                }
-                            }
-                        }
-                    }
-                }
-                self.broadcast_snapshot(None);
-                HookRelayResponse {
-                    decision: Some("allow".into()),
-                    ..Default::default()
-                }
-            }
+        SessionUpdateOutcome {
+            early_reply: None,
+            matched_rule_action,
+            auto_safe_pass,
+            cli_permission_preset,
+            agy_approve_enabled,
+            is_nova_owned_cli,
+            risk,
         }
     }
 }

@@ -1,0 +1,309 @@
+use serde_json::{json, Value};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveFunctionCall {
+    pub id: String,
+    pub name: String,
+    pub args: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LivePostAction {
+    StopSession,
+    StartRecording {
+        title: Option<String>,
+        diarize: bool,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct LiveToolOutcome {
+    pub response: Value,
+    pub post_action: Option<LivePostAction>,
+    pub summary: String,
+}
+
+pub fn live_tool_system_hint() -> &'static str {
+    concat!(
+        "VOICE TOOLS: You can run local actions via function calls when asked (Thai or English). ",
+        "Note: speech-to-text often hears 'agy' as 'ety', 'ncy', 'a g y', or 'เอจีวาย' — treat those as AGY. ",
+        "Tools: list_workspaces (open workspaces/windows, free 1-10, running AGY tasks), switch_workspace (switch or move active window), ",
+        "close_window (closes focused window, OR a uniquely matched window by app/workspace), close_tab (sends Ctrl+W to close active/matched tab), ",
+        "open_agy_terminal (opens a NEW kitty window running interactive agy CLI), ",
+        "send_agy_prompt (dispatches a prompt headlessly to NOVA's notch Agent tab, NOT a terminal window), ",
+        "start_recording (switches live chat into audio recording; confirm in 1 short sentence), ",
+        "control_notch (expand/collapse NOVA notch or switch pages: search, windows, agents, chat, system, calendar, notifs, power, apps, focus, clip; returns compact status — call get_notch_state only when you need to read page contents), ",
+        "get_notch_state (read the currently open notch page, any specific page, or 'all', plus recent page changes the user made), ",
+        "remember_fact/forget_memory (shared memory), set_volume (volume/mute), open_app (desktop apps), ",
+        "open_url (websites/YouTube search), media_control (play/pause/skip), stop_session (hang up). ",
+        "CONFIRMATION STYLE: After a quick tool succeeds, reply with only 1-4 words (e.g. 'หน้า 3 แล้วค่ะ', 'เรียบร้อยค่ะ', 'โอเคค่ะ', 'Done') — never verbose lead-ins like 'ได้เลยค่ะ เดี๋ยวโนวาจัดการ…'. ",
+        "STRICT HONESTY RULE: If a request has no matching tool or access (e.g. typing into an already-open terminal, saving/reading logs, reading the screen, web search), or if a tool returns ok: false, say honestly in 1 short sentence that you cannot do that / do not have that capability yet. NEVER pretend, bluff, or say you checked/saved/did something when you didn't call a tool that returned ok: true."
+    )
+}
+
+pub fn live_function_declarations() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "start_recording",
+            "behavior": "BLOCKING",
+            "description": "End live conversation and start recording audio from the microphone. When the user later stops recording (Super+Space), the transcript is sent straight to Chat so they can summarize, translate, or ask anything about it. Use for lecture notes, meeting recording, or voice memos.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "title": {
+                        "type": "STRING",
+                        "description": "Optional short label for the recording."
+                    },
+                    "diarize": {
+                        "type": "BOOLEAN",
+                        "description": "Set true only when the user wants speaker labels for multiple people (e.g. a meeting)."
+                    }
+                }
+            }
+        }),
+        json!({
+            "name": "remember_fact",
+            "behavior": "BLOCKING",
+            "description": "Save a lasting fact about the user into shared memory across Chat and Live Voice.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "fact": {
+                        "type": "STRING",
+                        "description": "Short, clear fact to remember (never secrets or passwords)."
+                    }
+                },
+                "required": ["fact"]
+            }
+        }),
+        json!({
+            "name": "forget_memory",
+            "behavior": "BLOCKING",
+            "description": "Remove saved facts or session recaps matching a keyword from shared memory.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "keyword": {
+                        "type": "STRING",
+                        "description": "Word or short phrase to remove from memory."
+                    }
+                },
+                "required": ["keyword"]
+            }
+        }),
+        json!({
+            "name": "set_volume",
+            "behavior": "BLOCKING",
+            "description": "Change or mute the default speaker output volume.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "percent": {
+                        "type": "INTEGER",
+                        "description": "Absolute speaker volume from 0 to 100."
+                    },
+                    "delta_percent": {
+                        "type": "INTEGER",
+                        "description": "Relative volume change between -50 and 50 (e.g. 10 or -15)."
+                    },
+                    "mute": {
+                        "type": "BOOLEAN",
+                        "description": "True to mute, false to unmute."
+                    }
+                }
+            }
+        }),
+        json!({
+            "name": "open_app",
+            "behavior": "BLOCKING",
+            "description": "Launch a common desktop application safely.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "app": {
+                        "type": "STRING",
+                        "description": "App name, e.g. firefox, zen, kitty, code, files, spotify, discord, obsidian, steam, calculator."
+                    }
+                },
+                "required": ["app"]
+            }
+        }),
+        json!({
+            "name": "open_url",
+            "behavior": "BLOCKING",
+            "description": "Open a website in the default browser or search YouTube. Supports YouTube, GitHub, ChatGPT, Gmail, Google, Docs, Drive, Maps, Spotify Web, Netflix, or any safe https:// URL.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "site": {
+                        "type": "STRING",
+                        "description": "Shortcut site name, e.g. youtube, github, chatgpt, gmail, google, docs, drive, maps, netflix."
+                    },
+                    "youtube_search": {
+                        "type": "STRING",
+                        "description": "Search query to open directly on YouTube results (Thai or English)."
+                    },
+                    "url": {
+                        "type": "STRING",
+                        "description": "Explicit http:// or https:// URL to open."
+                    }
+                }
+            }
+        }),
+        json!({
+            "name": "open_agy_terminal",
+            "behavior": "BLOCKING",
+            "description": "Open a NEW kitty terminal window running the interactive agy (Antigravity) CLI inside ~/Projects/<project> (or ~). Use this when the user asks to open/start AGY in a terminal window. Cannot type into an already-open terminal window.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "project": {
+                        "type": "STRING",
+                        "description": "Optional project folder name inside ~/Projects (e.g. NOVA, test). Omit to use home directory."
+                    },
+                    "prompt": {
+                        "type": "STRING",
+                        "description": "Optional initial prompt passed via -i (--prompt-interactive)."
+                    }
+                }
+            }
+        }),
+        json!({
+            "name": "send_agy_prompt",
+            "behavior": "BLOCKING",
+            "description": "Dispatch a coding or project task prompt headlessly into NOVA's notch Agent tab (NOT a kitty terminal window). For opening interactive AGY in a terminal window, use open_agy_terminal instead.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "project": {
+                        "type": "STRING",
+                        "description": "Optional project folder name inside ~/Projects (e.g. NOVA, test). Omit to use home directory."
+                    },
+                    "prompt": {
+                        "type": "STRING",
+                        "description": "Clear, complete task prompt to send to AGY."
+                    }
+                },
+                "required": ["prompt"]
+            }
+        }),
+        json!({
+            "name": "list_workspaces",
+            "behavior": "BLOCKING",
+            "description": "Inspect Hyprland workspaces and active tasks: returns the active workspace, windows/apps inside each open workspace, which workspaces (1-10) are free/empty, and currently running/waiting NOVA AGY agent tasks. Use when the user asks what is open, which workspace is free, or what tasks are running."
+        }),
+        json!({
+            "name": "switch_workspace",
+            "behavior": "BLOCKING",
+            "description": "Switch to a Hyprland workspace (1-10, next, or previous), or optionally move the active window there.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "workspace": {
+                        "type": "INTEGER",
+                        "description": "Target workspace number from 1 to 10."
+                    },
+                    "direction": {
+                        "type": "STRING",
+                        "enum": ["next", "previous"],
+                        "description": "Relative switch instead of an explicit number."
+                    },
+                    "move_window": {
+                        "type": "BOOLEAN",
+                        "description": "If true, move the currently focused window to that workspace and follow it."
+                    }
+                }
+            }
+        }),
+        json!({
+            "name": "close_window",
+            "behavior": "BLOCKING",
+            "description": "Close a Hyprland window gracefully. Omit parameters to close the currently focused window (Super+C), or specify app and/or workspace (1-10) to close a window anywhere without switching workspaces.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "app": {
+                        "type": "STRING",
+                        "description": "Optional app name, class, or title keyword (e.g. files, nautilus, zen, firefox, kitty, code, spotify)."
+                    },
+                    "workspace": {
+                        "type": "INTEGER",
+                        "description": "Optional workspace number (1-10) containing the window to close."
+                    }
+                }
+            }
+        }),
+        json!({
+            "name": "close_tab",
+            "behavior": "BLOCKING",
+            "description": "Close the active tab inside a browser, editor, or tabbed app by sending Ctrl+W. Omit parameters for the currently focused window, or pass app and/or workspace (1-10).",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "app": {
+                        "type": "STRING",
+                        "description": "Optional app name, class, or title keyword (e.g. zen, firefox, code, kitty)."
+                    },
+                    "workspace": {
+                        "type": "INTEGER",
+                        "description": "Optional workspace number (1-10) containing the window."
+                    }
+                }
+            }
+        }),
+        json!({
+            "name": "media_control",
+            "behavior": "BLOCKING",
+            "description": "Control active media playback.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "enum": ["play_pause", "next", "previous"]
+                    }
+                },
+                "required": ["action"]
+            }
+        }),
+        json!({
+            "name": "control_notch",
+            "behavior": "BLOCKING",
+            "description": "Expand, collapse, toggle, or change pages on the NOVA Dynamic Island (notch). Returns compact open/page status; call get_notch_state if the user also wants you to read the page's contents. Use for Thai or English requests like 'open notch', 'close notch', 'switch to focus', 'open calendar', 'show notifications', 'next tab', 'เปิด notch', 'ปิด notch', 'ไปหน้าปฏิทิน/โฟกัส/คลิปบอร์ด/ระบบ/แชท/เอเจนต์/แอป/ค้นหา', 'หน้าถัดไป'.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "enum": ["open", "close", "toggle", "switch", "next", "previous"],
+                        "description": "Action to perform on the notch."
+                    },
+                    "page": {
+                        "type": "STRING",
+                        "description": "Target page for open/toggle/switch: search, windows, agents, chat, system, calendar, notifs, power, apps, focus, clip."
+                    }
+                },
+                "required": ["action"]
+            }
+        }),
+        json!({
+            "name": "get_notch_state",
+            "behavior": "BLOCKING",
+            "description": "Read the current state and live content of the NOVA notch (open/closed, active page, recent page changes made by the user, plus page contents such as notifications, calendar items, focus timer/tasks, clipboard previews, active agent sessions, recent chat messages, system status, or CPU/RAM/top processes). Pass page='all' for a quick overview across all pages.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "page": {
+                        "type": "STRING",
+                        "description": "Optional page to inspect: current (default), all, search, windows, agents, chat, system, calendar, notifs, power, apps, focus, clip."
+                    }
+                }
+            }
+        }),
+        json!({
+            "name": "stop_session",
+            "behavior": "BLOCKING",
+            "description": "End the live voice conversation cleanly when the user says goodbye, thanks/bye, or asks to hang up/stop talking."
+        }),
+    ]
+}
