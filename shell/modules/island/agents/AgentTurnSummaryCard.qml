@@ -22,8 +22,7 @@ ColumnLayout {
     property string conversationId: ""
 
     property var expandedDiffs: ({})
-    property bool showAllDiffs: false
-    readonly property int diffPreviewLimit: 6
+    property bool diffsExpanded: false
 
     signal rewindRequested(int turnIndex)
     signal artifactRequested(var artifact)
@@ -34,9 +33,6 @@ ColumnLayout {
         const td = summary.turnData ? NovaDaemon.asList(summary.turnData.diffs) : [];
         return td.length > 0 ? td : NovaDaemon.asList(summary.fallbackDiffs);
     }
-    readonly property var visibleDiffsList: (summary.showAllDiffs || summary.diffsList.length <= summary.diffPreviewLimit)
-        ? summary.diffsList
-        : summary.diffsList.slice(0, summary.diffPreviewLimit)
 
     readonly property int totalAdded: {
         let a = 0;
@@ -69,180 +65,227 @@ ColumnLayout {
 
     spacing: 6
 
-    // Automatic Changed Files list (borderless) with Diff toggle & Undo revert
-    ColumnLayout {
+    // Collapsed 1-line changed-files summary bar; expands lazily when clicked
+    Rectangle {
         visible: summary.diffsList.length > 0
         Layout.fillWidth: true
-        spacing: 3
+        height: 24
+        radius: 6
+        color: diffHdrMouse.containsMouse
+            ? Theme.alpha(Theme.surfaceCodeHeader, 0.24)
+            : Theme.alpha(Theme.surfaceCodeHeader, 0.13)
 
-        Repeater {
-            model: summary.visibleDiffsList
-            delegate: ColumnLayout {
-                id: diffRow
-                required property var modelData
-                readonly property string filePath: String((modelData && modelData.filePath) || "")
-                readonly property string rel: U.relPath(diffRow.filePath, summary.workspacePath)
-                readonly property int added: Number((modelData && modelData.addedLines) || 0)
-                readonly property int removed: Number((modelData && modelData.removedLines) || 0)
-                readonly property bool isReverted: !!(modelData && modelData.reverted)
-                readonly property string udiff: String((modelData && modelData.unifiedDiff) || "")
-                readonly property bool isOpen: !!summary.expandedDiffs[diffRow.filePath]
-
-                Layout.fillWidth: true
-                spacing: 3
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    height: 24
-                    radius: 6
-                    color: Theme.alpha(Theme.surfaceCodeHeader, 0.13)
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 6
-                        spacing: 7
-
-                        Text {
-                            text: "󰈔"
-                            color: diffRow.isReverted ? Theme.textFaint : Theme.link
-                            font.family: Theme.fontIcon
-                            font.pixelSize: 11
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: diffRow.rel || U.basename(diffRow.filePath)
-                            color: diffRow.isReverted ? Theme.textFaint : Theme.textBody
-                            font.family: Theme.fontIcon
-                            font.pixelSize: 10
-                            font.strikeout: diffRow.isReverted
-                            elide: Text.ElideLeft
-                        }
-
-                        Text {
-                            visible: diffRow.added > 0
-                            text: "+" + diffRow.added
-                            color: Theme.greenSoft
-                            font.family: Theme.fontIcon
-                            font.pixelSize: 10
-                        }
-
-                        Text {
-                            visible: diffRow.removed > 0
-                            text: "-" + diffRow.removed
-                            color: Theme.redSoft
-                            font.family: Theme.fontIcon
-                            font.pixelSize: 10
-                        }
-
-                        Rectangle {
-                            visible: diffRow.udiff.length > 0
-                            height: 17
-                            radius: 4
-                            implicitWidth: dTxt.implicitWidth + 10
-                            color: diffRow.isOpen ? Theme.accentTint : (dMouse.containsMouse ? Theme.surfaceCard : "transparent")
-                            Text {
-                                id: dTxt
-                                anchors.centerIn: parent
-                                text: diffRow.isOpen ? "Hide" : "Diff"
-                                color: diffRow.isOpen ? Theme.link : Theme.textSubtle
-                                font.family: Theme.fontUI
-                                font.pixelSize: 9
-                                font.weight: Font.Medium
-                            }
-                            MouseArea {
-                                id: dMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: summary.toggleDiff(diffRow.filePath)
-                            }
-                        }
-
-                        Rectangle {
-                            visible: diffRow.isReverted
-                            height: 17
-                            radius: 4
-                            implicitWidth: revDoneTxt.implicitWidth + 10
-                            color: Theme.successTint
-                            Text {
-                                id: revDoneTxt
-                                anchors.centerIn: parent
-                                text: "Reverted"
-                                color: Theme.greenSoft
-                                font.family: Theme.fontUI
-                                font.pixelSize: 9
-                            }
-                        }
-
-                        Rectangle {
-                            visible: !diffRow.isReverted && summary.conversationId.length > 0
-                            height: 17
-                            radius: 4
-                            implicitWidth: undoTxt.implicitWidth + 10
-                            color: undoMouse.containsMouse ? Theme.alpha(Theme.yellow, 0.17) : Theme.alpha(Theme.yellow, 0.09)
-                            Text {
-                                id: undoTxt
-                                anchors.centerIn: parent
-                                text: "Undo"
-                                color: Theme.textWarmNote
-                                font.family: Theme.fontUI
-                                font.pixelSize: 9
-                                font.weight: Font.Medium
-                            }
-                            MouseArea {
-                                id: undoMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: summary.revertDiffRequested(diffRow.filePath)
-                            }
-                        }
-                    }
-                }
-
-                Loader {
-                    active: diffRow.isOpen && diffRow.udiff.length > 0
-                    visible: active
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: item ? item.implicitHeight : 0
-                    sourceComponent: Component {
-                        AgentDiffViewer {
-                            unifiedDiff: diffRow.udiff
-                            maxHeight: 200
-                        }
-                    }
-                }
-            }
-        }
-
-        Rectangle {
-            visible: summary.diffsList.length > summary.diffPreviewLimit
-            Layout.fillWidth: true
-            height: 22
-            radius: 6
-            color: moreDiffMouse.containsMouse ? Theme.glassPillHover : "transparent"
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
+            spacing: 7
 
             Text {
-                anchors.left: parent.left
-                anchors.leftMargin: 8
-                anchors.verticalCenter: parent.verticalCenter
-                text: summary.showAllDiffs
-                    ? "Show fewer files"
-                    : ("Show all " + summary.diffsList.length + " files (" + (summary.diffsList.length - summary.diffPreviewLimit) + " more)")
-                color: moreDiffMouse.containsMouse ? Theme.textPrimary : Theme.accent
+                text: "󰈔"
+                color: Theme.link
+                font.family: Theme.fontIcon
+                font.pixelSize: 11
+            }
+
+            Text {
+                text: summary.diffsList.length === 1
+                    ? "1 file changed"
+                    : (summary.diffsList.length + " files changed")
+                color: Theme.textBody
                 font.family: Theme.fontUI
                 font.pixelSize: 10
                 font.weight: Font.Medium
             }
 
-            MouseArea {
-                id: moreDiffMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: summary.showAllDiffs = !summary.showAllDiffs
+            Text {
+                visible: summary.totalAdded > 0
+                text: "+" + summary.totalAdded
+                color: Theme.greenSoft
+                font.family: Theme.fontIcon
+                font.pixelSize: 10
+            }
+
+            Text {
+                visible: summary.totalRemoved > 0
+                text: "-" + summary.totalRemoved
+                color: Theme.redSoft
+                font.family: Theme.fontIcon
+                font.pixelSize: 10
+            }
+
+            Item { Layout.fillWidth: true }
+
+            Text {
+                text: summary.diffsExpanded ? "▾" : "▸"
+                color: diffHdrMouse.containsMouse ? Theme.textPrimary : Theme.textFaint
+                font.family: Theme.fontUI
+                font.pixelSize: 10
+            }
+        }
+
+        MouseArea {
+            id: diffHdrMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: summary.diffsExpanded = !summary.diffsExpanded
+        }
+    }
+
+    Loader {
+        active: summary.diffsExpanded && summary.diffsList.length > 0
+        visible: active
+        Layout.fillWidth: true
+        Layout.preferredHeight: item ? item.implicitHeight : 0
+        sourceComponent: diffListComp
+    }
+
+    Component {
+        id: diffListComp
+        ColumnLayout {
+            spacing: 3
+
+            Repeater {
+                model: summary.diffsList
+                delegate: ColumnLayout {
+                    id: diffRow
+                    required property var modelData
+                    readonly property string filePath: String((modelData && modelData.filePath) || "")
+                    readonly property string rel: U.relPath(diffRow.filePath, summary.workspacePath)
+                    readonly property int added: Number((modelData && modelData.addedLines) || 0)
+                    readonly property int removed: Number((modelData && modelData.removedLines) || 0)
+                    readonly property bool isReverted: !!(modelData && modelData.reverted)
+                    readonly property string udiff: String((modelData && modelData.unifiedDiff) || "")
+                    readonly property bool isOpen: !!summary.expandedDiffs[diffRow.filePath]
+
+                    Layout.fillWidth: true
+                    spacing: 3
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 24
+                        radius: 6
+                        color: Theme.alpha(Theme.surfaceCodeHeader, 0.13)
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 6
+                            spacing: 7
+
+                            Text {
+                                text: "󰈔"
+                                color: diffRow.isReverted ? Theme.textFaint : Theme.link
+                                font.family: Theme.fontIcon
+                                font.pixelSize: 11
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: diffRow.rel || U.basename(diffRow.filePath)
+                                color: diffRow.isReverted ? Theme.textFaint : Theme.textBody
+                                font.family: Theme.fontIcon
+                                font.pixelSize: 10
+                                font.strikeout: diffRow.isReverted
+                                elide: Text.ElideLeft
+                            }
+
+                            Text {
+                                visible: diffRow.added > 0
+                                text: "+" + diffRow.added
+                                color: Theme.greenSoft
+                                font.family: Theme.fontIcon
+                                font.pixelSize: 10
+                            }
+
+                            Text {
+                                visible: diffRow.removed > 0
+                                text: "-" + diffRow.removed
+                                color: Theme.redSoft
+                                font.family: Theme.fontIcon
+                                font.pixelSize: 10
+                            }
+
+                            Rectangle {
+                                visible: diffRow.udiff.length > 0
+                                height: 17
+                                radius: 4
+                                implicitWidth: dTxt.implicitWidth + 10
+                                color: diffRow.isOpen ? Theme.accentTint : (dMouse.containsMouse ? Theme.surfaceCard : "transparent")
+                                Text {
+                                    id: dTxt
+                                    anchors.centerIn: parent
+                                    text: diffRow.isOpen ? "Hide" : "Diff"
+                                    color: diffRow.isOpen ? Theme.link : Theme.textSubtle
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 9
+                                    font.weight: Font.Medium
+                                }
+                                MouseArea {
+                                    id: dMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: summary.toggleDiff(diffRow.filePath)
+                                }
+                            }
+
+                            Rectangle {
+                                visible: diffRow.isReverted
+                                height: 17
+                                radius: 4
+                                implicitWidth: revDoneTxt.implicitWidth + 10
+                                color: Theme.successTint
+                                Text {
+                                    id: revDoneTxt
+                                    anchors.centerIn: parent
+                                    text: "Reverted"
+                                    color: Theme.greenSoft
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 9
+                                }
+                            }
+
+                            Rectangle {
+                                visible: !diffRow.isReverted && summary.conversationId.length > 0
+                                height: 17
+                                radius: 4
+                                implicitWidth: undoTxt.implicitWidth + 10
+                                color: undoMouse.containsMouse ? Theme.alpha(Theme.yellow, 0.17) : Theme.alpha(Theme.yellow, 0.09)
+                                Text {
+                                    id: undoTxt
+                                    anchors.centerIn: parent
+                                    text: "Undo"
+                                    color: Theme.textWarmNote
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 9
+                                    font.weight: Font.Medium
+                                }
+                                MouseArea {
+                                    id: undoMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: summary.revertDiffRequested(diffRow.filePath)
+                                }
+                            }
+                        }
+                    }
+
+                    Loader {
+                        active: diffRow.isOpen && diffRow.udiff.length > 0
+                        visible: active
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: item ? item.implicitHeight : 0
+                        sourceComponent: Component {
+                            AgentDiffViewer {
+                                unifiedDiff: diffRow.udiff
+                                maxHeight: 200
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -304,31 +347,6 @@ ColumnLayout {
             color: Theme.textFeedMuted
             font.family: Theme.fontIcon
             font.pixelSize: 10
-        }
-
-        Row {
-            visible: summary.diffsList.length > 0
-            spacing: 4
-            Text {
-                text: summary.diffsList.length + (summary.diffsList.length === 1 ? " file" : " files")
-                color: Theme.textSubtle
-                font.family: Theme.fontIcon
-                font.pixelSize: 10
-            }
-            Text {
-                visible: summary.totalAdded > 0
-                text: "+" + summary.totalAdded
-                color: Theme.greenSoft
-                font.family: Theme.fontIcon
-                font.pixelSize: 10
-            }
-            Text {
-                visible: summary.totalRemoved > 0
-                text: "-" + summary.totalRemoved
-                color: Theme.redSoft
-                font.family: Theme.fontIcon
-                font.pixelSize: 10
-            }
         }
 
         Item { Layout.fillWidth: true }
