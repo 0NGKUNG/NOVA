@@ -171,10 +171,7 @@ async fn security_gate(State(core): State<AppCore>, mut req: Request, next: Next
     next.run(req).await
 }
 
-pub async fn start_core_http_server(
-    core: AppCore,
-    prebound_listener: Option<std::net::TcpListener>,
-) {
+pub(crate) fn build_http_router(core: AppCore) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::predicate(|origin: &HeaderValue, _parts| {
             origin.to_str().is_ok_and(is_trusted_origin)
@@ -343,13 +340,20 @@ pub async fn start_core_http_server(
         .route("/workspace/launch", post(workspace::api_launch_session))
         .route("/workspace/open-url", post(workspace::api_open_url));
 
-    let app = Router::new()
+    Router::new()
         .nest("/api", api)
         .route("/ws", get(ws_handler))
         .layer(middleware::from_fn_with_state(core.clone(), security_gate))
         .layer(DefaultBodyLimit::max(32 * 1024 * 1024))
         .layer(cors)
-        .with_state(core);
+        .with_state(core)
+}
+
+pub async fn start_core_http_server(
+    core: AppCore,
+    prebound_listener: Option<std::net::TcpListener>,
+) {
+    let app = build_http_router(core);
 
     if let Some(std_listener) = prebound_listener {
         let _ = std_listener.set_nonblocking(true);
@@ -668,3 +672,6 @@ async fn api_events_stream(
     )
         .into_response()
 }
+
+#[cfg(test)]
+mod tests;

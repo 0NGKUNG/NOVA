@@ -172,6 +172,31 @@ impl AppCore {
         core
     }
 
+    #[cfg(test)]
+    pub(crate) fn new_for_test(token: &str) -> Self {
+        let (events_tx, _) = broadcast::channel(64);
+        Self {
+            inner: Arc::new(Mutex::new(InnerState {
+                settings: NovaSettings::default(),
+                sessions: Vec::new(),
+                pending_approvals: Vec::new(),
+                pending_questions: Vec::new(),
+                approval_waiters: HashMap::new(),
+                question_waiters: HashMap::new(),
+                pending_tool_diffs: HashMap::new(),
+                bg_pids: HashMap::new(),
+                warm_workers: HashMap::new(),
+                acp_workers: HashMap::new(),
+                pending_id_aliases: HashMap::new(),
+                approval_rules: Vec::new(),
+                chat_metadata: std::collections::BTreeMap::new(),
+                ipc_token: token.to_string(),
+            })),
+            events_tx,
+            snapshot_cache: Arc::new(Mutex::new(SnapshotCache::default())),
+        }
+    }
+
     pub fn invalidate_hooks_cache(&self) {
         if let Ok(mut cache) = self.snapshot_cache.lock() {
             cache.agy_hooks = None;
