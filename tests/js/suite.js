@@ -93,6 +93,16 @@ function runAll(mods) {
     assert(idx && idx.dotsByDate["2026-12-15"] && idx.dotsByDate["2026-12-15"].length === 1, "Cal date index counts one-time dot");
     assert(!idx.dotsByDate["2026-12-20"], "Cal date index excludes repeating from month dots");
     assert(idx.specialsByDate["2026-12-27"] && idx.specialsByDate["2026-12-27"][0].yearsLabel === "6y", "Cal date index computes special date yearsLabel");
+    assertEq(Cal.specialIconKind("🎂"), "birthday", "Cal specialIconKind matches cake emoji");
+    assertEq(Cal.specialIconKind("bd"), "birthday", "Cal specialIconKind matches bd token");
+    assertEq(Cal.specialIconKind("💕"), "anniversary", "Cal specialIconKind matches two-hearts emoji");
+    assertEq(Cal.specialIconKind("❤️"), "anniversary", "Cal specialIconKind matches heart emoji with VS16");
+    assertEq(Cal.specialIconKind("anni"), "anniversary", "Cal specialIconKind matches anni token");
+    assertEq(Cal.specialIconKind("⭐"), "", "Cal specialIconKind returns empty for unknown emote");
+    assertEq(Cal.specialIconKind(""), "", "Cal specialIconKind returns empty for blank");
+    assertEq(Cal.applySpecialEmote("🎂 | My Birthday", "anni"), "anni | My Birthday", "Cal applySpecialEmote swaps existing prefix");
+    assertEq(Cal.applySpecialEmote("🎂 | My Birthday", ""), "My Birthday", "Cal applySpecialEmote strips prefix when token empty");
+    assertEq(Cal.applySpecialEmote("Mom's BD", "bd"), "bd | Mom's BD", "Cal applySpecialEmote adds prefix to plain name");
 
     var layout = Cal.computeTimelineLayout([
         { id: "a", startMin: 600, endMin: 720 },

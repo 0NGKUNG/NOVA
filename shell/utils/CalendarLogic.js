@@ -259,6 +259,29 @@ function parseSpecialTitle(raw) {
     };
 }
 
+function specialIconKind(raw) {
+    var s = String(raw || "").replace(/\uFE0F/g, "").trim().toLowerCase();
+    if (!s) return "";
+    if (s === "🎂" || s === "🧁" || s === "bd" || s === "bday" || s === "birthday" || s === "cake") {
+        return "birthday";
+    }
+    if (s === "💕" || s === "❤" || s === "♥" || s === "💖" || s === "💗"
+            || s === "💓" || s === "💘" || s === "💝" || s === "💞" || s === "🫶"
+            || s === "anni" || s === "anniversary" || s === "heart" || s === "love") {
+        return "anniversary";
+    }
+    return "";
+}
+
+function applySpecialEmote(rawTitle, emoteToken) {
+    var s = String(rawTitle || "");
+    var idx = s.indexOf("|");
+    var body = (idx === -1 ? s : s.slice(idx + 1)).trim();
+    var tok = String(emoteToken || "").trim();
+    if (!tok) return body;
+    return body ? (tok + " | " + body) : (tok + " | ");
+}
+
 function parseSpecialDateInput(raw) {
     var s = String(raw || "").trim();
     var m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
