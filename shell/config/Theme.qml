@@ -66,6 +66,57 @@ Singleton {
     readonly property color yellowSoft:      "#f0d494"
     readonly property color redSoft:         "#e68ba4"
 
+    // Extended feed, code-card, table, and effort surfaces
+    readonly property color surfaceCodeCard:        "#4d0a0a14"
+    readonly property color surfaceCodeHeader:      "#28141422"
+    readonly property color surfaceCodeInlineBg:    "#1d2030"
+    readonly property color surfaceTableHeader:     "#1b1d2b"
+    readonly property color surfaceTableStripe:     "#151724"
+    readonly property color surfaceHr:              "#262a3d"
+    readonly property color surfaceSubtleCard:      "#38161624"
+    readonly property color surfaceStepCmd:         "#3d0a0a14"
+    readonly property color surfaceStepOut:         "#300a0a14"
+    readonly property color surfaceEffortMiniTrack: "#2c313c"
+    readonly property color surfaceEffortDarkTrack: "#5c06060c"
+    readonly property color surfaceUserBubble:      "#2989b4fa"
+    readonly property color surfaceNoticeBg:        "#1889b4fa"
+    readonly property color surfaceErrorBg:         "#1ef38ba8"
+    readonly property color surfacePanelHover:      "#2effffff"
+
+    // Extended feed & banner typography
+    readonly property color textInlineCode:   "#9db4e6"
+    readonly property color textReasoning:    "#868fac"
+    readonly property color textReasonHdr:    "#8891b0"
+    readonly property color textMetaBlue:     "#8faae0"
+    readonly property color textMetaDim:      "#6a7390"
+    readonly property color textMetaSubtle:   "#7d86a4"
+    readonly property color textMetaBody:     "#8a93b2"
+    readonly property color textMetaStrong:   "#b2bad4"
+    readonly property color textNoticeTitle:  "#f2f5ff"
+    readonly property color textNoticeBody:   "#dce3f5"
+    readonly property color textErrorTitle:   "#f29cb4"
+    readonly property color textErrorBody:    "#f0a4b9"
+    readonly property color textErrorAction:  "#d694a8"
+    readonly property color textWarmNote:     "#e6cd93"
+    readonly property color textWhite:        "#ffffff"
+
+    // Tool verb palette
+    readonly property color verbRun:          "#e8ab82"
+    readonly property color verbEdit:         "#9ad697"
+    readonly property color verbRead:         "#89b4fa"
+    readonly property color verbSearch:       "#bfa0eb"
+    readonly property color verbDelete:       "#e68ba4"
+    readonly property color verbDefault:      "#8ad1c6"
+
+    // Effort gradient stops (Low / Med / High / XHigh)
+    readonly property var _effortStops: [
+        ["#6c7086", "#83889e", "#9399b2", "#a6adc8"],
+        ["#d4b878", "#f9e2af", "#f5d08a", "#fab387"],
+        ["#74c7ec", "#89b4fa", "#89b4fa", "#7287fd"],
+        ["#89b4fa", "#b4befe", "#cba6f7", "#f5c2e7"]
+    ]
+    readonly property var _effortGlows: ["#9399b2", "#f9e2af", "#89b4fa", "#cba6f7"]
+
     // Semantic tints
     readonly property color accentTint:      "#2689b4fa"
     readonly property color accentTintHover: "#3d89b4fa"
@@ -123,5 +174,72 @@ Singleton {
             + Math.round(col.g * 255) + ","
             + Math.round(col.b * 255) + ","
             + a.toFixed(3) + ")";
+    }
+
+    function effortColor(eff) {
+        const e = String(eff || "").toLowerCase();
+        if (e === "low") return root.textSubtext0;
+        if (e === "medium" || e === "med") return root.yellow;
+        if (e === "high") return root.accent;
+        if (e === "xhigh" || e === "max") return root.mauve;
+        return root.yellow;
+    }
+
+    function effortStopColor(lvl, idx) {
+        const l = Math.max(0, Math.min(3, Math.floor(Number(lvl || 2)) - 1));
+        const i = Math.max(0, Math.min(3, Math.floor(Number(idx || 0))));
+        return root._effortStops[l][i];
+    }
+
+    function effortGlowColor(lvl) {
+        const l = Math.max(0, Math.min(3, Math.floor(Number(lvl || 2)) - 1));
+        return root._effortGlows[l];
+    }
+
+    function quotaColor(pct) {
+        const p = Number(pct);
+        if (isNaN(p) || p <= 0) return root.redSoft;
+        if (p >= 50) return root.greenSoft;
+        if (p >= 25) return root.yellowSoft;
+        return root.redSoft;
+    }
+
+    function quotaGradStart(pct) {
+        const p = Number(pct);
+        if (isNaN(p) || p >= 50) return root.cyan;
+        if (p >= 25) return root.peach;
+        return root.maroon;
+    }
+
+    function quotaGradEnd(pct) {
+        const p = Number(pct);
+        if (isNaN(p) || p >= 50) return root.green;
+        if (p >= 25) return root.yellow;
+        return root.red;
+    }
+
+    function verbColor(verb) {
+        const v = String(verb || "").toLowerCase();
+        if (v === "run" || v === "ran" || v === "exec" || v === "shell" || v === "bash" || v === "cmd") return root.verbRun;
+        if (v === "edit" || v === "edited" || v === "write" || v === "wrote" || v === "patch" || v === "patched" || v === "create" || v === "created") return root.verbEdit;
+        if (v === "read" || v === "analyzed" || v === "view" || v === "viewed" || v === "open" || v === "opened") return root.verbRead;
+        if (v === "search" || v === "searched" || v === "grep" || v === "grepped" || v === "find" || v === "found" || v === "list" || v === "listed" || v === "fetch" || v === "fetched") return root.verbSearch;
+        if (v === "delete" || v === "deleted" || v === "remove" || v === "removed") return root.verbDelete;
+        return root.verbDefault;
+    }
+
+    function mdHtmlColors(strongOverride, bodyOverride) {
+        return {
+            strongColor:     String(strongOverride || root.textStrong),
+            bodyColor:       String(bodyOverride || root.textBody),
+            linkColor:       String(root.link),
+            inlineCodeColor: String(root.textInlineCode),
+            inlineCodeBg:    String(root.surfaceCodeInlineBg),
+            tableHeaderText: String(root.textSubtle),
+            tableHeaderBg:   String(root.surfaceTableHeader),
+            tableStripeBg:   String(root.surfaceTableStripe),
+            hrBg:            String(root.surfaceHr),
+            quoteColor:      String(root.textSubtle)
+        };
     }
 }

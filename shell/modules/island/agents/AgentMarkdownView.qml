@@ -3,7 +3,6 @@ import QtQuick.Layouts
 import Quickshell
 import "../../../config"
 import "AgentMarkdownHtml.js" as MdHtml
-import "AgentThemeUtils.js" as U
 
 // Rich Markdown renderer that splits fenced code blocks into dark frosted cards
 // with language badge, line count, selectable monospace code, and one-click Copy.
@@ -11,8 +10,8 @@ ColumnLayout {
     id: mdView
 
     property string markdownText: ""
-    property color bodyColor: U.C.textBody
-    property color strongColor: U.C.textStrong
+    property color bodyColor: Theme.textBody
+    property color strongColor: Theme.textStrong
     property int bodyPixelSize: 12
     property real bodyLineHeight: 1.42
 
@@ -81,14 +80,14 @@ ColumnLayout {
                 id: txtBlock
                 visible: !blk.isCode
                 width: parent.width
-                text: MdHtml.toRichHtml(blk.bodyText, { strongColor: String(mdView.strongColor), bodyColor: String(mdView.bodyColor) })
+                text: MdHtml.toRichHtml(blk.bodyText, Theme.mdHtmlColors(mdView.strongColor, mdView.bodyColor))
                 textFormat: Text.RichText
                 color: mdView.bodyColor
                 font.family: Theme.fontUI
                 font.pixelSize: mdView.bodyPixelSize
                 lineHeight: mdView.bodyLineHeight
                 wrapMode: Text.WordWrap
-                linkColor: U.C.link
+                linkColor: Theme.link
                 onLinkActivated: link => {
                     if (/^(https?:\/\/|mailto:)/i.test(String(link || "").trim())) {
                         Quickshell.execDetached(["xdg-open", String(link).trim()]);
@@ -105,7 +104,7 @@ ColumnLayout {
                 visible: blk.isCode
                 width: parent.width
                 radius: 8
-                color: "#4d0a0a14"
+                color: Theme.surfaceCodeCard
                 implicitHeight: codeHdr.height + codeFlick.height + 10
                 clip: true
 
@@ -124,7 +123,7 @@ ColumnLayout {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     height: 24
-                    color: "#28141422"
+                    color: Theme.surfaceCodeHeader
 
                     RowLayout {
                         anchors.fill: parent
@@ -153,7 +152,7 @@ ColumnLayout {
                             height: 17
                             radius: 4
                             implicitWidth: cpyLbl.implicitWidth + 10
-                            color: codeCard.justCopied ? "#28a6e3a1" : (cpyMouse.containsMouse ? Theme.glassPillHover : "transparent")
+                            color: codeCard.justCopied ? Theme.successTint : (cpyMouse.containsMouse ? Theme.glassPillHover : "transparent")
 
                             Text {
                                 id: cpyLbl
@@ -221,9 +220,9 @@ ColumnLayout {
                         readOnly: true
                         selectByMouse: true
                         text: blk.bodyText
-                        color: U.C.textBody
-                        selectionColor: "#4489b4fa"
-                        selectedTextColor: U.C.textStrong
+                        color: Theme.textBody
+                        selectionColor: Theme.selectionBg
+                        selectedTextColor: Theme.textStrong
                         font.family: Theme.fontIcon
                         font.pixelSize: 11
                     }

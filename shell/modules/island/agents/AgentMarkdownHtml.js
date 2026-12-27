@@ -1,8 +1,8 @@
 .pragma library
 
 // Lightweight Markdown -> Qt RichText HTML converter tailored for Qt 6 QTextDocument.
-// Fixes unreadable #0000ff MarkdownText links and harsh white table borders.
 // Avoids regex lookbehinds so Qt V4 JS engine executes cleanly.
+// All colors are passed via opts (from Theme.mdHtmlColors()).
 
 function escapeHtml(s) {
     return String(s || "")
@@ -19,10 +19,13 @@ function isSafeUrl(url) {
         || u.indexOf("mailto:") === 0;
 }
 
-function formatInline(raw, strongColor) {
+function formatInline(raw, palette) {
     let s = String(raw || "");
     if (!s) return "";
-    const sc = strongColor || "#bcc4de";
+    const sc = String(palette.strongColor || "");
+    const lc = String(palette.linkColor || "");
+    const ic = String(palette.inlineCodeColor || "");
+    const icBg = String(palette.inlineCodeBg || "");
 
     // 1. Stash inline code spans as placeholder tokens
     const codeTokens = [];
@@ -40,11 +43,11 @@ function formatInline(raw, strongColor) {
     const linkTokens = [];
     s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function(_, label, href) {
         const restoredLabel = label.replace(/\u0000C(\d+)\u0000/g, function(__, i) {
-            return "<span style=\"font-family:'JetBrainsMono Nerd Font'; font-size:11px; color:#7da8f0;\">" + codeTokens[Number(i)] + "</span>";
+            return "<span style=\"font-family:'JetBrainsMono Nerd Font'; font-size:11px; color:" + lc + ";\">" + codeTokens[Number(i)] + "</span>";
         });
         if (!isSafeUrl(href)) return restoredLabel;
         const idx = linkTokens.length;
-        linkTokens.push("<a href=\"" + href + "\" style=\"color:#7da8f0; text-decoration:none;\">" + restoredLabel + "</a>");
+        linkTokens.push("<a href=\"" + href + "\" style=\"color:" + lc + "; text-decoration:none;\">" + restoredLabel + "</a>");
         return "\u0000L" + idx + "\u0000";
     });
 
@@ -65,7 +68,7 @@ function formatInline(raw, strongColor) {
         return linkTokens[Number(i)];
     });
     s = s.replace(/\u0000C(\d+)\u0000/g, function(_, i) {
-        return "<span style=\"font-family:'JetBrainsMono Nerd Font'; font-size:11px; color:#9db4e6; background-color:#1d2030;\">&nbsp;" + codeTokens[Number(i)] + "&nbsp;</span>";
+        return "<span style=\"font-family:'JetBrainsMono Nerd Font'; font-size:11px; color:" + ic + "; background-color:" + icBg + ";\">&nbsp;" + codeTokens[Number(i)] + "&nbsp;</span>";
     });
 
     return s;
@@ -94,26 +97,29 @@ function parseTableAlignments(sepLine) {
     });
 }
 
-function renderTable(headerLine, sepLine, bodyLines, isFirst, strongColor, bodyColor) {
+function renderTable(headerLine, sepLine, bodyLines, isFirst, palette) {
     const headers = splitTableRow(headerLine);
     const aligns = parseTableAlignments(sepLine);
-    const bc = bodyColor || "#a8b0cb";
+    const bc = String(palette.bodyColor || "");
+    const thFg = String(palette.tableHeaderText || "");
+    const thBg = String(palette.tableHeaderBg || "");
+    const stripeBg = String(palette.tableStripeBg || "");
     const mt = isFirst ? "0px" : "6px";
     let html = "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"5\" border=\"0\" style=\"margin-top:" + mt + "; margin-bottom:6px;\">";
     html += "<tr>";
     for (let c = 0; c < headers.length; c++) {
         const al = aligns[c] || "left";
-        html += "<th align=\"" + al + "\" style=\"color:#8e96b3; font-weight:600; font-size:11px; background-color:#1b1d2b; padding:5px 8px;\">" + formatInline(headers[c], strongColor) + "</th>";
+        html += "<th align=\"" + al + "\" style=\"color:" + thFg + "; font-weight:600; font-size:11px; background-color:" + thBg + "; padding:5px 8px;\">" + formatInline(headers[c], palette) + "</th>";
     }
     html += "</tr>";
     for (let r = 0; r < bodyLines.length; r++) {
         const cells = splitTableRow(bodyLines[r]);
-        const bg = (r % 2 === 0) ? " background-color:#151724;" : "";
+        const bg = (r % 2 === 0) ? (" background-color:" + stripeBg + ";") : "";
         html += "<tr>";
         for (let c = 0; c < Math.max(headers.length, cells.length); c++) {
             const al = aligns[c] || "left";
             const val = c < cells.length ? cells[c] : "";
-            html += "<td align=\"" + al + "\" style=\"color:" + bc + "; font-size:11.5px; padding:5px 8px;" + bg + "\">" + formatInline(val, strongColor) + "</td>";
+            html += "<td align=\"" + al + "\" style=\"color:" + bc + "; font-size:11.5px; padding:5px 8px;" + bg + "\">" + formatInline(val, palette) + "</td>";
         }
         html += "</tr>";
     }
@@ -124,8 +130,10 @@ function renderTable(headerLine, sepLine, bodyLines, isFirst, strongColor, bodyC
 function toRichHtml(md, opts) {
     const raw = String(md || "").replace(/\r\n/g, "\n");
     if (!raw.trim()) return "";
-    const sc = (opts && opts.strongColor) ? String(opts.strongColor) : "#bcc4de";
-    const bc = (opts && opts.bodyColor) ? String(opts.bodyColor) : "#a8b0cb";
+    const palette = opts || {};
+    const sc = String(palette.strongColor || "");
+    const hrBg = String(palette.hrBg || "");
+    const quoteColor = String(palette.quoteColor || "");
 
     const lines = raw.split("\n");
     const blocks = [];
@@ -145,7 +153,7 @@ function toRichHtml(md, opts) {
 
         // Horizontal rule
         if (/^([-*_])\1{2,}$/.test(trimmed)) {
-            blocks.push("<p style=\"margin-top:" + (isFirst ? "0px" : "6px") + "; margin-bottom:6px; font-size:2px; background-color:#262a3d;\">&nbsp;</p>");
+            blocks.push("<p style=\"margin-top:" + (isFirst ? "0px" : "6px") + "; margin-bottom:6px; font-size:2px; background-color:" + hrBg + ";\">&nbsp;</p>");
             i++;
             continue;
         }
@@ -156,7 +164,7 @@ function toRichHtml(md, opts) {
             const lvl = hm[1].length;
             const sz = lvl === 1 ? "15px" : (lvl === 2 ? "13.5px" : (lvl === 3 ? "12.5px" : "12px"));
             const mt = isFirst ? "0px" : "8px";
-            blocks.push("<p style=\"margin-top:" + mt + "; margin-bottom:3px; font-size:" + sz + "; font-weight:600; color:" + sc + ";\">" + formatInline(hm[2], sc) + "</p>");
+            blocks.push("<p style=\"margin-top:" + mt + "; margin-bottom:3px; font-size:" + sz + "; font-weight:600; color:" + sc + ";\">" + formatInline(hm[2], palette) + "</p>");
             i++;
             continue;
         }
@@ -171,7 +179,7 @@ function toRichHtml(md, opts) {
                 bodyLines.push(lines[i]);
                 i++;
             }
-            blocks.push(renderTable(headerLine, sepLine, bodyLines, isFirst, sc, bc));
+            blocks.push(renderTable(headerLine, sepLine, bodyLines, isFirst, palette));
             continue;
         }
 
@@ -179,11 +187,11 @@ function toRichHtml(md, opts) {
         if (/^\s*>\s?/.test(line)) {
             const qLines = [];
             while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
-                qLines.push(formatInline(lines[i].replace(/^\s*>\s?/, ""), sc));
+                qLines.push(formatInline(lines[i].replace(/^\s*>\s?/, ""), palette));
                 i++;
             }
             const mt = isFirst ? "0px" : "4px";
-            blocks.push("<div style=\"margin-top:" + mt + "; margin-bottom:4px; margin-left:10px; color:#8e96b3; font-style:italic;\">" + qLines.join("<br/>") + "</div>");
+            blocks.push("<div style=\"margin-top:" + mt + "; margin-bottom:4px; margin-left:10px; color:" + quoteColor + "; font-style:italic;\">" + qLines.join("<br/>") + "</div>");
             continue;
         }
 
@@ -191,7 +199,7 @@ function toRichHtml(md, opts) {
         if (/^\s*[-*+]\s+/.test(line)) {
             const items = [];
             while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-                items.push("<li style=\"margin-bottom:2px;\">" + formatInline(lines[i].replace(/^\s*[-*+]\s+/, ""), sc) + "</li>");
+                items.push("<li style=\"margin-bottom:2px;\">" + formatInline(lines[i].replace(/^\s*[-*+]\s+/, ""), palette) + "</li>");
                 i++;
             }
             const mt = isFirst ? "0px" : "3px";
@@ -203,7 +211,7 @@ function toRichHtml(md, opts) {
         if (/^\s*\d+\.\s+/.test(line)) {
             const items = [];
             while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-                items.push("<li style=\"margin-bottom:2px;\">" + formatInline(lines[i].replace(/^\s*\d+\.\s+/, ""), sc) + "</li>");
+                items.push("<li style=\"margin-bottom:2px;\">" + formatInline(lines[i].replace(/^\s*\d+\.\s+/, ""), palette) + "</li>");
                 i++;
             }
             const mt = isFirst ? "0px" : "3px";
@@ -223,7 +231,7 @@ function toRichHtml(md, opts) {
             if (/^\s*[-*+]\s+/.test(l)) break;
             if (/^\s*\d+\.\s+/.test(l)) break;
             if (l.indexOf("|") !== -1 && (i + 1) < lines.length && isTableSeparator(lines[i + 1])) break;
-            pLines.push(formatInline(lt, sc));
+            pLines.push(formatInline(lt, palette));
             i++;
         }
         if (pLines.length > 0) {
