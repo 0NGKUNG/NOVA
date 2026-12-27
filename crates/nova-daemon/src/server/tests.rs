@@ -321,3 +321,73 @@ fn calendar_recurrence_serialization_and_atomic_persistence() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn compact_event_strips_undo_fields_and_caps_historical_diffs() {
+    let huge_diff = "x".repeat(9000);
+    let huge_detail = "d".repeat(3000);
+    let ev = json!({
+        "type": "snapshot",
+        "data": {
+            "sessions": [{
+                "conversationId": "nova-1",
+                "createdByNova": true,
+                "diffs": [{
+                    "filePath": "/tmp/a.rs",
+                    "unifiedDiff": "short",
+                    "undoTarget": "old",
+                    "undoReplacement": "new"
+                }],
+                "turns": [
+                    {
+                        "id": "t1",
+                        "diffs": [{
+                            "filePath": "/tmp/a.rs",
+                            "unifiedDiff": huge_diff,
+                            "undoTarget": "secret-old",
+                            "undoReplacement": "secret-new"
+                        }],
+                        "focusGroups": [{
+                            "steps": [{
+                                "unifiedDiff": huge_diff,
+                                "detail": huge_detail
+                            }]
+                        }]
+                    },
+                    {
+                        "id": "t2",
+                        "diffs": [{
+                            "filePath": "/tmp/b.rs",
+                            "unifiedDiff": huge_diff,
+                            "undoTarget": "latest-old",
+                            "undoReplacement": "latest-new"
+                        }]
+                    }
+                ]
+            }]
+        }
+    });
+
+    let out = compact_event_value(ev);
+    let s = &out["data"]["sessions"][0];
+    assert!(s["diffs"][0].get("undoTarget").is_none());
+    assert!(s["diffs"][0].get("undoReplacement").is_none());
+
+    // Historical turn 0: undo fields stripped, diff & detail capped
+    let t0 = &s["turns"][0];
+    assert!(t0["diffs"][0].get("undoTarget").is_none());
+    assert!(t0["diffs"][0].get("undoReplacement").is_none());
+    let t0_diff = t0["diffs"][0]["unifiedDiff"].as_str().unwrap();
+    assert!(t0_diff.len() < 4200 && t0_diff.contains("truncated in compact stream"));
+    let t0_step_diff = t0["focusGroups"][0]["steps"][0]["unifiedDiff"]
+        .as_str()
+        .unwrap();
+    assert!(t0_step_diff.len() < 4200 && t0_step_diff.contains("truncated in compact stream"));
+    let t0_step_detail = t0["focusGroups"][0]["steps"][0]["detail"].as_str().unwrap();
+    assert!(t0_step_detail.len() < 1600 && t0_step_detail.contains("truncated in compact stream"));
+
+    // Latest turn 1: undo fields stripped, live diff preserved untruncated
+    let t1 = &s["turns"][1];
+    assert!(t1["diffs"][0].get("undoTarget").is_none());
+    assert_eq!(t1["diffs"][0]["unifiedDiff"].as_str().unwrap().len(), 9000);
+}

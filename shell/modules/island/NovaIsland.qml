@@ -121,15 +121,23 @@ Rectangle {
         }
     }
 
-    // Gently pre-warm the heaviest tab (System) once after startup
+    // Reclaim idle tab RAM 60s after closing the Island (keeps live agent/streaming chat tabs)
     Timer {
-        id: prewarmTimer
-        interval: 1200
-        running: true
+        id: idleEvictTimer
+        interval: 60000
         repeat: false
-        onTriggered: {
-            const sysLoader = root.loaderForTab("system");
-            if (!root.expanded && sysLoader && !sysLoader.active) sysLoader.active = true;
+        onTriggered: root.evictIdleTabs()
+    }
+
+    function evictIdleTabs() {
+        if (root.expanded) return;
+        for (let i = 0; i < root.tabMeta.length; i++) {
+            const loader = tabSlots.itemAt(i);
+            if (!loader || !loader.active) continue;
+            const id = root.tabMeta[i].id;
+            if (id === "agents" && MissionControlService.activeSessionCount > 0) continue;
+            if (id === "chat" && ChatService.chatStreaming) continue;
+            loader.active = false;
         }
     }
 
@@ -489,7 +497,7 @@ Rectangle {
         NumberAnimation { id: expandedExitAnim; target: expandedBody; property: "opacity"; to: 0.0; duration: Math.round(80 * root.animSlowMo); easing.type: Easing.OutCubic }
 
         function startExpandContent() {
-            prewarmTimer.stop(); revealLeadTimer.stop();
+            revealLeadTimer.stop();
             expandedExitAnim.stop(); expandedEnterAnim.stop();
             tabSwitchSizingTimer.stop();
             expandedBody.opacity = 0.0;
@@ -514,8 +522,10 @@ Rectangle {
             target: root
             function onExpandedChanged() {
                 if (root.expanded) {
+                    idleEvictTimer.stop();
                     expandedBody.startExpandContent();
                 } else {
+                    idleEvictTimer.restart();
                     revealLeadTimer.stop(); revealSafetyTimer.stop();
                     expandedEnterAnim.stop(); tabSwitchSizingTimer.stop();
                     root.pendingExpandReveal = false;
