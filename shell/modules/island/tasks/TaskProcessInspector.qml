@@ -62,8 +62,6 @@ Rectangle {
     Layout.fillHeight: true
     radius: 11
     color: Theme.surfaceCard
-    border.width: 1
-    border.color: Theme.surfaceBorderSubtle
     clip: true
 
     ColumnLayout {
@@ -441,9 +439,7 @@ Rectangle {
                         Layout.fillWidth: true
                         implicitHeight: 26
                         radius: 6
-                        color: coreCell.picked ? Theme.alpha(Theme.accent, 0.24) : Theme.alpha(Theme.textWhite, 0.05)
-                        border.width: coreCell.picked ? 1 : 0
-                        border.color: Theme.accent
+                        color: coreCell.picked ? Theme.alpha(Theme.accent, 0.28) : Theme.alpha(Theme.textWhite, 0.05)
 
                         Text {
                             anchors.centerIn: parent
@@ -481,8 +477,6 @@ Rectangle {
                 radius: 7
                 enabled: insp.pid > 1 && insp.selectedCores.length > 0
                 color: applyMouse.containsMouse ? Theme.alpha(Theme.accent, 0.36) : Theme.alpha(Theme.accent, 0.24)
-                border.width: 1
-                border.color: Theme.accent
 
                 Text {
                     anchors.centerIn: parent

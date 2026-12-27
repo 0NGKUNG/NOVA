@@ -117,14 +117,21 @@ function extractTopConsumers(procs, limit) {
     });
 
     var gpuSliced = gpuList.slice(0, maxN);
+    var peakGpu = gpuSliced.length > 0 ? Number(gpuSliced[0].val || 0) : 0;
     var peakVram = 0;
     for (var gi = 0; gi < gpuSliced.length; gi++) {
         if ((gpuSliced[gi].vramKb || 0) > peakVram) peakVram = gpuSliced[gi].vramKb;
     }
     for (var gj = 0; gj < gpuSliced.length; gj++) {
         var gItem = gpuSliced[gj];
-        if (gItem.val <= 0 && peakVram > 0 && (gItem.vramKb || 0) > 0) {
-            gItem.pct = Math.max(4, Math.round((gItem.vramKb / peakVram) * 45));
+        if (peakGpu > 0) {
+            gItem.pct = gItem.val > 0
+                ? Math.max(6, Math.min(100, Math.round((gItem.val / peakGpu) * 100)))
+                : 0;
+        } else if (peakVram > 0 && (gItem.vramKb || 0) > 0) {
+            gItem.pct = Math.max(4, Math.min(100, Math.round((gItem.vramKb / peakVram) * 100)));
+        } else {
+            gItem.pct = 0;
         }
     }
 
