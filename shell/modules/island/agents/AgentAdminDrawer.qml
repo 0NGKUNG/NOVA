@@ -1,11 +1,12 @@
 import QtQuick
 import QtQuick.Layouts
 import "../../../config"
+import "../../../components"
 import "../../../services"
 import "AgentThemeUtils.js" as U
 
 // Unified flush inline AGY Admin drawer: MCP | Plugins | Skills | Hooks | Config | Remote
-Item {
+DrawerShell {
     id: adminDrawer
 
     required property var controller
@@ -65,10 +66,12 @@ Item {
         return [];
     }
 
+    title: ""
+    hintText: ""
     implicitHeight: 296
 
     function focusModal() {
-        adminKeyHost.forceActiveFocus();
+        adminDrawer.focusDrawer();
     }
 
     function loadAdmin() {
@@ -105,43 +108,68 @@ Item {
 
         if (sec === "mcp") {
             const action = item.enabled ? "disable" : "enable";
-            NovaDaemon.manageAgyMcp({ action: action, name: String(item.name || ""), workspacePath: NovaDaemon.effectiveWorkspacePath }, res => {
+            const name = String(item.name || "");
+            NovaDaemon.manageAgyMcp({ action: action, name: name, workspacePath: NovaDaemon.effectiveWorkspacePath }, res => {
                 if (!adminDrawer || !adminDrawer._alive) return;
-                if (res && res.ok && res.overview) adminDrawer.overview = res.overview;
-                adminDrawer.controller.showCliToast("MCP " + item.name + " " + action + "d");
+                if (res && res.ok) {
+                    if (res.overview) adminDrawer.overview = res.overview;
+                    adminDrawer.controller.showCliToast("MCP " + name + " " + action + "d");
+                } else {
+                    adminDrawer.controller.showCliToast((res && res.error) ? String(res.error) : ("Failed to " + action + " MCP " + name));
+                }
             });
         } else if (sec === "plugins") {
             const nextEn = !item.enabled;
-            NovaDaemon.toggleAgyPlugin(String(item.name || ""), nextEn, res => {
+            const name = String(item.name || "");
+            NovaDaemon.toggleAgyPlugin(name, nextEn, res => {
                 if (!adminDrawer || !adminDrawer._alive) return;
-                if (res && res.ok && res.overview) adminDrawer.overview = res.overview;
-                adminDrawer.controller.showCliToast("Plugin " + item.name + (nextEn ? " enabled" : " disabled"));
+                if (res && res.ok) {
+                    if (res.overview) adminDrawer.overview = res.overview;
+                    adminDrawer.controller.showCliToast("Plugin " + name + (nextEn ? " enabled" : " disabled"));
+                } else {
+                    adminDrawer.controller.showCliToast((res && res.error) ? String(res.error) : ("Failed to update plugin " + name));
+                }
             });
         } else if (sec === "hooks") {
             const nextEn = !item.enabled;
-            NovaDaemon.toggleAgyHookGroup(String(item.name || ""), nextEn, res => {
+            const name = String(item.name || "");
+            NovaDaemon.toggleAgyHookGroup(name, nextEn, res => {
                 if (!adminDrawer || !adminDrawer._alive) return;
-                if (res && res.ok && res.hookGroups) {
-                    const copy = Object.assign({}, adminDrawer.overview);
-                    copy.hookGroups = res.hookGroups;
-                    adminDrawer.overview = copy;
+                if (res && res.ok) {
+                    if (res.hookGroups) {
+                        const copy = Object.assign({}, adminDrawer.overview);
+                        copy.hookGroups = res.hookGroups;
+                        adminDrawer.overview = copy;
+                    }
+                    adminDrawer.controller.showCliToast("Hook " + name + (nextEn ? " on" : " off"));
+                } else {
+                    adminDrawer.controller.showCliToast((res && res.error) ? String(res.error) : ("Failed to toggle hook " + name));
                 }
-                adminDrawer.controller.showCliToast("Hook " + item.name + (nextEn ? " on" : " off"));
             });
         } else if (sec === "config") {
             if (item.infoOnly) return;
             if (item.id === "telemetry") {
-                NovaDaemon.updateAgyCliSettings({ action: "set_telemetry", enabled: !item.enabled }, res => {
+                const nextEn = !item.enabled;
+                NovaDaemon.updateAgyCliSettings({ action: "set_telemetry", enabled: nextEn }, res => {
                     if (!adminDrawer || !adminDrawer._alive) return;
-                    if (res && res.ok) adminDrawer.loadAdmin();
-                    adminDrawer.controller.showCliToast("Telemetry " + (!item.enabled ? "on" : "off"));
+                    if (res && res.ok) {
+                        adminDrawer.loadAdmin();
+                        adminDrawer.controller.showCliToast("Telemetry " + (nextEn ? "on" : "off"));
+                    } else {
+                        adminDrawer.controller.showCliToast((res && res.error) ? String(res.error) : "Failed to update telemetry");
+                    }
                 });
             } else if (item.id === "trust_ws") {
-                const act = item.enabled ? "remove_trusted" : "add_trusted";
+                const nextTrust = !item.enabled;
+                const act = nextTrust ? "add_trusted" : "remove_trusted";
                 NovaDaemon.updateAgyCliSettings({ action: act, path: NovaDaemon.effectiveWorkspacePath }, res => {
                     if (!adminDrawer || !adminDrawer._alive) return;
-                    if (res && res.ok) adminDrawer.loadAdmin();
-                    adminDrawer.controller.showCliToast(!item.enabled ? "Workspace trusted" : "Trust removed");
+                    if (res && res.ok) {
+                        adminDrawer.loadAdmin();
+                        adminDrawer.controller.showCliToast(nextTrust ? "Workspace trusted" : "Trust removed");
+                    } else {
+                        adminDrawer.controller.showCliToast((res && res.error) ? String(res.error) : "Failed to update workspace trust");
+                    }
                 });
             } else if (item.id === "sandbox") {
                 const on = NovaDaemon.toggleSandbox();
@@ -151,8 +179,12 @@ Item {
             const act = item.enabled ? "stop" : "start";
             NovaDaemon.controlAgyRemote(act, "", false, res => {
                 if (!adminDrawer || !adminDrawer._alive) return;
-                adminDrawer.loadAdmin();
-                adminDrawer.controller.showCliToast("Remote control: " + act);
+                if (res && res.ok) {
+                    adminDrawer.loadAdmin();
+                    adminDrawer.controller.showCliToast("Remote control: " + act);
+                } else {
+                    adminDrawer.controller.showCliToast((res && res.error) ? String(res.error) : ("Remote control " + act + " failed"));
+                }
             });
         } else if (sec === "skills" && item.name) {
             adminDrawer.controller.setComposerText("/" + String(item.name) + " ");
@@ -172,65 +204,48 @@ Item {
         }
     }
 
-    FocusScope {
-        id: adminKeyHost
-        width: 0
-        height: 0
-        focus: true
-
-        Keys.onPressed: event => {
-            if ((event.modifiers & Qt.AltModifier) && !(event.modifiers & Qt.ControlModifier)) {
-                const num = event.key - Qt.Key_1;
-                if (num >= 0 && num < 8 && typeof IslandState !== "undefined") {
-                    IslandState.selectTabIndex(num);
-                    event.accepted = true;
-                    return;
-                }
-            }
-            if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
-                adminDrawer.stepSection(event.key === Qt.Key_Right ? 1 : -1);
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
-                const back = (event.key === Qt.Key_Backtab) || !!(event.modifiers & Qt.ShiftModifier);
-                adminDrawer.stepSection(back ? -1 : 1);
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
-                const n = adminDrawer.currentItems.length;
-                if (n > 0) {
-                    adminDrawer.selectedIndex = Math.max(0, Math.min(n - 1, adminDrawer.selectedIndex + (event.key === Qt.Key_Down ? 1 : -1)));
-                }
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-                adminDrawer.activateItem(adminDrawer.selectedIndex);
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_R) {
-                adminDrawer.loadAdmin();
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_Escape) {
-                adminDrawer.controller.closePopover();
-                event.accepted = true;
-                return;
-            }
-            if (U.isNavKey(event.key)) event.accepted = true;
+    onCloseRequested: adminDrawer.controller.closePopover()
+    onTabSwitchRequested: index => {
+        if (typeof IslandState !== "undefined") IslandState.selectTabIndex(index);
+    }
+    onKeyPressed: event => {
+        if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
+            adminDrawer.stepSection(event.key === Qt.Key_Right ? 1 : -1);
+            event.accepted = true;
+            return;
         }
+        if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+            const back = (event.key === Qt.Key_Backtab) || !!(event.modifiers & Qt.ShiftModifier);
+            adminDrawer.stepSection(back ? -1 : 1);
+            event.accepted = true;
+            return;
+        }
+        if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
+            const n = adminDrawer.currentItems.length;
+            if (n > 0) {
+                adminDrawer.selectedIndex = Math.max(0, Math.min(n - 1, adminDrawer.selectedIndex + (event.key === Qt.Key_Down ? 1 : -1)));
+            }
+            event.accepted = true;
+            return;
+        }
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+            adminDrawer.activateItem(adminDrawer.selectedIndex);
+            event.accepted = true;
+            return;
+        }
+        if (event.key === Qt.Key_R) {
+            adminDrawer.loadAdmin();
+            event.accepted = true;
+            return;
+        }
+        if (U.isNavKey(event.key)) event.accepted = true;
     }
 
     ColumnLayout {
-        anchors.fill: parent
-        anchors.topMargin: 8
-        anchors.bottomMargin: 8
-        anchors.leftMargin: 12
-        anchors.rightMargin: 12
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.leftMargin: 4
+        Layout.rightMargin: 4
         spacing: 8
 
         // Section tabs header
@@ -276,7 +291,7 @@ Item {
                         onClicked: {
                             adminDrawer.activeSection = modelData.id;
                             adminDrawer.selectedIndex = 0;
-                            adminKeyHost.forceActiveFocus();
+                            adminDrawer.focusDrawer();
                         }
                     }
                 }
@@ -342,7 +357,7 @@ Item {
                     onClicked: {
                         adminDrawer.selectedIndex = index;
                         adminDrawer.activateItem(index);
-                        adminKeyHost.forceActiveFocus();
+                        adminDrawer.focusDrawer();
                     }
                 }
 
@@ -382,7 +397,7 @@ Item {
                         height: 18
                         radius: 9
                         implicitWidth: stTxt.implicitWidth + 12
-                        color: parent.parent.isOn ? "#26a6e3a1" : "#22cdd6f4"
+                        color: parent.parent.isOn ? Theme.successTint : Theme.alpha(Theme.textSecondary, 0.14)
 
                         Text {
                             id: stTxt

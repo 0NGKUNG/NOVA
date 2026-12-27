@@ -67,7 +67,7 @@ ColumnLayout {
         Layout.fillWidth: true
         height: 30
         radius: 8
-        color: "#4d080810"
+        color: Theme.surfaceRecessed
 
         RowLayout {
             anchors.fill: parent
@@ -100,7 +100,7 @@ ColumnLayout {
                     anchors.fill: parent
                     verticalAlignment: TextInput.AlignVCenter
                     color: Theme.textPrimary
-                    selectionColor: "#4089b4fa"
+                    selectionColor: Theme.selectionBg
                     selectedTextColor: Theme.textPrimary
                     font.family: Theme.fontUI
                     font.pixelSize: 11

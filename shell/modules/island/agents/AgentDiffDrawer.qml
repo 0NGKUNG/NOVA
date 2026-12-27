@@ -215,7 +215,7 @@ Item {
                         height: 16
                         radius: 4
                         implicitWidth: rvTxt.implicitWidth + 8
-                        color: "#20a6e3a1"
+                        color: Theme.successTint
                         Text {
                             id: rvTxt
                             anchors.centerIn: parent
@@ -231,7 +231,7 @@ Item {
                         height: 16
                         radius: 4
                         implicitWidth: uTxt.implicitWidth + 8
-                        color: uMouse.containsMouse ? "#30f9e2af" : "#18f9e2af"
+                        color: uMouse.containsMouse ? Theme.alpha(Theme.yellow, 0.19) : Theme.alpha(Theme.yellow, 0.09)
                         Text {
                             id: uTxt
                             anchors.centerIn: parent

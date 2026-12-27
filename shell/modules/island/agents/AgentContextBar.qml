@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import "../../../config"
 import "../../../services"
+import "AgentThemeUtils.js" as U
 
 // Minimal flush 36px top bar: Project ▾ | Multi-Session Chat Tabs | + | History
 Rectangle {
@@ -51,7 +52,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         height: 1
-        color: "#18ffffff"
+        color: Theme.surfaceChip
     }
 
     RowLayout {
@@ -69,7 +70,7 @@ Rectangle {
             height: 26
             radius: 7
             color: projTrigger.kbFocused
-                ? "#2effffff"
+                ? Theme.surfacePanelHover
                 : (bar.projectOpen
                     ? Theme.islandPill
                     : (projMouse.containsMouse ? Theme.glassPillHover : "transparent"))
@@ -99,7 +100,7 @@ Rectangle {
                 }
 
                 Text {
-                    text: NovaDaemon.basenameOf(NovaDaemon.effectiveWorkspacePath)
+                    text: U.basename(NovaDaemon.effectiveWorkspacePath)
                     color: Theme.textPrimary
                     font.family: Theme.fontUI
                     font.pixelSize: 12
@@ -141,7 +142,7 @@ Rectangle {
             Layout.alignment: Qt.AlignVCenter
             width: 1
             height: 14
-            color: "#18ffffff"
+            color: Theme.surfaceChip
         }
 
         // Slots 1..N: Chat Tabs
@@ -182,7 +183,7 @@ Rectangle {
                         radius: 7
                         clip: true
                         color: chatTab.kbFocused
-                            ? "#2effffff"
+                            ? Theme.surfacePanelHover
                             : (chatTab.isSelected
                                 ? Theme.islandPill
                                 : (tabMouse.containsMouse ? Theme.glassPillHover : "transparent"))
@@ -248,7 +249,7 @@ Rectangle {
                                 implicitHeight: 15
                                 radius: 4
                                 visible: tabMouse.containsMouse || closeTabMouse.containsMouse
-                                color: closeTabMouse.containsMouse ? "#35f38ba8" : "transparent"
+                                color: closeTabMouse.containsMouse ? Theme.dangerTintHover : "transparent"
 
                                 Text {
                                     anchors.centerIn: parent
@@ -282,7 +283,7 @@ Rectangle {
                     height: 24
                     radius: 6
                     color: newChatBtn.kbFocused
-                        ? "#2effffff"
+                        ? Theme.surfacePanelHover
                         : (newChatBtn.isNewActive && bar.sessionCount > 0
                             ? Theme.islandPill
                             : (newChatMouse.containsMouse ? Theme.glassPillHover : "transparent"))
@@ -327,7 +328,7 @@ Rectangle {
             height: 20
             radius: 10
             implicitWidth: toastTxt.implicitWidth + 14
-            color: "#2a89b4fa"
+            color: Theme.accentTint
 
             Text {
                 id: toastTxt
@@ -349,7 +350,7 @@ Rectangle {
             height: 26
             radius: 7
             color: histBtn.kbFocused
-                ? "#2effffff"
+                ? Theme.surfacePanelHover
                 : (bar.historyOpen
                     ? Theme.islandPill
                     : (histMouse.containsMouse ? Theme.glassPillHover : "transparent"))

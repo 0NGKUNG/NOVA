@@ -46,7 +46,7 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         height: 1
-        color: "#18cdd6f4"
+        color: Theme.surfaceDivider
     }
 
     Loader {

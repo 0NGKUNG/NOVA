@@ -23,11 +23,11 @@ Rectangle {
 
     visible: !!utilCard.payload
     radius: 10
-    color: "#cc0c0c14"
+    color: Theme.alpha(Theme.glassPanel, 0.85)
     border.width: 1
     border.color: utilCard.isShell
-        ? (utilCard.isLoading ? "#2889b4fa" : (utilCard.exitCode === 0 ? "#28a6e3a1" : "#38f38ba8"))
-        : "#2ccba6f7"
+        ? (utilCard.isLoading ? Theme.accentTint : (utilCard.exitCode === 0 ? Theme.successTint : Theme.dangerTintHover))
+        : Theme.alpha(Theme.mauve, 0.18)
     implicitHeight: Math.min(220, utilCol.implicitHeight + 16)
 
     ColumnLayout {
@@ -46,12 +46,12 @@ Rectangle {
                 height: 17
                 radius: 4
                 implicitWidth: kindTxt.implicitWidth + 10
-                color: utilCard.isShell ? "#24fab387" : "#24cba6f7"
+                color: utilCard.isShell ? Theme.alpha(Theme.peach, 0.14) : Theme.mauveTint
                 Text {
                     id: kindTxt
                     anchors.centerIn: parent
                     text: utilCard.isShell ? "!shell" : "/btw"
-                    color: utilCard.isShell ? "#fab387" : "#cba6f7"
+                    color: utilCard.isShell ? Theme.peach : Theme.mauve
                     font.family: Theme.fontIcon
                     font.pixelSize: 9
                     font.weight: Font.DemiBold

@@ -90,7 +90,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     height: 24
                     radius: 6
-                    color: "#22141422"
+                    color: Theme.alpha(Theme.surfaceCodeHeader, 0.13)
 
                     RowLayout {
                         anchors.fill: parent
@@ -100,7 +100,7 @@ ColumnLayout {
 
                         Text {
                             text: "󰈔"
-                            color: diffRow.isReverted ? U.C.textFaint : U.C.link
+                            color: diffRow.isReverted ? Theme.textFaint : Theme.link
                             font.family: Theme.fontIcon
                             font.pixelSize: 11
                         }
@@ -108,7 +108,7 @@ ColumnLayout {
                         Text {
                             Layout.fillWidth: true
                             text: diffRow.rel || U.basename(diffRow.filePath)
-                            color: diffRow.isReverted ? U.C.textFaint : U.C.textBody
+                            color: diffRow.isReverted ? Theme.textFaint : Theme.textBody
                             font.family: Theme.fontIcon
                             font.pixelSize: 10
                             font.strikeout: diffRow.isReverted
@@ -118,7 +118,7 @@ ColumnLayout {
                         Text {
                             visible: diffRow.added > 0
                             text: "+" + diffRow.added
-                            color: "#8fd492"
+                            color: Theme.greenSoft
                             font.family: Theme.fontIcon
                             font.pixelSize: 10
                         }
@@ -126,7 +126,7 @@ ColumnLayout {
                         Text {
                             visible: diffRow.removed > 0
                             text: "-" + diffRow.removed
-                            color: "#e68ba4"
+                            color: Theme.redSoft
                             font.family: Theme.fontIcon
                             font.pixelSize: 10
                         }
@@ -136,12 +136,12 @@ ColumnLayout {
                             height: 17
                             radius: 4
                             implicitWidth: dTxt.implicitWidth + 10
-                            color: diffRow.isOpen ? "#2689b4fa" : (dMouse.containsMouse ? "#14ffffff" : "transparent")
+                            color: diffRow.isOpen ? Theme.accentTint : (dMouse.containsMouse ? Theme.surfaceCard : "transparent")
                             Text {
                                 id: dTxt
                                 anchors.centerIn: parent
                                 text: diffRow.isOpen ? "Hide" : "Diff"
-                                color: diffRow.isOpen ? U.C.link : U.C.textSubtle
+                                color: diffRow.isOpen ? Theme.link : Theme.textSubtle
                                 font.family: Theme.fontUI
                                 font.pixelSize: 9
                                 font.weight: Font.Medium
@@ -160,12 +160,12 @@ ColumnLayout {
                             height: 17
                             radius: 4
                             implicitWidth: revDoneTxt.implicitWidth + 10
-                            color: "#1ea6e3a1"
+                            color: Theme.successTint
                             Text {
                                 id: revDoneTxt
                                 anchors.centerIn: parent
                                 text: "Reverted"
-                                color: "#8fd492"
+                                color: Theme.greenSoft
                                 font.family: Theme.fontUI
                                 font.pixelSize: 9
                             }
@@ -176,12 +176,12 @@ ColumnLayout {
                             height: 17
                             radius: 4
                             implicitWidth: undoTxt.implicitWidth + 10
-                            color: undoMouse.containsMouse ? "#2cf9e2af" : "#16f9e2af"
+                            color: undoMouse.containsMouse ? Theme.alpha(Theme.yellow, 0.17) : Theme.alpha(Theme.yellow, 0.09)
                             Text {
                                 id: undoTxt
                                 anchors.centerIn: parent
                                 text: "Undo"
-                                color: "#e6cd93"
+                                color: Theme.textWarmNote
                                 font.family: Theme.fontUI
                                 font.pixelSize: 9
                                 font.weight: Font.Medium
@@ -220,13 +220,13 @@ ColumnLayout {
                 height: 20
                 radius: 5
                 implicitWidth: artTxt.implicitWidth + 12
-                color: artMouse.containsMouse ? "#2a89b4fa" : "#1889b4fa"
+                color: artMouse.containsMouse ? Theme.accentTintHover : Theme.accentTint
 
                 Text {
                     id: artTxt
                     anchors.centerIn: parent
                     text: "󰈙 " + String((modelData && (modelData.fileName || U.basename(modelData.path))) || "artifact")
-                    color: U.C.link
+                    color: Theme.link
                     font.family: Theme.fontIcon
                     font.pixelSize: 10
                 }
@@ -251,7 +251,7 @@ ColumnLayout {
         Text {
             visible: summary.modelLabel.length > 0
             text: summary.modelLabel
-            color: "#6e7694"
+            color: Theme.textMetaDim
             font.family: Theme.fontUI
             font.pixelSize: 10
             elide: Text.ElideRight
@@ -261,7 +261,7 @@ ColumnLayout {
         Text {
             visible: !summary.hasProcessAbove && summary.elapsedLabel.length > 0
             text: summary.elapsedLabel
-            color: U.C.textMuted
+            color: Theme.textFeedMuted
             font.family: Theme.fontIcon
             font.pixelSize: 10
         }
@@ -271,21 +271,21 @@ ColumnLayout {
             spacing: 4
             Text {
                 text: summary.diffsList.length + (summary.diffsList.length === 1 ? " file" : " files")
-                color: U.C.textSubtle
+                color: Theme.textSubtle
                 font.family: Theme.fontIcon
                 font.pixelSize: 10
             }
             Text {
                 visible: summary.totalAdded > 0
                 text: "+" + summary.totalAdded
-                color: "#8fd492"
+                color: Theme.greenSoft
                 font.family: Theme.fontIcon
                 font.pixelSize: 10
             }
             Text {
                 visible: summary.totalRemoved > 0
                 text: "-" + summary.totalRemoved
-                color: "#e68ba4"
+                color: Theme.redSoft
                 font.family: Theme.fontIcon
                 font.pixelSize: 10
             }
@@ -299,12 +299,12 @@ ColumnLayout {
             height: 20
             width: 22
             radius: 5
-            color: rewindMouse.containsMouse ? "#12ffffff" : "transparent"
+            color: rewindMouse.containsMouse ? Theme.alpha(Theme.textWhite, 0.07) : "transparent"
 
             Text {
                 anchors.centerIn: parent
                 text: "↺"
-                color: rewindMouse.containsMouse ? "#e6cd93" : U.C.textFaint
+                color: rewindMouse.containsMouse ? Theme.textWarmNote : Theme.textFaint
                 font.family: Theme.fontUI
                 font.pixelSize: 12
             }
@@ -324,13 +324,13 @@ ColumnLayout {
             height: 20
             radius: 5
             implicitWidth: copyBtnTxt.implicitWidth + 10
-            color: copyMouse.containsMouse ? "#12ffffff" : "transparent"
+            color: copyMouse.containsMouse ? Theme.alpha(Theme.textWhite, 0.07) : "transparent"
 
             Text {
                 id: copyBtnTxt
                 anchors.centerIn: parent
                 text: "Copy"
-                color: copyMouse.containsMouse ? U.C.textBody : U.C.textFaint
+                color: copyMouse.containsMouse ? Theme.textBody : Theme.textFaint
                 font.family: Theme.fontUI
                 font.pixelSize: 10
             }
