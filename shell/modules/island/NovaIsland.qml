@@ -180,9 +180,33 @@ Rectangle {
     }
 
     function fallbackHeightForTab(tab) {
+        if (tab === "agents") {
+            if (AgentService.selectedSession) return 460;
+            const hasChips = AgentService.sandboxEnabled
+                || AgentService.selectedCustomAgent.length > 0
+                || AgentService.asList(AgentService.extraDirs).length > 0;
+            return hasChips ? 144 : 118;
+        }
+        if (tab === "chat") {
+            const th = ChatService.activeThread;
+            const msgs = (th && Array.isArray(th.messages)) ? th.messages : [];
+            const tid = (th && th.id) ? String(th.id) : "";
+            const streamingThis = ChatService.chatStreaming
+                && (ChatService.streamingThreadId === "" || ChatService.streamingThreadId === tid);
+            const hasNotice = ChatService.chatError.length > 0 || ChatService.memoryNotice.length > 0;
+            const hasVoice = VoiceService.voiceState === "recording" || VoiceService.voiceState === "transcribing";
+            const chrome = hasVoice ? 142 : 118;
+            if (msgs.length === 0 && !streamingThis && !hasNotice && !hasVoice) return chrome;
+            const estFeed = Math.max(
+                140,
+                msgs.length * 76
+                    + (streamingThis ? 120 : 0)
+                    + (hasNotice ? 56 : 0)
+            );
+            return Math.min(460, chrome + estFeed);
+        }
         const cached = root.lastTabSize[tab];
         if (cached && cached.h > 0) return cached.h;
-        if (tab === "agents" || tab === "chat") return 460;
         if (tab === "apps") return 540;
         if (tab === "system") return 370;
         if (tab === "clip") return 470;
