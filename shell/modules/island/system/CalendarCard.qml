@@ -748,6 +748,7 @@ Rectangle {
         // Lazy-loaded Repeat & Special Manager
         Loader {
             id: repeatLoader
+            visible: card.viewMode === "repeat"
             Layout.fillWidth: true
             Layout.fillHeight: true
             active: card.viewMode === "repeat"
