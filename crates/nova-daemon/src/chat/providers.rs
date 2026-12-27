@@ -471,16 +471,24 @@ pub(super) async fn run_gemini_sse(
                 &mut acc_reasoning,
                 &format!("{mark} {}\n", outcome.summary),
             );
-            steps.push(json!({
-                "type": "function_result",
-                "name": call.name,
-                "call_id": call.id,
-                "result": {
+            let result_val = if let Some(img) = outcome.inline_image {
+                json!([
+                    { "type": "text", "text": outcome.response.to_string() },
+                    { "type": "image", "mime_type": img.mime_type, "data": img.base64_data }
+                ])
+            } else {
+                json!({
                     "content": [{
                         "type": "text",
                         "text": outcome.response.to_string(),
                     }]
-                }
+                })
+            };
+            steps.push(json!({
+                "type": "function_result",
+                "name": call.name,
+                "call_id": call.id,
+                "result": result_val,
             }));
         }
     }
@@ -606,10 +614,25 @@ pub(super) async fn run_anthropic_sse(
                 &mut acc_reasoning,
                 &format!("{mark} {}\n", outcome.summary),
             );
+            let content_val = if let Some(img) = outcome.inline_image {
+                json!([
+                    { "type": "text", "text": outcome.response.to_string() },
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": img.mime_type,
+                            "data": img.base64_data,
+                        }
+                    }
+                ])
+            } else {
+                json!(outcome.response.to_string())
+            };
             user_result_blocks.push(json!({
                 "type": "tool_result",
                 "tool_use_id": call.id,
-                "content": outcome.response.to_string(),
+                "content": content_val,
                 "is_error": !ok,
             }));
         }
@@ -826,6 +849,7 @@ pub(super) async fn run_openai_compat_sse(
             "tool_calls": tc_json,
         }));
 
+        let mut pending_images = Vec::new();
         for call in turn.tool_calls {
             let label = call
                 .args
@@ -856,10 +880,36 @@ pub(super) async fn run_openai_compat_sse(
                 &mut acc_reasoning,
                 &format!("{mark} {}\n", outcome.summary),
             );
+            if let Some(img) = outcome.inline_image {
+                pending_images.push(img);
+            }
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": call.id,
                 "content": outcome.response.to_string(),
+            }));
+        }
+        if !pending_images.is_empty() {
+            let labels = pending_images
+                .iter()
+                .map(|i| i.label.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut parts = vec![json!({
+                "type": "text",
+                "text": format!("[Attached screen capture from see_screen: {labels}]"),
+            })];
+            for img in pending_images {
+                parts.push(json!({
+                    "type": "image_url",
+                    "image_url": {
+                        "url": format!("data:{};base64,{}", img.mime_type, img.base64_data),
+                    }
+                }));
+            }
+            messages.push(json!({
+                "role": "user",
+                "content": parts,
             }));
         }
     }

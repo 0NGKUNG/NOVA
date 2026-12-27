@@ -2,19 +2,26 @@ mod hypr;
 mod notch;
 mod notch_actions;
 mod schema;
+mod screen;
 mod system;
 
 #[allow(unused_imports)]
 pub use hypr::{
-    build_hypr_close_lua, build_hypr_close_tab_lua, build_hypr_workspace_lua,
-    compute_free_workspaces, resolve_workspace_target,
+    build_hypr_close_lua, build_hypr_close_tab_lua, build_hypr_float_lua,
+    build_hypr_focus_direction_lua, build_hypr_focus_monitor_lua, build_hypr_focus_window_lua,
+    build_hypr_move_window_lua, build_hypr_move_workspace_to_monitor_lua, build_hypr_swap_lua,
+    build_hypr_workspace_lua, compute_free_workspaces, is_safe_monitor_name, normalize_direction,
+    resolve_workspace_target, summarize_monitors_json,
 };
 #[allow(unused_imports)]
 pub use notch::{normalize_notch_page, notch_context_snapshot, update_notch_context};
+#[allow(unused_imports)]
 pub use schema::{
     live_function_declarations, live_tool_system_hint, LiveFunctionCall, LivePostAction,
-    LiveToolOutcome,
+    LiveToolOutcome, ToolInlineImage,
 };
+#[allow(unused_imports)]
+pub use screen::{build_grim_args, build_grim_geometry, GrimTarget};
 #[allow(unused_imports)]
 pub use system::{build_open_target_url, resolve_project_dir_in_home, resolve_safe_app_binary};
 
@@ -50,6 +57,7 @@ pub fn execute_live_tool(core: &crate::state::AppCore, call: &LiveFunctionCall) 
                 response,
                 post_action: None,
                 summary,
+                inline_image: None,
             }
         }
         "control_notch" => notch::exec_control_notch(call),
@@ -57,9 +65,9 @@ pub fn execute_live_tool(core: &crate::state::AppCore, call: &LiveFunctionCall) 
         "notch_system" | "notch_focus" | "notch_calendar" | "notch_monitor" | "notch_utility" => {
             notch_actions::exec_notch_action_tool(call)
         }
-        "list_workspaces" | "switch_workspace" | "close_window" | "close_tab" => {
-            hypr::exec_hypr_tool(core, call)
-        }
+        "list_workspaces" | "switch_workspace" | "close_window" | "close_tab" | "hypr_window"
+        | "hypr_monitor" => hypr::exec_hypr_tool(core, call),
+        "see_screen" => screen::exec_see_screen(call),
         "start_recording" | "remember_fact" | "forget_memory" | "set_volume" | "open_app"
         | "open_url" | "open_agy_terminal" | "send_agy_prompt" | "media_control"
         | "stop_session" => system::exec_system_tool(core, call),
@@ -67,6 +75,7 @@ pub fn execute_live_tool(core: &crate::state::AppCore, call: &LiveFunctionCall) 
             response: json!({ "ok": false, "error": format!("Unknown tool '{other}'.") }),
             post_action: None,
             summary: format!("Unknown tool {other}"),
+            inline_image: None,
         },
     }
 }
