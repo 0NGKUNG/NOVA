@@ -25,7 +25,7 @@ Item {
 
     signal effortPicked(string effort)
 
-    readonly property var effList: NovaDaemon.asList(gauge.efforts)
+    readonly property var effList: AgentService.asList(gauge.efforts)
     readonly property string activeEffort: gauge.variant === "mini" ? gauge.effort : gauge.currentEffort
     readonly property int stageIndex: {
         const cur = String(gauge.activeEffort || "medium").toLowerCase();

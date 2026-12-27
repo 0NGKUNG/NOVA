@@ -10,15 +10,15 @@ DrawerShell {
     id: effortDrawer
 
     required property var controller
-    readonly property var activeModelObj: NovaDaemon.activeModelObject()
+    readonly property var activeModelObj: AgentService.activeModelObject()
     readonly property var efforts: {
         if (effortDrawer.activeModelObj) {
-            const list = NovaDaemon.asList(effortDrawer.activeModelObj.supportedEfforts);
+            const list = AgentService.asList(effortDrawer.activeModelObj.supportedEfforts);
             if (list.length > 0) return list;
         }
         return ["low", "medium", "high", "xhigh"];
     }
-    readonly property string currentEffort: NovaDaemon.selectedEffort || "medium"
+    readonly property string currentEffort: AgentService.selectedEffort || "medium"
 
     title: "Reasoning Effort"
     hintText: "←→ / 1-4 stage · ↵ apply · Esc"
@@ -32,7 +32,7 @@ DrawerShell {
         if (effortDrawer.efforts.length === 0) return;
         const clamped = Math.max(0, Math.min(effortDrawer.efforts.length - 1, idx));
         const val = String(effortDrawer.efforts[clamped]);
-        NovaDaemon.setEffort(val);
+        AgentService.setEffort(val);
         effortDrawer.controller.showCliToast("Effort: " + U.effortLabel(val));
     }
 
@@ -69,7 +69,7 @@ DrawerShell {
         currentEffort: effortDrawer.currentEffort
         activeVisible: effortDrawer.visible
         onEffortPicked: eff => {
-            NovaDaemon.setEffort(eff);
+            AgentService.setEffort(eff);
             effortDrawer.controller.showCliToast("Effort: " + U.effortLabel(eff));
             effortDrawer.focusDrawer();
         }

@@ -36,7 +36,7 @@ Rectangle {
         const aid = String(strip.sessionApproval.id || "");
         if (!aid || strip.resolvingId === aid) return;
         strip.resolvingId = aid;
-        NovaDaemon.resolveApproval(aid, decision, scope);
+        MissionControlService.resolveApproval(aid, decision, scope);
     }
 
     function _submitQuestionAnswer(answerText) {
@@ -53,7 +53,7 @@ Rectangle {
             return;
         }
         strip.resolvingId = qid;
-        NovaDaemon.resolveQuestion(qid, nextAnswers, false);
+        MissionControlService.resolveQuestion(qid, nextAnswers, false);
         qAnswerInput.text = "";
         strip.controller.focusComposer("");
     }
@@ -63,7 +63,7 @@ Rectangle {
         const qid = String(strip.sessionQuestion.id || "");
         if (!qid || strip.resolvingId === qid) return;
         strip.resolvingId = qid;
-        NovaDaemon.resolveQuestion(qid, [], true);
+        MissionControlService.resolveQuestion(qid, [], true);
         qAnswerInput.text = "";
         strip.controller.focusComposer("");
     }
@@ -323,14 +323,14 @@ Rectangle {
         spacing: 7
 
         readonly property var questionsList: (strip.sessionQuestion && strip.sessionQuestion.questions)
-            ? NovaDaemon.asList(strip.sessionQuestion.questions)
+            ? AgentService.asList(strip.sessionQuestion.questions)
             : []
         readonly property int safeQIndex: qCol.questionsList.length > 0
             ? Math.max(0, Math.min(qCol.questionsList.length - 1, strip.questionIndex))
             : 0
         readonly property var firstQ: qCol.questionsList.length > 0 ? qCol.questionsList[qCol.safeQIndex] : null
         readonly property var optionsList: (qCol.firstQ && qCol.firstQ.options)
-            ? NovaDaemon.asList(qCol.firstQ.options).slice(0, 6)
+            ? AgentService.asList(qCol.firstQ.options).slice(0, 6)
             : []
 
         // Header: icon badge + wrapped question + subtle shortcut hint

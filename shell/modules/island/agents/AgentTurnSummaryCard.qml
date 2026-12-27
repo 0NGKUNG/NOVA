@@ -30,8 +30,8 @@ ColumnLayout {
     signal copyRequested(string text)
 
     readonly property var diffsList: {
-        const td = summary.turnData ? NovaDaemon.asList(summary.turnData.diffs) : [];
-        return td.length > 0 ? td : NovaDaemon.asList(summary.fallbackDiffs);
+        const td = summary.turnData ? AgentService.asList(summary.turnData.diffs) : [];
+        return td.length > 0 ? td : AgentService.asList(summary.fallbackDiffs);
     }
 
     readonly property int totalAdded: {
@@ -45,7 +45,7 @@ ColumnLayout {
         return r;
     }
 
-    readonly property var artifactsList: summary.turnData ? NovaDaemon.asList(summary.turnData.artifacts) : []
+    readonly property var artifactsList: summary.turnData ? AgentService.asList(summary.turnData.artifacts) : []
     readonly property string elapsedLabel: summary.turnData
         ? U.formatElapsed(summary.turnData.startedAt, summary.turnData.completedAt, 0)
         : ""

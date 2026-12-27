@@ -302,7 +302,7 @@ Singleton {
         } else if (item.kind === "calc") {
             if (item.payload) ClipboardService.copyText(String(item.payload));
         } else if (item.kind === "cmd") {
-            if (item.payload === "powersaver") SystemState.togglePowerSaver();
+            if (item.payload === "powersaver") PowerDisplayService.togglePowerSaver();
             else Quickshell.execDetached(item.payload);
         }
     }

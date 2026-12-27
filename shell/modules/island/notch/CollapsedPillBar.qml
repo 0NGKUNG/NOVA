@@ -88,7 +88,7 @@ Item {
             Layout.fillHeight: true
             verticalAlignment: Text.AlignVCenter
             text: {
-                if (bar.showAgentSummary) return NovaDaemon.statusSummary;
+                if (bar.showAgentSummary) return MissionControlService.statusSummary;
                 if (bar.showFocusBadge) return "󱎫 " + FocusService.focusTimeText;
                 return DesktopService.dateText;
             }

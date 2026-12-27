@@ -11,7 +11,7 @@ DrawerShell {
     id: modelDrawer
 
     required property var controller
-    readonly property var modelMenuEntries: NovaDaemon.agyModels
+    readonly property var modelMenuEntries: AgentService.agyModels
     readonly property int selIdx: modelDrawer.controller.modelSelectedIndex
     readonly property int focusZone: modelDrawer.controller.modelFocusZone
 
@@ -23,15 +23,15 @@ DrawerShell {
         return null;
     }
     readonly property var orchCfg: modelDrawer.orchModelObj ? modelDrawer.orchModelObj.orchestrator : null
-    readonly property var plannersList: modelDrawer.orchCfg ? NovaDaemon.asList(modelDrawer.orchCfg.planners) : []
-    readonly property var executorsList: modelDrawer.orchCfg ? NovaDaemon.asList(modelDrawer.orchCfg.executors) : []
+    readonly property var plannersList: modelDrawer.orchCfg ? AgentService.asList(modelDrawer.orchCfg.planners) : []
+    readonly property var executorsList: modelDrawer.orchCfg ? AgentService.asList(modelDrawer.orchCfg.executors) : []
 
     readonly property var activePlannerParsed: U.parseRoleSlug(
-        NovaDaemon.selectedPlanner || (modelDrawer.orchCfg ? modelDrawer.orchCfg.defaultPlanner : ""),
+        AgentService.selectedPlanner || (modelDrawer.orchCfg ? modelDrawer.orchCfg.defaultPlanner : ""),
         modelDrawer.plannersList
     )
     readonly property var activeExecutorParsed: U.parseRoleSlug(
-        NovaDaemon.selectedExecutor || (modelDrawer.orchCfg ? modelDrawer.orchCfg.defaultExecutor : ""),
+        AgentService.selectedExecutor || (modelDrawer.orchCfg ? modelDrawer.orchCfg.defaultExecutor : ""),
         modelDrawer.executorsList
     )
 
@@ -44,8 +44,8 @@ DrawerShell {
     }
 
     function ensureOrchSelected() {
-        if (modelDrawer.orchModelObj && NovaDaemon.selectedModelId !== modelDrawer.orchModelObj.id) {
-            NovaDaemon.selectModel(modelDrawer.orchModelObj.id);
+        if (modelDrawer.orchModelObj && AgentService.selectedModelId !== modelDrawer.orchModelObj.id) {
+            AgentService.selectModel(modelDrawer.orchModelObj.id);
         }
     }
 
@@ -67,22 +67,22 @@ DrawerShell {
             : Math.max(0, Math.min(list.length - 1, curIdx + delta));
         if (nextIdx === curIdx) return;
         const next = list[nextIdx];
-        const kept = NovaDaemon.savedRoleEffort(next);
-        NovaDaemon.setOrchestratorRole(role, next.id + (kept ? ("-" + kept) : ""));
+        const kept = AgentService.savedRoleEffort(next);
+        AgentService.setOrchestratorRole(role, next.id + (kept ? ("-" + kept) : ""));
     }
 
     function stepRoleEffort(role, delta, wrap) {
         modelDrawer.ensureOrchSelected();
         const parsed = role === "planner" ? modelDrawer.activePlannerParsed : modelDrawer.activeExecutorParsed;
         if (!parsed.roleObj) return;
-        const effs = NovaDaemon.asList(parsed.roleObj.supportedEfforts);
+        const effs = AgentService.asList(parsed.roleObj.supportedEfforts);
         if (effs.length === 0) return;
         const curIdx = Math.max(0, effs.indexOf(parsed.effort));
         const nextIdx = wrap
             ? (curIdx + delta + effs.length) % effs.length
             : Math.max(0, Math.min(effs.length - 1, curIdx + delta));
         if (nextIdx === curIdx) return;
-        NovaDaemon.setOrchestratorRole(role, parsed.roleObj.id + "-" + String(effs[nextIdx]));
+        AgentService.setOrchestratorRole(role, parsed.roleObj.id + "-" + String(effs[nextIdx]));
     }
 
     onSelIdxChanged: {
@@ -112,7 +112,7 @@ DrawerShell {
             const nextIdx = Math.max(0, Math.min(entries.length - 1, curIdx + delta));
             if (nextIdx !== curIdx) {
                 modelDrawer.controller.modelSelectedIndex = nextIdx;
-                NovaDaemon.selectModel(entries[nextIdx].id);
+                AgentService.selectModel(entries[nextIdx].id);
                 modelDrawer.controller.modelFocusZone = entries[nextIdx].orchestrator ? 1 : 0;
             }
             event.accepted = true;
@@ -138,14 +138,14 @@ DrawerShell {
                 else if (z === 3) modelDrawer.stepRoleModel("executor", delta, false);
                 else if (z === 4) modelDrawer.stepRoleEffort("executor", delta, false);
             } else if (curModel) {
-                const effs = NovaDaemon.asList(curModel.supportedEfforts);
+                const effs = AgentService.asList(curModel.supportedEfforts);
                 if (effs.length > 0) {
-                    const activeEff = NovaDaemon.selectedEffort || String(curModel.defaultEffort || effs[0]);
+                    const activeEff = AgentService.selectedEffort || String(curModel.defaultEffort || effs[0]);
                     const eIdx = Math.max(0, effs.indexOf(activeEff));
                     const nextEIdx = Math.max(0, Math.min(effs.length - 1, eIdx + delta));
                     if (nextEIdx !== eIdx) {
-                        NovaDaemon.selectModel(curModel.id);
-                        NovaDaemon.setEffort(String(effs[nextEIdx]));
+                        AgentService.selectModel(curModel.id);
+                        AgentService.setEffort(String(effs[nextEIdx]));
                     }
                 }
             }
@@ -160,16 +160,16 @@ DrawerShell {
                 const isExec = modelDrawer.focusZone === 3 || modelDrawer.focusZone === 4;
                 const role = isExec ? "executor" : "planner";
                 const parsed = isExec ? modelDrawer.activeExecutorParsed : modelDrawer.activePlannerParsed;
-                const effs = parsed.roleObj ? NovaDaemon.asList(parsed.roleObj.supportedEfforts) : [];
+                const effs = parsed.roleObj ? AgentService.asList(parsed.roleObj.supportedEfforts) : [];
                 if (targetIdx < effs.length) {
                     modelDrawer.ensureOrchSelected();
-                    NovaDaemon.setOrchestratorRole(role, parsed.roleObj.id + "-" + String(effs[targetIdx]));
+                    AgentService.setOrchestratorRole(role, parsed.roleObj.id + "-" + String(effs[targetIdx]));
                 }
             } else if (curModel) {
-                const effs = NovaDaemon.asList(curModel.supportedEfforts);
+                const effs = AgentService.asList(curModel.supportedEfforts);
                 if (targetIdx < effs.length) {
-                    NovaDaemon.selectModel(curModel.id);
-                    NovaDaemon.setEffort(String(effs[targetIdx]));
+                    AgentService.selectModel(curModel.id);
+                    AgentService.setEffort(String(effs[targetIdx]));
                 }
             }
             event.accepted = true;
@@ -178,7 +178,7 @@ DrawerShell {
 
         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             if (curModel) {
-                NovaDaemon.selectModel(curModel.id);
+                AgentService.selectModel(curModel.id);
                 modelDrawer.controller.showCliToast("Model: " + (curModel.name || curModel.id));
             }
             modelDrawer.controller.closePopover();
@@ -202,12 +202,12 @@ DrawerShell {
             id: mRow
             required property var modelData
             required property int index
-            readonly property bool activeModel: NovaDaemon.selectedModelId === mRow.modelData.id
+            readonly property bool activeModel: AgentService.selectedModelId === mRow.modelData.id
             readonly property bool kbSelected: index === modelDrawer.selIdx
-            readonly property var efforts: NovaDaemon.asList(mRow.modelData.supportedEfforts)
+            readonly property var efforts: AgentService.asList(mRow.modelData.supportedEfforts)
             readonly property string curEff: mRow.activeModel
-                ? (NovaDaemon.selectedEffort || NovaDaemon.effortForModel(mRow.modelData))
-                : NovaDaemon.effortForModel(mRow.modelData)
+                ? (AgentService.selectedEffort || AgentService.effortForModel(mRow.modelData))
+                : AgentService.effortForModel(mRow.modelData)
 
             width: modelList.width
             height: 34
@@ -223,7 +223,7 @@ DrawerShell {
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
                     modelDrawer.controller.modelSelectedIndex = mRow.index;
-                    NovaDaemon.selectModel(mRow.modelData.id);
+                    AgentService.selectModel(mRow.modelData.id);
                     modelDrawer.controller.modelFocusZone = mRow.modelData.orchestrator ? 1 : 0;
                     if (!mRow.modelData.orchestrator) modelDrawer.controller.closePopover();
                     else modelDrawer.focusDrawer();
@@ -283,8 +283,8 @@ DrawerShell {
                     onEffortPicked: eff => {
                         modelDrawer.controller.modelFocusZone = 0;
                         modelDrawer.controller.modelSelectedIndex = mRow.index;
-                        NovaDaemon.selectModel(mRow.modelData.id);
-                        NovaDaemon.setEffort(eff);
+                        AgentService.selectModel(mRow.modelData.id);
+                        AgentService.setEffort(eff);
                         modelDrawer.controller.showCliToast((mRow.modelData.name || mRow.modelData.id) + " · " + U.effortLabel(eff));
                         modelDrawer.focusDrawer();
                     }
@@ -301,7 +301,7 @@ DrawerShell {
                         modelFocused: mRow.kbSelected && modelDrawer.focusZone === 1
                         effortFocused: mRow.kbSelected && modelDrawer.focusZone === 2
                         currentEffort: modelDrawer.activePlannerParsed.effort
-                        segments: Math.max(3, (modelDrawer.activePlannerParsed.roleObj ? NovaDaemon.asList(modelDrawer.activePlannerParsed.roleObj.supportedEfforts).length : 4))
+                        segments: Math.max(3, (modelDrawer.activePlannerParsed.roleObj ? AgentService.asList(modelDrawer.activePlannerParsed.roleObj.supportedEfforts).length : 4))
                         onModelClicked: {
                             modelDrawer.controller.modelSelectedIndex = mRow.index;
                             modelDrawer.controller.modelFocusZone = 1;
@@ -329,7 +329,7 @@ DrawerShell {
                         modelFocused: mRow.kbSelected && modelDrawer.focusZone === 3
                         effortFocused: mRow.kbSelected && modelDrawer.focusZone === 4
                         currentEffort: modelDrawer.activeExecutorParsed.effort
-                        segments: Math.max(3, (modelDrawer.activeExecutorParsed.roleObj ? NovaDaemon.asList(modelDrawer.activeExecutorParsed.roleObj.supportedEfforts).length : 4))
+                        segments: Math.max(3, (modelDrawer.activeExecutorParsed.roleObj ? AgentService.asList(modelDrawer.activeExecutorParsed.roleObj.supportedEfforts).length : 4))
                         onModelClicked: {
                             modelDrawer.controller.modelSelectedIndex = mRow.index;
                             modelDrawer.controller.modelFocusZone = 3;

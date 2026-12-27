@@ -118,7 +118,7 @@ Singleton {
     }
 
     function ensureRunning() {
-        if (!SystemState.fullscreenActive && !sysmonProc.running) {
+        if (!DesktopService.fullscreenActive && !sysmonProc.running) {
             sysmonProc.running = true;
         }
         if (!root.activeOpen) idleStopTimer.restart();
@@ -127,12 +127,12 @@ Singleton {
     property bool _procReady: false
 
     function sendQuick() {
-        if (!sysmonProc.running || !root._procReady || SystemState.fullscreenActive) return;
+        if (!sysmonProc.running || !root._procReady || DesktopService.fullscreenActive) return;
         sysmonProc.write("QUICK\n");
     }
 
     function requestFullSample(forceGpu) {
-        if (SystemState.fullscreenActive) return;
+        if (DesktopService.fullscreenActive) return;
         if (!sysmonProc.running) {
             sysmonProc.running = true;
             return;
@@ -342,7 +342,7 @@ Singleton {
         interval: 320
         repeat: false
         onTriggered: {
-            if (SystemState.fullscreenActive || !sysmonProc.running) return;
+            if (DesktopService.fullscreenActive || !sysmonProc.running) return;
             if (root.activeOpen && !root.paused) root.requestFullSample(true);
             else root.sendQuick();
         }
@@ -353,7 +353,7 @@ Singleton {
         id: quickTimer
         interval: 2000
         repeat: true
-        running: !root.activeOpen && !SystemState.fullscreenActive && sysmonProc.running
+        running: !root.activeOpen && !DesktopService.fullscreenActive && sysmonProc.running
         onTriggered: root.sendQuick()
     }
 
@@ -375,7 +375,7 @@ Singleton {
         id: sampleTimer
         interval: root.sampleIntervalMs
         repeat: true
-        running: root.activeOpen && !root.paused && !SystemState.fullscreenActive && sysmonProc.running
+        running: root.activeOpen && !root.paused && !DesktopService.fullscreenActive && sysmonProc.running
         onTriggered: {
             if (!root.listMoving) root.requestFullSample(false);
         }
@@ -400,9 +400,9 @@ Singleton {
     }
 
     Connections {
-        target: SystemState
+        target: DesktopService
         function onFullscreenActiveChanged() {
-            if (SystemState.fullscreenActive) {
+            if (DesktopService.fullscreenActive) {
                 warmupTimer.stop();
                 if (sysmonProc.running) {
                     sysmonProc.write("QUIT\n");

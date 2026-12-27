@@ -29,7 +29,7 @@ Singleton {
 
     readonly property bool playing: !!(activePlayer && activePlayer.isPlaying)
     property bool _pauseLatch: false
-    readonly property bool wanted: !root._pauseLatch && playing && !SystemState.fullscreenActive && (!IslandState.open || IslandState.activeTab === "system")
+    readonly property bool wanted: !root._pauseLatch && playing && !DesktopService.fullscreenActive && (!IslandState.open || IslandState.activeTab === "system")
 
     Timer {
         id: pauseLatchTimer
@@ -125,7 +125,7 @@ Singleton {
             vizRestartTimer.stop();
             root._restartAttempts = 0;
             if (vizProc.running) vizProc.running = false;
-            if ((!IslandState.open || IslandState.activeTab === "system") && !SystemState.fullscreenActive && root.activePlayer !== null && root.meltScale > 0.005) {
+            if ((!IslandState.open || IslandState.activeTab === "system") && !DesktopService.fullscreenActive && root.activePlayer !== null && root.meltScale > 0.005) {
                 meltAnim.from = root.meltScale;
                 meltAnim.restart();
             } else {

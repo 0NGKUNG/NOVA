@@ -22,11 +22,11 @@ ColumnLayout {
 
     function refresh(q) {
         fileDrawer.loading = true;
-        NovaDaemon.searchWorkspaceFiles(q, res => {
+        AgentService.searchWorkspaceFiles(q, res => {
             if (!fileDrawer || !fileDrawer._alive) return;
             fileDrawer.loading = false;
             if (res && res.ok) {
-                fileDrawer.files = NovaDaemon.asList(res.files);
+                fileDrawer.files = AgentService.asList(res.files);
             } else {
                 fileDrawer.files = [];
             }

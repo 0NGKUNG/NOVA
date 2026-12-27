@@ -178,6 +178,6 @@ Item {
 
     // Helper exposed so AgentsTab can inspect active file picker items cleanly
     function filePickerItems() {
-        return (panel.effectiveView === "file" && viewLoader.item) ? NovaDaemon.asList(viewLoader.item.files) : [];
+        return (panel.effectiveView === "file" && viewLoader.item) ? AgentService.asList(viewLoader.item.files) : [];
     }
 }

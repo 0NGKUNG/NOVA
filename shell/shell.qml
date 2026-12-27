@@ -50,7 +50,7 @@ ShellRoot {
         }
     }
 
-    readonly property bool islandWanted: Config.enableBuiltinIsland && (!SystemState.fullscreenActive || IslandState.open)
+    readonly property bool islandWanted: Config.enableBuiltinIsland && (!DesktopService.fullscreenActive || IslandState.open)
     property bool islandMounted: true
 
     Component.onCompleted: {

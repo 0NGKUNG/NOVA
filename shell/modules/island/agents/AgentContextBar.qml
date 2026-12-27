@@ -15,7 +15,7 @@ Rectangle {
     property bool projectOpen: false
     property string toastText: ""
 
-    readonly property var sessionsList: NovaDaemon.asList(NovaDaemon.workspaceSessions)
+    readonly property var sessionsList: AgentService.asList(AgentService.workspaceSessions)
     readonly property int sessionCount: sessionsList.length
     readonly property int slotNew: 1 + sessionCount
     readonly property int slotHistory: 2 + sessionCount
@@ -100,7 +100,7 @@ Rectangle {
                 }
 
                 Text {
-                    text: U.basename(NovaDaemon.effectiveWorkspacePath)
+                    text: U.basename(AgentService.effectiveWorkspacePath)
                     color: Theme.textPrimary
                     font.family: Theme.fontUI
                     font.pixelSize: 12
@@ -169,7 +169,7 @@ Rectangle {
                         required property var modelData
                         required property int index
 
-                        readonly property bool isSelected: !NovaDaemon.isNewAgentChat
+                        readonly property bool isSelected: !AgentService.isNewAgentChat
                             && !!bar.controller.session
                             && bar.controller.session.conversationId === chatTab.modelData.conversationId
                         readonly property bool kbFocused: bar.barFocused && bar.barFocusIndex === (1 + chatTab.index)
@@ -266,7 +266,7 @@ Rectangle {
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: mouse => {
                                         mouse.accepted = true;
-                                        NovaDaemon.closeAgentSessionTab(chatTab.modelData.conversationId);
+                                        AgentService.closeAgentSessionTab(chatTab.modelData.conversationId);
                                     }
                                 }
                             }
@@ -278,7 +278,7 @@ Rectangle {
                 Rectangle {
                     id: newChatBtn
                     readonly property bool kbFocused: bar.barFocused && bar.barFocusIndex === bar.slotNew
-                    readonly property bool isNewActive: NovaDaemon.isNewAgentChat || !bar.controller.session
+                    readonly property bool isNewActive: AgentService.isNewAgentChat || !bar.controller.session
                     width: 24
                     height: 24
                     radius: 6

@@ -9,10 +9,10 @@ import "."
 Singleton {
     id: root
 
-    readonly property bool hasUrgentPrompt: NovaDaemon.urgentApproval !== null || NovaDaemon.urgentQuestion !== null
+    readonly property bool hasUrgentPrompt: MissionControlService.urgentApproval !== null || MissionControlService.urgentQuestion !== null
     readonly property bool urgentFocusActive: !IslandState.open
-        && NovaDaemon.urgentApproval === null
-        && NovaDaemon.urgentQuestion !== null
+        && MissionControlService.urgentApproval === null
+        && MissionControlService.urgentQuestion !== null
         && IslandState.questionFocused
 
     property string savedPreApprovalAddr: ""
@@ -70,14 +70,14 @@ Singleton {
     }
 
     Connections {
-        target: NovaDaemon
+        target: MissionControlService
         function onUrgentApprovalChanged() { root.handleUrgentPromptChanged(); }
         function onUrgentQuestionChanged() { root.handleUrgentPromptChanged(); }
     }
 
     function handleUrgentPromptChanged() {
-        const appr = NovaDaemon.urgentApproval;
-        const ques = NovaDaemon.urgentQuestion;
+        const appr = MissionControlService.urgentApproval;
+        const ques = MissionControlService.urgentQuestion;
         const nextKey = appr !== null
             ? ("a:" + String(appr.id || ""))
             : (ques !== null ? ("q:" + String(ques.id || "")) : "");
@@ -115,7 +115,7 @@ Singleton {
         if (!req) return null;
         const cid = String(req.conversationId || "");
         if (!cid) return null;
-        const list = NovaDaemon.sessions || [];
+        const list = MissionControlService.sessions || [];
         for (let i = 0; i < list.length; i++) {
             const s = list[i];
             if (s && (s.conversationId === cid || s.cliConversationId === cid)) return s;
@@ -230,8 +230,8 @@ Singleton {
             root.savedPreApprovalAddr = "";
             root.savedPreApprovalWsId = 0;
             IslandState.questionFocused = false;
-            if (req.workspacePath) NovaDaemon.selectWorkspace(req.workspacePath);
-            NovaDaemon.selectAgentSession(req.conversationId);
+            if (req.workspacePath) AgentService.selectWorkspace(req.workspacePath);
+            AgentService.selectAgentSession(req.conversationId);
             IslandState.openMode("agents");
             return;
         }
@@ -241,8 +241,8 @@ Singleton {
         root._postApprovalMode = "goto";
         IslandState.questionFocused = false;
         if (IslandState.open) IslandState.close();
-        if (isQuestion) NovaDaemon.resolveQuestion(req.id, [], false, true);
-        else NovaDaemon.resolveApproval(req.id, "ask", null);
+        if (isQuestion) MissionControlService.resolveQuestion(req.id, [], false, true);
+        else MissionControlService.resolveApproval(req.id, "ask", null);
         postApprovalFocusTimer.restart();
     }
 
@@ -254,17 +254,17 @@ Singleton {
             root._postApprovalMode = "restore";
             postApprovalFocusTimer.restart();
         }
-        NovaDaemon.resolveQuestion(req.id, answers, skipped, false);
+        MissionControlService.resolveQuestion(req.id, answers, skipped, false);
     }
 
     function approveRequest(req) {
         if (!req) return;
-        NovaDaemon.resolveApproval(req.id, "allow", null);
+        MissionControlService.resolveApproval(req.id, "allow", null);
     }
 
     function denyRequest(req) {
         if (!req) return;
-        NovaDaemon.resolveApproval(req.id, "deny", null);
+        MissionControlService.resolveApproval(req.id, "deny", null);
     }
 
     function goToApprovalSource(req) { _goToPromptSource(req, false); }
@@ -273,8 +273,8 @@ Singleton {
     function skipQuestion(req) { _resolveQuestionDone(req, [], true); }
 
     function focusQuestionCard() {
-        if (IslandState.open || SystemState.fullscreenActive) return;
-        if (NovaDaemon.urgentApproval !== null || NovaDaemon.urgentQuestion === null) return;
+        if (IslandState.open || DesktopService.fullscreenActive) return;
+        if (MissionControlService.urgentApproval !== null || MissionControlService.urgentQuestion === null) return;
         if (!IslandState.questionFocused) {
             const liveTl = HyprlandService.currentActiveToplevel();
             const liveAddr = HyprlandService.addressOfToplevel(liveTl);
@@ -303,15 +303,15 @@ Singleton {
     }
 
     function handlePromptAction(action) {
-        if (IslandState.open || SystemState.fullscreenActive) return "hidden";
-        const appr = NovaDaemon.urgentApproval;
+        if (IslandState.open || DesktopService.fullscreenActive) return "hidden";
+        const appr = MissionControlService.urgentApproval;
         if (appr !== null) {
             if (action === "accept") { root.approveRequest(appr); return "approved"; }
             if (action === "reject") { root.denyRequest(appr); return "denied"; }
             if (action === "source") { root.goToApprovalSource(appr); return "source"; }
             return "unknown";
         }
-        const ques = NovaDaemon.urgentQuestion;
+        const ques = MissionControlService.urgentQuestion;
         if (ques !== null) {
             if (action === "accept") { root.focusQuestionCard(); return "focused"; }
             if (action === "reject") { root.skipQuestion(ques); return "skipped"; }

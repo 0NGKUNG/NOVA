@@ -17,8 +17,8 @@ QtObject {
     }
 
     function buildCalendarSummary(limit) {
-        const items = NovaDaemon.calendarItems || [];
-        const today = NovaDaemon.todayDateString();
+        const items = CalendarService.calendarItems || [];
+        const today = CalendarService.todayDateString();
         const out = [];
         for (let i = 0; i < items.length && out.length < limit; i++) {
             const it = items[i];
@@ -52,7 +52,7 @@ QtObject {
             };
         }
         if (page === "agents") {
-            const list = NovaDaemon.sessions || [];
+            const list = MissionControlService.sessions || [];
             const sessions = [];
             for (let i = 0; i < list.length && sessions.length < 8; i++) {
                 const s = list[i];
@@ -65,11 +65,11 @@ QtObject {
                     bgRunning: !!s.bgRunning
                 });
             }
-            const apprs = (NovaDaemon.pendingApprovals || []).slice(0, 5).map(a => ({
+            const apprs = (MissionControlService.pendingApprovals || []).slice(0, 5).map(a => ({
                 tool: String((a && a.toolName) || "Tool"),
                 workspace: String((a && a.workspaceName) || "")
             }));
-            const qs = (NovaDaemon.pendingQuestions || []).slice(0, 5).map(q => {
+            const qs = (MissionControlService.pendingQuestions || []).slice(0, 5).map(q => {
                 const q0 = (q && Array.isArray(q.questions) && q.questions.length > 0) ? q.questions[0] : null;
                 return {
                     workspace: String((q && q.workspaceName) || ""),
@@ -77,25 +77,25 @@ QtObject {
                 };
             });
             return {
-                activeSessionCount: NovaDaemon.activeSessionCount,
+                activeSessionCount: MissionControlService.activeSessionCount,
                 sessions: sessions,
                 pendingApprovals: apprs,
                 pendingQuestions: qs
             };
         }
         if (page === "chat") {
-            const th = NovaDaemon.activeThread;
+            const th = ChatService.activeThread;
             const msgs = (th && Array.isArray(th.messages)) ? th.messages : [];
             const tail = msgs.slice(Math.max(0, msgs.length - 6)).map(m => ({
                 role: String((m && m.role) || ""),
                 content: root.clipText((m && m.content) || "", 240)
             }));
             return {
-                provider: String(NovaDaemon.chatProvider || ""),
-                streaming: !!NovaDaemon.chatStreaming,
-                voiceState: String(NovaDaemon.voiceState || "idle"),
-                voiceLiveModel: String(NovaDaemon.voiceLiveModelName || ""),
-                threadCount: (NovaDaemon.chatThreads || []).length,
+                provider: String(ChatService.chatProvider || ""),
+                streaming: !!ChatService.chatStreaming,
+                voiceState: String(VoiceService.voiceState || "idle"),
+                voiceLiveModel: String(VoiceService.voiceLiveModelName || ""),
+                threadCount: (ChatService.chatThreads || []).length,
                 activeThreadTitle: root.clipText(th ? th.title : "", 80),
                 activeThreadModel: th && th.model ? String(th.model) : null,
                 recentMessages: tail
@@ -115,23 +115,23 @@ QtObject {
             }
             const pl = MediaViz.activePlayer;
             return {
-                time: String(SystemState.timeText || ""),
-                date: String(SystemState.dateText || ""),
-                keyboardLayout: String(SystemState.keyboardLayout || ""),
-                batteryPercent: SystemState.batteryPercent,
-                batteryCharging: !!SystemState.batteryCharging,
-                powerSaverActive: !!SystemState.powerSaverActive,
-                volumePercent: SystemState.volumePercent,
-                audioMuted: !!SystemState.audioMuted,
-                micMuted: !!SystemState.micMuted,
-                brightnessPercent: SystemState.brightnessPercent,
-                wifiEnabled: !!SystemState.wifiEnabled,
-                wifiSsid: String(SystemState.wifiSsid || ""),
-                btEnabled: !!SystemState.btEnabled,
-                btConnectedName: String(SystemState.btConnectedName || ""),
-                nightLightEnabled: !!SystemState.nightLightEnabled,
-                stayAwakeEnabled: !!SystemState.stayAwakeEnabled,
-                displayCastMode: String(SystemState.displayCastMode || ""),
+                time: String(DesktopService.timeText || ""),
+                date: String(DesktopService.dateText || ""),
+                keyboardLayout: String(DesktopService.keyboardLayout || ""),
+                batteryPercent: PowerDisplayService.batteryPercent,
+                batteryCharging: !!PowerDisplayService.batteryCharging,
+                powerSaverActive: !!PowerDisplayService.powerSaverActive,
+                volumePercent: AudioService.volumePercent,
+                audioMuted: !!AudioService.audioMuted,
+                micMuted: !!AudioService.micMuted,
+                brightnessPercent: PowerDisplayService.brightnessPercent,
+                wifiEnabled: !!NetworkService.wifiEnabled,
+                wifiSsid: String(NetworkService.wifiSsid || ""),
+                btEnabled: !!BluetoothService.btEnabled,
+                btConnectedName: String(BluetoothService.btConnectedName || ""),
+                nightLightEnabled: !!PowerDisplayService.nightLightEnabled,
+                stayAwakeEnabled: !!PowerDisplayService.stayAwakeEnabled,
+                displayCastMode: String(PowerDisplayService.displayCastMode || ""),
                 dnd: !!NotifService.dnd,
                 notifCount: NotifService.count,
                 notifications: notifs,
@@ -174,11 +174,11 @@ QtObject {
         }
         if (page === "focus") {
             return {
-                mode: String(NovaDaemon.focusMode || "focus"),
-                running: !!NovaDaemon.focusRunning,
-                remainingText: String(NovaDaemon.focusTimeText || ""),
-                remainingSec: NovaDaemon.focusRemainingSec,
-                totalSec: NovaDaemon.focusTotalSec,
+                mode: String(FocusService.focusMode || "focus"),
+                running: !!FocusService.focusRunning,
+                remainingText: String(FocusService.focusTimeText || ""),
+                remainingSec: FocusService.focusRemainingSec,
+                totalSec: FocusService.focusTotalSec,
                 tasks: root.buildCalendarSummary(12)
             };
         }
@@ -247,7 +247,7 @@ QtObject {
 
         function osd(kind: string): string {
             if (kind === "brightness") {
-                SystemState.triggerBrightnessOsd();
+                PowerDisplayService.triggerBrightnessOsd();
             } else {
                 IslandState.showTransient(kind, 1400);
             }
@@ -270,7 +270,7 @@ QtObject {
 
         function prompt(action: string): string {
             if (action === "accept") {
-                if (!IslandState.open && !SystemState.fullscreenActive && PromptController.hasUrgentPrompt) {
+                if (!IslandState.open && !DesktopService.fullscreenActive && PromptController.hasUrgentPrompt) {
                     return PromptController.handlePromptAction(action);
                 }
                 return focus();

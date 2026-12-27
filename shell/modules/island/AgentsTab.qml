@@ -15,7 +15,7 @@ import "agents/AgentThemeUtils.js" as U
 Item {
     id: root
 
-    property var session: NovaDaemon.selectedSession
+    property var session: AgentService.selectedSession
     property bool showSteps: false
     property int barFocusIndex: 0
     property string activePopover: ""
@@ -61,7 +61,7 @@ Item {
     }
 
     readonly property var sessionApproval: {
-        const list = NovaDaemon.asList(NovaDaemon.pendingApprovals);
+        const list = AgentService.asList(MissionControlService.pendingApprovals);
         if (list.length === 0) return null;
         if (!root.session) return null;
         for (let i = 0; i < list.length; i++) {
@@ -73,7 +73,7 @@ Item {
 
     readonly property var sessionQuestion: {
         if (root.sessionApproval) return null;
-        const list = NovaDaemon.asList(NovaDaemon.pendingQuestions);
+        const list = AgentService.asList(MissionControlService.pendingQuestions);
         if (list.length === 0) return null;
         if (!root.session) return null;
         for (let i = 0; i < list.length; i++) {
@@ -83,24 +83,24 @@ Item {
         return null;
     }
 
-    readonly property var activeModelObj: NovaDaemon.activeModelObject()
+    readonly property var activeModelObj: AgentService.activeModelObject()
     readonly property string activeModelLabel: root.activeModelObj
         ? String(root.activeModelObj.name || root.activeModelObj.id || "Model")
-        : (NovaDaemon.selectedModelId || "Model")
-    readonly property var activeModelEfforts: root.activeModelObj ? NovaDaemon.asList(root.activeModelObj.supportedEfforts) : []
+        : (AgentService.selectedModelId || "Model")
+    readonly property var activeModelEfforts: root.activeModelObj ? AgentService.asList(root.activeModelObj.supportedEfforts) : []
     readonly property bool isOrchestratorActive: !!(root.activeModelObj && root.activeModelObj.orchestrator)
 
     readonly property string activePermissionLabel: {
-        const perms = NovaDaemon.asList(NovaDaemon.agyPermissions);
+        const perms = AgentService.asList(AgentService.agyPermissions);
         for (let i = 0; i < perms.length; i++) {
-            if (perms[i] && perms[i].id === NovaDaemon.selectedPermission) {
+            if (perms[i] && perms[i].id === AgentService.selectedPermission) {
                 return String(perms[i].label || perms[i].id);
             }
         }
         return "Auto";
     }
 
-    readonly property var allSlashItems: SlashCatalog.buildSlashItems(NovaDaemon.agyCommands)
+    readonly property var allSlashItems: SlashCatalog.buildSlashItems(AgentService.agyCommands)
     readonly property var filteredSlashItems: SlashCatalog.filterSlashItems(root.allSlashItems, root.slashFilter)
 
     implicitWidth: root.preferredWidth
@@ -121,12 +121,12 @@ Item {
             out.push(s);
         };
         if (root.session) {
-            const turns = NovaDaemon.asList(root.session.turns);
+            const turns = AgentService.asList(root.session.turns);
             for (let i = 0; i < turns.length; i++) {
                 if (turns[i] && turns[i].userPrompt) add(turns[i].userPrompt);
             }
         }
-        const saved = NovaDaemon.asList(NovaDaemon.promptHistory);
+        const saved = AgentService.asList(AgentService.promptHistory);
         for (let i = 0; i < saved.length; i++) add(saved[i]);
         return out;
     }
@@ -157,15 +157,15 @@ Item {
         root.slashMenuOpen = false;
         root.fileMenuOpen = false;
         if (kind === "model") {
-            const list = NovaDaemon.agyModels;
+            const list = AgentService.agyModels;
             let idx = 0;
             for (let i = 0; i < list.length; i++) {
-                if (list[i] && list[i].id === NovaDaemon.selectedModelId) { idx = i; break; }
+                if (list[i] && list[i].id === AgentService.selectedModelId) { idx = i; break; }
             }
             root.modelSelectedIndex = idx;
             root.modelFocusZone = (list[idx] && list[idx].orchestrator) ? 1 : 0;
         } else if (kind === "usage") {
-            NovaDaemon.refreshAgyUsage(false);
+            AgyAuthUsageService.refreshAgyUsage(false);
         }
         root.activePopover = kind;
         IslandState.navZone = "content";
@@ -201,7 +201,7 @@ Item {
     }
 
     function startNewChat() {
-        NovaDaemon.startNewAgentChat();
+        AgentService.startNewAgentChat();
         root.closePopover();
         root.utilityPayload = null;
         root.pendingImages = [];
@@ -210,7 +210,7 @@ Item {
     }
 
     function selectChatById(convId) {
-        NovaDaemon.selectAgentSession(convId);
+        AgentService.selectAgentSession(convId);
         root.closePopover();
         Qt.callLater(() => {
             feedView.scrollToBottom();
@@ -219,7 +219,7 @@ Item {
     }
 
     function removePendingImage(idx) {
-        const cur = NovaDaemon.asList(root.pendingImages);
+        const cur = AgentService.asList(root.pendingImages);
         const next = [];
         for (let i = 0; i < cur.length; i++) {
             if (i !== idx) next.push(cur[i]);
@@ -228,9 +228,9 @@ Item {
     }
 
     function handlePaste(inputItem) {
-        NovaDaemon.pasteClipboardImage(res => {
+        AgentService.pasteClipboardImage(res => {
             if (res && res.ok && res.dataUrl) {
-                const cur = NovaDaemon.asList(root.pendingImages);
+                const cur = AgentService.asList(root.pendingImages);
                 if (cur.length >= 8) {
                     root.showCliToast("Max 8 images attached");
                     return;
@@ -255,7 +255,7 @@ Item {
 
     function revertDiff(filePath) {
         if (!root.session || !filePath) return;
-        NovaDaemon.revertSessionDiff(String(root.session.conversationId || ""), String(filePath), res => {
+        AgentService.revertSessionDiff(String(root.session.conversationId || ""), String(filePath), res => {
             if (res && res.ok) root.showCliToast(res.message || ("Reverted " + U.basename(filePath)));
             else root.showCliToast((res && res.error) ? String(res.error) : "Could not revert file");
         });
@@ -265,7 +265,7 @@ Item {
         const clean = String(cmd || "").trim();
         if (!clean) return;
         root.utilityPayload = { kind: "shell", title: clean, loading: true, text: "", stderr: "", exitCode: 0, durationMs: 0, timedOut: false };
-        NovaDaemon.execWorkspaceCommand(clean, res => {
+        AgentService.execWorkspaceCommand(clean, res => {
             if (res && res.ok && res.result) {
                 const r = res.result;
                 root.utilityPayload = {
@@ -297,7 +297,7 @@ Item {
         const clean = String(question || "").trim();
         if (!clean) return;
         root.utilityPayload = { kind: "btw", title: clean, loading: true, text: "", stderr: "" };
-        NovaDaemon.askBtw(clean, res => {
+        AgentService.askBtw(clean, res => {
             if (res && res.ok) {
                 root.utilityPayload = { kind: "btw", title: clean, loading: false, text: String(res.answer || ""), stderr: "" };
             } else {
@@ -317,7 +317,7 @@ Item {
         if (id === "effort") {
             if (arg) {
                 const norm = arg.toLowerCase() === "med" ? "medium" : arg.toLowerCase();
-                NovaDaemon.setEffort(norm);
+                AgentService.setEffort(norm);
                 root.showCliToast("Effort: " + U.effortLabel(norm));
                 root.focusComposer("");
                 return;
@@ -328,13 +328,13 @@ Item {
         if (id === "usage") { root.openPopover("usage"); return; }
         if (id === "logout") {
             root.openPopover("usage");
-            NovaDaemon.logoutAgyAccount(res => {
+            AgyAuthUsageService.logoutAgyAccount(res => {
                 root.showCliToast(res && res.ok ? "Signed out of AGY" : ((res && res.error) || "Logout failed"));
             });
             return;
         }
         if (id === "login") {
-            NovaDaemon.startAgyLogin(res => {
+            AgyAuthUsageService.startAgyLogin(res => {
                 if (res && res.status === "completed") root.showCliToast("Signed in");
                 else if (res && res.error) root.showCliToast(String(res.error));
             });
@@ -343,7 +343,7 @@ Item {
         if (id === "projects") {
             if (arg && (arg.indexOf("/") === 0 || arg.indexOf("~") === 0)) {
                 const expanded = arg.replace(/^~(?=$|\/)/, Quickshell.env("HOME") || "/tmp");
-                NovaDaemon.addWorkspace(expanded);
+                AgentService.addWorkspace(expanded);
                 root.showCliToast("Project: " + U.basename(expanded));
                 root.focusComposer("");
                 return;
@@ -365,7 +365,7 @@ Item {
         if (id === "rename") {
             if (arg && root.session) {
                 const cid = String(root.session.cliConversationId || root.session.conversationId || "");
-                NovaDaemon.updateSessionMeta(cid, arg, null, () => root.showCliToast("Renamed"));
+                AgentService.updateSessionMeta(cid, arg, null, () => root.showCliToast("Renamed"));
                 root.focusComposer("");
                 return;
             }
@@ -375,7 +375,7 @@ Item {
         if (id === "add-dir") {
             if (arg) {
                 const expanded = arg.replace(/^~(?=$|\/)/, Quickshell.env("HOME") || "/tmp");
-                if (NovaDaemon.addExtraDir(expanded)) root.showCliToast("Added dir: " + U.basename(expanded));
+                if (AgentService.addExtraDir(expanded)) root.showCliToast("Added dir: " + U.basename(expanded));
                 root.focusComposer("");
                 return;
             }
@@ -384,13 +384,13 @@ Item {
         }
         if (id === "agents") { root.openPopover("agents"); return; }
         if (id === "sandbox") {
-            const on = NovaDaemon.toggleSandbox();
+            const on = AgentService.toggleSandbox();
             root.showCliToast("Sandbox " + (on ? "ON" : "OFF"));
             root.focusComposer("");
             return;
         }
         if (id === "permissions") {
-            NovaDaemon.cyclePermission();
+            AgentService.cyclePermission();
             root.showCliToast("Mode → " + root.activePermissionLabel);
             root.focusComposer("");
             return;
@@ -405,7 +405,7 @@ Item {
         if (id === "clear") { root.startNewChat(); return; }
         if (id === "fork") {
             if (root.session) {
-                NovaDaemon.forkPastAgySession(root.session.cliConversationId || root.session.conversationId, root.session.workspacePath);
+                AgentService.forkPastAgySession(root.session.cliConversationId || root.session.conversationId, root.session.workspacePath);
                 root.showCliToast("Forked chat");
             }
             root.focusComposer("");
@@ -428,27 +428,27 @@ Item {
         }
         if (id === "stop") {
             if (root.session && root.isSessionLive) {
-                NovaDaemon.stopSession(root.session.conversationId);
+                AgentService.stopSession(root.session.conversationId);
                 root.showCliToast("Stopping agent…");
             }
             root.focusComposer("");
             return;
         }
         if (id === "close") {
-            if (root.session) NovaDaemon.closeAgentSessionTab(root.session.conversationId);
+            if (root.session) AgentService.closeAgentSessionTab(root.session.conversationId);
             root.focusComposer("");
             return;
         }
         // Fallback: dispatch live AGY daemon command/skill directly
         const cmdPrompt = "/" + String(item.id || "") + (arg ? (" " + arg) : "");
-        NovaDaemon.sendAgentPrompt(cmdPrompt);
+        AgentService.sendAgentPrompt(cmdPrompt);
         root.focusComposer("");
     }
 
     function submitComposer() {
         const raw = composerDock.inputText;
         const trimmed = raw.trim();
-        if (!trimmed && NovaDaemon.asList(root.pendingImages).length === 0) return;
+        if (!trimmed && AgentService.asList(root.pendingImages).length === 0) return;
 
         // Inline shell execution (!cmd)
         if (trimmed.indexOf("!") === 0 && trimmed.length > 1) {
@@ -477,14 +477,14 @@ Item {
             }
         }
 
-        const imgs = NovaDaemon.asList(root.pendingImages).slice();
+        const imgs = AgentService.asList(root.pendingImages).slice();
         root.pendingImages = [];
         root.historyCursor = -1;
         root.historyDraft = "";
         root.setComposerText("");
         root.slashMenuOpen = false;
         root.fileMenuOpen = false;
-        NovaDaemon.sendAgentPrompt(trimmed || "(see attached image)", imgs.length > 0 ? { images: imgs } : undefined);
+        AgentService.sendAgentPrompt(trimmed || "(see attached image)", imgs.length > 0 ? { images: imgs } : undefined);
         Qt.callLater(() => feedView.scrollToBottom());
     }
 
@@ -530,7 +530,7 @@ Item {
             if (idx === 0) { root.openPopover("project"); return; }
             if (idx === contextBar.slotNew) { root.startNewChat(); return; }
             if (idx === contextBar.slotHistory) { root.openPopover("resume"); return; }
-            const sessions = NovaDaemon.asList(NovaDaemon.workspaceSessions);
+            const sessions = AgentService.asList(AgentService.workspaceSessions);
             const sIdx = idx - 1;
             if (sIdx >= 0 && sIdx < sessions.length) {
                 root.selectChatById(sessions[sIdx].conversationId);
@@ -559,7 +559,7 @@ Item {
         if ((event.modifiers & Qt.ControlModifier) && !(event.modifiers & Qt.AltModifier)) {
             const aIdx = event.key - Qt.Key_1;
             if (aIdx >= 0 && aIdx < 9) {
-                const sessions = NovaDaemon.asList(NovaDaemon.workspaceSessions);
+                const sessions = AgentService.asList(AgentService.workspaceSessions);
                 if (aIdx < sessions.length) root.selectChatById(sessions[aIdx].conversationId);
                 event.accepted = true;
                 return;
@@ -582,14 +582,14 @@ Item {
             }
             if (event.key === Qt.Key_W) {
                 if (root.session) {
-                    NovaDaemon.closeAgentSessionTab(root.session.conversationId);
+                    AgentService.closeAgentSessionTab(root.session.conversationId);
                     root.showCliToast("Closed chat");
                 }
                 event.accepted = true;
                 return;
             }
             if (event.key === Qt.Key_C && root.session && root.isSessionLive && (!inputItem || inputItem.selectedText.length === 0)) {
-                NovaDaemon.stopSession(root.session.conversationId);
+                AgentService.stopSession(root.session.conversationId);
                 root.showCliToast("Stopping agent…");
                 event.accepted = true;
                 return;
@@ -620,11 +620,11 @@ Item {
                 return;
             }
             if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
-                const sessions = NovaDaemon.asList(NovaDaemon.workspaceSessions);
+                const sessions = AgentService.asList(AgentService.workspaceSessions);
                 if (sessions.length > 0) {
                     const delta = event.key === Qt.Key_Right ? 1 : -1;
                     let cur = -1;
-                    if (!NovaDaemon.isNewAgentChat && root.session) {
+                    if (!AgentService.isNewAgentChat && root.session) {
                         for (let i = 0; i < sessions.length; i++) {
                             if (sessions[i] && sessions[i].conversationId === root.session.conversationId) {
                                 cur = i;
@@ -686,7 +686,7 @@ Item {
 
         // Shift+Tab cycles permission mode
         if (event.key === Qt.Key_Backtab || (event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier))) {
-            NovaDaemon.cyclePermission();
+            AgentService.cyclePermission();
             root.showCliToast("Mode → " + root.activePermissionLabel);
             event.accepted = true;
             return;
@@ -750,9 +750,9 @@ Item {
         // Quick approval hotkeys when composer empty
         if (root.sessionApproval && inputItem && inputItem.text.length === 0) {
             const aid = root.sessionApproval.id;
-            if (event.key === Qt.Key_Y) { NovaDaemon.resolveApproval(aid, "allow", null); event.accepted = true; return; }
-            if (event.key === Qt.Key_A) { NovaDaemon.resolveApproval(aid, "allow", "session"); event.accepted = true; return; }
-            if (event.key === Qt.Key_N) { NovaDaemon.resolveApproval(aid, "deny", null); event.accepted = true; return; }
+            if (event.key === Qt.Key_Y) { MissionControlService.resolveApproval(aid, "allow", null); event.accepted = true; return; }
+            if (event.key === Qt.Key_A) { MissionControlService.resolveApproval(aid, "allow", "session"); event.accepted = true; return; }
+            if (event.key === Qt.Key_N) { MissionControlService.resolveApproval(aid, "deny", null); event.accepted = true; return; }
         }
 
         // Enter sends (Shift+Enter inserts newline)
@@ -783,9 +783,9 @@ Item {
             root.openPopover("model");
             if (parts.length >= 2) {
                 const idx = parseInt(parts[1], 10);
-                if (!isNaN(idx) && idx >= 0 && idx < NovaDaemon.agyModels.length) {
+                if (!isNaN(idx) && idx >= 0 && idx < AgentService.agyModels.length) {
                     root.modelSelectedIndex = idx;
-                    NovaDaemon.selectModel(NovaDaemon.agyModels[idx].id);
+                    AgentService.selectModel(AgentService.agyModels[idx].id);
                 }
             }
             if (parts.length >= 3) {
@@ -796,7 +796,7 @@ Item {
         }
         if (spec === "effort") { root.openPopover("effort"); return; }
         if (spec.indexOf("effort:") === 0) {
-            NovaDaemon.setEffort(spec.slice(7));
+            AgentService.setEffort(spec.slice(7));
             root.openPopover("effort");
             return;
         }
@@ -819,9 +819,9 @@ Item {
             return;
         }
         if (spec === "restore_orch") {
-            for (let i = 0; i < NovaDaemon.agyModels.length; i++) {
-                if (NovaDaemon.agyModels[i] && NovaDaemon.agyModels[i].orchestrator) {
-                    NovaDaemon.selectModel(NovaDaemon.agyModels[i].id);
+            for (let i = 0; i < AgentService.agyModels.length; i++) {
+                if (AgentService.agyModels[i] && AgentService.agyModels[i].orchestrator) {
+                    AgentService.selectModel(AgentService.agyModels[i].id);
                     break;
                 }
             }
@@ -830,7 +830,7 @@ Item {
         }
         if (spec === "new") { root.startNewChat(); return; }
         if (spec === "restore_session") {
-            NovaDaemon.isNewAgentChat = false;
+            AgentService.isNewAgentChat = false;
             root.closePopover();
             Qt.callLater(() => feedView.scrollToBottom());
         }
@@ -846,7 +846,7 @@ Item {
         function onInitialQueryChanged() { root.applyInitialQuery(); }
         function onOpenSerialChanged() {
             if (IslandState.activeTab === "agents") {
-                if ((Date.now() - NovaDaemon._lastUsageFetchMs) > 45000) NovaDaemon.refreshAgyUsage(false);
+                if ((Date.now() - AgyAuthUsageService._lastUsageFetchMs) > 45000) AgyAuthUsageService.refreshAgyUsage(false);
                 if (root.activePopover === "") Qt.callLater(() => root.focusComposer(""));
                 else Qt.callLater(() => popovers.focusActiveModal());
                 Qt.callLater(() => feedView.scrollToBottom());

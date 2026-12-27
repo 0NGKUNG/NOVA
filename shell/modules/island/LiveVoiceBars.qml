@@ -32,7 +32,7 @@ Item {
                 id: slot
                 required property int index
                 readonly property real norm: {
-                    const arr = NovaDaemon.voiceLiveBands;
+                    const arr = VoiceService.voiceLiveBands;
                     if (!arr || arr.length === 0) return 0.0;
                     const srcIdx = (lv.barCount === arr.length)
                         ? index

@@ -10,7 +10,7 @@ Item {
     required property var controller
     readonly property var filteredSessions: {
         const q = searchShell.filterText.trim().toLowerCase();
-        const all = NovaDaemon.asList(NovaDaemon.pastAgySessions);
+        const all = AgentService.asList(AgentService.pastAgySessions);
         if (!q) return all;
         const out = [];
         for (let i = 0; i < all.length; i++) {
@@ -24,7 +24,7 @@ Item {
 
     implicitHeight: Math.min(286, searchShell.implicitHeight)
 
-    Component.onCompleted: NovaDaemon.refreshPastAgySessions()
+    Component.onCompleted: AgentService.refreshPastAgySessions()
 
     function focusModal() {
         searchShell.focusInput();
@@ -35,7 +35,7 @@ Item {
         const s = resumeDrawer.filteredSessions[idx];
         const ctrl = resumeDrawer.controller;
         ctrl.showCliToast("Resuming…");
-        NovaDaemon.openPastAgySession(s.sessionId, s.cwd || NovaDaemon.effectiveWorkspacePath, s.title || "", res => {
+        AgentService.openPastAgySession(s.sessionId, s.cwd || AgentService.effectiveWorkspacePath, s.title || "", res => {
             if (res && res.ok) ctrl.showCliToast("Resumed chat");
             else ctrl.showCliToast((res && res.error) ? String(res.error) : "Could not resume chat");
         });
@@ -46,9 +46,9 @@ Item {
         id: searchShell
         anchors.fill: parent
         title: "Resume Conversation"
-        hintText: NovaDaemon.pastSessionsLoading ? "Loading..." : "↑↓ · ↵ resume · Esc"
+        hintText: AgentService.pastSessionsLoading ? "Loading..." : "↑↓ · ↵ resume · Esc"
         placeholderText: "Search past AGY chats..."
-        emptyText: NovaDaemon.pastSessionsLoading ? "Loading conversations..." : "No matching conversations"
+        emptyText: AgentService.pastSessionsLoading ? "Loading conversations..." : "No matching conversations"
         model: resumeDrawer.filteredSessions
         rowHeight: 36
         maxListHeight: 202
@@ -134,8 +134,8 @@ Item {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            NovaDaemon.updateSessionMeta(hRow.modelData.sessionId, null, !hRow.isPinned, () => {
-                                NovaDaemon.refreshPastAgySessions();
+                            AgentService.updateSessionMeta(hRow.modelData.sessionId, null, !hRow.isPinned, () => {
+                                AgentService.refreshPastAgySessions();
                             });
                         }
                     }
@@ -160,7 +160,7 @@ Item {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            NovaDaemon.forkPastAgySession(hRow.modelData.sessionId, hRow.modelData.cwd || NovaDaemon.effectiveWorkspacePath);
+                            AgentService.forkPastAgySession(hRow.modelData.sessionId, hRow.modelData.cwd || AgentService.effectiveWorkspacePath);
                             resumeDrawer.controller.showCliToast("Forked chat");
                             resumeDrawer.controller.closePopover();
                         }
@@ -186,7 +186,7 @@ Item {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            NovaDaemon.deletePastAgySession(hRow.modelData.sessionId);
+                            AgentService.deletePastAgySession(hRow.modelData.sessionId);
                             resumeDrawer.controller.showCliToast("Deleted chat");
                         }
                     }

@@ -19,7 +19,7 @@ Item {
 
     readonly property var diffsList: U.dedupeDiffs(diffDrawer.session)
     readonly property string conversationId: diffDrawer.session ? String(diffDrawer.session.conversationId || "") : ""
-    readonly property string workspacePath: diffDrawer.session ? String(diffDrawer.session.workspacePath || NovaDaemon.effectiveWorkspacePath) : NovaDaemon.effectiveWorkspacePath
+    readonly property string workspacePath: diffDrawer.session ? String(diffDrawer.session.workspacePath || AgentService.effectiveWorkspacePath) : AgentService.effectiveWorkspacePath
     readonly property var activeDiff: (diffDrawer.diffsList.length > 0 && diffDrawer.selectedIndex >= 0 && diffDrawer.selectedIndex < diffDrawer.diffsList.length)
         ? diffDrawer.diffsList[diffDrawer.selectedIndex]
         : null
@@ -33,7 +33,7 @@ Item {
     function revertActive() {
         if (!diffDrawer.activeDiff || diffDrawer.activeDiff.reverted || !diffDrawer.conversationId) return;
         const fp = String(diffDrawer.activeDiff.filePath || "");
-        NovaDaemon.revertSessionDiff(diffDrawer.conversationId, fp, res => {
+        AgentService.revertSessionDiff(diffDrawer.conversationId, fp, res => {
             if (!diffDrawer || !diffDrawer._alive) return;
             if (res && res.ok) diffDrawer.controller.showCliToast(res.message || ("Reverted " + U.basename(fp)));
             else diffDrawer.controller.showCliToast((res && res.error) ? String(res.error) : "Could not revert");
@@ -42,7 +42,7 @@ Item {
 
     function openActive() {
         if (!diffDrawer.activeDiff) return;
-        NovaDaemon.openInEditor(String(diffDrawer.activeDiff.filePath || ""), Number(diffDrawer.activeDiff.startLine || 0), res => {
+        AgentService.openInEditor(String(diffDrawer.activeDiff.filePath || ""), Number(diffDrawer.activeDiff.startLine || 0), res => {
             if (!diffDrawer || !diffDrawer._alive) return;
             if (res && res.ok) diffDrawer.controller.showCliToast("Opened in editor");
         });

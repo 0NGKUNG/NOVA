@@ -165,8 +165,8 @@ Rectangle {
             Text {
                 Layout.fillWidth: true
                 text: card.session
-                    ? (card.turnsCount + (card.turnsCount === 1 ? " turn" : " turns") + " · " + U.basename(card.session.workspacePath || NovaDaemon.effectiveWorkspacePath))
-                    : U.basename(NovaDaemon.effectiveWorkspacePath)
+                    ? (card.turnsCount + (card.turnsCount === 1 ? " turn" : " turns") + " · " + U.basename(card.session.workspacePath || AgentService.effectiveWorkspacePath))
+                    : U.basename(AgentService.effectiveWorkspacePath)
                 color: Theme.textMetaSubtle
                 font.family: Theme.fontUI
                 font.pixelSize: 10
