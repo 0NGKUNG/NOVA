@@ -128,7 +128,7 @@ Singleton {
     function updateAgyCliSettings(payload, onDone) { AgentService.updateAgyCliSettings(payload, onDone); }
     function controlAgyRemote(action, name, sessionScoped, onDone) { AgentService.controlAgyRemote(action, name, sessionScoped, onDone); }
     function refreshPastAgySessions() { AgentService.refreshPastAgySessions(); }
-    function openPastAgySession(sessionId, workspacePath, title) { AgentService.openPastAgySession(sessionId, workspacePath, title); }
+    function openPastAgySession(sessionId, workspacePath, title, onDone) { AgentService.openPastAgySession(sessionId, workspacePath, title, onDone); }
     function forkPastAgySession(sessionId, workspacePath) { AgentService.forkPastAgySession(sessionId, workspacePath); }
     function deletePastAgySession(sessionId) { AgentService.deletePastAgySession(sessionId); }
     function stopSession(conversationId) { AgentService.stopSession(conversationId); }

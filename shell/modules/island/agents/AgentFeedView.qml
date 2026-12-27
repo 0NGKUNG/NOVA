@@ -12,6 +12,8 @@ Item {
     property var session: null
     property bool showSteps: false
     property string _syncedConvId: ""
+    property var _turnCache: []
+    property var _turnSigs: []
     property bool _pendingBottomSnap: true
 
     signal rewindRequested(int turnIndex)
@@ -25,6 +27,9 @@ Item {
         const ph = String(feed.session.phase || "").toLowerCase();
         return st === "active" || st === "waiting_approval" || ph === "thinking" || ph === "working";
     }
+    readonly property string sessionModelName: String((feed.session && feed.session.modelName) || "")
+    readonly property string latestFallbackOutput: String((feed.session && feed.session.latestOutput) || "").trim()
+    readonly property string latestFallbackThinking: String((feed.session && feed.session.latestThinking) || "").trim()
 
     readonly property var normalizedTurns: {
         if (!feed.session) return [];
@@ -64,36 +69,95 @@ Item {
         threshold: 48
     }
 
+    function _turnSignature(t, cid, idx) {
+        if (!t) return cid + ":" + idx + ":null";
+        const diffs = NovaDaemon.asList(t.diffs);
+        let revertedCount = 0;
+        for (let d = 0; d < diffs.length; d++) {
+            if (diffs[d] && diffs[d].reverted) revertedCount++;
+        }
+        const fgs = NovaDaemon.asList(t.focusGroups);
+        let lastFgInfo = "0:0:0:0::0:0";
+        if (fgs.length > 0) {
+            const lg = fgs[fgs.length - 1];
+            const steps = lg ? NovaDaemon.asList(lg.steps) : [];
+            const thLen = (lg && lg.thinking) ? String(lg.thinking).length : 0;
+            const preLen = (lg && lg.preText) ? String(lg.preText).length : 0;
+            let lsStatus = "";
+            let lsDetLen = 0;
+            let lsDiffLen = 0;
+            if (steps.length > 0) {
+                const ls = steps[steps.length - 1];
+                lsStatus = ls ? String(ls.status || "") : "";
+                lsDetLen = (ls && ls.detail) ? String(ls.detail).length : 0;
+                lsDiffLen = (ls && ls.unifiedDiff) ? String(ls.unifiedDiff).length : 0;
+            }
+            lastFgInfo = steps.length + ":" + thLen + ":" + preLen + ":" + lsStatus + ":" + lsDetLen + ":" + lsDiffLen;
+        }
+        return [
+            String(t.id || (cid + "-t-" + idx)),
+            t.userPrompt ? String(t.userPrompt).length : 0,
+            t.assistantOutput ? String(t.assistantOutput).length : 0,
+            t.thinking ? String(t.thinking).length : 0,
+            String(t.completedAt || ""),
+            t.isActive ? "1" : "0",
+            diffs.length,
+            revertedCount,
+            NovaDaemon.asList(t.artifacts).length,
+            NovaDaemon.asList(t.questionExchanges).length,
+            NovaDaemon.asList(t.planSteps).length,
+            fgs.length,
+            lastFgInfo
+        ].join("|");
+    }
+
     function syncTurnModel() {
         const cid = feed.conversationId;
         const list = feed.normalizedTurns;
         if (cid !== feed._syncedConvId) {
             turnModel.clear();
+            feed._turnCache = [];
+            feed._turnSigs = [];
             feed._syncedConvId = cid;
         }
+        const nextCache = feed._turnCache.slice();
+        const nextSigs = feed._turnSigs.slice();
         const common = Math.min(turnModel.count, list.length);
         for (let i = 0; i < common; i++) {
             const t = list[i];
             const key = String((t && t.id) || (cid + "-t-" + i));
+            const sig = feed._turnSignature(t, cid, i);
             const row = turnModel.get(i);
             if (row.turnKey !== key) turnModel.setProperty(i, "turnKey", key);
             if (row.turnIdx !== i) turnModel.setProperty(i, "turnIdx", i);
+            if (sig !== nextSigs[i] || !nextCache[i]) {
+                nextCache[i] = t;
+                nextSigs[i] = sig;
+                turnModel.setProperty(i, "turnRev", (row.turnRev || 0) + 1);
+            }
         }
         for (let i = turnModel.count; i < list.length; i++) {
             const t = list[i];
+            nextCache[i] = t;
+            nextSigs[i] = feed._turnSignature(t, cid, i);
             turnModel.append({
                 turnKey: String((t && t.id) || (cid + "-t-" + i)),
-                turnIdx: i
+                turnIdx: i,
+                turnRev: 1
             });
         }
         while (turnModel.count > list.length) {
             turnModel.remove(turnModel.count - 1);
         }
+        if (nextCache.length > list.length) nextCache.length = list.length;
+        if (nextSigs.length > list.length) nextSigs.length = list.length;
+        feed._turnCache = nextCache;
+        feed._turnSigs = nextSigs;
     }
 
-    function turnByIndex(idx) {
-        const list = feed.normalizedTurns;
-        return (idx >= 0 && idx < list.length) ? list[idx] : null;
+    function cachedTurn(idx, rev) {
+        void rev;
+        return (idx >= 0 && idx < feed._turnCache.length) ? feed._turnCache[idx] : null;
     }
 
     function jumpToBottom() {
@@ -136,7 +200,7 @@ Item {
 
     Timer {
         id: scrollTimer
-        interval: 40
+        interval: 16
         onTriggered: {
             if (feed._pendingBottomSnap) sticky.jumpToBottom();
         }
@@ -180,8 +244,8 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         model: turnModel
 
-        onContentHeightChanged: if (feed._pendingBottomSnap) sticky.jumpToBottom()
-        onHeightChanged: if (feed._pendingBottomSnap) sticky.jumpToBottom()
+        onContentHeightChanged: if (feed._pendingBottomSnap && !scrollTimer.running) scrollTimer.restart()
+        onHeightChanged: if (feed._pendingBottomSnap && !scrollTimer.running) scrollTimer.restart()
         onMovementStarted: {
             feed._pendingBottomSnap = false;
             snapWindowTimer.stop();
@@ -194,14 +258,15 @@ Item {
             id: turnBlock
             required property string turnKey
             required property int turnIdx
+            required property int turnRev
 
-            readonly property var turnData: feed.turnByIndex(turnBlock.turnIdx)
-            readonly property bool isLatest: turnBlock.turnIdx === (feed.normalizedTurns.length - 1)
+            readonly property var turnData: feed.cachedTurn(turnBlock.turnIdx, turnBlock.turnRev)
+            readonly property bool isLatest: turnBlock.turnIdx === (turnModel.count - 1)
             readonly property bool isLiveTurn: turnBlock.isLatest && feed.isSessionLive
             readonly property string promptText: String((turnBlock.turnData && turnBlock.turnData.userPrompt) || "").trim()
             readonly property string assistantMd: {
                 if (turnBlock.turnData && turnBlock.turnData.assistantOutput) return String(turnBlock.turnData.assistantOutput).trim();
-                if (turnBlock.isLatest && feed.session && feed.session.latestOutput) return String(feed.session.latestOutput).trim();
+                if (turnBlock.isLatest && feed.latestFallbackOutput) return feed.latestFallbackOutput;
                 return "";
             }
 
@@ -243,14 +308,14 @@ Item {
                 id: procBlock
                 visible: procBlock.hasContent
                 Layout.fillWidth: true
-                session: feed.session
+                session: turnBlock.isLatest ? feed.session : null
                 turnData: turnBlock.turnData
                 isLive: turnBlock.isLiveTurn
                 isLatest: turnBlock.isLatest
                 showSteps: feed.showSteps
                 workspacePath: feed.workspacePath
                 fallbackFocusGroups: (turnBlock.isLatest && feed.session) ? NovaDaemon.asList(feed.session.focusGroups) : []
-                fallbackThinking: (turnBlock.isLatest && feed.session && feed.session.latestThinking) ? String(feed.session.latestThinking) : ""
+                fallbackThinking: turnBlock.isLatest ? feed.latestFallbackThinking : ""
             }
 
             // 3. Rich Markdown assistant reply
@@ -267,7 +332,7 @@ Item {
                 Layout.fillWidth: true
                 turnData: turnBlock.turnData
                 fallbackDiffs: (turnBlock.isLatest && feed.session) ? NovaDaemon.asList(feed.session.diffs) : []
-                fallbackModelName: (feed.session && feed.session.modelName) ? String(feed.session.modelName) : ""
+                fallbackModelName: feed.sessionModelName
                 assistantOutput: turnBlock.assistantMd
                 turnIndex: turnBlock.turnIdx
                 hasProcessAbove: procBlock.hasContent

@@ -24,6 +24,23 @@ Singleton {
         return (v && typeof v.length === "number") ? v : [];
     }
 
+    function upsertSession(sess) {
+        if (!sess || !sess.conversationId) return;
+        const cid = String(sess.conversationId);
+        const next = root.sessions.slice();
+        let replaced = false;
+        for (let i = 0; i < next.length; i++) {
+            const cur = next[i];
+            if (cur && (String(cur.conversationId || "") === cid || (sess.cliConversationId && String(cur.cliConversationId || "") === String(sess.cliConversationId)))) {
+                next[i] = sess;
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) next.unshift(sess);
+        root.sessions = next;
+    }
+
     readonly property int activeSessionCount: {
         let count = 0;
         for (let i = 0; i < sessions.length; i++) {

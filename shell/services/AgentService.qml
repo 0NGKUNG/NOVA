@@ -833,8 +833,11 @@ Singleton {
         });
     }
 
-    function openPastAgySession(sessionId, workspacePath, title) {
-        if (!sessionId) return;
+    function openPastAgySession(sessionId, workspacePath, title, onDone) {
+        if (!sessionId) {
+            if (onDone) onDone({ ok: false, error: "Session ID is required" });
+            return;
+        }
         const body = {
             provider: "agy",
             sessionId: sessionId,
@@ -846,6 +849,7 @@ Singleton {
             delete copy[sessionId];
             if (res && res.session && res.session.conversationId) {
                 delete copy[res.session.conversationId];
+                MissionControlService.upsertSession(res.session);
                 root.activeWorkspacePath = res.session.workspacePath || body.workspacePath;
                 root.isNewAgentChat = false;
                 root.selectedSessionId = String(res.session.conversationId);
@@ -853,8 +857,11 @@ Singleton {
             root.hiddenSessionIds = copy;
             root._saveHiddenSessionIds();
             root.agentError = "";
+            if (onDone) onDone({ ok: true, session: res ? res.session : null });
         }, err => {
-            root.agentError = err || "Could not open past session";
+            const msg = err || "Could not open past session";
+            root.agentError = msg;
+            if (onDone) onDone({ ok: false, error: msg });
         });
     }
 

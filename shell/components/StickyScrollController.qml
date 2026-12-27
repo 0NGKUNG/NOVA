@@ -7,6 +7,7 @@ QtObject {
     property var flickable: null
     property bool pinnedToBottom: true
     property int threshold: 36
+    property bool _jumping: false
 
     function maxContentY() {
         if (!ctrl.flickable) return 0;
@@ -23,9 +24,22 @@ QtObject {
     }
 
     function jumpToBottom() {
-        if (!ctrl.flickable) return;
-        ctrl.pinnedToBottom = true;
-        ctrl.flickable.contentY = ctrl.maxContentY();
+        if (!ctrl.flickable || ctrl._jumping) return;
+        ctrl._jumping = true;
+        try {
+            ctrl.pinnedToBottom = true;
+            if (typeof ctrl.flickable.positionViewAtEnd === "function") {
+                ctrl.flickable.positionViewAtEnd();
+                const maxY = ctrl.maxContentY();
+                if (ctrl.flickable.contentY < maxY) {
+                    ctrl.flickable.contentY = maxY;
+                }
+            } else {
+                ctrl.flickable.contentY = ctrl.maxContentY();
+            }
+        } finally {
+            ctrl._jumping = false;
+        }
     }
 
     function followIfPinned() {
