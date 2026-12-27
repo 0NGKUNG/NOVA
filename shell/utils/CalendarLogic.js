@@ -1,10 +1,21 @@
 .pragma library
 
-// Pure stateless calendar math, quick-add NLP parser, slot metadata codec,
-// O(N) date-index builder, and connected-component timeline overlap layout.
+// Pure stateless calendar math matching nova-daemon's exact schema:
+// - Repeating items use `slots: [{ days: [0..6 Sun=0], start, end, note: JSON({from,until,skip,archived}) }]`
+// - Special dates use `tag: "special"`, `date: "2000-MM-DD"`, `note: "YYYY"`, `title: "emote | title"`
+// - O(N) pre-indexed month lookup & connected-component overlap timeline layout.
 
 var SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-var WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+var FULL_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+var SHORT_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+var WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+function toList(v) {
+    if (!v || typeof v === "string" || typeof v.length !== "number") return [];
+    var out = [];
+    for (var i = 0; i < v.length; i++) out.push(v[i]);
+    return out;
+}
 
 function pad2(n) {
     var v = Math.floor(Number(n || 0));
@@ -33,27 +44,37 @@ function isValidDateKey(raw) {
 }
 
 function parseDateKey(key) {
-    var s = String(key || "").trim();
-    var m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (!m) return new Date();
-    return new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10));
+    var parts = String(key || "").split("-");
+    var y = parseInt(parts[0], 10) || new Date().getFullYear();
+    var m = parseInt(parts[1], 10) || 1;
+    var d = parseInt(parts[2], 10) || 1;
+    return new Date(y, m - 1, d);
 }
 
-function buildMonthCells(year, month0) {
-    var first = new Date(year, month0, 1);
-    var startOffset = (first.getDay() + 6) % 7; // Monday = 0
-    var startDate = new Date(year, month0, 1 - startOffset);
+function buildMonthCells(year, monthIndex) {
+    var firstDow = new Date(year, monthIndex, 1).getDay();
+    var leading = (firstDow + 6) % 7; // Monday start
+    var daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+    // Center 4-week months (e.g. Feb 2027) with 1 row before & 1 after
+    if (leading + daysInMonth <= 28) leading += 7;
+    var prevMonthDays = new Date(year, monthIndex, 0).getDate();
+
     var cells = [];
-    for (var i = 0; i < 42; i++) {
-        var dt = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + i);
-        cells.push({
-            key: formatDateKey(dt.getFullYear(), dt.getMonth(), dt.getDate()),
-            day: dt.getDate(),
-            month: dt.getMonth(),
-            year: dt.getFullYear(),
-            inMonth: dt.getMonth() === month0 && dt.getFullYear() === year,
-            weekday: (dt.getDay() + 6) % 7
-        });
+    for (var i = leading - 1; i >= 0; i--) {
+        var pm = monthIndex === 0 ? 11 : monthIndex - 1;
+        var py = monthIndex === 0 ? year - 1 : year;
+        var d = prevMonthDays - i;
+        cells.push({ day: d, key: formatDateKey(py, pm, d), muted: true });
+    }
+    for (var day = 1; day <= daysInMonth; day++) {
+        cells.push({ day: day, key: formatDateKey(year, monthIndex, day), muted: false });
+    }
+    var nextD = 1;
+    while (cells.length < 42) {
+        var nm = monthIndex === 11 ? 0 : monthIndex + 1;
+        var ny = monthIndex === 11 ? year + 1 : year;
+        cells.push({ day: nextD, key: formatDateKey(ny, nm, nextD), muted: true });
+        nextD++;
     }
     return cells;
 }
@@ -76,152 +97,292 @@ function findWeekIndex(rows, dateKey) {
     return 0;
 }
 
-function timeToMinutes(raw) {
+function timeSortMinutes(raw) {
     var s = String(raw || "").trim();
     var m = s.match(/^(\d{1,2}):(\d{2})$/);
-    if (!m) return -1;
+    if (!m) return 24 * 60 + 1;
     var h = parseInt(m[1], 10);
     var mi = parseInt(m[2], 10);
-    if (h < 0 || h > 23 || mi < 0 || mi > 59) return -1;
+    if (isNaN(h) || isNaN(mi) || h < 0 || h > 23 || mi < 0 || mi > 59) return 24 * 60 + 1;
     return h * 60 + mi;
 }
 
-function normalizeTimeToken(raw) {
-    var s = String(raw || "").trim().toLowerCase().replace(/\./g, ":");
-    var m = s.match(/^(\d{1,2})(?::(\d{2}))?(am|pm)?$/);
-    if (!m) return "";
-    var h = parseInt(m[1], 10);
-    var mi = m[2] !== undefined ? parseInt(m[2], 10) : 0;
-    var ap = m[3] || "";
-    if (ap === "pm" && h < 12) h += 12;
-    if (ap === "am" && h === 12) h = 0;
-    if (h < 0 || h > 23 || mi < 0 || mi > 59) return "";
-    return pad2(h) + ":" + pad2(mi);
+function formatTimeSpan(start, end) {
+    var st = String(start || "").trim();
+    var en = String(end || "").trim();
+    if (st && en) return st + "–" + en;
+    return st;
 }
 
-function decodeSlotMeta(note) {
-    var s = String(note || "");
-    if (s.indexOf("{\"__nova\":") !== 0) {
-        return { text: s, from: "", until: "", archived: false, skip: [] };
+function formatNowLabel(totalMin) {
+    var h = Math.floor(totalMin / 60) % 24;
+    var m = totalMin % 60;
+    return pad2(h) + ":" + pad2(m);
+}
+
+// Persists optional repeat bounds (from/until/skip/archived) inside slot.note
+function slotMeta(item, slot) {
+    var meta = { from: "", until: "", skip: [], archived: false };
+    if (slot && typeof slot.note === "string") {
+        var raw = slot.note.trim();
+        if (raw.charAt(0) === "{") {
+            try {
+                var parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === "object") {
+                    if (parsed.from) meta.from = String(parsed.from).trim();
+                    if (parsed.until) meta.until = String(parsed.until).trim();
+                    if (parsed.skip) meta.skip = toList(parsed.skip).map(String);
+                    if (parsed.archived) meta.archived = true;
+                }
+            } catch (e) {}
+        }
     }
-    try {
-        var obj = JSON.parse(s);
-        return {
-            text: String(obj.t || ""),
-            from: String(obj.f || ""),
-            until: String(obj.u || ""),
-            archived: !!obj.a,
-            skip: Array.isArray(obj.s) ? obj.s : []
-        };
-    } catch (e) {
-        return { text: s, from: "", until: "", archived: false, skip: [] };
+    if (!meta.from && ((slot && slot.startDate) || (item && item.startDate))) {
+        meta.from = String((slot && slot.startDate) || (item && item.startDate)).trim();
     }
+    if (!meta.until && ((slot && slot.until) || (item && item.until))) {
+        meta.until = String((slot && slot.until) || (item && item.until)).trim();
+    }
+    if (meta.skip.length === 0) {
+        var s = (slot && slot.skipDates) ? toList(slot.skipDates) : ((item && item.skipDates) ? toList(item.skipDates) : []);
+        if (s.length > 0) meta.skip = s.map(String);
+    }
+    return meta;
 }
 
-function encodeSlotMeta(text, meta) {
-    var m = meta || {};
-    var hasMeta = !!(m.from || m.until || m.archived || (m.skip && m.skip.length > 0));
-    if (!hasMeta) return String(text || "");
-    return JSON.stringify({
-        __nova: 1,
-        t: String(text || ""),
-        f: String(m.from || ""),
-        u: String(m.until || ""),
-        a: m.archived ? 1 : 0,
-        s: Array.isArray(m.skip) ? m.skip : []
-    });
+function encodeSlotMeta(fromKey, untilKey, skipArr, archived) {
+    var obj = {};
+    if (fromKey) obj.from = String(fromKey).trim();
+    if (untilKey) obj.until = String(untilKey).trim();
+    var skips = toList(skipArr);
+    if (skips.length > 0) obj.skip = skips.map(String);
+    if (archived) obj.archived = true;
+    return Object.keys(obj).length > 0 ? JSON.stringify(obj) : "";
 }
 
-function slotMatchesDate(item, dateKey) {
-    if (!item || item.kind !== "repeat") return false;
-    var days = Array.isArray(item.days) ? item.days : [];
-    var dt = parseDateKey(dateKey);
-    var wd = (dt.getDay() + 6) % 7;
-    if (days.indexOf(wd) === -1) return false;
-    var meta = decodeSlotMeta(item.note);
-    if (meta.archived) return false;
+function slotMatchesDate(item, slot, dateKey, curTodayKey) {
+    if (!item || !slot) return false;
+    var days = toList(slot.days);
+    if (days.length === 0) return false;
+    var dow = parseDateKey(dateKey).getDay(); // Sunday = 0
+    if (days.indexOf(dow) === -1) return false;
+    var meta = slotMeta(item, slot);
     if (meta.from && dateKey < meta.from) return false;
     if (meta.until && dateKey > meta.until) return false;
-    if (meta.skip.indexOf(dateKey) !== -1) return false;
+    if (meta.archived && curTodayKey && dateKey >= curTodayKey) return false;
+    if (meta.skip.length > 0 && meta.skip.indexOf(dateKey) !== -1) return false;
     return true;
+}
+
+function repeatItemStart(item) {
+    if (!item) return "";
+    var slots = toList(item.slots);
+    return slotMeta(item, slots.length > 0 ? slots[0] : null).from;
+}
+
+function repeatItemUntil(item) {
+    if (!item) return "";
+    var slots = toList(item.slots);
+    return slotMeta(item, slots.length > 0 ? slots[0] : null).until;
+}
+
+function repeatSummary(item) {
+    if (!item) return "";
+    var slots = toList(item.slots);
+    if (slots.length === 0) return "";
+    var dayOrder = [1, 2, 3, 4, 5, 6, 0];
+    var slot = slots[0];
+    var days = toList(slot.days).map(Number);
+    var picked = [];
+    for (var i = 0; i < dayOrder.length; i++) {
+        if (days.indexOf(dayOrder[i]) !== -1) picked.push(SHORT_DAYS[dayOrder[i]]);
+    }
+    var dayTxt = picked.length === 7 ? "Every day" : picked.join(", ");
+    var tm = formatTimeSpan(slot.start, slot.end);
+    var until = repeatItemUntil(item);
+    var out = dayTxt + (tm ? (" · " + tm) : "");
+    if (until) out += " · until " + until;
+    return out;
+}
+
+function activeRepeats(items, curTodayKey) {
+    var list = toList(items);
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+        var it = list[i];
+        var slots = it ? toList(it.slots) : [];
+        if (slots.length === 0) continue;
+        var meta = slotMeta(it, slots[0]);
+        if (!meta.archived && (!meta.until || meta.until >= curTodayKey)) out.push(it);
+    }
+    return out;
+}
+
+function endedRepeats(items, curTodayKey) {
+    var list = toList(items);
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+        var it = list[i];
+        var slots = it ? toList(it.slots) : [];
+        if (slots.length === 0) continue;
+        var meta = slotMeta(it, slots[0]);
+        if (meta.archived || (meta.until && meta.until < curTodayKey)) out.push(it);
+    }
+    return out;
+}
+
+function specialItems(items) {
+    var list = toList(items);
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+        var it = list[i];
+        if (!it || String(it.tag || "") !== "special") continue;
+        var d = String(it.date || "").trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+        out.push(it);
+    }
+    out.sort(function(a, b) {
+        return String(a.date || "").slice(5).localeCompare(String(b.date || "").slice(5));
+    });
+    return out;
 }
 
 function parseSpecialTitle(raw) {
     var s = String(raw || "").trim();
     var idx = s.indexOf("|");
-    if (idx > 0 && idx <= 6) {
-        return { emote: s.slice(0, idx).trim(), title: s.slice(idx + 1).trim() };
+    if (idx === -1) return { emote: "", title: s || "Special date" };
+    var left = s.slice(0, idx).trim();
+    var right = s.slice(idx + 1).trim();
+    return {
+        emote: left,
+        title: right || left || "Special date"
+    };
+}
+
+function parseSpecialDateInput(raw) {
+    var s = String(raw || "").trim();
+    var m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    var mm, dd, yy = "";
+    if (m) {
+        yy = m[1];
+        mm = Number(m[2]);
+        dd = Number(m[3]);
+    } else {
+        m = s.match(/^(\d{1,2})[-/](\d{1,2})$/);
+        if (!m) return null;
+        dd = Number(m[1]);
+        mm = Number(m[2]);
     }
-    return { emote: "", title: s };
+    if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return null;
+    // Validate with leap year 2000 so 29-02 stays allowed
+    var test = new Date(2000, mm - 1, dd);
+    if (test.getMonth() !== mm - 1 || test.getDate() !== dd) return null;
+    return {
+        mmdd: pad2(mm) + "-" + pad2(dd),
+        year: yy
+    };
 }
 
-function parseSpecialDateInput(dateStr, yearStr) {
-    var m = String(dateStr || "").trim().match(/^(\d{1,2})[\/\-](\d{1,2})$/);
-    if (!m) return null;
-    var d = parseInt(m[1], 10);
-    var mo = parseInt(m[2], 10);
-    if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
-    var check = new Date(2000, mo - 1, d);
-    if (check.getMonth() !== mo - 1 || check.getDate() !== d) return null;
-    var yr = String(yearStr || "").trim();
-    if (yr && !/^\d{4}$/.test(yr)) return null;
-    return { dateKey: "2000-" + pad2(mo) + "-" + pad2(d), year: yr };
-}
-
-function formatSpecialSummary(item, displayYear) {
-    if (!item) return "";
-    var dt = parseDateKey(item.date);
-    var base = dt.getDate() + " " + SHORT_MONTHS[dt.getMonth()];
-    var startYr = parseInt(String(item.note || "").trim(), 10);
-    if (!isNaN(startYr) && startYr > 1900 && displayYear >= startYr) {
-        var age = displayYear - startYr;
-        return base + " · " + (age > 0 ? (age + "y") : "since " + startYr);
+function specialSummary(itemObj) {
+    if (!itemObj) return "Yearly";
+    var d = String(itemObj.date || "").trim();
+    var label = "Yearly";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+        var mm = Number(d.slice(5, 7));
+        var dd = Number(d.slice(8, 10));
+        label = (SHORT_MONTHS[mm - 1] || "") + " " + dd;
     }
-    return base;
+    var yr = String(itemObj.note || "").trim();
+    return /^\d{4}$/.test(yr) ? (label + " · since " + yr) : (label + " · yearly");
 }
 
-// O(N) pre-indexed lookup for month grid cells (replaces O(42 * N) scans)
-function buildDateIndex(items, cells, defaultColor) {
-    var list = Array.isArray(items) ? items : [];
+function specialsForDate(items, dateKey, defaultSpecialColor) {
+    var k = String(dateKey || "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) return [];
+    var targetYear = Number(k.slice(0, 4));
+    var targetMmdd = k.slice(5);
+    var list = specialItems(items);
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+        var it = list[i];
+        if (String(it.date || "").trim().slice(5) !== targetMmdd) continue;
+        var noteYr = String(it.note || "").trim();
+        var yearsLabel = "";
+        if (/^\d{4}$/.test(noteYr)) {
+            var diff = targetYear - Number(noteYr);
+            if (diff > 0) yearsLabel = diff + "y";
+        }
+        var parsedTitle = parseSpecialTitle(it.title);
+        out.push({
+            item: it,
+            emote: parsedTitle.emote,
+            title: parsedTitle.title,
+            color: String(it.color || defaultSpecialColor || ""),
+            yearsLabel: yearsLabel
+        });
+    }
+    return out;
+}
+
+// O(N) pre-indexed lookup for all 42 month cells (replaces O(42 * N) scans).
+// Only one-time timed events show as month dots; weekly classes & yearly special dates stay quiet.
+function buildDateIndex(items, cells, curTodayKey, defaultColor, defaultSpecialColor) {
+    var list = toList(items);
     var dotsByDate = {};
     var specialsByDate = {};
-    var repeats = [];
-    var specials = [];
+    var specialsByMmdd = {};
 
     for (var i = 0; i < list.length; i++) {
         var it = list[i];
         if (!it) continue;
-        if (it.kind === "special") {
-            specials.push(it);
-        } else if (it.kind === "repeat") {
-            repeats.push(it);
-        } else if (it.date && it.start) {
+        var tag = String(it.tag || "");
+        if (tag === "special") {
+            var sd = String(it.date || "").trim();
+            if (/^\d{4}-\d{2}-\d{2}$/.test(sd)) {
+                var mmdd = sd.slice(5);
+                if (!specialsByMmdd[mmdd]) specialsByMmdd[mmdd] = [];
+                specialsByMmdd[mmdd].push(it);
+            }
+            continue;
+        }
+        var slots = toList(it.slots);
+        if (slots.length === 0 && it.date) {
             var dk = String(it.date);
             if (!dotsByDate[dk]) dotsByDate[dk] = [];
-            if (dotsByDate[dk].length < 4) dotsByDate[dk].push(it.color || defaultColor || "");
+            if (dotsByDate[dk].length < 3) {
+                dotsByDate[dk].push(String(it.color || defaultColor || ""));
+            }
         }
     }
 
     if (Array.isArray(cells)) {
         for (var c = 0; c < cells.length; c++) {
             var cell = cells[c];
-            if (!cell) continue;
-            var key = cell.key;
-            var md = key.slice(5, 10);
-            for (var s = 0; s < specials.length; s++) {
-                var sp = specials[s];
-                if (String(sp.date || "").slice(5, 10) === md) {
-                    if (!specialsByDate[key]) specialsByDate[key] = [];
-                    specialsByDate[key].push(sp);
-                }
-            }
-            if (!dotsByDate[key] || dotsByDate[key].length < 4) {
-                for (var r = 0; r < repeats.length; r++) {
-                    if (slotMatchesDate(repeats[r], key)) {
-                        if (!dotsByDate[key]) dotsByDate[key] = [];
-                        if (dotsByDate[key].length < 4) dotsByDate[key].push(repeats[r].color || defaultColor || "");
+            if (!cell || !cell.key) continue;
+            var key = String(cell.key);
+            var cellMmdd = key.slice(5);
+            var cellYear = Number(key.slice(0, 4));
+            var spList = specialsByMmdd[cellMmdd];
+            if (spList) {
+                var mapped = [];
+                for (var s = 0; s < spList.length; s++) {
+                    var sp = spList[s];
+                    var ny = String(sp.note || "").trim();
+                    var yl = "";
+                    if (/^\d{4}$/.test(ny)) {
+                        var diff = cellYear - Number(ny);
+                        if (diff > 0) yl = diff + "y";
                     }
+                    var pt = parseSpecialTitle(sp.title);
+                    mapped.push({
+                        item: sp,
+                        emote: pt.emote,
+                        title: pt.title,
+                        color: String(sp.color || defaultSpecialColor || ""),
+                        yearsLabel: yl
+                    });
                 }
+                specialsByDate[key] = mapped;
             }
         }
     }
@@ -229,45 +390,136 @@ function buildDateIndex(items, cells, defaultColor) {
     return { dotsByDate: dotsByDate, specialsByDate: specialsByDate };
 }
 
-function parseQuickTaskText(raw, defaultDateKey) {
-    var txt = String(raw || "").trim();
-    if (!txt) return null;
-    var range = txt.match(/^(\d{1,2}(?::\d{2})?(?:am|pm)?)\s*[-–]\s*(\d{1,2}(?::\d{2})?(?:am|pm)?)\s+(.+)$/i);
-    if (range) {
-        var st = normalizeTimeToken(range[1]);
-        var en = normalizeTimeToken(range[2]);
-        return { date: defaultDateKey, start: st, end: en, title: range[3].trim() };
+function occurrencesForDate(items, dateKey, curTodayKey) {
+    var list = toList(items);
+    var schedule = [];
+    var todos = [];
+    for (var i = 0; i < list.length; i++) {
+        var item = list[i];
+        if (!item) continue;
+        if (String(item.tag || "") === "special") continue;
+        var doneDates = item.doneDates || {};
+        var slots = toList(item.slots);
+        if (slots.length > 0) {
+            for (var s = 0; s < slots.length; s++) {
+                var slot = slots[s];
+                if (slotMatchesDate(item, slot, dateKey, curTodayKey)) {
+                    var dk = dateKey + ":" + s;
+                    schedule.push({
+                        item: item,
+                        isRep: true,
+                        doneKey: dk,
+                        done: !!doneDates[dk],
+                        start: String(slot.start || "").trim(),
+                        end: String(slot.end || "").trim(),
+                        timeLabel: formatTimeSpan(slot.start, slot.end)
+                    });
+                }
+            }
+        } else if (item.date === dateKey) {
+            var st = String(item.start || "").trim();
+            var en = String(item.end || "").trim();
+            var entry = {
+                item: item,
+                isRep: false,
+                doneKey: dateKey,
+                done: !!doneDates[dateKey],
+                start: st,
+                end: en,
+                timeLabel: formatTimeSpan(st, en)
+            };
+            if (st.length > 0) schedule.push(entry);
+            else todos.push(entry);
+        }
     }
-    var single = txt.match(/^(\d{1,2}(?::\d{2})?(?:am|pm)?)\s+(.+)$/i);
-    if (single) {
-        var s = normalizeTimeToken(single[1]);
-        if (s) return { date: defaultDateKey, start: s, end: "", title: single[2].trim() };
-    }
-    return { date: defaultDateKey, start: "", end: "", title: txt };
+    schedule.sort(function(a, b) { return timeSortMinutes(a.start) - timeSortMinutes(b.start); });
+    return { schedule: schedule, todos: todos };
 }
 
-function validateParsedEvent(ev) {
-    if (!ev || !String(ev.title || "").trim()) return "Enter a title";
-    if (!isValidDateKey(ev.date)) return "Invalid date";
-    if (ev.start && timeToMinutes(ev.start) < 0) return "Invalid start time";
-    if (ev.end) {
-        var sm = timeToMinutes(ev.start);
-        var em = timeToMinutes(ev.end);
-        if (em < 0) return "Invalid end time";
-        if (sm >= 0 && em <= sm) return "End time must be after start";
+function normalizeTimeToken(tok) {
+    var s = String(tok || "").trim();
+    var h = -1;
+    var m = -1;
+    var mc = s.match(/^(\d{1,2}):(\d{2})$/);
+    if (mc) {
+        h = parseInt(mc[1], 10);
+        m = parseInt(mc[2], 10);
+    } else {
+        var md = s.match(/^(\d{3,4})$/);
+        if (md) {
+            var digits = md[1];
+            h = parseInt(digits.slice(0, digits.length - 2), 10);
+            m = parseInt(digits.slice(-2), 10);
+        }
+    }
+    if (isNaN(h) || isNaN(m) || h < 0 || h > 23 || m < 0 || m > 59) return "";
+    return pad2(h) + ":" + pad2(m);
+}
+
+function parseQuickTaskText(rawText) {
+    var raw = String(rawText || "").trim();
+    if (!raw) return null;
+    var T = "(?:\\d{1,2}:\\d{2}|\\d{3,4})";
+    function tryPair(a, b, ttl) {
+        var st = normalizeTimeToken(a);
+        var en = normalizeTimeToken(b);
+        var cleanT = String(ttl || "").trim();
+        if (st && en && cleanT) return { title: cleanT, start: st, end: en };
+        return null;
+    }
+    function trySingle(a, ttl) {
+        var st = normalizeTimeToken(a);
+        var cleanT = String(ttl || "").trim();
+        if (st && cleanT) return { title: cleanT, start: st, end: "" };
+        return null;
+    }
+
+    var m = raw.match(new RegExp("^(" + T + ")(?:\\s*[-–—]\\s*|\\s+)(" + T + ")\\s+(.+)$"));
+    if (m) {
+        var r1 = tryPair(m[1], m[2], m[3]);
+        if (r1) return r1;
+    }
+    m = raw.match(new RegExp("^(.+?)\\s+(" + T + ")(?:\\s*[-–—]\\s*|\\s+)(" + T + ")$"));
+    if (m) {
+        var r2 = tryPair(m[2], m[3], m[1]);
+        if (r2) return r2;
+    }
+    m = raw.match(new RegExp("^(" + T + ")\\s+(.+)$"));
+    if (m) {
+        var r3 = trySingle(m[1], m[2]);
+        if (r3) return r3;
+    }
+    m = raw.match(new RegExp("^(.+?)\\s+(" + T + ")$"));
+    if (m) {
+        var r4 = trySingle(m[2], m[1]);
+        if (r4) return r4;
+    }
+    return null;
+}
+
+function validateParsedEvent(parsed) {
+    if (!parsed) return "Include time · e.g. 1300 1630 lecture";
+    if (parsed.end && parsed.end.length > 0) {
+        var stMin = timeSortMinutes(parsed.start);
+        var enMin = timeSortMinutes(parsed.end);
+        if (enMin <= stMin) return "End time must be after start time";
     }
     return "";
 }
 
-// Connected-component overlap column assignment (Google Calendar style).
-// Fixes cluster-wide `cols` propagation so every overlapping block shares exact width.
+function formatItemForEdit(item) {
+    if (!item) return "";
+    var st = String(item.start || "").trim();
+    var en = String(item.end || "").trim();
+    var ttl = String(item.title || "").trim();
+    if (st && en) return st + "-" + en + " " + ttl;
+    if (st) return st + " " + ttl;
+    return ttl;
+}
+
+// Connected-component overlap column assignment (propagates true cluster-wide `cols` to every block)
 function computeTimelineLayout(rangeItems) {
-    var items = (Array.isArray(rangeItems) ? rangeItems : []).map(function(it) {
-        var sMin = timeToMinutes(it.start);
-        var eMin = timeToMinutes(it.end);
-        if (eMin <= sMin) eMin = Math.min(1440, sMin + 30);
-        return { item: it, startMin: sMin, endMin: eMin, col: 0, cols: 1 };
-    });
+    var items = (Array.isArray(rangeItems) ? rangeItems : []).slice();
     items.sort(function(a, b) {
         return (a.startMin - b.startMin) || (b.endMin - a.endMin);
     });
@@ -300,10 +552,74 @@ function computeTimelineLayout(rangeItems) {
         var col = 0;
         while (used[col]) col++;
         cur.col = col;
+        cur.cols = 1;
         active.push(cur);
         cluster.push(cur);
         if (cur.endMin > clusterEnd) clusterEnd = cur.endMin;
     }
     if (cluster.length > 0) flushCluster();
     return items;
+}
+
+function splitTimeline(schedule, defaultRangeColor, defaultFlagColor) {
+    var list = (schedule && schedule.length > 0) ? schedule : [];
+    var ranges = [];
+    var flagGroups = [];
+    var flagByKey = {};
+
+    for (var i = 0; i < list.length; i++) {
+        var entry = list[i];
+        if (!entry) continue;
+        var stMin = timeSortMinutes(entry.start);
+        if (stMin >= 24 * 60) continue;
+        var enStr = String(entry.end || "").trim();
+        var enMin = enStr.length > 0 ? timeSortMinutes(enStr) : -1;
+        if (enMin > stMin && enMin <= 24 * 60) {
+            ranges.push({
+                entry: entry,
+                startMin: stMin,
+                endMin: enMin,
+                color: (entry.item && entry.item.color) ? entry.item.color : (defaultRangeColor || "")
+            });
+        } else {
+            var key = String(entry.start || entry.timeLabel || "");
+            if (!flagByKey[key]) {
+                var g = {
+                    timeLabel: key,
+                    startMin: stMin,
+                    color: (entry.item && entry.item.color) ? entry.item.color : (defaultFlagColor || ""),
+                    entries: []
+                };
+                flagByKey[key] = g;
+                flagGroups.push(g);
+            }
+            flagByKey[key].entries.push(entry);
+        }
+    }
+
+    var laidOut = computeTimelineLayout(ranges);
+    for (var j = 0; j < laidOut.length; j++) {
+        var ev = laidOut[j];
+        ev.hasStartFlag = false;
+        for (var k = 0; k < flagGroups.length; k++) {
+            var diff = flagGroups[k].startMin - ev.startMin;
+            if (diff >= -5 && diff <= 20) {
+                ev.hasStartFlag = true;
+                break;
+            }
+        }
+    }
+    for (var fk = 0; fk < flagGroups.length; fk++) {
+        var fg = flagGroups[fk];
+        fg.inRange = false;
+        fg.rangeColor = "";
+        for (var r = 0; r < laidOut.length; r++) {
+            if (fg.startMin >= laidOut[r].startMin && fg.startMin <= laidOut[r].endMin) {
+                fg.inRange = true;
+                fg.rangeColor = String(laidOut[r].color || "");
+                break;
+            }
+        }
+    }
+    return { ranges: laidOut, flags: flagGroups };
 }
