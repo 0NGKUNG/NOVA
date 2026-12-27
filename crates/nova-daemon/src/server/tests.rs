@@ -450,3 +450,33 @@ async fn monitor_ingest_and_history_endpoints_require_auth_and_rollup() {
 
     server.abort();
 }
+
+#[tokio::test]
+async fn knowledge_endpoint_requires_auth_and_lists_wiki() {
+    let token = "knowledge-test-token";
+    let core = AppCore::new_for_test(token);
+    let (addr, server) = spawn_test_server(core).await;
+    let client = reqwest::Client::new();
+    let base = format!("http://{addr}");
+
+    let unauth = client
+        .get(format!("{base}/api/knowledge?topic=list"))
+        .send()
+        .await
+        .expect("unauth knowledge");
+    assert_eq!(unauth.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    let res = client
+        .get(format!("{base}/api/knowledge?topic=list"))
+        .header("X-Nova-Token", token)
+        .send()
+        .await
+        .expect("knowledge list");
+    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    let body: Value = res.json().await.expect("knowledge json");
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["topic"], "list");
+    assert!(body["pages"].is_array());
+
+    server.abort();
+}

@@ -1,0 +1,44 @@
+# Workflows, Shortcuts & Commands
+
+## Notch IPC (`qs -c nova ipc call island ...`)
+
+- `toggle <mode>` / `open <mode>` / `close` — expand, switch, or collapse (`search`, `agents`, `chat`, `system`, `apps`, `focus`, `clip`).
+- `step <delta>` — cycle main tabs (`1` next, `-1` previous).
+- `state <page>` / `snapshot` — return JSON snapshot of live notch state (`current`, `all`, or specific page).
+- `topbar` — toggle the optional flush top bar.
+- `osd <kind>` / `focus` / `prompt <action>` — trigger OSDs, focus input, or handle urgent approval prompts.
+
+## Live Voice Modes & Tools
+
+- **Modes:** `live` (NOVA Live, `gemini-live-1`, Thai/English female assistant), `quiz` (Spoken Mock Quiz), `translate` (Live Translation, `gemini-4-live-translate`, no tools), plus recording/dictation modes (`note-record`, `meeting`, `ptt`).
+- **Current Live Voice Tools:**
+  - `nova_knowledge` — look up NOVA's own wiki pages, architecture, notch features, shortcuts, or recent git commits.
+  - `control_notch` / `get_notch_state` — open/close/switch/read any notch page.
+  - `list_workspaces` / `switch_workspace` / `close_window` / `close_tab` — Hyprland window & workspace control.
+  - `set_volume` / `media_control` / `open_app` / `open_url` — audio, playback, apps, and URLs/YouTube search.
+  - `open_agy_terminal` / `send_agy_prompt` — launch interactive `agy` terminal or send headless prompt to Agent tab.
+  - `remember_fact` / `forget_memory` — shared cross-mode memory.
+  - `start_recording` / `stop_session` — switch to audio recording or hang up cleanly.
+
+## Chat & Agent Slash Commands
+
+- **Chat:** `/record`, `/stop`, `/cancel`, `/memory`, `/remember <fact>`, `/forget <word>`, `/new`, `/history`, `/delete`.
+- **Search Prefixes:** `@` windows, `=` calculator, `>` shell command.
+
+## HTTP Knowledge Endpoint
+
+- `GET http://127.0.0.1:47920/api/knowledge` (requires `X-Nova-Token`):
+  - `?topic=list` — list wiki pages + current branch + latest 5 commits.
+  - `?topic=recent&limit=10` — recent git commits.
+  - `?topic=<slug>` — full page (`overview`, `architecture`, `notch-features`, `workflows-and-shortcuts`).
+  - `?q=<keywords>` — search across all wiki sections and recent commits.
+
+## Development & Verification Targets
+
+- `make build-sysmon check-binary` — build hardened C `nova-sysmon` and verify `PIE/RELRO/BIND_NOW/NX`.
+- `make test-sysmon` — 5-command NDJSON protocol test.
+- `make lint` — Python/Bash syntax, no `.bak*` clutter, strict `0/0/0/0` health gates.
+- `make test-js` — run pure-JS unit test suite (`qml6` or `node`).
+- `CARGO_BUILD_JOBS=6 cargo test --workspace` — Rust unit & HTTP integration tests (job-capped for glitch-free audio).
+- `make smoke` — verify `nova-sysmon` JSON, Quickshell symlink, and live IPC.
+- `CARGO_BUILD_JOBS=6 make install-bins` — build & atomically install release `nova-daemon` and `nova-hook`.
