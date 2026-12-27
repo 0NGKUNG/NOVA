@@ -259,12 +259,6 @@ RowLayout {
         if (visible) mainChart.requestPaint();
     }
 
-    Component.onCompleted: {
-        if (IslandState.monitorRange && IslandState.monitorRange !== focusRoot.activeRange) {
-            focusRoot.selectRange(IslandState.monitorRange);
-        }
-    }
-
     Connections {
         target: IslandState
         function onMonitorCommandSerialChanged() {
@@ -284,6 +278,9 @@ RowLayout {
     }
     Component.onCompleted: {
         if (focusRoot.metric === "disk") TaskMonitor.fetchNvmeSmart(false);
+        if (IslandState.monitorRange && IslandState.monitorRange !== focusRoot.activeRange) {
+            focusRoot.selectRange(IslandState.monitorRange);
+        }
     }
 
     spacing: 10
