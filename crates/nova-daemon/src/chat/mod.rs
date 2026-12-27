@@ -2,6 +2,7 @@ pub mod memory;
 mod providers;
 mod sse;
 mod storage;
+pub mod tools;
 pub mod voice;
 pub use providers::*;
 pub use sse::*;

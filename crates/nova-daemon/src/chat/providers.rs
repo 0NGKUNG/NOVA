@@ -205,7 +205,13 @@ pub(super) fn resolve_effective_system_prompt(
         }
     };
     let with_mem = super::memory::append_memory_prompt(&base);
-    crate::knowledge::append_self_knowledge_prompt(&with_mem)
+    let with_self = crate::knowledge::append_self_knowledge_prompt(&with_mem);
+    let tool_hint = super::tools::chat_tool_system_hint();
+    if with_self.trim().is_empty() {
+        tool_hint.to_string()
+    } else {
+        format!("{with_self}\n\n{tool_hint}")
+    }
 }
 
 pub(super) struct ProviderTurnParams<'a> {
@@ -351,37 +357,138 @@ pub fn build_gemini_interactions_body(
     body
 }
 
+fn emit_tool_reasoning(
+    core: &AppCore,
+    run_id: &str,
+    thread_id: &str,
+    message_id: &str,
+    acc_reasoning: &mut String,
+    line: &str,
+) {
+    acc_reasoning.push_str(line);
+    emit_chat_stream(
+        core,
+        json!({
+            "type": "chat_stream",
+            "event": "reasoning",
+            "runId": run_id,
+            "threadId": thread_id,
+            "messageId": message_id,
+            "text": line,
+        }),
+    );
+}
+
 pub(super) async fn run_gemini_sse(
     client: &reqwest::Client,
     params: &ProviderTurnParams<'_>,
     api_key: &str,
     model: &str,
 ) -> Result<(String, Option<String>), String> {
-    let body = build_gemini_interactions_body(model, params.system_prompt, params.req);
-    let resp = client
-        .post("https://generativelanguage.googleapis.com/v1beta/interactions")
-        .header("x-goog-api-key", api_key.trim())
-        .header("Api-Revision", "2026-05-20")
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Gemini request failed: {e}"))?;
+    let mut base_body = build_gemini_interactions_body(model, params.system_prompt, params.req);
+    let mut steps = base_body["input"].as_array().cloned().unwrap_or_default();
+    let tools = super::tools::chat_tools_gemini();
+    let mut acc_content = String::new();
+    let mut acc_reasoning = String::new();
 
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        return Err(extract_api_error_message("Gemini", status.as_u16(), &text));
+    for _round in 0..super::tools::MAX_CHAT_TOOL_ROUNDS {
+        base_body["input"] = Value::Array(steps.clone());
+        base_body["tools"] = Value::Array(tools.clone());
+
+        let resp = client
+            .post("https://generativelanguage.googleapis.com/v1beta/interactions")
+            .header("x-goog-api-key", api_key.trim())
+            .header("Api-Revision", "2026-05-20")
+            .json(&base_body)
+            .send()
+            .await
+            .map_err(|e| format!("Gemini request failed: {e}"))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(extract_api_error_message("Gemini", status.as_u16(), &text));
+        }
+
+        let turn = stream_sse_turn(
+            resp,
+            params.core,
+            params.run_id,
+            params.thread_id,
+            params.message_id,
+            parse_gemini_sse_data,
+        )
+        .await?;
+        acc_content.push_str(&turn.content);
+        acc_reasoning.push_str(&turn.reasoning);
+
+        if turn.tool_calls.is_empty() {
+            break;
+        }
+
+        for sig in turn.thought_signatures {
+            steps.push(json!({ "type": "thought", "signature": sig }));
+        }
+        if !turn.content.is_empty() {
+            steps.push(json!({
+                "type": "model_output",
+                "content": [{ "type": "text", "text": turn.content }],
+            }));
+        }
+        for call in turn.tool_calls {
+            let label = call
+                .args
+                .get("action")
+                .and_then(Value::as_str)
+                .map(|a| format!("{} ({a})", call.name))
+                .unwrap_or_else(|| call.name.clone());
+            emit_tool_reasoning(
+                params.core,
+                params.run_id,
+                params.thread_id,
+                params.message_id,
+                &mut acc_reasoning,
+                &format!("→ {label}\n"),
+            );
+            steps.push(json!({
+                "type": "function_call",
+                "id": call.id,
+                "name": call.name,
+                "arguments": call.args,
+            }));
+            let outcome = super::tools::execute_chat_tool(params.core.clone(), call.clone()).await;
+            let ok = outcome
+                .response
+                .get("ok")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let mark = if ok { "✓" } else { "!" };
+            emit_tool_reasoning(
+                params.core,
+                params.run_id,
+                params.thread_id,
+                params.message_id,
+                &mut acc_reasoning,
+                &format!("{mark} {}\n", outcome.summary),
+            );
+            steps.push(json!({
+                "type": "function_result",
+                "name": call.name,
+                "call_id": call.id,
+                "result": {
+                    "content": [{
+                        "type": "text",
+                        "text": outcome.response.to_string(),
+                    }]
+                }
+            }));
+        }
     }
 
-    stream_sse_response(
-        resp,
-        params.core,
-        params.run_id,
-        params.thread_id,
-        params.message_id,
-        parse_gemini_sse_data,
-    )
-    .await
+    Ok((
+        acc_content,
+        (!acc_reasoning.trim().is_empty()).then_some(acc_reasoning),
+    ))
 }
 
 pub(super) async fn run_anthropic_sse(
@@ -406,45 +513,114 @@ pub(super) async fn run_anthropic_sse(
         build_anthropic_content_blocks(&params.req.prompt, &params.req.attachments);
     messages.push(json!({ "role": "user", "content": current_blocks }));
 
-    let mut body = json!({
-        "model": model,
-        "max_tokens": 4096,
-        "stream": true,
-        "temperature": params.temperature,
-        "messages": messages,
-    });
-    if !params.system_prompt.trim().is_empty() {
-        body["system"] = json!(params.system_prompt);
+    let tools = super::tools::chat_tools_anthropic();
+    let mut acc_content = String::new();
+    let mut acc_reasoning = String::new();
+
+    for _round in 0..super::tools::MAX_CHAT_TOOL_ROUNDS {
+        let mut body = json!({
+            "model": model,
+            "max_tokens": 4096,
+            "stream": true,
+            "temperature": params.temperature,
+            "messages": messages,
+            "tools": tools,
+        });
+        if !params.system_prompt.trim().is_empty() {
+            body["system"] = json!(params.system_prompt);
+        }
+
+        let resp = client
+            .post("https://api.anthropic.com/v1/messages")
+            .header("x-api-key", api_key.trim())
+            .header("anthropic-version", "2023-06-01")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| format!("Anthropic request failed: {e}"))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(extract_api_error_message(
+                "Anthropic",
+                status.as_u16(),
+                &text,
+            ));
+        }
+
+        let turn = stream_sse_turn(
+            resp,
+            params.core,
+            params.run_id,
+            params.thread_id,
+            params.message_id,
+            parse_anthropic_sse_data,
+        )
+        .await?;
+        acc_content.push_str(&turn.content);
+        acc_reasoning.push_str(&turn.reasoning);
+
+        if turn.tool_calls.is_empty() {
+            break;
+        }
+
+        let mut assistant_blocks = Vec::new();
+        if !turn.content.is_empty() {
+            assistant_blocks.push(json!({ "type": "text", "text": turn.content }));
+        }
+        let mut user_result_blocks = Vec::new();
+        for call in turn.tool_calls {
+            let label = call
+                .args
+                .get("action")
+                .and_then(Value::as_str)
+                .map(|a| format!("{} ({a})", call.name))
+                .unwrap_or_else(|| call.name.clone());
+            emit_tool_reasoning(
+                params.core,
+                params.run_id,
+                params.thread_id,
+                params.message_id,
+                &mut acc_reasoning,
+                &format!("→ {label}\n"),
+            );
+            assistant_blocks.push(json!({
+                "type": "tool_use",
+                "id": call.id,
+                "name": call.name,
+                "input": call.args,
+            }));
+            let outcome = super::tools::execute_chat_tool(params.core.clone(), call.clone()).await;
+            let ok = outcome
+                .response
+                .get("ok")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let mark = if ok { "✓" } else { "!" };
+            emit_tool_reasoning(
+                params.core,
+                params.run_id,
+                params.thread_id,
+                params.message_id,
+                &mut acc_reasoning,
+                &format!("{mark} {}\n", outcome.summary),
+            );
+            user_result_blocks.push(json!({
+                "type": "tool_result",
+                "tool_use_id": call.id,
+                "content": outcome.response.to_string(),
+                "is_error": !ok,
+            }));
+        }
+        messages.push(json!({ "role": "assistant", "content": assistant_blocks }));
+        messages.push(json!({ "role": "user", "content": user_result_blocks }));
     }
 
-    let resp = client
-        .post("https://api.anthropic.com/v1/messages")
-        .header("x-api-key", api_key.trim())
-        .header("anthropic-version", "2023-06-01")
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Anthropic request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        return Err(extract_api_error_message(
-            "Anthropic",
-            status.as_u16(),
-            &text,
-        ));
-    }
-
-    stream_sse_response(
-        resp,
-        params.core,
-        params.run_id,
-        params.thread_id,
-        params.message_id,
-        parse_anthropic_sse_data,
-    )
-    .await
+    Ok((
+        acc_content,
+        (!acc_reasoning.trim().is_empty()).then_some(acc_reasoning),
+    ))
 }
 
 pub(super) fn build_anthropic_content_blocks(
@@ -527,49 +703,171 @@ pub(super) async fn run_openai_compat_sse(
     let current_content = build_openai_message_content(&params.req.prompt, &params.req.attachments);
     messages.push(json!({ "role": "user", "content": current_content }));
 
-    let mut body = json!({
-        "model": model,
-        "stream": true,
-        "messages": messages,
-    });
-    if supports_openai_temperature(params.provider, model) {
-        body["temperature"] = json!(params.temperature);
+    let use_tools = true;
+    let tools = super::tools::chat_tools_openai();
+    let mut acc_content = String::new();
+    let mut acc_reasoning = String::new();
+
+    for round in 0..super::tools::MAX_CHAT_TOOL_ROUNDS {
+        let mut body = json!({
+            "model": model,
+            "stream": true,
+            "messages": messages,
+        });
+        if supports_openai_temperature(params.provider, model) {
+            body["temperature"] = json!(params.temperature);
+        }
+        if use_tools {
+            body["tools"] = Value::Array(tools.clone());
+        }
+
+        let mut builder = client.post(endpoint).json(&body);
+        if !api_key.trim().is_empty() {
+            builder = builder.bearer_auth(api_key.trim());
+        }
+        if params.provider == "openrouter" {
+            builder = builder
+                .header("HTTP-Referer", "https://nova.local")
+                .header("X-Title", "NOVA");
+        }
+
+        let resp = builder
+            .send()
+            .await
+            .map_err(|e| format!("{} request failed: {e}", params.provider))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            let lower = text.to_ascii_lowercase();
+            // Gracefully fall back if a local/older model rejects `tools`
+            if round == 0
+                && use_tools
+                && matches!(status.as_u16(), 400 | 422)
+                && (params.provider == "ollama"
+                    || lower.contains("does not support tools")
+                    || lower.contains("tool"))
+            {
+                let mut fallback_body = body.clone();
+                if let Some(m) = fallback_body.as_object_mut() {
+                    m.remove("tools");
+                }
+                let mut fb = client.post(endpoint).json(&fallback_body);
+                if !api_key.trim().is_empty() {
+                    fb = fb.bearer_auth(api_key.trim());
+                }
+                if params.provider == "openrouter" {
+                    fb = fb
+                        .header("HTTP-Referer", "https://nova.local")
+                        .header("X-Title", "NOVA");
+                }
+                let fb_resp = fb
+                    .send()
+                    .await
+                    .map_err(|e| format!("{} request failed: {e}", params.provider))?;
+                if !fb_resp.status().is_success() {
+                    let st = fb_resp.status();
+                    let tx = fb_resp.text().await.unwrap_or_default();
+                    return Err(extract_api_error_message(params.provider, st.as_u16(), &tx));
+                }
+                let turn = stream_sse_turn(
+                    fb_resp,
+                    params.core,
+                    params.run_id,
+                    params.thread_id,
+                    params.message_id,
+                    |_, data| parse_openai_sse_data(data),
+                )
+                .await?;
+                acc_content.push_str(&turn.content);
+                acc_reasoning.push_str(&turn.reasoning);
+                break;
+            }
+            return Err(extract_api_error_message(
+                params.provider,
+                status.as_u16(),
+                &text,
+            ));
+        }
+
+        let turn = stream_sse_turn(
+            resp,
+            params.core,
+            params.run_id,
+            params.thread_id,
+            params.message_id,
+            |_, data| parse_openai_sse_data(data),
+        )
+        .await?;
+        acc_content.push_str(&turn.content);
+        acc_reasoning.push_str(&turn.reasoning);
+
+        if turn.tool_calls.is_empty() {
+            break;
+        }
+
+        let tc_json: Vec<Value> = turn
+            .tool_calls
+            .iter()
+            .map(|c| {
+                json!({
+                    "id": c.id,
+                    "type": "function",
+                    "function": {
+                        "name": c.name,
+                        "arguments": c.args.to_string(),
+                    }
+                })
+            })
+            .collect();
+        messages.push(json!({
+            "role": "assistant",
+            "content": if turn.content.is_empty() { Value::Null } else { json!(turn.content) },
+            "tool_calls": tc_json,
+        }));
+
+        for call in turn.tool_calls {
+            let label = call
+                .args
+                .get("action")
+                .and_then(Value::as_str)
+                .map(|a| format!("{} ({a})", call.name))
+                .unwrap_or_else(|| call.name.clone());
+            emit_tool_reasoning(
+                params.core,
+                params.run_id,
+                params.thread_id,
+                params.message_id,
+                &mut acc_reasoning,
+                &format!("→ {label}\n"),
+            );
+            let outcome = super::tools::execute_chat_tool(params.core.clone(), call.clone()).await;
+            let ok = outcome
+                .response
+                .get("ok")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let mark = if ok { "✓" } else { "!" };
+            emit_tool_reasoning(
+                params.core,
+                params.run_id,
+                params.thread_id,
+                params.message_id,
+                &mut acc_reasoning,
+                &format!("{mark} {}\n", outcome.summary),
+            );
+            messages.push(json!({
+                "role": "tool",
+                "tool_call_id": call.id,
+                "content": outcome.response.to_string(),
+            }));
+        }
     }
 
-    let mut builder = client.post(endpoint).json(&body);
-    if !api_key.trim().is_empty() {
-        builder = builder.bearer_auth(api_key.trim());
-    }
-    if params.provider == "openrouter" {
-        builder = builder
-            .header("HTTP-Referer", "https://nova.local")
-            .header("X-Title", "NOVA");
-    }
-
-    let resp = builder
-        .send()
-        .await
-        .map_err(|e| format!("{} request failed: {e}", params.provider))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        return Err(extract_api_error_message(
-            params.provider,
-            status.as_u16(),
-            &text,
-        ));
-    }
-
-    stream_sse_response(
-        resp,
-        params.core,
-        params.run_id,
-        params.thread_id,
-        params.message_id,
-        |_, data| parse_openai_sse_data(data),
-    )
-    .await
+    Ok((
+        acc_content,
+        (!acc_reasoning.trim().is_empty()).then_some(acc_reasoning),
+    ))
 }
 
 pub(super) fn build_openai_message_content(text: &str, attachments: &[ChatAttachment]) -> Value {
