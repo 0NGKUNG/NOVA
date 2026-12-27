@@ -8,7 +8,7 @@ import "MonitorHistory.js" as History
 // Left: clickable 60-point history chart + compact hardware breakdown.
 // Right: live or time-travel top consumers snapshot + clickable recent spike pills.
 RowLayout {
-    id: focus
+    id: focusRoot
 
     required property var tm
     required property string metric // "cpu" | "memory" | "disk" | "network" | "gpu"
@@ -60,13 +60,13 @@ RowLayout {
 
     readonly property var snapInfo: {
         const _tick = tm.historyTick;
-        if (!focus.isInspecting) return { entry: null, snapEntry: null, exact: false, offset: -1 };
-        return History.findSnapshotForIndex(tm.historyMeta || [], focus.activeIdx);
+        if (!focusRoot.isInspecting) return { entry: null, snapEntry: null, exact: false, offset: -1 };
+        return History.findSnapshotForIndex(tm.historyMeta || [], focusRoot.activeIdx);
     }
 
     readonly property var recentSpikes: {
         const _tick = tm.historyTick;
-        return History.topSpikesForMetric(tm.historyMeta || [], focus.metric, 3);
+        return History.topSpikesForMetric(tm.historyMeta || [], focusRoot.metric, 3);
     }
 
     readonly property var spikeIndices: {
@@ -77,52 +77,52 @@ RowLayout {
 
     readonly property var consumersList: {
         const _tick = tm.historyTick;
-        if (focus.isInspecting) {
-            const se = focus.snapInfo.snapEntry;
-            if (se && se.top && Array.isArray(se.top[focus.metric])) {
-                return se.top[focus.metric];
+        if (focusRoot.isInspecting) {
+            const se = focusRoot.snapInfo.snapEntry;
+            if (se && se.top && Array.isArray(se.top[focusRoot.metric])) {
+                return se.top[focusRoot.metric];
             }
             return [];
         }
         const liveTop = History.extractTopConsumers(tm.processes || [], 7);
-        return liveTop[focus.metric] || [];
+        return liveTop[focusRoot.metric] || [];
     }
 
     function formatEntryValue(entry) {
         if (!entry) return "—";
-        if (focus.metric === "cpu") return Math.round(Number(entry.cpu || 0)) + "%";
-        if (focus.metric === "memory") return Number(entry.ramGb || 0).toFixed(1) + " GB (" + Math.round(Number(entry.ram || 0)) + "%)";
-        if (focus.metric === "gpu") return Math.round(Number(entry.gpu || 0)) + "%";
-        if (focus.metric === "disk") return tm.formatRateShort(Number(entry.diskMb || 0) * 1048576);
+        if (focusRoot.metric === "cpu") return Math.round(Number(entry.cpu || 0)) + "%";
+        if (focusRoot.metric === "memory") return Number(entry.ramGb || 0).toFixed(1) + " GB (" + Math.round(Number(entry.ram || 0)) + "%)";
+        if (focusRoot.metric === "gpu") return Math.round(Number(entry.gpu || 0)) + "%";
+        if (focusRoot.metric === "disk") return tm.formatRateShort(Number(entry.diskMb || 0) * 1048576);
         return tm.formatRateShort(Number(entry.netKb || 0) * 1024);
     }
 
     function formatSpikeValue(val) {
         const v = Number(val || 0);
-        if (focus.metric === "cpu" || focus.metric === "memory" || focus.metric === "gpu") return Math.round(v) + "%";
-        if (focus.metric === "disk") return tm.formatRateShort(v * 1048576);
+        if (focusRoot.metric === "cpu" || focusRoot.metric === "memory" || focusRoot.metric === "gpu") return Math.round(v) + "%";
+        if (focusRoot.metric === "disk") return tm.formatRateShort(v * 1048576);
         return tm.formatRateShort(v * 1024);
     }
 
     function liveValueText() {
-        if (focus.metric === "cpu") return Math.round(tm.cpuPct) + "%";
-        if (focus.metric === "memory") return Math.round(tm.ramPct) + "%";
-        if (focus.metric === "gpu") return Math.round(tm.gpuPct) + "%";
-        if (focus.metric === "disk") return tm.formatRateShort(tm.diskReadBps + tm.diskWriteBps);
+        if (focusRoot.metric === "cpu") return Math.round(tm.cpuPct) + "%";
+        if (focusRoot.metric === "memory") return Math.round(tm.ramPct) + "%";
+        if (focusRoot.metric === "gpu") return Math.round(tm.gpuPct) + "%";
+        if (focusRoot.metric === "disk") return tm.formatRateShort(tm.diskReadBps + tm.diskWriteBps);
         return tm.formatRateShort(tm.netRxBps + tm.netTxBps);
     }
 
     function clearPin() {
-        if (focus.pinnedIdx >= 0) {
-            focus.pinnedIdx = -1;
+        if (focusRoot.pinnedIdx >= 0) {
+            focusRoot.pinnedIdx = -1;
             return true;
         }
         return false;
     }
 
     onMetricChanged: {
-        focus.hoverIdx = -1;
-        focus.pinnedIdx = -1;
+        focusRoot.hoverIdx = -1;
+        focusRoot.pinnedIdx = -1;
         if (visible) mainChart.requestPaint();
     }
     onActiveIdxChanged: if (visible) mainChart.requestPaint()
@@ -157,9 +157,9 @@ RowLayout {
 
                     RowLayout {
                         spacing: 7
-                        Rectangle { width: 7; height: 7; radius: 4; color: focus.accentCol }
+                        Rectangle { width: 7; height: 7; radius: 4; color: focusRoot.accentCol }
                         Text {
-                            text: focus.metricLabel
+                            text: focusRoot.metricLabel
                             color: Theme.textPrimary
                             font.family: Theme.fontUI
                             font.pixelSize: 15
@@ -171,18 +171,18 @@ RowLayout {
                             implicitWidth: badgeTxt.implicitWidth + 10
                             implicitHeight: 16
                             radius: 5
-                            color: focus.pinnedIdx >= 0
-                                ? Theme.alpha(focus.accentCol, 0.22)
-                                : (focus.isInspecting ? Theme.alpha(Theme.textWhite, 0.14) : Theme.alpha(Theme.green, 0.16))
+                            color: focusRoot.pinnedIdx >= 0
+                                ? Theme.alpha(focusRoot.accentCol, 0.22)
+                                : (focusRoot.isInspecting ? Theme.alpha(Theme.textWhite, 0.14) : Theme.alpha(Theme.green, 0.16))
                             Text {
                                 id: badgeTxt
                                 anchors.centerIn: parent
-                                text: focus.pinnedIdx >= 0
-                                    ? ("PINNED " + ((focus.snapInfo.entry && focus.snapInfo.entry.timeLabel) || ""))
-                                    : (focus.isInspecting
-                                        ? ((focus.snapInfo.entry && focus.snapInfo.entry.timeLabel) || "")
+                                text: focusRoot.pinnedIdx >= 0
+                                    ? ("PINNED " + ((focusRoot.snapInfo.entry && focusRoot.snapInfo.entry.timeLabel) || ""))
+                                    : (focusRoot.isInspecting
+                                        ? ((focusRoot.snapInfo.entry && focusRoot.snapInfo.entry.timeLabel) || "")
                                         : "LIVE")
-                                color: focus.pinnedIdx >= 0 ? focus.accentCol : (focus.isInspecting ? Theme.textPrimary : Theme.green)
+                                color: focusRoot.pinnedIdx >= 0 ? focusRoot.accentCol : (focusRoot.isInspecting ? Theme.textPrimary : Theme.green)
                                 font.family: Theme.fontUI
                                 font.pixelSize: 8
                                 font.weight: Font.Bold
@@ -192,7 +192,7 @@ RowLayout {
 
                     Text {
                         Layout.fillWidth: true
-                        text: focus.hardwareSub
+                        text: focusRoot.hardwareSub
                         color: Theme.textMuted
                         font.family: Theme.fontUI
                         font.pixelSize: 9
@@ -202,8 +202,8 @@ RowLayout {
 
                 // Active / Live readout
                 Text {
-                    text: focus.isInspecting ? focus.formatEntryValue(focus.snapInfo.entry) : focus.liveValueText()
-                    color: focus.accentCol
+                    text: focusRoot.isInspecting ? focusRoot.formatEntryValue(focusRoot.snapInfo.entry) : focusRoot.liveValueText()
+                    color: focusRoot.accentCol
                     font.family: Theme.fontUI
                     font.pixelSize: 18
                     font.weight: Font.DemiBold
@@ -211,7 +211,7 @@ RowLayout {
 
                 // Reset pin button
                 Rectangle {
-                    visible: focus.pinnedIdx >= 0
+                    visible: focusRoot.pinnedIdx >= 0
                     implicitWidth: liveBtnTxt.implicitWidth + 12
                     implicitHeight: 22
                     radius: 6
@@ -230,7 +230,7 @@ RowLayout {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: focus.pinnedIdx = -1
+                        onClicked: focusRoot.pinnedIdx = -1
                     }
                 }
 
@@ -254,7 +254,7 @@ RowLayout {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: focus.closeRequested()
+                        onClicked: focusRoot.closeRequested()
                     }
                 }
             }
@@ -275,34 +275,34 @@ RowLayout {
                     anchors.margins: 4
 
                     Connections {
-                        target: focus.tm
+                        target: focusRoot.tm
                         function onHistoryTickChanged() {
-                            if (focus.visible) mainChart.requestPaint();
+                            if (focusRoot.visible) mainChart.requestPaint();
                         }
                     }
-                    onWidthChanged: if (focus.visible) requestPaint()
-                    onHeightChanged: if (focus.visible) requestPaint()
-                    Component.onCompleted: if (focus.visible) requestPaint()
+                    onWidthChanged: if (focusRoot.visible) requestPaint()
+                    onHeightChanged: if (focusRoot.visible) requestPaint()
+                    Component.onCompleted: if (focusRoot.visible) requestPaint()
 
                     onPaint: {
                         const grid = Theme.toCanvasRgba(Theme.textWhite, 0.06);
                         const opts = {
                             maxPts: History.HISTORY_MAX,
-                            activeIdx: focus.activeIdx,
-                            spikeIndices: focus.spikeIndices,
-                            spikeColor: Theme.toCanvasRgba(focus.accentCol, 0.90),
+                            activeIdx: focusRoot.activeIdx,
+                            spikeIndices: focusRoot.spikeIndices,
+                            spikeColor: Theme.toCanvasRgba(focusRoot.accentCol, 0.90),
                             guideColor: Theme.toCanvasRgba(Theme.textWhite, 0.28)
                         };
-                        if (focus.metric === "cpu") {
-                            Charts.drawMainChart(mainChart, focus.tm.cpuHist, Theme.toCanvasRgba(Theme.accent, 0.95), Theme.toCanvasRgba(Theme.accent, 0.18), null, "", "", 100, grid, opts);
-                        } else if (focus.metric === "memory") {
-                            Charts.drawMainChart(mainChart, focus.tm.ramHist, Theme.toCanvasRgba(Theme.mauve, 0.95), Theme.toCanvasRgba(Theme.mauve, 0.18), null, "", "", 100, grid, opts);
-                        } else if (focus.metric === "gpu") {
-                            Charts.drawMainChart(mainChart, focus.tm.gpuHist, Theme.toCanvasRgba(Theme.pink, 0.95), Theme.toCanvasRgba(Theme.pink, 0.18), null, "", "", 100, grid, opts);
-                        } else if (focus.metric === "disk") {
-                            Charts.drawMainChart(mainChart, focus.tm.diskReadHist, Theme.toCanvasRgba(Theme.cyan, 0.95), Theme.toCanvasRgba(Theme.cyan, 0.16), focus.tm.diskWriteHist, Theme.toCanvasRgba(Theme.yellow, 0.95), Theme.toCanvasRgba(Theme.yellow, 0.16), focus.diskCap, grid, opts);
+                        if (focusRoot.metric === "cpu") {
+                            Charts.drawMainChart(mainChart, focusRoot.tm.cpuHist, Theme.toCanvasRgba(Theme.accent, 0.95), Theme.toCanvasRgba(Theme.accent, 0.18), null, "", "", 100, grid, opts);
+                        } else if (focusRoot.metric === "memory") {
+                            Charts.drawMainChart(mainChart, focusRoot.tm.ramHist, Theme.toCanvasRgba(Theme.mauve, 0.95), Theme.toCanvasRgba(Theme.mauve, 0.18), null, "", "", 100, grid, opts);
+                        } else if (focusRoot.metric === "gpu") {
+                            Charts.drawMainChart(mainChart, focusRoot.tm.gpuHist, Theme.toCanvasRgba(Theme.pink, 0.95), Theme.toCanvasRgba(Theme.pink, 0.18), null, "", "", 100, grid, opts);
+                        } else if (focusRoot.metric === "disk") {
+                            Charts.drawMainChart(mainChart, focusRoot.tm.diskReadHist, Theme.toCanvasRgba(Theme.cyan, 0.95), Theme.toCanvasRgba(Theme.cyan, 0.16), focusRoot.tm.diskWriteHist, Theme.toCanvasRgba(Theme.yellow, 0.95), Theme.toCanvasRgba(Theme.yellow, 0.16), focusRoot.diskCap, grid, opts);
                         } else {
-                            Charts.drawMainChart(mainChart, focus.tm.netRxHist, Theme.toCanvasRgba(Theme.green, 0.95), Theme.toCanvasRgba(Theme.green, 0.16), focus.tm.netTxHist, Theme.toCanvasRgba(Theme.accent, 0.95), Theme.toCanvasRgba(Theme.accent, 0.14), focus.netCap, grid, opts);
+                            Charts.drawMainChart(mainChart, focusRoot.tm.netRxHist, Theme.toCanvasRgba(Theme.green, 0.95), Theme.toCanvasRgba(Theme.green, 0.16), focusRoot.tm.netTxHist, Theme.toCanvasRgba(Theme.accent, 0.95), Theme.toCanvasRgba(Theme.accent, 0.14), focusRoot.netCap, grid, opts);
                         }
                     }
                 }
@@ -315,21 +315,21 @@ RowLayout {
                     spacing: 10
 
                     Text {
-                        visible: focus.metric === "disk"
+                        visible: focusRoot.metric === "disk"
                         text: "● Read   ● Write"
                         color: Theme.textMuted
                         font.family: Theme.fontUI
                         font.pixelSize: 9
                     }
                     Text {
-                        visible: focus.metric === "network"
+                        visible: focusRoot.metric === "network"
                         text: "● Down   ● Up"
                         color: Theme.textMuted
                         font.family: Theme.fontUI
                         font.pixelSize: 9
                     }
                     Text {
-                        visible: !focus.isInspecting && focus.currentSeriesLen > 1
+                        visible: !focusRoot.isInspecting && focusRoot.currentSeriesLen > 1
                         text: "Hover or click graph to inspect"
                         color: Theme.textDim
                         font.family: Theme.fontUI
@@ -337,30 +337,72 @@ RowLayout {
                     }
                 }
 
+                // Top-right Y-axis scale cap
+                Text {
+                    anchors.top: parent.top
+                    anchors.right: parent.right
+                    anchors.margins: 8
+                    text: {
+                        if (focusRoot.metric === "disk") return Math.round(focusRoot.diskCap) + " MB/s";
+                        if (focusRoot.metric === "network") return focusRoot.tm.formatRateShort(focusRoot.netCap * 1024);
+                        return "100%";
+                    }
+                    color: Theme.textMuted
+                    font.family: Theme.fontUI
+                    font.pixelSize: 9
+                    font.weight: Font.Medium
+                }
+
+                // Bottom time-span labels (oldest -> Now)
+                Text {
+                    visible: focusRoot.tm.historyMeta && focusRoot.tm.historyMeta.length > 1
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.margins: 7
+                    text: {
+                        const _tick = focusRoot.tm.historyTick;
+                        const m = focusRoot.tm.historyMeta;
+                        return (m && m.length > 0 && m[0].timeLabel) ? String(m[0].timeLabel) : "";
+                    }
+                    color: Theme.textDim
+                    font.family: Theme.fontUI
+                    font.pixelSize: 8
+                }
+                Text {
+                    visible: focusRoot.tm.historyMeta && focusRoot.tm.historyMeta.length > 0
+                    anchors.bottom: parent.bottom
+                    anchors.right: parent.right
+                    anchors.margins: 7
+                    text: "Now"
+                    color: Theme.textDim
+                    font.family: Theme.fontUI
+                    font.pixelSize: 8
+                }
+
                 MouseArea {
                     anchors.fill: mainChart
                     hoverEnabled: true
                     cursorShape: Qt.CrossCursor
                     onPositionChanged: mouse => {
-                        focus.hoverIdx = History.indexFromX(mouse.x, width, focus.currentSeriesLen, History.HISTORY_MAX);
+                        focusRoot.hoverIdx = History.indexFromX(mouse.x, width, focusRoot.currentSeriesLen, History.HISTORY_MAX);
                     }
-                    onExited: focus.hoverIdx = -1
+                    onExited: focusRoot.hoverIdx = -1
                     onClicked: mouse => {
-                        const idx = History.indexFromX(mouse.x, width, focus.currentSeriesLen, History.HISTORY_MAX);
+                        const idx = History.indexFromX(mouse.x, width, focusRoot.currentSeriesLen, History.HISTORY_MAX);
                         if (idx < 0) return;
-                        focus.pinnedIdx = (focus.pinnedIdx === idx) ? -1 : idx;
+                        focusRoot.pinnedIdx = (focusRoot.pinnedIdx === idx) ? -1 : idx;
                     }
                 }
             }
 
             // Hardware breakdown: CPU
             ColumnLayout {
-                visible: focus.metric === "cpu"
+                visible: focusRoot.metric === "cpu"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 6
 
-                Text { text: "LOGICAL CORES (" + focus.tm.corePcts.length + ")"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 8; font.weight: Font.Bold }
+                Text { text: "LOGICAL CORES (" + focusRoot.tm.corePcts.length + ")"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 8; font.weight: Font.Bold }
 
                 GridLayout {
                     Layout.fillWidth: true
@@ -369,7 +411,7 @@ RowLayout {
                     columnSpacing: 5
 
                     Repeater {
-                        model: focus.tm.corePcts
+                        model: focusRoot.tm.corePcts
                         delegate: Rectangle {
                             required property int index
                             required property var modelData
@@ -406,10 +448,10 @@ RowLayout {
                     spacing: 6
                     Repeater {
                         model: [
-                            { l: "CLOCK", v: focus.tm.cpuGhz.toFixed(2) + " GHz" },
-                            { l: "TEMP", v: focus.tm.tempC > 0 ? (focus.tm.tempC + "°C") : "—" },
-                            { l: "THREADS", v: String(focus.tm.threadsTotal) },
-                            { l: "UPTIME", v: focus.tm.formatUptime(focus.tm.uptimeSec) }
+                            { l: "CLOCK", v: focusRoot.tm.cpuGhz.toFixed(2) + " GHz" },
+                            { l: "TEMP", v: focusRoot.tm.tempC > 0 ? (focusRoot.tm.tempC + "°C") : "—" },
+                            { l: "THREADS", v: String(focusRoot.tm.threadsTotal) },
+                            { l: "UPTIME", v: focusRoot.tm.formatUptime(focusRoot.tm.uptimeSec) }
                         ]
                         delegate: Rectangle {
                             required property var modelData
@@ -426,7 +468,7 @@ RowLayout {
 
             // Hardware breakdown: Memory
             ColumnLayout {
-                visible: focus.metric === "memory"
+                visible: focusRoot.metric === "memory"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 10
@@ -441,26 +483,26 @@ RowLayout {
                         radius: 6
                         color: Theme.alpha(Theme.textWhite, 0.06)
                         clip: true
-                        readonly property real tot: Math.max(0.1, focus.tm.ramTotalGb)
+                        readonly property real tot: Math.max(0.1, focusRoot.tm.ramTotalGb)
                         Row {
                             anchors.fill: parent
-                            Rectangle { height: parent.height; width: parent.width * Math.min(1, focus.tm.ramUsedGb / parent.parent.tot); topLeftRadius: 6; bottomLeftRadius: 6; color: Theme.mauve }
-                            Rectangle { height: parent.height; width: parent.width * Math.min(1 - focus.tm.ramUsedGb / parent.parent.tot, focus.tm.cachedGb / parent.parent.tot); color: Theme.alpha(Theme.accent, 0.40) }
+                            Rectangle { height: parent.height; width: parent.width * Math.min(1, focusRoot.tm.ramUsedGb / parent.parent.tot); topLeftRadius: 6; bottomLeftRadius: 6; color: Theme.mauve }
+                            Rectangle { height: parent.height; width: parent.width * Math.min(1 - focusRoot.tm.ramUsedGb / parent.parent.tot, focusRoot.tm.cachedGb / parent.parent.tot); color: Theme.alpha(Theme.accent, 0.40) }
                         }
                     }
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 14
-                        Text { text: "● In use: " + focus.tm.ramUsedGb.toFixed(1) + " GB"; color: Theme.mauve; font.family: Theme.fontUI; font.pixelSize: 10 }
-                        Text { text: "● Cached: " + focus.tm.cachedGb.toFixed(1) + " GB"; color: Theme.accent; font.family: Theme.fontUI; font.pixelSize: 10 }
-                        Text { text: "● Free: " + Math.max(0, focus.tm.ramTotalGb - focus.tm.ramUsedGb).toFixed(1) + " GB"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 10 }
+                        Text { text: "● In use: " + focusRoot.tm.ramUsedGb.toFixed(1) + " GB"; color: Theme.mauve; font.family: Theme.fontUI; font.pixelSize: 10 }
+                        Text { text: "● Cached: " + focusRoot.tm.cachedGb.toFixed(1) + " GB"; color: Theme.accent; font.family: Theme.fontUI; font.pixelSize: 10 }
+                        Text { text: "● Free: " + Math.max(0, focusRoot.tm.ramTotalGb - focusRoot.tm.ramUsedGb).toFixed(1) + " GB"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 10 }
                     }
                 }
 
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 4
-                    Text { text: "ZRAM / SWAP (" + focus.tm.swapUsedGb.toFixed(2) + " / " + focus.tm.swapTotalGb.toFixed(1) + " GB)"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.Bold }
+                    Text { text: "ZRAM / SWAP (" + focusRoot.tm.swapUsedGb.toFixed(2) + " / " + focusRoot.tm.swapTotalGb.toFixed(1) + " GB)"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.Bold }
                     Rectangle {
                         Layout.fillWidth: true
                         height: 10
@@ -469,7 +511,7 @@ RowLayout {
                         clip: true
                         Rectangle {
                             height: parent.height
-                            width: focus.tm.swapTotalGb > 0 ? parent.width * Math.min(1, focus.tm.swapUsedGb / focus.tm.swapTotalGb) : 0
+                            width: focusRoot.tm.swapTotalGb > 0 ? parent.width * Math.min(1, focusRoot.tm.swapUsedGb / focusRoot.tm.swapTotalGb) : 0
                             radius: 5
                             color: Theme.cyan
                         }
@@ -481,7 +523,7 @@ RowLayout {
 
             // Hardware breakdown: GPU
             ColumnLayout {
-                visible: focus.metric === "gpu"
+                visible: focusRoot.metric === "gpu"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 8
@@ -491,9 +533,9 @@ RowLayout {
                     spacing: 8
                     Repeater {
                         model: [
-                            { l: "ACTIVE CLOCK", v: focus.tm.gpuCurMhz + " / " + focus.tm.gpuMaxMhz + " MHz", c: Theme.pink },
-                            { l: "RESIDENT VRAM", v: (focus.tm.gpuVramKb / 1024).toFixed(0) + " MB", c: Theme.textPrimary },
-                            { l: "DRIVER", v: (focus.tm.gpuDriver || "drm").toUpperCase(), c: Theme.textSecondary }
+                            { l: "ACTIVE CLOCK", v: focusRoot.tm.gpuCurMhz + " / " + focusRoot.tm.gpuMaxMhz + " MHz", c: Theme.pink },
+                            { l: "RESIDENT VRAM", v: (focusRoot.tm.gpuVramKb / 1024).toFixed(0) + " MB", c: Theme.textPrimary },
+                            { l: "DRIVER", v: (focusRoot.tm.gpuDriver || "drm").toUpperCase(), c: Theme.textSecondary }
                         ]
                         delegate: Rectangle {
                             required property var modelData
@@ -521,7 +563,7 @@ RowLayout {
 
             // Hardware breakdown: Disk
             ColumnLayout {
-                visible: focus.metric === "disk"
+                visible: focusRoot.metric === "disk"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 10
@@ -531,10 +573,10 @@ RowLayout {
                     spacing: 8
                     Repeater {
                         model: [
-                            { l: "READ", v: focus.tm.formatRateShort(focus.tm.diskReadBps), c: Theme.cyan },
-                            { l: "WRITE", v: focus.tm.formatRateShort(focus.tm.diskWriteBps), c: Theme.yellow },
-                            { l: "ACTIVE", v: Math.round(focus.tm.diskActivePct) + "%", c: Theme.textPrimary },
-                            { l: "TEMP", v: focus.tm.nvmeTempC > 0 ? (focus.tm.nvmeTempC + "°C") : "—", c: Theme.textPrimary }
+                            { l: "READ", v: focusRoot.tm.formatRateShort(focusRoot.tm.diskReadBps), c: Theme.cyan },
+                            { l: "WRITE", v: focusRoot.tm.formatRateShort(focusRoot.tm.diskWriteBps), c: Theme.yellow },
+                            { l: "ACTIVE", v: Math.round(focusRoot.tm.diskActivePct) + "%", c: Theme.textPrimary },
+                            { l: "TEMP", v: focusRoot.tm.nvmeTempC > 0 ? (focusRoot.tm.nvmeTempC + "°C") : "—", c: Theme.textPrimary }
                         ]
                         delegate: Rectangle {
                             required property var modelData
@@ -552,7 +594,7 @@ RowLayout {
                     Layout.fillWidth: true
                     spacing: 4
                     Text {
-                        text: "ROOT (/) · " + Number(focus.tm.staticInfo.rootUsedGb || 0).toFixed(1) + " / " + Number(focus.tm.staticInfo.rootTotalGb || 0).toFixed(1) + " GB (" + (focus.tm.staticInfo.rootUsePct || 0) + "%)"
+                        text: "ROOT (/) · " + Number(focusRoot.tm.staticInfo.rootUsedGb || 0).toFixed(1) + " / " + Number(focusRoot.tm.staticInfo.rootTotalGb || 0).toFixed(1) + " GB (" + (focusRoot.tm.staticInfo.rootUsePct || 0) + "%)"
                         color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.Bold
                     }
                     Rectangle {
@@ -563,7 +605,7 @@ RowLayout {
                         clip: true
                         Rectangle {
                             height: parent.height
-                            width: parent.width * Math.min(1, Number(focus.tm.staticInfo.rootUsePct || 0) / 100.0)
+                            width: parent.width * Math.min(1, Number(focusRoot.tm.staticInfo.rootUsePct || 0) / 100.0)
                             radius: 6
                             color: Theme.yellow
                         }
@@ -575,7 +617,7 @@ RowLayout {
 
             // Hardware breakdown: Network
             ColumnLayout {
-                visible: focus.metric === "network"
+                visible: focusRoot.metric === "network"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 10
@@ -585,10 +627,10 @@ RowLayout {
                     spacing: 8
                     Repeater {
                         model: [
-                            { l: "DOWNLOAD", v: focus.tm.formatRateShort(focus.tm.netRxBps), c: Theme.green },
-                            { l: "UPLOAD", v: focus.tm.formatRateShort(focus.tm.netTxBps), c: Theme.accent },
-                            { l: "INTERFACE", v: focus.tm.staticInfo.wifiIface || "—", c: Theme.textPrimary },
-                            { l: "SIGNAL", v: focus.tm.wifiSignalPct > 0 ? (focus.tm.wifiSignalPct + "%") : "—", c: Theme.green }
+                            { l: "DOWNLOAD", v: focusRoot.tm.formatRateShort(focusRoot.tm.netRxBps), c: Theme.green },
+                            { l: "UPLOAD", v: focusRoot.tm.formatRateShort(focusRoot.tm.netTxBps), c: Theme.accent },
+                            { l: "INTERFACE", v: focusRoot.tm.staticInfo.wifiIface || "—", c: Theme.textPrimary },
+                            { l: "SIGNAL", v: focusRoot.tm.wifiSignalPct > 0 ? (focusRoot.tm.wifiSignalPct + "%") : "—", c: Theme.green }
                         ]
                         delegate: Rectangle {
                             required property var modelData
@@ -614,7 +656,7 @@ RowLayout {
                         clip: true
                         Rectangle {
                             height: parent.height
-                            width: parent.width * Math.min(1, focus.tm.wifiSignalPct / 100.0)
+                            width: parent.width * Math.min(1, focusRoot.tm.wifiSignalPct / 100.0)
                             radius: 6
                             color: Theme.green
                         }
@@ -649,9 +691,9 @@ RowLayout {
 
                 Text {
                     Layout.fillWidth: true
-                    text: focus.isInspecting
-                        ? ("AT " + ((focus.snapInfo.entry && focus.snapInfo.entry.timeLabel) || "—") + " · " + focus.formatEntryValue(focus.snapInfo.entry))
-                        : ("LIVE TOP " + focus.metricLabel.toUpperCase() + " CONSUMERS")
+                    text: focusRoot.isInspecting
+                        ? ("AT " + ((focusRoot.snapInfo.entry && focusRoot.snapInfo.entry.timeLabel) || "—") + " · " + focusRoot.formatEntryValue(focusRoot.snapInfo.entry))
+                        : ("LIVE TOP " + focusRoot.metricLabel.toUpperCase() + " CONSUMERS")
                     color: Theme.textPrimary
                     font.family: Theme.fontUI
                     font.pixelSize: 10
@@ -660,20 +702,20 @@ RowLayout {
                 }
 
                 Text {
-                    visible: focus.isInspecting
+                    visible: focusRoot.isInspecting
                     text: {
-                        if (!focus.snapInfo.snapEntry) return "No process snapshot captured yet";
-                        if (focus.snapInfo.exact) return "Exact snapshot from this moment";
-                        const approxSec = focus.snapInfo.offset * 3;
-                        return "Nearest snapshot (~" + approxSec + "s away · " + focus.snapInfo.snapEntry.timeLabel + ")";
+                        if (!focusRoot.snapInfo.snapEntry) return "No process snapshot captured yet";
+                        if (focusRoot.snapInfo.exact) return "Exact snapshot from this moment";
+                        const approxSec = focusRoot.snapInfo.offset * 3;
+                        return "Nearest snapshot (~" + approxSec + "s away · " + focusRoot.snapInfo.snapEntry.timeLabel + ")";
                     }
-                    color: focus.snapInfo.exact ? Theme.green : (focus.snapInfo.snapEntry ? Theme.yellow : Theme.textMuted)
+                    color: focusRoot.snapInfo.exact ? Theme.green : (focusRoot.snapInfo.snapEntry ? Theme.yellow : Theme.textMuted)
                     font.family: Theme.fontUI
                     font.pixelSize: 9
                 }
 
                 Text {
-                    visible: !focus.isInspecting
+                    visible: !focusRoot.isInspecting
                     text: "Click any process to filter in Processes"
                     color: Theme.textMuted
                     font.family: Theme.fontUI
@@ -687,7 +729,7 @@ RowLayout {
                 spacing: 4
 
                 Repeater {
-                    model: focus.consumersList
+                    model: focusRoot.consumersList
 
                     delegate: Rectangle {
                         id: procItem
@@ -700,14 +742,22 @@ RowLayout {
                         color: pHover.containsMouse ? Theme.islandPillHover : Theme.alpha(Theme.textWhite, 0.045)
                         clip: true
 
-                        // Proportional usage bar behind row
+                        // Proportional usage bar behind row + crisp 2px left accent strip
                         Rectangle {
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             anchors.left: parent.left
                             width: Math.round(parent.width * (procItem.barPct / 100.0))
                             radius: 7
-                            color: Theme.alpha(focus.accentCol, 0.14)
+                            color: Theme.alpha(focusRoot.accentCol, 0.16)
+                        }
+                        Rectangle {
+                            visible: procItem.barPct > 0
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.left: parent.left
+                            width: 2
+                            color: focusRoot.accentCol
                         }
 
                         RowLayout {
@@ -735,7 +785,7 @@ RowLayout {
 
                             Text {
                                 text: String(procItem.modelData.label || "")
-                                color: focus.accentCol
+                                color: focusRoot.accentCol
                                 font.family: Theme.fontUI
                                 font.pixelSize: 10
                                 font.weight: Font.DemiBold
@@ -749,7 +799,7 @@ RowLayout {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 const name = String(procItem.modelData.comm || "");
-                                if (name.length > 0) focus.filterProcessRequested(name);
+                                if (name.length > 0) focusRoot.filterProcessRequested(name);
                             }
                         }
                     }
@@ -757,13 +807,13 @@ RowLayout {
 
                 // Empty state
                 Item {
-                    visible: focus.consumersList.length === 0
+                    visible: focusRoot.consumersList.length === 0
                     Layout.fillWidth: true
                     implicitHeight: 120
 
                     Text {
                         anchors.centerIn: parent
-                        text: focus.isInspecting ? "No heavy consumers recorded" : "No active consumers"
+                        text: focusRoot.isInspecting ? "No heavy consumers recorded" : "No active consumers"
                         color: Theme.textMuted
                         font.family: Theme.fontUI
                         font.pixelSize: 10
@@ -795,30 +845,30 @@ RowLayout {
                 Flow {
                     Layout.fillWidth: true
                     spacing: 5
-                    visible: focus.recentSpikes.length > 0
+                    visible: focusRoot.recentSpikes.length > 0
 
                     Repeater {
-                        model: focus.recentSpikes
+                        model: focusRoot.recentSpikes
 
                         delegate: Rectangle {
                             id: spikePill
                             required property var modelData
-                            readonly property bool active: focus.pinnedIdx === modelData.index
+                            readonly property bool active: focusRoot.pinnedIdx === modelData.index
 
                             implicitWidth: spikeTxt.implicitWidth + 12
                             implicitHeight: 22
                             radius: 6
                             color: spikePill.active
-                                ? Theme.alpha(focus.accentCol, 0.24)
+                                ? Theme.alpha(focusRoot.accentCol, 0.24)
                                 : (sMouse.containsMouse ? Theme.islandPillHover : Theme.alpha(Theme.textWhite, 0.06))
                             border.width: spikePill.active ? 1 : 0
-                            border.color: focus.accentCol
+                            border.color: focusRoot.accentCol
 
                             Text {
                                 id: spikeTxt
                                 anchors.centerIn: parent
-                                text: "⚡ " + modelData.timeLabel + " · " + focus.formatSpikeValue(modelData.value)
-                                color: spikePill.active ? focus.accentCol : Theme.textSecondary
+                                text: "⚡ " + modelData.timeLabel + " · " + focusRoot.formatSpikeValue(modelData.value)
+                                color: spikePill.active ? focusRoot.accentCol : Theme.textSecondary
                                 font.family: Theme.fontUI
                                 font.pixelSize: 9
                                 font.weight: Font.Medium
@@ -830,7 +880,7 @@ RowLayout {
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
-                                    focus.pinnedIdx = (focus.pinnedIdx === spikePill.modelData.index) ? -1 : spikePill.modelData.index;
+                                    focusRoot.pinnedIdx = (focusRoot.pinnedIdx === spikePill.modelData.index) ? -1 : spikePill.modelData.index;
                                 }
                             }
                         }
@@ -838,7 +888,7 @@ RowLayout {
                 }
 
                 Text {
-                    visible: focus.recentSpikes.length === 0
+                    visible: focusRoot.recentSpikes.length === 0
                     text: "No notable spikes captured in the current window"
                     color: Theme.textDim
                     font.family: Theme.fontUI
