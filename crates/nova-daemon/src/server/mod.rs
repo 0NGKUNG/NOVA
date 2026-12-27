@@ -527,9 +527,12 @@ async fn handle_ws_client(socket: WebSocket, core: AppCore) {
 
     let send_task = tokio::spawn(async move {
         while let Ok(ev) = rx.recv().await {
-            if let Ok(txt) = serde_json::to_string(&ev) {
-                if sender.send(Message::Text(txt)).await.is_err() {
-                    break;
+            let frames = expand_broadcast_event(&core, ev, false);
+            for frame in frames {
+                if let Ok(txt) = serde_json::to_string(&frame) {
+                    if sender.send(Message::Text(txt)).await.is_err() {
+                        return;
+                    }
                 }
             }
         }
@@ -552,6 +555,52 @@ struct EventsQuery {
 
 fn is_compact_param(v: &Option<String>) -> bool {
     matches!(v.as_deref(), Some("1") | Some("true") | Some("yes"))
+}
+
+const COMPACT_TRUNC_SUFFIX: &str = "\n… (truncated in compact stream)";
+const COMPACT_HIST_DIFF_CHARS: usize = 4096;
+const COMPACT_HIST_DETAIL_CHARS: usize = 1500;
+
+fn truncate_str_chars(s: &str, max_chars: usize, suffix: &str) -> Option<String> {
+    let mut chars = s.chars();
+    let end = chars
+        .by_ref()
+        .take(max_chars)
+        .fold(0usize, |acc, c| acc + c.len_utf8());
+    chars.next()?;
+    let mut out = String::with_capacity(end + suffix.len());
+    out.push_str(&s[..end]);
+    out.push_str(suffix);
+    Some(out)
+}
+
+fn strip_diff_server_fields(diff: &mut serde_json::Value) {
+    if let Some(obj) = diff.as_object_mut() {
+        obj.remove("undoTarget");
+        obj.remove("undoReplacement");
+    }
+}
+
+fn expand_broadcast_event(core: &AppCore, ev: Value, compact: bool) -> Vec<Value> {
+    if ev.get("type").and_then(Value::as_str) == Some("_snapshot_dirty") {
+        let sound = ev.get("sound").cloned().unwrap_or(Value::Null);
+        let snap = core.snapshot();
+        let approvals_ev = json!({
+            "type": "approvals",
+            "pendingApprovals": snap.pending_approvals,
+            "pendingQuestions": snap.pending_questions
+        });
+        let mut snap_ev = json!({
+            "type": "snapshot",
+            "sound": sound,
+            "data": snap
+        });
+        if compact {
+            snap_ev = compact_event_value(snap_ev);
+        }
+        return vec![approvals_ev, snap_ev];
+    }
+    vec![if compact { compact_event_value(ev) } else { ev }]
 }
 
 fn compact_event_value(mut ev: serde_json::Value) -> serde_json::Value {
@@ -592,6 +641,72 @@ fn compact_event_value(mut ev: serde_json::Value) -> serde_json::Value {
                         }
                     }
                 }
+                continue;
+            }
+
+            // Strip server-only undo buffers from live session diffs
+            if let Some(diffs) = sess.get_mut("diffs").and_then(Value::as_array_mut) {
+                for diff in diffs.iter_mut() {
+                    strip_diff_server_fields(diff);
+                }
+            }
+
+            // Strip server-only undo buffers on all turns, and cap heavy historical payloads
+            if let Some(turns) = sess.get_mut("turns").and_then(Value::as_array_mut) {
+                let last_idx = turns.len().saturating_sub(1);
+                for (idx, turn) in turns.iter_mut().enumerate() {
+                    let is_historical = idx < last_idx;
+                    if let Some(diffs) = turn.get_mut("diffs").and_then(Value::as_array_mut) {
+                        for diff in diffs.iter_mut() {
+                            strip_diff_server_fields(diff);
+                            if is_historical {
+                                if let Some(u) = diff.get("unifiedDiff").and_then(Value::as_str) {
+                                    if let Some(capped) = truncate_str_chars(
+                                        u,
+                                        COMPACT_HIST_DIFF_CHARS,
+                                        COMPACT_TRUNC_SUFFIX,
+                                    ) {
+                                        diff["unifiedDiff"] = Value::String(capped);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if is_historical {
+                        if let Some(fgs) = turn.get_mut("focusGroups").and_then(Value::as_array_mut)
+                        {
+                            for fg in fgs.iter_mut() {
+                                if let Some(steps) =
+                                    fg.get_mut("steps").and_then(Value::as_array_mut)
+                                {
+                                    for st in steps.iter_mut() {
+                                        if let Some(u) =
+                                            st.get("unifiedDiff").and_then(Value::as_str)
+                                        {
+                                            if let Some(capped) = truncate_str_chars(
+                                                u,
+                                                COMPACT_HIST_DIFF_CHARS,
+                                                COMPACT_TRUNC_SUFFIX,
+                                            ) {
+                                                st["unifiedDiff"] = Value::String(capped);
+                                            }
+                                        }
+                                        if let Some(det) = st.get("detail").and_then(Value::as_str)
+                                        {
+                                            if let Some(capped) = truncate_str_chars(
+                                                det,
+                                                COMPACT_HIST_DETAIL_CHARS,
+                                                COMPACT_TRUNC_SUFFIX,
+                                            ) {
+                                                st["detail"] = Value::String(capped);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -606,8 +721,22 @@ async fn api_events_stream(
     let compact = is_compact_param(&q.compact);
     let rx = core.events_tx.subscribe();
     let stream = futures_util::stream::unfold(
-        (core, rx, true, compact),
-        |(core, mut rx, first, compact)| async move {
+        (
+            core,
+            rx,
+            true,
+            compact,
+            std::collections::VecDeque::<Value>::new(),
+        ),
+        |(core, mut rx, first, compact, mut pending)| async move {
+            if let Some(queued) = pending.pop_front() {
+                let line = format!("{queued}\n");
+                return Some((
+                    Ok::<String, std::convert::Infallible>(line),
+                    (core, rx, false, compact, pending),
+                ));
+            }
+
             if first {
                 let mut ev = json!({
                     "type": "snapshot",
@@ -620,15 +749,39 @@ async fn api_events_stream(
                 let line = format!("{ev}\n");
                 return Some((
                     Ok::<String, std::convert::Infallible>(line),
-                    (core, rx, false, compact),
+                    (core, rx, false, compact, pending),
                 ));
             }
 
             match tokio::time::timeout(std::time::Duration::from_secs(25), rx.recv()).await {
-                Ok(Ok(ev)) => {
-                    let ev = if compact { compact_event_value(ev) } else { ev };
-                    let line = format!("{ev}\n");
-                    Some((Ok(line), (core, rx, false, compact)))
+                Ok(Ok(mut ev)) => {
+                    // Coalesce back-to-back snapshot triggers into one fresh build
+                    if ev.get("type").and_then(Value::as_str) == Some("_snapshot_dirty") {
+                        let mut sound = ev.get("sound").cloned().unwrap_or(Value::Null);
+                        while let Ok(next_ev) = rx.try_recv() {
+                            if next_ev.get("type").and_then(Value::as_str)
+                                == Some("_snapshot_dirty")
+                            {
+                                if let Some(s) = next_ev.get("sound").filter(|v| !v.is_null()) {
+                                    sound = s.clone();
+                                }
+                            } else {
+                                pending.push_back(if compact {
+                                    compact_event_value(next_ev)
+                                } else {
+                                    next_ev
+                                });
+                            }
+                        }
+                        ev = json!({ "type": "_snapshot_dirty", "sound": sound });
+                    }
+                    let expanded = expand_broadcast_event(&core, ev, compact);
+                    let mut out = String::new();
+                    for item in expanded {
+                        out.push_str(&item.to_string());
+                        out.push('\n');
+                    }
+                    Some((Ok(out), (core, rx, false, compact, pending)))
                 }
                 Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {
                     let mut ev = json!({
@@ -640,12 +793,12 @@ async fn api_events_stream(
                         ev = compact_event_value(ev);
                     }
                     let line = format!("{ev}\n");
-                    Some((Ok(line), (core, rx, false, compact)))
+                    Some((Ok(line), (core, rx, false, compact, pending)))
                 }
                 Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => None,
                 Err(_) => Some((
                     Ok("{\"type\":\"ping\"}\n".to_string()),
-                    (core, rx, false, compact),
+                    (core, rx, false, compact, pending),
                 )),
             }
         },
