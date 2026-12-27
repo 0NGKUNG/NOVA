@@ -1,15 +1,17 @@
 import QtQuick
 import QtQuick.Layouts
 import "../../../config"
+import "../../../services"
 
-// Split-pane Processes View coordinating TaskSystemInfoPane, sortable header bar,
-// virtualized ListView (TaskProcessRow), and TaskProcessContextMenu.
+// Split-pane Processes View coordinating TaskSystemInfoPane, search bar above the table,
+// sortable header bar, virtualized ListView (TaskProcessRow), and TaskProcessContextMenu.
 Item {
     id: view
 
     required property var tm
     required property var unifiedModel
 
+    readonly property int infoPaneWidth: Math.max(180, Math.round((mainSplit.width - 32) / 5))
     readonly property int colPidW: 48
     readonly property int colCpuW: 54
     readonly property int colRamW: 68
@@ -22,6 +24,26 @@ Item {
         return view.tm.sortAsc ? " ▲" : " ▼";
     }
 
+    function focusSearch(ch) {
+        if (ch && ch.length > 0) filterInput.text += ch;
+        filterInput.cursorPosition = filterInput.text.length;
+        filterInput.forceActiveFocus();
+    }
+
+    function setSearchText(txt) {
+        filterInput.text = String(txt || "");
+        view.tm.filterText = filterInput.text;
+    }
+
+    function clearSearch() {
+        if (filterInput.text.length > 0) {
+            filterInput.text = "";
+            view.tm.filterText = "";
+            return true;
+        }
+        return false;
+    }
+
     function closeContextMenu() {
         return ctxMenu.close();
     }
@@ -29,40 +51,152 @@ Item {
     RowLayout {
         id: mainSplit
         anchors.fill: parent
-        spacing: 10
+        spacing: 8
 
         TaskSystemInfoPane {
-            visible: view.tm.inspectorOpen
+            visible: view.tm.selectedRowKey.length === 0
+            Layout.preferredWidth: view.infoPaneWidth
+            Layout.minimumWidth: view.infoPaneWidth
+            Layout.maximumWidth: view.infoPaneWidth
+            Layout.fillHeight: true
             tm: view.tm
         }
 
-        // Right: Grouped Process Table
-        Rectangle {
+        TaskProcessInspector {
+            visible: view.tm.selectedRowKey.length > 0
+            Layout.preferredWidth: view.infoPaneWidth
+            Layout.minimumWidth: view.infoPaneWidth
+            Layout.maximumWidth: view.infoPaneWidth
+            Layout.fillHeight: true
+            tm: view.tm
+        }
+
+        // Right: Search Bar + Grouped Process Table
+        ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            radius: 11
-            color: Theme.surfaceCard
-            border.width: 1
-            border.color: Theme.surfaceBorderSubtle
-            clip: true
+            spacing: 8
 
-            ColumnLayout {
-                anchors.fill: parent
-                anchors.margins: 1
-                spacing: 0
+            // Slim Search Bar scoped solely above the Task section (+ Pause/Resume)
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: false
+                Layout.minimumHeight: 28
+                Layout.preferredHeight: 28
+                Layout.maximumHeight: 28
+                spacing: 6
 
-                // Sticky Header with live column totals
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.fillHeight: false
-                    Layout.minimumHeight: 40
-                    Layout.preferredHeight: 40
-                    Layout.maximumHeight: 40
-                    topLeftRadius: 10
-                    topRightRadius: 10
-                    bottomLeftRadius: 0
-                    bottomRightRadius: 0
-                    color: Theme.alpha(Theme.textWhite, 0.07)
+                    Layout.preferredHeight: 28
+                    radius: 8
+                    color: Theme.surfaceCard
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        spacing: 6
+
+                        Text {
+                            text: ""
+                            color: filterInput.text.length > 0 ? Theme.accent : Theme.textMuted
+                            font.family: Theme.fontIcon
+                            font.pixelSize: 10
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            TextInput {
+                                id: filterInput
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                color: Theme.textPrimary
+                                selectionColor: Theme.selectionBg
+                                selectedTextColor: Theme.textPrimary
+                                font.family: Theme.fontUI
+                                font.pixelSize: 11
+                                clip: true
+                                onTextChanged: view.tm.filterText = text
+                                onActiveFocusChanged: if (activeFocus) IslandState.navZone = "content"
+                            }
+                            Text {
+                                visible: filterInput.text.length === 0
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "Search process name or PID…"
+                                color: Theme.textMuted
+                                font.family: Theme.fontUI
+                                font.pixelSize: 10
+                            }
+                        }
+
+                        Text {
+                            visible: filterInput.text.length > 0
+                            text: "×"
+                            color: Theme.textSecondary
+                            font.family: Theme.fontUI
+                            font.pixelSize: 13
+                            MouseArea {
+                                anchors.fill: parent
+                                anchors.margins: -4
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: { filterInput.text = ""; view.tm.filterText = ""; }
+                            }
+                        }
+                    }
+                }
+
+                // Pause/Resume button
+                Rectangle {
+                    width: 28
+                    height: 28
+                    radius: 7
+                    color: view.tm.paused ? Theme.alpha(Theme.yellow, 0.22) : (pauseMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceCard)
+                    Text {
+                        anchors.centerIn: parent
+                        text: view.tm.paused ? "▶" : "⏸"
+                        color: view.tm.paused ? Theme.yellow : Theme.textSecondary
+                        font.family: Theme.fontUI
+                        font.pixelSize: 10
+                    }
+                    MouseArea {
+                        id: pauseMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: view.tm.togglePaused()
+                    }
+                }
+            }
+
+            // Borderless Grouped Process Table
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 11
+                color: Theme.surfaceCard
+                border.width: 0
+                clip: true
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 0
+                    spacing: 0
+
+                    // Sticky Header with live column totals
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: false
+                        Layout.minimumHeight: 40
+                        Layout.preferredHeight: 40
+                        Layout.maximumHeight: 40
+                        topLeftRadius: 11
+                        topRightRadius: 11
+                        bottomLeftRadius: 0
+                        bottomRightRadius: 0
+                        color: Theme.alpha(Theme.textWhite, 0.07)
 
                     RowLayout {
                         anchors.fill: parent
@@ -203,6 +337,7 @@ Item {
                         colGpuW: view.colGpuW
                         onContextMenuRequested: (vx, vy, rKey, pid, label, winAddr, state, isTray) => {
                             ctxMenu.openForRow(vx, vy, rKey, pid, label, winAddr, state, isTray);
+                        }
                         }
                     }
                 }

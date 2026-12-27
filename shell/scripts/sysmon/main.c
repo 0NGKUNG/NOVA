@@ -33,6 +33,7 @@ CachedProcRate *g_cached_rates = NULL;
 size_t g_cached_rates_len = 0;
 
 double g_last_gpu_pct = 0.0;
+double g_last_gpu_eng[MAX_ENG] = {0};
 uint64_t g_last_gpu_vram_kb = 0;
 
 char g_gpu_card_dir[128] = "";

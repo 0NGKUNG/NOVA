@@ -116,6 +116,25 @@ function extractTopConsumers(procs, limit) {
         return (b.vramKb || 0) - (a.vramKb || 0);
     });
 
+    var gpuSliced = gpuList.slice(0, maxN);
+    var peakGpu = gpuSliced.length > 0 ? Number(gpuSliced[0].val || 0) : 0;
+    var peakVram = 0;
+    for (var gi = 0; gi < gpuSliced.length; gi++) {
+        if ((gpuSliced[gi].vramKb || 0) > peakVram) peakVram = gpuSliced[gi].vramKb;
+    }
+    for (var gj = 0; gj < gpuSliced.length; gj++) {
+        var gItem = gpuSliced[gj];
+        if (peakGpu > 0) {
+            gItem.pct = gItem.val > 0
+                ? Math.max(6, Math.min(100, Math.round((gItem.val / peakGpu) * 100)))
+                : 0;
+        } else if (peakVram > 0 && (gItem.vramKb || 0) > 0) {
+            gItem.pct = Math.max(4, Math.min(100, Math.round((gItem.vramKb / peakVram) * 100)));
+        } else {
+            gItem.pct = 0;
+        }
+    }
+
     function normalizeRelative(arr) {
         var sliced = arr.slice(0, maxN);
         var peak = sliced.length > 0 ? Number(sliced[0].val || 0) : 0;
@@ -132,7 +151,7 @@ function extractTopConsumers(procs, limit) {
         memory: normalizeRelative(memList),
         disk: normalizeRelative(diskList),
         network: normalizeRelative(netList),
-        gpu: gpuList.slice(0, maxN)
+        gpu: gpuSliced
     };
 }
 
@@ -237,4 +256,75 @@ function indexFromX(x, width, count, maxPts) {
     if (rawIdx < 0) return 0;
     if (rawIdx >= n) return n - 1;
     return rawIdx;
+}
+
+function findIndexByTs(metaList, tsMs) {
+    var target = Number(tsMs) || 0;
+    if (!Array.isArray(metaList) || target <= 0) return -1;
+    for (var i = 0; i < metaList.length; i++) {
+        var e = metaList[i];
+        if (e && Number(e.tsMs) === target) return i;
+    }
+    return -1;
+}
+
+function updateAnomalyTracker(tracker, procs, nowMs) {
+    var prevState = tracker || {};
+    var nextState = {};
+    var badges = {};
+    var ts = Number(nowMs) || 0;
+    var list = Array.isArray(procs) ? procs : [];
+
+    for (var i = 0; i < list.length; i++) {
+        var p = list[i];
+        if (!p || !p.pid) continue;
+        var rssKb = Number(p.rssKb) || 0;
+        if (rssKb <= 0) continue;
+
+        var key = String(p.pid);
+        var prev = prevState[key];
+        var ramSamples = (prev && Array.isArray(prev.ramSamples)) ? prev.ramSamples.slice() : [];
+        var hotTicks = (prev && prev.hotTicks) ? Number(prev.hotTicks) : 0;
+        var ioTicks = (prev && prev.ioTicks) ? Number(prev.ioTicks) : 0;
+
+        var lastRam = ramSamples.length > 0 ? ramSamples[ramSamples.length - 1] : null;
+        if (!lastRam || (ts - lastRam.ts) >= 5000) {
+            ramSamples.push({ ts: ts, kb: rssKb });
+            if (ramSamples.length > 8) ramSamples = ramSamples.slice(ramSamples.length - 8);
+        }
+
+        var cpu = Number(p.cpu) || 0;
+        var gpu = Number(p.gpu) || 0;
+        hotTicks = (cpu >= 65 || gpu >= 65) ? (hotTicks + 1) : 0;
+
+        var ioBps = (Number(p.diskReadBps) || 0) + (Number(p.diskWriteBps) || 0);
+        ioTicks = (ioBps >= 26214400) ? (ioTicks + 1) : 0;
+
+        nextState[key] = { ramSamples: ramSamples, hotTicks: hotTicks, ioTicks: ioTicks };
+
+        var isLeak = false;
+        if (ramSamples.length >= 5) {
+            var tail = ramSamples.slice(ramSamples.length - 5);
+            var nonDec = true;
+            var strictInc = 0;
+            for (var s = 1; s < tail.length; s++) {
+                if (tail[s].kb < tail[s - 1].kb) {
+                    nonDec = false;
+                    break;
+                }
+                if (tail[s].kb > tail[s - 1].kb) strictInc += 1;
+            }
+            var baseKb = tail[0].kb;
+            var deltaKb = tail[tail.length - 1].kb - baseKb;
+            if (nonDec && strictInc >= 3 && deltaKb >= 32768 && baseKb > 0 && (deltaKb / baseKb) >= 0.08) {
+                isLeak = true;
+            }
+        }
+
+        if (hotTicks >= 4) badges[key] = "HOT";
+        else if (isLeak) badges[key] = "LEAK";
+        else if (ioTicks >= 3) badges[key] = "IO";
+    }
+
+    return { state: nextState, badges: badges };
 }

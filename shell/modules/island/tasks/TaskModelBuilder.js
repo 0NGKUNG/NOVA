@@ -58,6 +58,7 @@ function makeRow(o) {
         subtitle: String(o.subtitle || ""),
         iconSrc: String(o.iconSrc || ""),
         badge: String(o.badge || ""),
+        anomaly: String(o.anomaly || ""),
         winAddr: String(o.winAddr || ""),
         pid: Math.trunc(numOr(o.pid, 0)),
         state: String(o.state || "S"),
@@ -82,6 +83,7 @@ function sameRow(a, b) {
         && a.pid === b.pid
         && a.title === b.title
         && a.badge === b.badge
+        && a.anomaly === b.anomaly
         && a.state === b.state
         && a.treeCount === b.treeCount
         && a.cpu === b.cpu
@@ -122,7 +124,23 @@ function buildUnifiedRows(opts) {
     var groupAppsOpen = o.groupAppsOpen !== false;
     var groupBgOpen = o.groupBgOpen !== false;
     var expandedAppPids = o.expandedAppPids || {};
+    var anomalies = o.anomalies || {};
     var selectedRowKey = String(o.selectedRowKey || "");
+
+    function pickAnomaly(pids) {
+        var rank = { HOT: 3, LEAK: 2, IO: 1 };
+        var best = "";
+        var bestR = 0;
+        for (var p = 0; p < pids.length; p++) {
+            var b = anomalies[String(pids[p])] || "";
+            var r = rank[b] || 0;
+            if (r > bestR) {
+                bestR = r;
+                best = b;
+            }
+        }
+        return best;
+    }
     var srcWins = Array.isArray(o.windows) ? o.windows : [];
     var srcTrays = Array.isArray(o.trays) ? o.trays : [];
     var srcProcs = Array.isArray(o.processes) ? o.processes : [];
@@ -187,6 +205,7 @@ function buildUnifiedRows(opts) {
                 subtitle: cls || "Window",
                 iconSrc: String(w.iconSrc || ""),
                 badge: badge,
+                anomaly: pickAnomaly(pids),
                 winAddr: String(w.winAddr || ""),
                 pid: pid,
                 treeCount: ts ? numOr(ts.count, 1) : 1,
@@ -244,6 +263,7 @@ function buildUnifiedRows(opts) {
                 subtitle: rawId || "System Tray",
                 iconSrc: String(tr.iconSrc || ""),
                 badge: "Tray",
+                anomaly: pickAnomaly(matchedPids),
                 cpu: -1,
                 gpu: -1
             }),
@@ -277,6 +297,7 @@ function buildUnifiedRows(opts) {
             pid: pr.pid,
             state: pr.state || "S",
             comm: pr.comm || "process",
+            anomaly: anomalies[String(pr.pid)] || "",
             cpu: numOr(pr.cpu, 0),
             rssKb: numOr(pr.rssKb, 0),
             diskBps: pDisk,
@@ -317,6 +338,7 @@ function buildUnifiedRows(opts) {
                             pid: ch.pid,
                             state: ch.state || "S",
                             comm: ch.comm || "process",
+                            anomaly: anomalies[String(ch.pid)] || "",
                             cpu: numOr(ch.cpu, 0),
                             rssKb: numOr(ch.rssKb, 0),
                             diskBps: numOr(ch.diskReadBps, 0) + numOr(ch.diskWriteBps, 0),
@@ -358,6 +380,7 @@ function buildUnifiedRows(opts) {
                     pid: sr.pid,
                     name: sr.rowKind === "app" ? sr.title : sr.comm,
                     badge: sr.badge,
+                    anomaly: sr.anomaly,
                     winAddr: sr.winAddr,
                     isTray: sr.isTray,
                     state: sr.state,

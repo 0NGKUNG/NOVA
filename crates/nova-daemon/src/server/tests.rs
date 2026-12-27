@@ -391,3 +391,62 @@ fn compact_event_strips_undo_fields_and_caps_historical_diffs() {
     assert!(t1["diffs"][0].get("undoTarget").is_none());
     assert_eq!(t1["diffs"][0]["unifiedDiff"].as_str().unwrap().len(), 9000);
 }
+
+#[tokio::test]
+async fn monitor_ingest_and_history_endpoints_require_auth_and_rollup() {
+    let token = "monitor-test-token";
+    let core = AppCore::new_for_test(token);
+    let (addr, server) = spawn_test_server(core).await;
+    let client = reqwest::Client::new();
+    let base = format!("http://{addr}");
+
+    let unauth = client
+        .get(format!("{base}/api/monitor/history?range=15m"))
+        .send()
+        .await
+        .expect("unauth history");
+    assert_eq!(unauth.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    let payload = json!({
+        "tsMs": 1_700_000_010_000_i64,
+        "timeLabel": "12:00:10",
+        "cpu": 42.5,
+        "ram": 35.0,
+        "ramGb": 10.5,
+        "diskMb": 4.2,
+        "diskReadMb": 3.0,
+        "diskWriteMb": 1.2,
+        "netKb": 512.0,
+        "netRxKb": 400.0,
+        "netTxKb": 112.0,
+        "gpu": 28.0,
+        "gpuMhz": 1200,
+        "hasTop": true,
+        "top": { "cpu": [{ "pid": 123, "comm": "rustc" }] }
+    });
+    let ing = client
+        .post(format!("{base}/api/monitor/ingest"))
+        .header("X-Nova-Token", token)
+        .json(&payload)
+        .send()
+        .await
+        .expect("ingest request");
+    assert_eq!(ing.status(), reqwest::StatusCode::OK);
+
+    let hist = client
+        .get(format!("{base}/api/monitor/history?range=15m"))
+        .header("X-Nova-Token", token)
+        .send()
+        .await
+        .expect("history request");
+    assert_eq!(hist.status(), reqwest::StatusCode::OK);
+    let body: Value = hist.json().await.expect("history json");
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["range"], "15m");
+    assert_eq!(body["maxPts"], 90);
+    let samples = body["samples"].as_array().expect("samples array");
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0]["cpu"], 42.5);
+
+    server.abort();
+}
