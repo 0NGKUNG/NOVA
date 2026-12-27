@@ -10,7 +10,7 @@ const CACHE_TTL: Duration = Duration::from_secs(60);
 const MAX_PAGE_BYTES: u64 = 24 * 1024;
 const MAX_DIGEST_CHARS: usize = 1400;
 const MAX_CONTENT_RETURN_CHARS: usize = 3600;
-const DIGEST_SENTINEL: &str = "NOVA SELF-KNOWLEDGE (v0.2.0):";
+const DIGEST_SENTINEL: &str = "NOVA SELF-KNOWLEDGE (v0.3.0):";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
