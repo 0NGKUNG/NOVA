@@ -244,9 +244,10 @@ PanelWindow {
 
     anchors {
         top: true
+        left: true
+        right: true
     }
 
-    implicitWidth: win.compactSurface ? 520 : (win.screen ? win.screen.width : 1920)
     implicitHeight: win.compactSurface ? 64 : (win.screen ? win.screen.height : 1080)
 
     // Accept input only on the Notch body (clicks outside expanded notch pass through to underlying windows);
