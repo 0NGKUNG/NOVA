@@ -9,9 +9,15 @@ QtObject {
     property int threshold: 36
     property bool _jumping: false
 
+    function minContentY() {
+        if (!ctrl.flickable) return 0;
+        return Number(ctrl.flickable.originY) || 0;
+    }
+
     function maxContentY() {
         if (!ctrl.flickable) return 0;
-        return Math.max(0, ctrl.flickable.contentHeight - ctrl.flickable.height);
+        const minY = ctrl.minContentY();
+        return minY + Math.max(0, ctrl.flickable.contentHeight - ctrl.flickable.height);
     }
 
     function isNearBottom() {
@@ -44,7 +50,7 @@ QtObject {
 
     function scrollBy(dy) {
         if (!ctrl.flickable) return;
-        const next = Math.max(0, Math.min(ctrl.maxContentY(), ctrl.flickable.contentY + dy));
+        const next = Math.max(ctrl.minContentY(), Math.min(ctrl.maxContentY(), ctrl.flickable.contentY + dy));
         ctrl.flickable.contentY = next;
         ctrl.updatePinnedFromScroll();
     }
@@ -56,7 +62,7 @@ QtObject {
 
     function scrollToTop() {
         if (!ctrl.flickable) return;
-        ctrl.flickable.contentY = 0;
+        ctrl.flickable.contentY = ctrl.minContentY();
         ctrl.pinnedToBottom = false;
     }
 }

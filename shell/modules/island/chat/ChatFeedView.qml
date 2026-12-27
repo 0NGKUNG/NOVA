@@ -19,6 +19,7 @@ Item {
     property string errorText: ""
 
     property string _syncedThreadId: ""
+    property bool _syncPending: false
     property bool _pendingBottomSnap: true
     property int _snapAttempts: 0
 
@@ -137,12 +138,30 @@ Item {
         sticky.scrollToTop();
     }
 
+    function _scheduleSyncAndSnap() {
+        if (feed._syncPending) return;
+        feed._syncPending = true;
+        Qt.callLater(() => {
+            if (!feed._syncPending) return;
+            feed._syncPending = false;
+            feed.syncMessagesModel();
+            feed.scrollToBottom();
+        });
+    }
+
     onThreadIdChanged: {
-        feed.syncMessagesModel();
-        feed.scrollToBottom();
+        const tid = String(feed.threadId || "");
+        if (tid !== feed._syncedThreadId) {
+            msgModel.clear();
+            feed._syncedThreadId = tid;
+        }
+        feed._pendingBottomSnap = true;
+        feed._snapAttempts = 0;
+        feed._scheduleSyncAndSnap();
     }
 
     onMessagesChanged: {
+        feed._syncPending = false;
         const shouldFollow = feed._pendingBottomSnap || sticky.isNearBottom();
         feed.syncMessagesModel();
         if (shouldFollow) feed.scrollToBottom();

@@ -5,7 +5,8 @@ import "../agents"
 import "../agents/AgentThemeUtils.js" as U
 
 // Live streaming assistant bubble shown in ChatFeedView footer only for the streaming thread.
-RowLayout {
+// Uses plain Item/Column with explicit synchronous width so AgentMarkdownView never measures at width=0.
+Item {
     id: streamRow
 
     property bool active: false
@@ -21,31 +22,31 @@ RowLayout {
         || streamRow.reasoningText.trim().length > 0
 
     visible: streamRow.active
-    spacing: 8
+    implicitHeight: streamRow.active ? streamBubble.height : 0
+    height: implicitHeight
 
     Rectangle {
+        id: streamBubble
         readonly property int maxContentW: Math.max(180, streamRow.maxAssistW)
-        Layout.alignment: Qt.AlignTop
-        Layout.preferredWidth: streamRow.expandedStream
+        x: 0
+        y: 0
+        width: streamRow.expandedStream
             ? maxContentW
             : Math.min(maxContentW, Math.max(132, streamHdrRow.implicitWidth + 28))
-        implicitHeight: streamInner.implicitHeight + 18
+        height: streamInner.implicitHeight + 18
         radius: 12
         color: Theme.surfaceCard
 
-        ColumnLayout {
+        Column {
             id: streamInner
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.topMargin: 9
-            anchors.leftMargin: 14
-            anchors.rightMargin: 14
+            x: 14
+            y: 9
+            width: Math.max(1, streamBubble.width - 28)
             spacing: 7
 
             RowLayout {
                 id: streamHdrRow
-                Layout.fillWidth: true
+                width: streamInner.width
                 spacing: 7
 
                 Rectangle {
@@ -77,11 +78,13 @@ RowLayout {
                     font.family: Theme.fontIcon
                     font.pixelSize: 10
                 }
+
+                Item { Layout.fillWidth: true }
             }
 
             RowLayout {
                 visible: streamRow.reasoningText.trim().length > 0
-                Layout.fillWidth: true
+                width: streamInner.width
                 spacing: 0
 
                 Rectangle {
@@ -112,7 +115,7 @@ RowLayout {
 
             AgentMarkdownView {
                 visible: streamRow.bufferText.length > 0
-                Layout.fillWidth: true
+                width: streamInner.width
                 markdownText: streamRow.bufferText
                 bodyColor: Theme.textBody
                 strongColor: Theme.textStrong
@@ -122,6 +125,4 @@ RowLayout {
             }
         }
     }
-
-    Item { Layout.fillWidth: true }
 }

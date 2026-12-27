@@ -6,7 +6,9 @@ import "AgentMarkdownHtml.js" as MdHtml
 
 // Rich Markdown renderer that splits fenced code blocks into dark frosted cards
 // with language badge, line count, selectable monospace code, and one-click Copy.
-ColumnLayout {
+// Uses plain Column + explicit synchronous width (never ColumnLayout) so ListView
+// delegates never measure Text at width=0 during createItem().
+Column {
     id: mdView
 
     property string markdownText: ""
@@ -73,14 +75,17 @@ ColumnLayout {
             readonly property string langLabel: (blk.modelData && blk.modelData.lang) ? String(blk.modelData.lang) : "code"
             readonly property int lineCount: blk.bodyText ? blk.bodyText.split("\n").length : 0
 
-            Layout.fillWidth: true
-            implicitHeight: blk.isCode ? codeCard.implicitHeight : txtBlock.implicitHeight
+            width: Math.max(1, mdView.width)
+            implicitHeight: blk.isCode
+                ? (codeCardLoader.item ? codeCardLoader.item.implicitHeight : 44)
+                : txtBlock.implicitHeight
+            height: implicitHeight
 
             Text {
                 id: txtBlock
                 visible: !blk.isCode
-                width: parent.width
-                text: MdHtml.toRichHtml(blk.bodyText, Theme.mdHtmlColors(mdView.strongColor, mdView.bodyColor))
+                width: blk.width
+                text: blk.isCode ? "" : MdHtml.toRichHtml(blk.bodyText, Theme.mdHtmlColors(mdView.strongColor, mdView.bodyColor))
                 textFormat: Text.RichText
                 color: mdView.bodyColor
                 font.family: Theme.fontUI
@@ -99,132 +104,141 @@ ColumnLayout {
                 }
             }
 
-            Rectangle {
-                id: codeCard
+            Loader {
+                id: codeCardLoader
+                active: blk.isCode
                 visible: blk.isCode
-                width: parent.width
-                radius: 8
-                color: Theme.surfaceCodeCard
-                implicitHeight: codeHdr.height + codeFlick.height + 10
-                clip: true
+                width: blk.width
+                height: item ? item.implicitHeight : 0
 
-                property bool justCopied: false
+                sourceComponent: Component {
+                    Rectangle {
+                        id: codeCard
+                        width: codeCardLoader.width
+                        radius: 8
+                        color: Theme.surfaceCodeCard
+                        implicitHeight: codeHdr.height + codeFlick.height + 10
+                        clip: true
 
-                Timer {
-                    id: copyResetTimer
-                    interval: 1500
-                    onTriggered: codeCard.justCopied = false
-                }
+                        property bool justCopied: false
 
-                // Header bar
-                Rectangle {
-                    id: codeHdr
-                    anchors.top: parent.top
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    height: 24
-                    color: Theme.surfaceCodeHeader
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 8
-                        spacing: 8
-
-                        Text {
-                            text: blk.langLabel
-                            color: Theme.accent
-                            font.family: Theme.fontIcon
-                            font.pixelSize: 10
-                            font.weight: Font.DemiBold
+                        Timer {
+                            id: copyResetTimer
+                            interval: 1500
+                            onTriggered: codeCard.justCopied = false
                         }
 
-                        Text {
-                            text: blk.lineCount + (blk.lineCount === 1 ? " line" : " lines")
-                            color: Theme.textDim
-                            font.family: Theme.fontIcon
-                            font.pixelSize: 9
-                        }
-
-                        Item { Layout.fillWidth: true }
-
+                        // Header bar
                         Rectangle {
-                            height: 17
-                            radius: 4
-                            implicitWidth: cpyLbl.implicitWidth + 10
-                            color: codeCard.justCopied ? Theme.successTint : (cpyMouse.containsMouse ? Theme.glassPillHover : "transparent")
+                            id: codeHdr
+                            anchors.top: parent.top
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            height: 24
+                            color: Theme.surfaceCodeHeader
 
-                            Text {
-                                id: cpyLbl
-                                anchors.centerIn: parent
-                                text: codeCard.justCopied ? "Copied ✓" : "Copy"
-                                color: codeCard.justCopied ? Theme.green : (cpyMouse.containsMouse ? Theme.textPrimary : Theme.textMuted)
-                                font.family: Theme.fontUI
-                                font.pixelSize: 9
-                                font.weight: Font.Medium
-                            }
-
-                            MouseArea {
-                                id: cpyMouse
+                            RowLayout {
                                 anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" | wl-copy", "_", blk.bodyText]);
-                                    codeCard.justCopied = true;
-                                    copyResetTimer.restart();
-                                    mdView.copied("Copied code");
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 8
+                                spacing: 8
+
+                                Text {
+                                    text: blk.langLabel
+                                    color: Theme.accent
+                                    font.family: Theme.fontIcon
+                                    font.pixelSize: 10
+                                    font.weight: Font.DemiBold
+                                }
+
+                                Text {
+                                    text: blk.lineCount + (blk.lineCount === 1 ? " line" : " lines")
+                                    color: Theme.textDim
+                                    font.family: Theme.fontIcon
+                                    font.pixelSize: 9
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Rectangle {
+                                    height: 17
+                                    radius: 4
+                                    implicitWidth: cpyLbl.implicitWidth + 10
+                                    color: codeCard.justCopied ? Theme.successTint : (cpyMouse.containsMouse ? Theme.glassPillHover : "transparent")
+
+                                    Text {
+                                        id: cpyLbl
+                                        anchors.centerIn: parent
+                                        text: codeCard.justCopied ? "Copied ✓" : "Copy"
+                                        color: codeCard.justCopied ? Theme.green : (cpyMouse.containsMouse ? Theme.textPrimary : Theme.textMuted)
+                                        font.family: Theme.fontUI
+                                        font.pixelSize: 9
+                                        font.weight: Font.Medium
+                                    }
+
+                                    MouseArea {
+                                        id: cpyMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" | wl-copy", "_", blk.bodyText]);
+                                            codeCard.justCopied = true;
+                                            copyResetTimer.restart();
+                                            mdView.copied("Copied code");
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
-                }
 
-                // Selectable horizontally-scrollable code body
-                Flickable {
-                    id: codeFlick
-                    anchors.top: codeHdr.bottom
-                    anchors.topMargin: 5
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
-                    height: Math.min(260, Math.max(18, codeEdit.contentHeight))
-                    contentWidth: Math.max(width, codeEdit.contentWidth)
-                    contentHeight: codeEdit.contentHeight
-                    boundsBehavior: Flickable.StopAtBounds
-                    clip: true
+                        // Selectable horizontally-scrollable code body
+                        Flickable {
+                            id: codeFlick
+                            anchors.top: codeHdr.bottom
+                            anchors.topMargin: 5
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            height: Math.min(260, Math.max(18, codeEdit.contentHeight))
+                            contentWidth: Math.max(width, codeEdit.contentWidth)
+                            contentHeight: codeEdit.contentHeight
+                            boundsBehavior: Flickable.StopAtBounds
+                            clip: true
 
-                    WheelHandler {
-                        enabled: codeFlick.contentHeight > codeFlick.height || codeFlick.contentWidth > codeFlick.width
-                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                        onWheel: event => {
-                            const dy = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y * 0.45;
-                            const dx = event.pixelDelta.x !== 0 ? event.pixelDelta.x : event.angleDelta.x * 0.45;
-                            const maxX = Math.max(0, codeFlick.contentWidth - codeFlick.width);
-                            const maxY = Math.max(0, codeFlick.contentHeight - codeFlick.height);
-                            if (event.modifiers & Qt.ShiftModifier) {
-                                const step = dx !== 0 ? dx : dy;
-                                codeFlick.contentX = Math.max(0, Math.min(maxX, codeFlick.contentX - step));
-                            } else {
-                                if (dy !== 0) codeFlick.contentY = Math.max(0, Math.min(maxY, codeFlick.contentY - dy));
-                                if (dx !== 0) codeFlick.contentX = Math.max(0, Math.min(maxX, codeFlick.contentX - dx));
+                            WheelHandler {
+                                enabled: codeFlick.contentHeight > codeFlick.height || codeFlick.contentWidth > codeFlick.width
+                                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                                onWheel: event => {
+                                    const dy = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y * 0.45;
+                                    const dx = event.pixelDelta.x !== 0 ? event.pixelDelta.x : event.angleDelta.x * 0.45;
+                                    const maxX = Math.max(0, codeFlick.contentWidth - codeFlick.width);
+                                    const maxY = Math.max(0, codeFlick.contentHeight - codeFlick.height);
+                                    if (event.modifiers & Qt.ShiftModifier) {
+                                        const step = dx !== 0 ? dx : dy;
+                                        codeFlick.contentX = Math.max(0, Math.min(maxX, codeFlick.contentX - step));
+                                    } else {
+                                        if (dy !== 0) codeFlick.contentY = Math.max(0, Math.min(maxY, codeFlick.contentY - dy));
+                                        if (dx !== 0) codeFlick.contentX = Math.max(0, Math.min(maxX, codeFlick.contentX - dx));
+                                    }
+                                    event.accepted = true;
+                                }
                             }
-                            event.accepted = true;
-                        }
-                    }
 
-                    TextEdit {
-                        id: codeEdit
-                        width: Math.max(codeFlick.width, implicitWidth)
-                        readOnly: true
-                        selectByMouse: true
-                        text: blk.bodyText
-                        color: Theme.textBody
-                        selectionColor: Theme.selectionBg
-                        selectedTextColor: Theme.textStrong
-                        font.family: Theme.fontIcon
-                        font.pixelSize: 11
+                            TextEdit {
+                                id: codeEdit
+                                width: Math.max(codeFlick.width, implicitWidth)
+                                readOnly: true
+                                selectByMouse: true
+                                text: blk.bodyText
+                                color: Theme.textBody
+                                selectionColor: Theme.selectionBg
+                                selectedTextColor: Theme.textStrong
+                                font.family: Theme.fontIcon
+                                font.pixelSize: 11
+                            }
+                        }
                     }
                 }
             }

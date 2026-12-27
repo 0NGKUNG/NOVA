@@ -15,6 +15,7 @@ Item {
     property var _turnCache: []
     property var _turnSigs: []
     property bool _pendingBottomSnap: true
+    property int _snapAttempts: 0
 
     signal rewindRequested(int turnIndex)
     signal artifactRequested(var artifact)
@@ -166,6 +167,7 @@ Item {
 
     function scrollToBottom() {
         feed._pendingBottomSnap = true;
+        feed._snapAttempts = 0;
         sticky.jumpToBottom();
         scrollTimer.restart();
         snapWindowTimer.restart();
@@ -202,7 +204,13 @@ Item {
         id: scrollTimer
         interval: 16
         onTriggered: {
-            if (feed._pendingBottomSnap) sticky.jumpToBottom();
+            if (!feed._pendingBottomSnap) return;
+            if (feed._snapAttempts >= 4) {
+                feed._pendingBottomSnap = false;
+                return;
+            }
+            feed._snapAttempts += 1;
+            sticky.jumpToBottom();
         }
     }
 
@@ -244,8 +252,8 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         model: turnModel
 
-        onContentHeightChanged: if (feed._pendingBottomSnap && !scrollTimer.running) scrollTimer.restart()
-        onHeightChanged: if (feed._pendingBottomSnap && !scrollTimer.running) scrollTimer.restart()
+        onContentHeightChanged: if (feed._pendingBottomSnap && feed._snapAttempts < 4 && !scrollTimer.running) scrollTimer.restart()
+        onHeightChanged: if (feed._pendingBottomSnap && feed._snapAttempts < 4 && !scrollTimer.running) scrollTimer.restart()
         onMovementStarted: {
             feed._pendingBottomSnap = false;
             snapWindowTimer.stop();
@@ -279,10 +287,17 @@ Item {
                 Layout.fillWidth: true
                 implicitHeight: userBubble.height
 
+                TextMetrics {
+                    id: promptMeasure
+                    font.family: Theme.fontUI
+                    font.pixelSize: 12
+                    text: turnBlock.promptText
+                }
+
                 Rectangle {
                     id: userBubble
                     anchors.right: parent.right
-                    width: Math.min(parent.width * 0.8, userTxt.implicitWidth + 24)
+                    width: Math.min(Math.max(52, parent.width * 0.8), Math.max(52, Math.ceil(promptMeasure.advanceWidth) + 28))
                     height: userTxt.implicitHeight + 14
                     radius: 10
                     color: Theme.alpha(Theme.textStrong, 0.14)
@@ -321,6 +336,7 @@ Item {
             // 3. Rich Markdown assistant reply
             AgentMarkdownView {
                 visible: turnBlock.assistantMd.length > 0
+                width: turnBlock.width
                 Layout.fillWidth: true
                 markdownText: turnBlock.assistantMd
                 onCopied: msg => feed.toastRequested(msg)

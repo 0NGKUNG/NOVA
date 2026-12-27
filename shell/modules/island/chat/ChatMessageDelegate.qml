@@ -62,7 +62,7 @@ Item {
         return best;
     }
 
-    implicitHeight: msgBlock.isUser ? userBubble.height : assistRow.implicitHeight
+    implicitHeight: msgBlock.isUser ? userBubble.height : assistBubble.height
     height: implicitHeight
 
     TextMetrics {
@@ -105,12 +105,15 @@ Item {
         }
     }
 
-    // Assistant Message (frosted card + quiet hover actions)
-    RowLayout {
+    // Assistant Message (frosted card + quiet hover actions).
+    // Uses plain Item/Column with explicit synchronous width so ListView delegates
+    // never create Text at width=0 and collapse height during polishItems().
+    Item {
         id: assistRow
         visible: !msgBlock.isUser
         width: parent.width
-        spacing: 8
+        implicitHeight: assistBubble.height
+        height: implicitHeight
 
         HoverHandler { id: assistHover }
 
@@ -121,34 +124,33 @@ Item {
                 || (msgBlock.hasTranscript && msgBlock.showTranscript)
             readonly property int naturalW: Math.max(72, Math.ceil(lineMeasure.advanceWidth) + 34)
             readonly property int maxContentW: Math.max(180, msgBlock.maxAssistW)
-
-            Layout.alignment: Qt.AlignTop
-            Layout.preferredWidth: assistBubble.expandFull
+            readonly property int targetWidth: assistBubble.expandFull
                 ? assistBubble.maxContentW
                 : Math.min(assistBubble.maxContentW, assistBubble.naturalW)
-            implicitHeight: assistInner.implicitHeight + 18
+
+            x: 0
+            y: 0
+            width: Math.max(72, assistBubble.targetWidth)
+            height: assistInner.implicitHeight + 18
             radius: 12
             color: Theme.surfaceCard
 
-            ColumnLayout {
+            Column {
                 id: assistInner
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.topMargin: 9
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
+                x: 14
+                y: 9
+                width: Math.max(1, assistBubble.width - 28)
                 spacing: 8
 
                 // Optional reasoning rail inside bubble
-                ColumnLayout {
+                Column {
                     visible: msgBlock.reasoningText.length > 0
-                    Layout.fillWidth: true
+                    width: assistInner.width
                     spacing: 4
 
                     Item {
-                        Layout.fillWidth: true
-                        implicitHeight: 18
+                        width: parent.width
+                        height: 18
 
                         RowLayout {
                             anchors.fill: parent
@@ -189,54 +191,63 @@ Item {
                         }
                     }
 
-                    RowLayout {
-                        visible: msgBlock.reasoningExpanded
-                        Layout.fillWidth: true
-                        spacing: 0
+                    Loader {
+                        id: reasonBodyLoader
+                        active: msgBlock.reasoningText.length > 0 && msgBlock.reasoningExpanded
+                        visible: active
+                        width: parent.width
+                        height: item ? item.implicitHeight : 0
 
-                        Rectangle {
-                            Layout.fillHeight: true
-                            Layout.leftMargin: 2
-                            Layout.topMargin: 2
-                            Layout.bottomMargin: 2
-                            width: 2
-                            radius: 1
-                            color: Theme.railThink
-                        }
+                        sourceComponent: Component {
+                            RowLayout {
+                                width: reasonBodyLoader.width
+                                spacing: 0
 
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            Layout.leftMargin: 10
-                            spacing: 3
+                                Rectangle {
+                                    Layout.fillHeight: true
+                                    Layout.leftMargin: 2
+                                    Layout.topMargin: 2
+                                    Layout.bottomMargin: 2
+                                    width: 2
+                                    radius: 1
+                                    color: Theme.railThink
+                                }
 
-                            Text {
-                                Layout.fillWidth: true
-                                text: msgBlock.reasoningDisplay
-                                textFormat: Text.PlainText
-                                color: Theme.textReasoning
-                                font.family: Theme.fontUI
-                                font.pixelSize: 11
-                                font.italic: true
-                                lineHeight: 1.42
-                                wrapMode: Text.WordWrap
-                                maximumLineCount: msgBlock.thinkingFull ? 0 : 6
-                                elide: Text.ElideRight
-                            }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: 10
+                                    spacing: 3
 
-                            Text {
-                                visible: msgBlock.isReasoningTruncatable
-                                text: msgBlock.thinkingFull ? "Show less" : "Show full thought"
-                                color: fullThoughtMouse.containsMouse ? Theme.link : Theme.textFaint
-                                font.family: Theme.fontUI
-                                font.pixelSize: 10
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: msgBlock.reasoningDisplay
+                                        textFormat: Text.PlainText
+                                        color: Theme.textReasoning
+                                        font.family: Theme.fontUI
+                                        font.pixelSize: 11
+                                        font.italic: true
+                                        lineHeight: 1.42
+                                        wrapMode: Text.WordWrap
+                                        maximumLineCount: msgBlock.thinkingFull ? 0 : 6
+                                        elide: Text.ElideRight
+                                    }
 
-                                MouseArea {
-                                    id: fullThoughtMouse
-                                    anchors.fill: parent
-                                    anchors.margins: -3
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: msgBlock.thinkingFull = !msgBlock.thinkingFull
+                                    Text {
+                                        visible: msgBlock.isReasoningTruncatable
+                                        text: msgBlock.thinkingFull ? "Show less" : "Show full thought"
+                                        color: fullThoughtMouse.containsMouse ? Theme.link : Theme.textFaint
+                                        font.family: Theme.fontUI
+                                        font.pixelSize: 10
+
+                                        MouseArea {
+                                            id: fullThoughtMouse
+                                            anchors.fill: parent
+                                            anchors.margins: -3
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: msgBlock.thinkingFull = !msgBlock.thinkingFull
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -245,7 +256,7 @@ Item {
 
                 AgentMarkdownView {
                     visible: msgBlock.bodyText.length > 0
-                    Layout.fillWidth: true
+                    width: assistInner.width
                     markdownText: msgBlock.bodyText
                     bodyColor: Theme.textBody
                     strongColor: Theme.textStrong
@@ -254,47 +265,56 @@ Item {
                     onCopied: msg => msgBlock.toastRequested(msg)
                 }
 
-                // Expandable original transcript rail
-                RowLayout {
-                    visible: msgBlock.hasTranscript && msgBlock.showTranscript
-                    Layout.fillWidth: true
-                    spacing: 0
+                // Expandable original transcript rail (lazy-loaded so plain messages skip TextEdit)
+                Loader {
+                    id: transcriptLoader
+                    active: msgBlock.hasTranscript && msgBlock.showTranscript
+                    visible: active
+                    width: assistInner.width
+                    height: item ? item.implicitHeight : 0
 
-                    Rectangle {
-                        Layout.fillHeight: true
-                        Layout.leftMargin: 2
-                        Layout.topMargin: 2
-                        Layout.bottomMargin: 2
-                        width: 2
-                        radius: 1
-                        color: Theme.railAccent
-                    }
+                    sourceComponent: Component {
+                        RowLayout {
+                            width: transcriptLoader.width
+                            spacing: 0
 
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 10
-                        spacing: 3
+                            Rectangle {
+                                Layout.fillHeight: true
+                                Layout.leftMargin: 2
+                                Layout.topMargin: 2
+                                Layout.bottomMargin: 2
+                                width: 2
+                                radius: 1
+                                color: Theme.railAccent
+                            }
 
-                        Text {
-                            text: "Original transcript"
-                            color: Theme.textFeedMuted
-                            font.family: Theme.fontUI
-                            font.pixelSize: 10
-                            font.weight: Font.Medium
-                        }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 10
+                                spacing: 3
 
-                        TextEdit {
-                            Layout.fillWidth: true
-                            readOnly: true
-                            selectByMouse: true
-                            wrapMode: TextEdit.WordWrap
-                            textFormat: TextEdit.PlainText
-                            text: msgBlock.rawTranscript
-                            color: Theme.textSubtle
-                            selectionColor: Theme.selectionBg
-                            selectedTextColor: Theme.textStrong
-                            font.family: Theme.fontUI
-                            font.pixelSize: 11
+                                Text {
+                                    text: "Original transcript"
+                                    color: Theme.textFeedMuted
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 10
+                                    font.weight: Font.Medium
+                                }
+
+                                TextEdit {
+                                    Layout.fillWidth: true
+                                    readOnly: true
+                                    selectByMouse: true
+                                    wrapMode: TextEdit.WordWrap
+                                    textFormat: TextEdit.PlainText
+                                    text: msgBlock.rawTranscript
+                                    color: Theme.textSubtle
+                                    selectionColor: Theme.selectionBg
+                                    selectedTextColor: Theme.textStrong
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 11
+                                }
+                            }
                         }
                     }
                 }
@@ -302,8 +322,10 @@ Item {
         }
 
         // Quiet hover actions tucked beside bubble
-        ColumnLayout {
-            Layout.alignment: Qt.AlignBottom
+        Column {
+            anchors.left: assistBubble.right
+            anchors.leftMargin: 8
+            anchors.bottom: assistBubble.bottom
             spacing: 3
             opacity: (assistHover.hovered || copyMouse.containsMouse || origMouse.containsMouse || msgBlock.justCopied || msgBlock.showTranscript)
                 ? 1.0
@@ -369,7 +391,5 @@ Item {
                 }
             }
         }
-
-        Item { Layout.fillWidth: true }
     }
 }
