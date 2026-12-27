@@ -19,6 +19,7 @@ Singleton {
     property string voiceActiveModeId: "note-record"
     property double voiceRecordingElapsed: 0
     property var voiceLiveBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    property string voiceLiveSpeaker: "listening"
     property string voiceLiveModelName: "gemini-live-1"
     property string pendingVoiceDraft: ""
     property string _voiceLiveUserLine: ""
@@ -60,6 +61,7 @@ Singleton {
         function onDisconnected() {
             root.voiceState = "idle";
             root.voiceLiveBands = root._zeroBands();
+            root.voiceLiveSpeaker = "listening";
             root._voiceLiveThreadId = "";
             root._voiceLiveUserLine = "";
             root._voiceLiveModelLine = "";
@@ -82,10 +84,12 @@ Singleton {
         if (s.activeModeId) root.voiceActiveModeId = String(s.activeModeId);
         if (nextState === "recording") {
             root.voiceRecordingElapsed = Number(s.recordingElapsedSecs || 0);
+            root.voiceLiveSpeaker = "recording";
         } else {
             root.voiceRecordingElapsed = 0;
             if (nextState !== "live_talk" && nextState !== "live_translate") {
                 root.voiceLiveBands = root._zeroBands();
+                root.voiceLiveSpeaker = "listening";
             }
         }
     }
@@ -138,6 +142,7 @@ Singleton {
         if (lkind === "ready") {
             root._voiceLiveUserLine = "";
             root._voiceLiveModelLine = "";
+            root.voiceLiveSpeaker = "listening";
             root.voiceLiveModelName = (ev.modeId === "translate") ? "gemini-4-live-translate" : "gemini-live-1";
             const label = (ev.modeId === "translate") ? "Translate" : "Live";
             const d = new Date();
@@ -147,6 +152,7 @@ Singleton {
             const title = label + " · " + months[d.getMonth()] + " " + d.getDate() + " " + hh + ":" + mm;
             root.liveThreadCreateRequested(title, String(ev.modeId || "live"), root.voiceLiveModelName);
         } else if (lkind === "level") {
+            if (ev.speaker) root.voiceLiveSpeaker = String(ev.speaker);
             const level = Math.max(0.0, Math.min(1.0, Number(ev.level || 0)));
             if (Array.isArray(ev.bands) && ev.bands.length === 18) {
                 root.voiceLiveBands = ev.bands;
@@ -169,11 +175,13 @@ Singleton {
             }
             root._voiceLiveModelLine = "";
             root.voiceLiveBands = root._zeroBands();
+            root.voiceLiveSpeaker = "user";
         } else if (lkind === "error") {
             root.voiceError(String(ev.error || "Live voice session error"));
         } else if (lkind === "closed") {
             root._flushLiveTurnBuffers();
             root.voiceLiveBands = root._zeroBands();
+            root.voiceLiveSpeaker = "listening";
             root._voiceLiveThreadId = "";
             if (ev.error) root.voiceError(String(ev.error));
         }

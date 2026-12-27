@@ -241,7 +241,6 @@ Item {
                 Layout.alignment: Qt.AlignVCenter
                 barCount: 10
                 implicitHeight: 16
-                barColor: Theme.accent
             }
 
             Text {
