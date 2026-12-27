@@ -76,7 +76,7 @@ lint:
 	@echo "=== Python syntax ==="
 	@python3 -m py_compile $(SHELL_DIR)/scripts/*.py && rm -rf $(SHELL_DIR)/scripts/__pycache__ && echo "py_compile: OK"
 	@echo "=== Bash syntax ==="
-	@bash -n $(SHELL_DIR)/scripts/*.sh scripts/nova-voice scripts/nova-voice-demo && echo "bash -n: OK"
+	@bash -n $(SHELL_DIR)/scripts/*.sh scripts/nova-voice scripts/nova-voice-demo install.sh packaging/PKGBUILD && echo "bash -n: OK"
 	@echo "=== Backup clutter check ==="
 	@baks=$$(find . -maxdepth 5 -not -path './.git/*' -not -path './target/*' -name '*.bak*' | wc -l); \
 	if [ "$$baks" -ne 0 ]; then echo "ERROR: $$baks .bak* files found"; find . -maxdepth 5 -not -path './.git/*' -not -path './target/*' -name '*.bak*'; exit 1; fi; \

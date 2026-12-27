@@ -1,45 +1,109 @@
-# NOVA
+# NOVA `v2.0.0`
 
 A modular Linux desktop companion and Dynamic Island built for **Arch Linux + Hyprland** with **Quickshell (QML/JS)**, a **pure Rust** headless backend (`nova-daemon` + `nova-hook`), and a hardened C system monitor (`nova-sysmon`).
+
+## Highlights
+
+- **Unified Dynamic Island (7 Tabs):** `Search`, `Agent`, `Chat`, `System`, `Tasks`, `Focus`, and `Clip` — plus an optional flush `TopBar` (`qs -c nova ipc call island topbar`).
+- **Domain-Isolated QML Architecture:** Zero legacy god-facades; UI talks directly to focused singletons (`DaemonClient`, `MissionControlService`, `AgentService`, `AgyAuthUsageService`, `ChatService`, `VoiceService`, `FocusService`, `CalendarService`, `DesktopService`, `AudioService`, `NetworkService`, `BluetoothService`, `PowerDisplayService`, `NotifService`).
+- **Modular Pure-Rust Backend:** Tokio + Axum loopback daemon (`127.0.0.1:47920`) with constant-time `X-Nova-Token` / `Bearer` auth, strict Origin checking, compact NDJSON event streaming, ACP agent orchestration, and a fail-open hook relay (`nova-hook`).
+- **Hardened C Telemetry Helper:** Modular `nova-sysmon` compiled with `-fstack-protector-strong`, `-D_FORTIFY_SOURCE=3`, `PIE`, Full `RELRO`/`BIND_NOW`, and non-executable stack (`NX`).
+- **Portable Hardware Config:** Optional live-reloaded `~/.config/nova/shell.json` override with strict bounds clamping, loopback-only daemon guard, and Catppuccin Mocha accent presets.
+- **Automated Quality Gates:** CI enforces `cargo fmt --check`, zero-warning `cargo clippy -- -D warnings`, Rust unit + integration tests, hardened binary checks, strict **0/0/0/0** QML/JS lint gates, `nova-sysmon` NDJSON protocol verification, and a dual-runtime JS test suite (`qml6` & `node`).
 
 ## Repository Layout
 
 ```text
 NOVA/
-├── Cargo.toml                  # Pure Rust workspace
-├── Makefile                    # Unified build, lint, link & smoke commands
+├── Cargo.toml                  # Pure Rust workspace (v2.0.0)
+├── Makefile                    # Unified build, lint, test, link & smoke targets
+├── install.sh                  # Portable, idempotent installer script
+├── packaging/
+│   └── PKGBUILD                # Arch Linux package recipe (nova-shell)
 ├── crates/
 │   ├── nova-daemon/            # Tokio + Axum headless daemon (port 47920)
 │   └── nova-hook/              # Fast fail-open hook relay for coding agents
-├── shell/                      # Quickshell UI (symlinked from ~/.config/quickshell/nova)
+├── shell/                      # Quickshell UI (linked from ~/.config/quickshell/nova)
 │   ├── shell.qml
-│   ├── config/
-│   ├── services/
-│   ├── modules/
-│   └── scripts/                # nova-sysmon.c and helper scripts
+│   ├── config/                 # Config.qml, ConfigLoader.js, Theme.qml, Icons.qml, shell.example.json
+│   ├── components/             # Reusable glass & scroll primitives
+│   ├── services/               # Domain singletons (FileView-backed)
+│   ├── modules/                # bar/ and island/ (search, agents, chat, system, tasks, focus, clip)
+│   ├── utils/                  # Pure-JS helpers (MathEval, CalendarLogic, Formatters)
+│   └── scripts/                # sysmon/ modular C source + Python/Bash helpers
+├── tests/
+│   └── js/                     # Shared Qt 6 V4 & Node.js unit test suite
 ├── scripts/                    # CLI helpers (nova-voice, nova-voice-demo)
 └── systemd/
     └── nova-daemon.service     # Portable systemd user unit template
 ```
 
-## Quick Commands
+## Quick Install
+
+### Option A: Portable Installer (Recommended)
+
+```bash
+./install.sh --init-config
+qs -c nova -n -d
+```
+
+Useful flags:
+
+- `--prefix <dir>` — stage installation under `<dir>` instead of `$HOME`
+- `--skip-build` — reuse pre-built binaries in `target/release/` and `shell/scripts/nova-sysmon`
+- `--skip-service` — install the systemd unit without invoking `systemctl --user`
+- `--init-config` — copy `shell/config/shell.example.json` to `~/.config/nova/shell.json` if absent
+- `--dry-run` — preview actions without modifying files
+
+### Option B: Manual Setup
+
+1. Build binaries: `make all check-binary`
+2. Link Quickshell config: `make dev-link`
+3. Install daemon binaries: `make install-bins`
+4. Copy `systemd/nova-daemon.service` to `~/.config/systemd/user/` and run `systemctl --user enable --now nova-daemon.service`
+5. Launch shell: `qs -c nova -n -d`
+
+### Option C: Arch Linux Package
+
+An Arch package recipe is provided at [packaging/PKGBUILD](packaging/PKGBUILD). To install system-wide from a tagged release tarball:
+
+```bash
+cd packaging
+makepkg -si
+ln -sfn /usr/share/nova/shell ~/.config/quickshell/nova
+systemctl --user enable --now nova-daemon.service
+```
+
+## User Configuration
+
+NOVA works out of the box with zero configuration. To override defaults (monitor name/modes/scale, terminal binary, volume/brightness steps, accent preset, fonts, or `enableTopBar`), create `~/.config/nova/shell.json`:
+
+```bash
+mkdir -p ~/.config/nova && cp shell/config/shell.example.json ~/.config/nova/shell.json
+```
+
+Changes are validated by `ConfigLoader.js` and live-reloaded automatically via `FileView`. Supported `accentPreset` values: `blue`, `mauve`, `lavender`, `teal`, `cyan`, `green`, `peach`, `pink`, `yellow`, `red`.
+
+## Development & Verification
 
 ```bash
 make build-sysmon    # Compile hardened shell/scripts/nova-sysmon
-make check-binary    # Verify PIE, Full RELRO, and NX on nova-sysmon
-make check-daemon    # cargo check --workspace
-make test-daemon     # cargo test --workspace
-make build-daemon    # cargo build --release --workspace
-make dev-link        # Symlink ~/.config/quickshell/nova -> ./shell
-make install-bins    # Install release nova-daemon & nova-hook to ~/.local/share/nova/bin
-make lint            # Run Python/Bash syntax checks, clutter check & health metrics
+make check-binary    # Verify PIE, Full RELRO, BIND_NOW, and NX
+make test-sysmon     # Run 5-command NDJSON protocol verification
+make test-js         # Run pure-JS unit test suite (qml6 or node)
+make lint            # Python/Bash syntax, no .bak clutter, strict 0/0/0/0 health gates
+make test-daemon     # cargo test --workspace (unit + HTTP/NDJSON/calendar integration tests)
 make smoke           # Validate sysmon JSON, symlink target & live Quickshell IPC
+make install-bins    # Atomically install release nova-daemon & nova-hook
+
+# Rust formatting & strict lint (matches CI)
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-## Setup
+## Security Model
 
-1. Build binaries: `make all`
-2. Link Quickshell config: `make dev-link`
-3. Install daemon binaries: `make install-bins`
-4. Copy `systemd/nova-daemon.service` to `~/.config/systemd/user/` and enable with `systemctl --user enable --now nova-daemon.service`
-5. Launch shell: `qs -c nova -n -d`
+- `nova-daemon` binds exclusively to `127.0.0.1:47920`.
+- Protected endpoints require a constant-time match on `X-Nova-Token` or `Authorization: Bearer <token>`; browser requests from untrusted `Origin` headers are rejected with `403 Forbidden`.
+- `ConfigLoader.js` rejects non-loopback `daemonBaseUrl` overrides and clamps numeric/mode fields safely.
+- `shell/scripts/nova-sysmon` is built with full binary hardening flags (`PIE`, `GNU_RELRO`, `BIND_NOW`, `NX`, stack protector, `_FORTIFY_SOURCE=3`).
