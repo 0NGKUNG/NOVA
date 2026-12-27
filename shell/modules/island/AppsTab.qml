@@ -484,7 +484,10 @@ Item {
     // ======================== LAYOUT ========================
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 12
+        anchors.topMargin: 8
+        anchors.bottomMargin: 12
+        anchors.leftMargin: 12
+        anchors.rightMargin: 12
         spacing: 8
 
         // 1. Always-pinned 5 telemetry cards (borderless glass)

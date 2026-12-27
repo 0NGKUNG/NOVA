@@ -44,7 +44,7 @@ Rectangle {
 
     onBarFocusIndexChanged: ensureVisibleTab(barFocusIndex)
 
-    height: 36
+    height: 40
     color: "transparent"
 
     Rectangle {
@@ -56,9 +56,13 @@ Rectangle {
     }
 
     RowLayout {
-        anchors.fill: parent
+        anchors.top: parent.top
+        anchors.topMargin: 8
+        anchors.left: parent.left
+        anchors.right: parent.right
         anchors.leftMargin: 12
         anchors.rightMargin: 12
+        height: 26
         spacing: 6
 
         // Slot 0: Project Switcher

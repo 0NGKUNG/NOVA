@@ -68,7 +68,7 @@ Item {
 
     RowLayout {
         anchors.fill: parent
-        anchors.topMargin: 10
+        anchors.topMargin: 8
         anchors.bottomMargin: 12
         anchors.leftMargin: 12
         anchors.rightMargin: 12

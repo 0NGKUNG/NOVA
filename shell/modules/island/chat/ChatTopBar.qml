@@ -27,9 +27,9 @@ Rectangle {
     signal historyToggled()
 
     Layout.fillWidth: true
-    Layout.preferredHeight: 36
-    implicitHeight: 36
-    height: 36
+    Layout.preferredHeight: 40
+    implicitHeight: 40
+    height: 40
     color: "transparent"
 
     function isLiveThread(t) {
@@ -67,9 +67,13 @@ Rectangle {
     }
 
     RowLayout {
-        anchors.fill: parent
+        anchors.top: parent.top
+        anchors.topMargin: 8
+        anchors.left: parent.left
+        anchors.right: parent.right
         anchors.leftMargin: 12
         anchors.rightMargin: 12
+        height: 26
         spacing: 6
 
         // Left mode badge (Chat / Live)
