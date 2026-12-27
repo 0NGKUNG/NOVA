@@ -21,7 +21,8 @@ Singleton {
     property string monitorFilterText: ""
     property string monitorRange: "3m"
     property int monitorCommandSerial: 0
-    property var calendarCommand: null
+    property var calendarCommandQueue: []
+    readonly property bool hasPendingCalendarCommand: calendarCommandQueue.length > 0
     property int calendarCommandSerial: 0
     property string calendarViewMode: "today"
     property string calendarSelectedDate: ""
@@ -30,6 +31,14 @@ Singleton {
     property string clipFilterTarget: "all"
     property string clipQueryTarget: ""
     property int clipCommandSerial: 0
+
+    function enqueueCalendarCommand(cmd) {
+        if (!cmd || typeof cmd !== "object") return;
+        const next = calendarCommandQueue.slice();
+        next.push(cmd);
+        calendarCommandQueue = next;
+        calendarCommandSerial += 1;
+    }
 
     // Transient non-focus-stealing pill morphs (workspace | volume | brightness | layout)
     property bool _ready: false

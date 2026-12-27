@@ -435,27 +435,43 @@ fn parses_wav_duration_including_extra_chunks_and_validates_ids() {
     let live_setup = build_live_setup_object(&live_mode, None, None, None).unwrap();
     assert_eq!(
         live_setup["contextWindowCompression"]["triggerTokens"],
-        12000
+        64000
     );
     assert_eq!(
         live_setup["contextWindowCompression"]["slidingWindow"]["targetTokens"],
-        4000
+        24000
     );
     let decls = live_setup["tools"][0]["functionDeclarations"]
         .as_array()
         .expect("LiveTalk setup must declare functionDeclarations");
     assert!(decls.iter().any(|d| d["name"] == "start_recording"));
     assert!(decls.iter().any(|d| d["name"] == "remember_fact"));
-    assert!(decls.iter().any(|d| d["name"] == "open_url"));
     assert!(decls.iter().any(|d| d["name"] == "open_agy_terminal"));
     assert!(decls.iter().any(|d| d["name"] == "send_agy_prompt"));
     assert!(decls.iter().any(|d| d["name"] == "list_workspaces"));
     assert!(decls.iter().any(|d| d["name"] == "switch_workspace"));
     assert!(decls.iter().any(|d| d["name"] == "close_window"));
-    assert!(decls.iter().any(|d| d["name"] == "close_tab"));
+    assert!(decls.iter().any(|d| d["name"] == "zen_browser"));
+    assert!(decls.iter().any(|d| d["name"] == "notch_system"));
+    assert!(decls.iter().any(|d| d["name"] == "dev_apps"));
+    assert!(decls.iter().any(|d| d["name"] == "hypr_window"));
+    assert!(decls.iter().any(|d| d["name"] == "see_screen"));
+    assert!(decls.iter().any(|d| d["name"] == "notch_calendar"));
     assert!(decls.iter().any(|d| d["name"] == "control_notch"));
     assert!(decls.iter().any(|d| d["name"] == "get_notch_state"));
     assert!(decls.iter().any(|d| d["name"] == "stop_session"));
+    for removed in ["set_volume", "media_control", "open_url", "close_tab"] {
+        assert!(
+            !decls.iter().any(|d| d["name"] == removed),
+            "duplicate legacy tool {removed} should be removed from live declarations"
+        );
+    }
+    let decls_json = serde_json::to_string(decls).expect("serialize declarations");
+    assert!(
+        decls_json.len() < 22_000,
+        "live declarations JSON should stay lean (<22KB), got {} bytes",
+        decls_json.len()
+    );
     assert_eq!(normalize_notch_page("", false).unwrap(), "current");
     assert_eq!(
         normalize_notch_page("notifications", false).unwrap(),

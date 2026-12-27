@@ -192,6 +192,9 @@ pub fn build_notch_action_payload(tool_name: &str, args: &Value) -> Result<Value
                     "limit",
                     "view",
                     "step",
+                    "count",
+                    "scope",
+                    "month",
                     "direction",
                     "hours",
                     "hour",
@@ -461,5 +464,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(cal_scroll["hour"], 20);
+
+        let cal_multi = build_notch_action_payload(
+            "notch_calendar",
+            &json!({ "action": "navigate", "step": "next_day", "count": 5, "view": "today" }),
+        )
+        .unwrap();
+        assert_eq!(cal_multi["count"], 5);
+        assert_eq!(cal_multi["view"], "today");
+
+        let cal_month = build_notch_action_payload(
+            "notch_calendar",
+            &json!({ "action": "list", "scope": "month", "month": "2027-01" }),
+        )
+        .unwrap();
+        assert_eq!(cal_month["scope"], "month");
+        assert_eq!(cal_month["month"], "2027-01");
     }
 }

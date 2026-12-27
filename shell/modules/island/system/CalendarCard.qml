@@ -150,70 +150,82 @@ Rectangle {
         card._hoverFocused = false;
     }
 
-    function applyExternalCommand(cmd) {
-        if (!cmd || typeof cmd !== "object") return;
-        const kind = String(cmd.kind || "");
-        if (kind === "set_view") {
-            const v = String(cmd.view || "today");
-            if (v === "today" || v === "month" || v === "repeat") {
-                card.cancelEditItem();
-                card.viewMode = v;
-                if (v === "today") Qt.callLater(() => timeline.scrollTimelineSmart());
-            }
-        } else if (kind === "navigate") {
-            const dateStr = String(cmd.date || "");
-            const step = String(cmd.step || "");
-            if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-                card.selectDateKey(dateStr, false);
-            } else if (step === "today") {
-                card.resetToday();
-                card.viewMode = "today";
-                Qt.callLater(() => timeline.scrollTimelineSmart());
-            } else if (step === "prev_day") {
-                card.stepDay(-1);
-            } else if (step === "next_day") {
-                card.stepDay(1);
-            } else if (step === "prev_week") {
-                card.stepDay(-7);
-            } else if (step === "next_week") {
-                card.stepDay(7);
-            } else if (step === "prev_month") {
-                card.stepMonth(-1);
-            } else if (step === "next_month") {
-                card.stepMonth(1);
-            }
-        } else if (kind === "scroll") {
-            card.viewMode = "today";
-            const hourVal = cmd.hour;
-            const toVal = String(cmd.to || "");
-            const dirVal = String(cmd.direction || "");
-            const hoursVal = Number(cmd.hours || 4);
-            Qt.callLater(() => {
-                if (hourVal !== undefined && hourVal !== null && !isNaN(Number(hourVal))) {
-                    timeline.scrollToHour(Number(hourVal));
-                } else if (toVal.length > 0) {
-                    timeline.scrollToPosition(toVal);
-                } else if (dirVal === "up" || dirVal === "down") {
-                    const px = (Math.max(1, Math.min(12, hoursVal)) * 30) * (dirVal === "up" ? -1 : 1);
-                    timeline.scrollByDelta(px);
+    function drainExternalCommands() {
+        const queue = IslandState.calendarCommandQueue;
+        if (!queue || queue.length === 0) return;
+        IslandState.calendarCommandQueue = [];
+        for (let i = 0; i < queue.length; i++) {
+            const cmd = queue[i];
+            if (!cmd || typeof cmd !== "object") continue;
+            const kind = String(cmd.kind || "");
+            if (kind === "set_view") {
+                const v = String(cmd.view || "today");
+                if (v === "today" || v === "month" || v === "repeat") {
+                    card.cancelEditItem();
+                    card.viewMode = v;
+                    if (v === "today") Qt.callLater(() => timeline.scrollTimelineSmart());
                 }
-            });
+            } else if (kind === "navigate") {
+                const dateStr = String(cmd.date || "");
+                const step = String(cmd.step || "");
+                const count = Math.max(1, Math.min(365, Math.floor(Number(cmd.count || 1))));
+                const viewOpt = String(cmd.view || "");
+                if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+                    card.selectDateKey(dateStr, false);
+                } else if (step === "today") {
+                    card.resetToday();
+                    card.viewMode = "today";
+                    Qt.callLater(() => timeline.scrollTimelineSmart());
+                } else if (step === "prev_day") {
+                    card.stepDay(-count);
+                } else if (step === "next_day") {
+                    card.stepDay(count);
+                } else if (step === "prev_week") {
+                    card.stepDay(-7 * count);
+                } else if (step === "next_week") {
+                    card.stepDay(7 * count);
+                } else if (step === "prev_month") {
+                    card.stepMonth(-count);
+                } else if (step === "next_month") {
+                    card.stepMonth(count);
+                }
+                if (viewOpt === "today" || viewOpt === "month" || viewOpt === "repeat") {
+                    card.cancelEditItem();
+                    card.viewMode = viewOpt;
+                    if (viewOpt === "today") Qt.callLater(() => timeline.scrollTimelineSmart());
+                }
+            } else if (kind === "scroll") {
+                card.viewMode = "today";
+                const hourVal = cmd.hour;
+                const toVal = String(cmd.to || "");
+                const dirVal = String(cmd.direction || "");
+                const hoursVal = Number(cmd.hours || 4);
+                Qt.callLater(() => {
+                    if (hourVal !== undefined && hourVal !== null && !isNaN(Number(hourVal))) {
+                        timeline.scrollToHour(Number(hourVal));
+                    } else if (toVal.length > 0) {
+                        timeline.scrollToPosition(toVal);
+                    } else if (dirVal === "up" || dirVal === "down") {
+                        const px = (Math.max(1, Math.min(12, hoursVal)) * 30) * (dirVal === "up" ? -1 : 1);
+                        timeline.scrollByDelta(px);
+                    }
+                });
+            }
         }
-        IslandState.calendarCommand = null;
     }
 
     Connections {
         target: IslandState
         function onCalendarCommandSerialChanged() {
-            if (IslandState.calendarCommand) card.applyExternalCommand(IslandState.calendarCommand);
+            card.drainExternalCommands();
         }
     }
 
     Component.onCompleted: {
         IslandState.calendarViewMode = card.viewMode;
         IslandState.calendarSelectedDate = card.selectedDateKey;
-        if (IslandState.calendarCommand) {
-            Qt.callLater(() => card.applyExternalCommand(IslandState.calendarCommand));
+        if (IslandState.hasPendingCalendarCommand) {
+            Qt.callLater(() => card.drainExternalCommands());
         }
     }
 

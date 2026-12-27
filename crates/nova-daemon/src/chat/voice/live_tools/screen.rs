@@ -184,6 +184,17 @@ fn find_visible_window_for_capture(
             Ok((win, label))
         }
         _ => {
+            if workspace.is_none() {
+                let visible_matches: Vec<(Value, String, Option<i64>)> = matches
+                    .iter()
+                    .filter(|(_, _, ws_id)| ws_id.is_some_and(|id| visible_ws.contains(&id)))
+                    .cloned()
+                    .collect();
+                if visible_matches.len() == 1 {
+                    let (win, label, _) = visible_matches.into_iter().next().unwrap();
+                    return Ok((win, label));
+                }
+            }
             let names = matches
                 .iter()
                 .map(|(_, l, _)| l.as_str())
@@ -197,13 +208,24 @@ fn find_visible_window_for_capture(
 }
 
 pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
-    let target_kind = call
+    let raw_target_kind = call
         .args
         .get("target")
         .and_then(Value::as_str)
         .unwrap_or("screen")
         .trim()
         .to_ascii_lowercase();
+    let has_app = call
+        .args
+        .get("app")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    let has_ws = call.args.get("workspace").and_then(Value::as_i64).is_some();
+    let target_kind = if raw_target_kind == "window" && !has_app && !has_ws {
+        "active_window".to_string()
+    } else {
+        raw_target_kind
+    };
     let detail = call
         .args
         .get("detail")
@@ -212,8 +234,8 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
         .trim()
         .to_ascii_lowercase();
     let (scale, quality) = match detail.as_str() {
-        "high" => ("1.5", "86"),
-        "normal" | "" => ("1", "80"),
+        "high" => ("1.0", "85"),
+        "normal" | "" => ("0.75", "78"),
         other => {
             return LiveToolOutcome {
                 response: json!({ "ok": false, "error": format!("Unknown detail '{other}'. Use 'normal' or 'high'.") }),

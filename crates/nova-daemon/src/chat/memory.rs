@@ -350,6 +350,8 @@ pub async fn extract_and_merge_session_memory(
         "{\"newFacts\": [\"...\"], \"recap\": \"...\"}\n",
         "Rules:\n",
         "- newFacts: 0 to 3 short, genuinely lasting facts about the user (preferences, projects, courses, goals, constraints, names). Skip greetings, small talk, mic tests, temporary questions, or duplicates/paraphrases of existing facts.\n",
+        "- Never invent or save a user's name from ambiguous Thai STT transcripts (e.g. หนึ่ง, นุ้ย, น้วง, น้อง) unless the user explicitly states their name (e.g. 'my name is ...' or 'ชื่อ ...').\n",
+        "- Never store STT mishearings like 'ety' or 'ncy' (they are speech artifacts for 'agy').\n",
         "- Never store secrets, passwords, API keys, or tokens.\n",
         "- recap: 1 concise sentence summarizing what this session was actually about (match Thai/English of the session; <= 140 chars). Return \"\" if it was only a greeting or audio test.\n",
         "- Output valid JSON only."

@@ -29,20 +29,20 @@ Item {
         AudioService.refreshAudioSinks();
         PowerDisplayService.refreshDisplays();
         CalendarService.refreshCalendar();
-        if (!preserveCal && IslandState.calendarCommand === null) {
+        if (!preserveCal && !IslandState.hasPendingCalendarCommand) {
             calendarCard.refresh();
         }
     }
 
     Component.onCompleted: {
-        refreshNow(IslandState.calendarCommand !== null);
+        refreshNow(IslandState.hasPendingCalendarCommand);
         if (IslandState.systemPanelTarget.length > 0) {
             rightPanel.setPanel(IslandState.systemPanelTarget);
         } else {
             rightPanel.resetPanel();
         }
-        if (IslandState.calendarCommand) {
-            Qt.callLater(() => calendarCard.applyExternalCommand(IslandState.calendarCommand));
+        if (IslandState.hasPendingCalendarCommand) {
+            Qt.callLater(() => calendarCard.drainExternalCommands());
         }
     }
 
@@ -50,10 +50,10 @@ Item {
         target: IslandState
         function onOpenSerialChanged() {
             if (IslandState.activeTab === "system") {
-                const hasCalCmd = IslandState.calendarCommand !== null;
+                const hasCalCmd = IslandState.hasPendingCalendarCommand;
                 root.refreshNow(hasCalCmd);
                 if (hasCalCmd) {
-                    Qt.callLater(() => calendarCard.applyExternalCommand(IslandState.calendarCommand));
+                    Qt.callLater(() => calendarCard.drainExternalCommands());
                 }
                 Qt.callLater(() => calendarCard.ensureNavFocus());
                 mediaCard.snapLyricsToCurrent();

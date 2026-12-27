@@ -538,11 +538,18 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
                 .filter(|s| !s.is_empty())
             {
                 let low = raw_url.to_ascii_lowercase();
-                if !low.starts_with("http://") && !low.starts_with("https://") {
+                if low.starts_with("http://") || low.starts_with("https://") {
+                    raw_url.to_string()
+                } else if !raw_url.contains("://")
+                    && raw_url.contains('.')
+                    && !raw_url.contains("..")
+                    && !raw_url.chars().any(char::is_whitespace)
+                {
+                    format!("https://{raw_url}")
+                } else {
                     let msg = "URL must start with http:// or https://.".to_string();
                     return err_outcome(msg.clone(), msg);
                 }
-                raw_url.to_string()
             } else if let Some(q) = args
                 .get("query")
                 .and_then(Value::as_str)
@@ -586,7 +593,30 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
                 .trim();
             let (addr, label) = match find_browser_window_for_shortcut() {
                 Ok(pair) => pair,
-                Err(e) => return err_outcome(e.clone(), e),
+                Err(e) => {
+                    if cmd.eq_ignore_ascii_case("focus") {
+                        let mut launch = Command::new("setsid");
+                        super::apply_session_env(&mut launch);
+                        return match launch
+                            .arg("-f")
+                            .arg("zen-browser")
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .spawn()
+                        {
+                            Ok(_) => ok_outcome(
+                                json!({ "ok": true, "command": "focus", "launched": true }),
+                                "Launched Zen Browser".to_string(),
+                            ),
+                            Err(le) => err_outcome(
+                                format!("Failed launching zen-browser: {le}"),
+                                "Zen launch failed".to_string(),
+                            ),
+                        };
+                    }
+                    return err_outcome(e.clone(), e);
+                }
             };
             if cmd.eq_ignore_ascii_case("switch_tab") {
                 let idx = args.get("tab_index").and_then(Value::as_i64).unwrap_or(0);

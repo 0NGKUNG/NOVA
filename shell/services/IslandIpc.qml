@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../config"
+import "../utils/CalendarLogic.js" as CalLogic
 import "."
 
 // Extracted IPC handler & state snapshot serializer for Hyprland keybindings.
@@ -16,25 +17,133 @@ QtObject {
         return s.length > maxLen ? (s.slice(0, maxLen) + "…") : s;
     }
 
-    function buildCalendarSummary(limit) {
-        const items = CalendarService.calendarItems || [];
+    function buildCalendarDaySnapshot(rawDate) {
         const today = CalendarService.todayDateString();
-        const out = [];
-        for (let i = 0; i < items.length && out.length < limit; i++) {
-            const it = items[i];
-            if (!it) continue;
-            const doneMap = it.doneDates || {};
-            out.push({
-                id: String(it.id || ""),
-                title: root.clipText(it.title || "", 100),
-                date: it.date ? String(it.date) : null,
-                start: String(it.start || ""),
-                end: String(it.end || ""),
-                tag: String(it.tag || ""),
-                doneToday: !!doneMap[today]
+        const cand = String(rawDate || "").trim();
+        const dk = /^\d{4}-\d{2}-\d{2}$/.test(cand)
+            ? cand
+            : (String(IslandState.calendarSelectedDate || "").trim() || today);
+        const occ = CalLogic.occurrencesForDate(CalendarService.calendarItems, dk, today);
+        const sched = [];
+        const rawSched = (occ && occ.schedule) ? occ.schedule : [];
+        for (let i = 0; i < rawSched.length; i++) {
+            const entry = rawSched[i];
+            if (!entry || !entry.item) continue;
+            sched.push({
+                id: String(entry.item.id || ""),
+                title: root.clipText(entry.item.title || "", 100),
+                start: String(entry.start || ""),
+                end: String(entry.end || ""),
+                tag: String(entry.item.tag || ""),
+                note: root.clipText(entry.item.note || "", 60),
+                isRepeating: !!entry.isRep,
+                done: !!entry.done
             });
         }
-        return { total: items.length, today: today, items: out };
+        const todos = [];
+        const rawTodos = (occ && occ.todos) ? occ.todos : [];
+        for (let i = 0; i < rawTodos.length; i++) {
+            const entry = rawTodos[i];
+            if (!entry || !entry.item) continue;
+            todos.push({
+                id: String(entry.item.id || ""),
+                title: root.clipText(entry.item.title || "", 100),
+                tag: String(entry.item.tag || ""),
+                done: !!entry.done
+            });
+        }
+        const rawSpecs = CalLogic.specialsForDate(CalendarService.calendarItems, dk, String(Theme.mauve));
+        const specs = [];
+        for (let i = 0; i < rawSpecs.length; i++) {
+            const sp = rawSpecs[i];
+            if (!sp) continue;
+            specs.push({
+                title: root.clipText(sp.title || "", 100),
+                emote: String(sp.emote || ""),
+                yearsLabel: String(sp.yearsLabel || "")
+            });
+        }
+        const hol = HolidayService.getHoliday(dk);
+        const dt = CalLogic.parseDateKey(dk);
+        return {
+            date: dk,
+            weekday: CalLogic.SHORT_DAYS[dt.getDay()],
+            today: today,
+            scheduleCount: sched.length,
+            schedule: sched,
+            todos: todos,
+            specials: specs,
+            holiday: hol ? { name: String(hol.name || ""), isPublic: !!hol.isPublic } : null
+        };
+    }
+
+    function buildCalendarMonthSnapshot(rawMonth) {
+        const today = CalendarService.todayDateString();
+        const fallback = (String(IslandState.calendarSelectedDate || "").trim() || today).slice(0, 7);
+        const ym = /^\d{4}-\d{2}$/.test(String(rawMonth || "").trim()) ? String(rawMonth).trim() : fallback;
+        const mm = ym.slice(5, 7);
+        const reps = CalLogic.activeRepeats(CalendarService.calendarItems, today);
+        const activeRepeats = [];
+        for (let i = 0; i < reps.length; i++) {
+            const it = reps[i];
+            if (!it) continue;
+            const slots = CalLogic.toList(it.slots);
+            for (let s = 0; s < slots.length; s++) {
+                const sl = slots[s];
+                if (!sl) continue;
+                const meta = CalLogic.slotMeta(it, sl);
+                activeRepeats.push({
+                    id: String(it.id || ""),
+                    title: root.clipText(it.title || "", 100),
+                    tag: String(it.tag || ""),
+                    days: CalLogic.toList(sl.days),
+                    start: String(sl.start || ""),
+                    end: String(sl.end || ""),
+                    from: meta.from || "",
+                    until: meta.until || ""
+                });
+            }
+        }
+        const items = CalendarService.calendarItems || [];
+        const monthEvents = [];
+        const monthSpecials = [];
+        for (let i = 0; i < items.length; i++) {
+            const it = items[i];
+            if (!it) continue;
+            const d = String(it.date || "");
+            if (it.tag === "special") {
+                if (d.slice(5, 7) === mm) {
+                    const parsed = CalLogic.parseSpecialTitle(it.title);
+                    monthSpecials.push({
+                        id: String(it.id || ""),
+                        date: ym + "-" + d.slice(8, 10),
+                        title: root.clipText(parsed.title || "", 100),
+                        emote: String(parsed.emote || "")
+                    });
+                }
+            } else if (d.indexOf(ym) === 0 && CalLogic.toList(it.slots).length === 0) {
+                monthEvents.push({
+                    id: String(it.id || ""),
+                    date: d,
+                    title: root.clipText(it.title || "", 100),
+                    start: String(it.start || ""),
+                    end: String(it.end || ""),
+                    tag: String(it.tag || "")
+                });
+            }
+        }
+        return {
+            month: ym,
+            activeRepeats: activeRepeats,
+            monthEvents: monthEvents,
+            monthSpecials: monthSpecials
+        };
+    }
+
+    function buildCalendarSummary(limit) {
+        const snap = root.buildCalendarDaySnapshot(IslandState.calendarSelectedDate || CalendarService.todayDateString());
+        snap.totalSavedItems = (CalendarService.calendarItems || []).length;
+        return snap;
     }
 
     function buildNotchPageContent(page) {
@@ -511,30 +620,29 @@ QtObject {
 
     function _dispatchCalendar(action, args) {
         if (action === "list") {
-            const filterDate = String(args.date || "").trim();
-            const limit = Math.max(1, Math.min(30, Math.floor(Number(args.limit || 12))));
-            const items = CalendarService.calendarItems || [];
-            const today = CalendarService.todayDateString();
-            const out = [];
-            for (let i = 0; i < items.length && out.length < limit; i++) {
-                const it = items[i];
-                if (!it) continue;
-                const d = String(it.date || "");
-                if (filterDate && it.tag !== "special" && d !== filterDate) continue;
-                if (filterDate && it.tag === "special" && d.slice(5) !== filterDate.slice(5)) continue;
-                const doneMap = it.doneDates || {};
-                out.push({
-                    id: String(it.id || ""),
-                    title: root.clipText(it.title || "", 100),
-                    date: d || null,
-                    start: String(it.start || ""),
-                    end: String(it.end || ""),
-                    tag: String(it.tag || ""),
-                    note: root.clipText(it.note || "", 60),
-                    doneToday: !!doneMap[today]
-                });
+            const scope = String(args.scope || "").trim().toLowerCase();
+            const monthArg = String(args.month || "").trim();
+            if (scope === "month" || /^\d{4}-\d{2}$/.test(monthArg)) {
+                const mSnap = root.buildCalendarMonthSnapshot(monthArg);
+                return root._ok(
+                    "calendar",
+                    action,
+                    mSnap.month + ": " + mSnap.activeRepeats.length + " repeating, " + mSnap.monthEvents.length + " events, " + mSnap.monthSpecials.length + " specials",
+                    mSnap
+                );
             }
-            return root._ok("calendar", action, out.length + " calendar items", { today: today, items: out });
+            const dateArg = String(args.date || "").trim();
+            const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(dateArg)
+                ? dateArg
+                : (String(IslandState.calendarSelectedDate || "").trim() || CalendarService.todayDateString());
+            const dSnap = root.buildCalendarDaySnapshot(targetDate);
+            const parts = [];
+            if (dSnap.scheduleCount > 0) parts.push(dSnap.scheduleCount + " class/event(s)");
+            if (dSnap.todos.length > 0) parts.push(dSnap.todos.length + " todo(s)");
+            if (dSnap.specials.length > 0) parts.push(dSnap.specials.length + " special(s)");
+            if (dSnap.holiday) parts.push("holiday");
+            const desc = parts.length > 0 ? parts.join(", ") : "empty";
+            return root._ok("calendar", action, dSnap.date + " (" + dSnap.weekday + "): " + desc, dSnap);
         }
         if (action === "add") {
             if (!CalendarService._loaded) {
@@ -602,8 +710,7 @@ QtObject {
             if (v !== "today" && v !== "month" && v !== "repeat") {
                 return root._err("Invalid calendar view. Use: today, month, or repeat.");
             }
-            IslandState.calendarCommand = { kind: "set_view", view: v };
-            IslandState.calendarCommandSerial += 1;
+            IslandState.enqueueCalendarCommand({ kind: "set_view", view: v });
             if (!IslandState.open || IslandState.activeTab !== "system") {
                 IslandState.openMode("system");
             }
@@ -612,16 +719,48 @@ QtObject {
         if (action === "navigate") {
             const dateStr = String(args.date || "").trim();
             const step = String(args.step || "").trim().toLowerCase();
+            const count = Math.max(1, Math.min(365, Math.floor(Number(args.count || 1))));
+            let viewArg = String(args.view || "").trim().toLowerCase();
+            if (viewArg === "agenda" || viewArg === "timeline" || viewArg === "week") viewArg = "today";
+            if (viewArg === "manage" || viewArg === "special") viewArg = "repeat";
+            if (viewArg && viewArg !== "today" && viewArg !== "month" && viewArg !== "repeat") viewArg = "";
+
             const validSteps = ["today", "prev_day", "next_day", "prev_week", "next_week", "prev_month", "next_month"];
             if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) && validSteps.indexOf(step) === -1) {
                 return root._err("Provide step (today, prev_day, next_day, prev_week, next_week, prev_month, next_month) or date (YYYY-MM-DD).");
             }
-            IslandState.calendarCommand = { kind: "navigate", step: step, date: dateStr };
-            IslandState.calendarCommandSerial += 1;
+
+            const baseKey = String(IslandState.calendarSelectedDate || "").trim() || CalendarService.todayDateString();
+            let destDateKey = baseKey;
+            if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+                destDateKey = dateStr;
+            } else if (step === "today") {
+                destDateKey = CalendarService.todayDateString();
+            } else {
+                const dt = CalLogic.parseDateKey(baseKey);
+                if (step === "prev_day") dt.setDate(dt.getDate() - count);
+                else if (step === "next_day") dt.setDate(dt.getDate() + count);
+                else if (step === "prev_week") dt.setDate(dt.getDate() - (7 * count));
+                else if (step === "next_week") dt.setDate(dt.getDate() + (7 * count));
+                else if (step === "prev_month") dt.setMonth(dt.getMonth() - count);
+                else if (step === "next_month") dt.setMonth(dt.getMonth() + count);
+                destDateKey = CalLogic.formatDateKey(dt.getFullYear(), dt.getMonth(), dt.getDate());
+            }
+
+            IslandState.calendarSelectedDate = destDateKey;
+            const cmd = { kind: "navigate", step: step, count: count, date: destDateKey };
+            if (viewArg) cmd.view = viewArg;
+            IslandState.enqueueCalendarCommand(cmd);
             if (!IslandState.open || IslandState.activeTab !== "system") {
                 IslandState.openMode("system");
             }
-            return root._ok("calendar", action, "Calendar navigated: " + (dateStr || step), { step: step, date: dateStr });
+            const dSnap = root.buildCalendarDaySnapshot(destDateKey);
+            return root._ok(
+                "calendar",
+                action,
+                "Calendar -> " + destDateKey + " (" + dSnap.weekday + "): " + dSnap.scheduleCount + " class/event(s), " + dSnap.specials.length + " special(s)",
+                dSnap
+            );
         }
         if (action === "scroll") {
             const dir = String(args.direction || "").trim().toLowerCase();
@@ -637,8 +776,7 @@ QtObject {
                 cmd.direction = dir;
                 cmd.hours = Math.max(1, Math.min(12, Math.floor(Number(args.hours || 4))));
             }
-            IslandState.calendarCommand = cmd;
-            IslandState.calendarCommandSerial += 1;
+            IslandState.enqueueCalendarCommand(cmd);
             if (!IslandState.open || IslandState.activeTab !== "system") {
                 IslandState.openMode("system");
             }
