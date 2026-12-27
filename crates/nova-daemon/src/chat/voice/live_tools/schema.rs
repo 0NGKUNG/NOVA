@@ -33,11 +33,15 @@ pub struct LiveToolOutcome {
 
 pub fn live_tool_system_hint() -> &'static str {
     concat!(
-        "VOICE TOOLS: Call tools directly for Thai/English requests. ",
-        "Thai STT quirks: 'โน้ต/น็อต/นอต' = Notch (use control_notch, NOT voice_notes!), 'เซ็น/เซน' = Zen (zen_browser), 'ety/ncy/เอจีวาย' = agy. ",
-        "Routing: notch_system (volume/mute/brightness/toggles/panels); zen_browser (URLs/search/tabs/close_tab/bookmarks/history); dev_apps (media play/pause/seek/info, IDE/Kitty); ",
+        "VOICE TOOLS: SILENT TOOL CALLS — NEVER speak a lead-in, guess, or refusal before calling a tool; emit the tool call silently FIRST, then reply ONCE after the result (never repeat confirmations). ",
+        "Thai STT quirks: 'โน้ต/น็อต/นอต/นอร์ด' = Notch (use control_notch, NOT voice_notes!), 'เซ็น/เซน' = Zen (zen_browser), 'ety/ncy/เอจีวาย' = agy. ",
+        "Notch Thai synonyms: 'ขยายตัวเธอ/เปิดโน้ต/น็อต/นอต' -> control_notch(open); 'ย่อ/พับ/ปิดตัวเธอ/เก็บ Notch' -> control_notch(close); ",
+        "'แท็บโฟกัส/ระบบ/มอนิเตอร์/แชท/เอเจนต์/คลิป' -> control_notch(switch, page=...) (NEVER zen_browser for Notch tabs!). ",
+        "System panels: 'กดปุ่ม Wi-Fi/Bluetooth/Sound/Display/Notifs' -> notch_system(action='open_panel', panel='wifi'|'bluetooth'|'sound'|'display'|'notifs'|'close'). ",
+        "GUI clicking/typing: YES, you CAN click, scroll, type, and send hotkeys inside Zen web pages or any app — call see_screen first to inspect coordinates, then computer_use(click/scroll/type_text/hotkey) (sensitive clicks ask Notch approval; NEVER claim you have no permission to click!). ",
+        "Other routing: notch_system (volume/mute/brightness/toggles/panels); zen_browser (URLs/search/browser tabs/close_tab/bookmarks/history); dev_apps (media play/pause/seek/info, IDE/Kitty); ",
         "see_screen (default target='screen'; ONLY when asked to look at the screen); ",
-        "notch_calendar (navigate returns full day schedule incl. repeating classes in 1 call; special dates belong to the person named in title, never NOVA's birthday); ",
+        "notch_calendar (for upcoming events/holidays use list scope='month' month='YYYY-MM' which returns repeating classes, events, specials, AND Thai public holidays in 1 call; navigate returns full day schedule in 1 call; special dates belong to the person named in title, never NOVA's birthday); ",
         "open_agy_terminal (new kitty agy window) vs send_agy_prompt (headless Notch Agent task); ",
         "nova_knowledge (NOVA wiki/architecture/shortcuts/recent commits). ",
         "STYLE: After a quick tool succeeds, confirm in 1-4 words (e.g. 'เรียบร้อยค่ะ', 'Done'). ",

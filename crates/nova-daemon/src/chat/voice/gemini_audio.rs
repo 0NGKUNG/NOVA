@@ -639,6 +639,9 @@ pub fn build_live_setup_object(
                 .unwrap_or(DEFAULT_LIVE_MODEL);
             let mut gen_cfg = json!({
                 "responseModalities": ["AUDIO"],
+                "thinkingConfig": {
+                    "thinkingLevel": "MINIMAL"
+                },
             });
             if let Some(v) = voice
                 .or(mode.voice.as_deref())
@@ -654,6 +657,12 @@ pub fn build_live_setup_object(
             let mut setup = json!({
                 "model": format!("models/{}", model.trim_start_matches("models/")),
                 "generationConfig": gen_cfg,
+                "realtimeInputConfig": {
+                    "automaticActivityDetection": {
+                        "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
+                        "silenceDurationMs": 450
+                    }
+                },
                 "inputAudioTranscription": {
                     "languageCodes": ["th-TH", "en-US"]
                 },
@@ -661,9 +670,9 @@ pub fn build_live_setup_object(
                     "languageCodes": ["th-TH", "en-US"]
                 },
                 "contextWindowCompression": {
-                    "triggerTokens": 64000,
+                    "triggerTokens": 36000,
                     "slidingWindow": {
-                        "targetTokens": 24000
+                        "targetTokens": 16000
                     }
                 },
                 "sessionResumption": {},

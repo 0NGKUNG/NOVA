@@ -132,11 +132,28 @@ QtObject {
                 });
             }
         }
+        const year = Number(ym.slice(0, 4));
+        const monthNum = Number(ym.slice(5, 7));
+        const daysInMonth = new Date(year, monthNum, 0).getDate();
+        const monthHolidays = [];
+        for (let dNum = 1; dNum <= daysInMonth; dNum++) {
+            const dd = (dNum < 10 ? "0" : "") + dNum;
+            const dateStr = ym + "-" + dd;
+            const hol = HolidayService.getHoliday(dateStr);
+            if (hol) {
+                monthHolidays.push({
+                    date: dateStr,
+                    name: String(hol.name || ""),
+                    isPublic: !!hol.isPublic
+                });
+            }
+        }
         return {
             month: ym,
             activeRepeats: activeRepeats,
             monthEvents: monthEvents,
-            monthSpecials: monthSpecials
+            monthSpecials: monthSpecials,
+            monthHolidays: monthHolidays
         };
     }
 
@@ -627,7 +644,7 @@ QtObject {
                 return root._ok(
                     "calendar",
                     action,
-                    mSnap.month + ": " + mSnap.activeRepeats.length + " repeating, " + mSnap.monthEvents.length + " events, " + mSnap.monthSpecials.length + " specials",
+                    mSnap.month + ": " + mSnap.activeRepeats.length + " repeating, " + mSnap.monthEvents.length + " events, " + mSnap.monthSpecials.length + " specials, " + mSnap.monthHolidays.length + " holiday(s)",
                     mSnap
                 );
             }

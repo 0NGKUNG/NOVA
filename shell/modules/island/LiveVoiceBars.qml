@@ -52,6 +52,7 @@ Item {
                 id: slot
                 required property int index
                 readonly property real norm: {
+                    if (!lv.visible) return 0.0;
                     const arr = VoiceService.voiceLiveBands;
                     if (!arr || arr.length === 0) return 0.0;
                     const srcIdx = (lv.barCount === arr.length)
@@ -62,15 +63,7 @@ Item {
                 }
 
                 readonly property color barCol: lv.colorFor(index)
-                property real barH: Math.max(3, 3 + (height - 2) * slot.norm)
-
-                // Fast GPU-composited smoothing per bar (zero array cloning, zero binding loops).
-                Behavior on barH {
-                    NumberAnimation {
-                        duration: 48
-                        easing.type: Easing.OutQuad
-                    }
-                }
+                readonly property real barH: Math.max(3, 3 + (height - 2) * slot.norm)
 
                 width: lv.barWidth
                 height: lv.height

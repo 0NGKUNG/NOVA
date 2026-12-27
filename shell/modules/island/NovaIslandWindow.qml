@@ -230,12 +230,24 @@ PanelWindow {
         : (win._focusStage === "ondemand" ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None)
     exclusiveZone: -1
 
+    // Shrink the Wayland overlay surface to a small top-centered pill region when idle/visualizing/speaking
+    // so Hyprland doesn't composite a full 2880x1800 transparent texture on every audio-bar frame.
+    readonly property bool compactSurface: !IslandState.open
+        && !novaIsland.keepContentAlive
+        && !novaIsland.showingApproval
+        && !novaIsland.showingQuestion
+        && !novaIsland.showingToast
+        && !win.questionInputActive
+        && !win.hiddenForFullscreen
+        && win.liquidW >= 0.999
+        && win.liquidH >= 0.999
+
     anchors {
         top: true
-        bottom: true
-        left: true
-        right: true
     }
+
+    implicitWidth: win.compactSurface ? 520 : (win.screen ? win.screen.width : 1920)
+    implicitHeight: win.compactSurface ? 64 : (win.screen ? win.screen.height : 1080)
 
     // Accept input only on the Notch body (clicks outside expanded notch pass through to underlying windows);
     // full backdrop only while answering an urgent Question card; zero mask while hiding or releasing focus
@@ -418,7 +430,7 @@ PanelWindow {
             anchors.horizontalCenter: parent.horizontalCenter
             baseTop: Config.barMarginTop
             expanded: IslandState.open
-            maxWidth: Math.min(1100, Math.max(420, win.width - 48))
+            maxWidth: Math.min(1100, Math.max(420, (win.screen ? win.screen.width : win.width) - 48))
             transformOrigin: Item.Top
             scale: 0.90 + 0.10 * win.liquidW
             opacity: (win.liquidW >= 0.999 && win.liquidH >= 0.999)

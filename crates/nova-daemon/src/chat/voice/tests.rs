@@ -435,11 +435,19 @@ fn parses_wav_duration_including_extra_chunks_and_validates_ids() {
     let live_setup = build_live_setup_object(&live_mode, None, None, None).unwrap();
     assert_eq!(
         live_setup["contextWindowCompression"]["triggerTokens"],
-        64000
+        36000
     );
     assert_eq!(
         live_setup["contextWindowCompression"]["slidingWindow"]["targetTokens"],
-        24000
+        16000
+    );
+    assert_eq!(
+        live_setup["realtimeInputConfig"]["automaticActivityDetection"]["silenceDurationMs"],
+        450
+    );
+    assert_eq!(
+        live_setup["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+        "MINIMAL"
     );
     let decls = live_setup["tools"][0]["functionDeclarations"]
         .as_array()

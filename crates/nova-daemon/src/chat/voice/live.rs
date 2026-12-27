@@ -554,15 +554,17 @@ pub fn spawn_live_session(
             }),
         );
 
-        let mut pcm_buf = vec![0u8; 640]; // 20 ms reads at 16 kHz s16 mono for snappy 50 Hz visualizer
+        let mut pcm_buf = vec![0u8; 640]; // 20 ms reads at 16 kHz s16 mono
         let mut pcm_accum = Vec::<u8>::with_capacity(PCM_CHUNK_BYTES * 2);
-        let mut user_vis_accum = Vec::<u8>::with_capacity(1280);
+        let mut user_vis_accum = Vec::<u8>::with_capacity(2112);
         let mut user_band_queue = VecDeque::<[u16; LIVE_BAND_COUNT]>::new();
-        // 20 ms band queues paced evenly so BOTH your mic and NOVA's voice animate smoothly at 50 Hz.
+        // ~33 ms (30 Hz) band queues paced evenly so BOTH your mic and NOVA's voice stay smooth at low GPU cost.
         let mut nova_band_queue = VecDeque::<[u16; LIVE_BAND_COUNT]>::new();
-        let mut nova_vis_accum = Vec::<u8>::with_capacity(4096);
-        let mut vis_tick = tokio::time::interval(Duration::from_millis(20));
+        let mut nova_vis_accum = Vec::<u8>::with_capacity(6336);
+        let mut vis_tick = tokio::time::interval(Duration::from_millis(33));
         vis_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut smoothed_bands = [0.0f32; LIVE_BAND_COUNT];
+        let mut last_emitted_nonzero = false;
         let mut nova_speaking_until = std::time::Instant::now();
         let mut nova_turn_started_at = std::time::Instant::now();
         let mut was_nova_speaking = false;
@@ -596,13 +598,13 @@ pub fn spawn_live_session(
         const ECHO_TAIL_MS: u64 = 350;
         const BARGE_IN_RMS: f64 = 0.068;
         const SPEECH_SEND_RMS: f64 = 0.012;
-        const SILENCE_HANGOVER_MS: u64 = 1200;
+        const SILENCE_HANGOVER_MS: u64 = 650;
         const SILENCE_PREROLL_CHUNKS: usize = 3; // 300 ms pre-roll so word starts aren't clipped
         const BARGE_IN_FRAMES_NEEDED: u8 = 5; // ~100 ms sustained human speech over WebRTC AEC
         const BARGE_PREROLL_MAX_FRAMES: usize = 10; // ~200 ms pre-roll so first syllable isn't clipped
         const POST_START_GUARD_MS: u64 = 260;
-        const USER_VIS_BYTES: usize = 640; // 20 ms at 16 kHz s16 mono
-        const NOVA_VIS_BYTES: usize = 960; // 20 ms at 24 kHz s16 mono
+        const USER_VIS_BYTES: usize = 1056; // 33 ms at 16 kHz s16 mono
+        const NOVA_VIS_BYTES: usize = 1584; // 33 ms at 24 kHz s16 mono
 
         let flush_buffers = |u: &mut String, m: &mut String, log: &mut Vec<String>| {
             let ut = u.trim();
@@ -641,8 +643,27 @@ pub fn spawn_live_session(
                     }
                 }
                 _ = vis_tick.tick() => {
-                    if let Some(bands) = nova_band_queue.pop_front() {
+                    let apply_smooth = |target: &[u16; LIVE_BAND_COUNT], state: &mut [f32; LIVE_BAND_COUNT]| -> [u16; LIVE_BAND_COUNT] {
+                        let mut out = [0u16; LIVE_BAND_COUNT];
+                        for i in 0..LIVE_BAND_COUNT {
+                            let t = target[i] as f32;
+                            let prev = state[i];
+                            let next = if t >= prev {
+                                prev * 0.35 + t * 0.65
+                            } else {
+                                prev * 0.58 + t * 0.42
+                            };
+                            let clamped = if next < 8.0 { 0.0 } else { next.min(1000.0) };
+                            state[i] = clamped;
+                            out[i] = clamped.round() as u16;
+                        }
+                        out
+                    };
+
+                    if let Some(raw_bands) = nova_band_queue.pop_front() {
+                        let bands = apply_smooth(&raw_bands, &mut smoothed_bands);
                         let peak = bands.iter().copied().max().unwrap_or(0) as f32 / 1000.0;
+                        last_emitted_nonzero = peak > 0.0;
                         emit_live_event(&core, json!({
                             "type": "voice_live",
                             "event": "level",
@@ -651,10 +672,12 @@ pub fn spawn_live_session(
                             "level": peak,
                             "bands": bands,
                         }));
-                    } else if let Some(bands) = user_band_queue.pop_front() {
+                    } else if let Some(raw_bands) = user_band_queue.pop_front() {
+                        let bands = apply_smooth(&raw_bands, &mut smoothed_bands);
                         let peak = bands.iter().copied().max().unwrap_or(0) as f32 / 1000.0;
-                        if peak > 0.0 || user_active_sent {
+                        if peak > 0.0 || user_active_sent || last_emitted_nonzero {
                             user_active_sent = peak > 0.0;
+                            last_emitted_nonzero = peak > 0.0;
                             emit_live_event(&core, json!({
                                 "type": "voice_live",
                                 "event": "level",
@@ -664,6 +687,28 @@ pub fn spawn_live_session(
                                 "bands": bands,
                             }));
                         }
+                    } else if last_emitted_nonzero {
+                        let zeros_raw = [0u16; LIVE_BAND_COUNT];
+                        let bands = apply_smooth(&zeros_raw, &mut smoothed_bands);
+                        let peak = bands.iter().copied().max().unwrap_or(0) as f32 / 1000.0;
+                        last_emitted_nonzero = peak > 0.0;
+                        let speaker = if was_nova_speaking && std::time::Instant::now() < (nova_speaking_until + Duration::from_millis(ECHO_TAIL_MS)) {
+                            "nova"
+                        } else {
+                            if was_nova_speaking {
+                                was_nova_speaking = false;
+                                nova_vis_accum.clear();
+                            }
+                            "listening"
+                        };
+                        emit_live_event(&core, json!({
+                            "type": "voice_live",
+                            "event": "level",
+                            "sessionId": session_id,
+                            "speaker": speaker,
+                            "level": peak,
+                            "bands": bands,
+                        }));
                     } else if was_nova_speaking
                         && std::time::Instant::now() >= (nova_speaking_until + Duration::from_millis(ECHO_TAIL_MS))
                     {
