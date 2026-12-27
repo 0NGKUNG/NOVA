@@ -404,6 +404,25 @@ function runAll(mods) {
     assertEq(MH.indexFromX(590, 590, 10, 60), 9, "MonitorHistory indexFromX partial right");
     assertEq(MH.indexFromX(100, 590, 0, 60), -1, "MonitorHistory indexFromX empty returns -1");
 
+    // ---- 9. MonitorHistory anomaly tracker ----
+    var tr = {};
+    var res = null;
+    for (var ti = 0; ti < 5; ti++) {
+        res = MH.updateAnomalyTracker(tr, [
+            { pid: 101, rssKb: 200000 + ti * 12000, cpu: 5, gpu: 0, diskReadBps: 0, diskWriteBps: 0 },
+            { pid: 102, rssKb: 100000, cpu: 82, gpu: 0, diskReadBps: 0, diskWriteBps: 0 },
+            { pid: 103, rssKb: 100000, cpu: 5, gpu: 0, diskReadBps: 30000000, diskWriteBps: 0 },
+            { pid: 104, rssKb: 100000, cpu: 2, gpu: 0, diskReadBps: 0, diskWriteBps: 0 }
+        ], 100000 + ti * 6000);
+        tr = res.state;
+    }
+    assertEq(res.badges["101"], "LEAK", "Anomaly detects sustained RAM growth");
+    assertEq(res.badges["102"], "HOT", "Anomaly detects sustained CPU>=65");
+    assertEq(res.badges["103"], "IO", "Anomaly detects sustained disk I/O");
+    assertEq(res.badges["104"], undefined, "Anomaly does not flag stable process");
+    var pruned = MH.updateAnomalyTracker(tr, [{ pid: 104, rssKb: 100000, cpu: 1, gpu: 0, diskReadBps: 0, diskWriteBps: 0 }], 200000);
+    assertEq(pruned.state["101"], undefined, "Anomaly prunes exited PID");
+
     return { passed: passed, failed: failed, failures: failures };
 }
 

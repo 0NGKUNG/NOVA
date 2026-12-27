@@ -32,7 +32,12 @@ Item {
         spacing: 10
 
         TaskSystemInfoPane {
-            visible: view.tm.inspectorOpen
+            visible: view.tm.inspectorOpen && view.tm.selectedRowKey.length === 0
+            tm: view.tm
+        }
+
+        TaskProcessInspector {
+            visible: view.tm.inspectorOpen && view.tm.selectedRowKey.length > 0
             tm: view.tm
         }
 

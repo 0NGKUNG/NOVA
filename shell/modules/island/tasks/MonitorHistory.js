@@ -238,3 +238,64 @@ function indexFromX(x, width, count, maxPts) {
     if (rawIdx >= n) return n - 1;
     return rawIdx;
 }
+
+function updateAnomalyTracker(tracker, procs, nowMs) {
+    var prevState = tracker || {};
+    var nextState = {};
+    var badges = {};
+    var ts = Number(nowMs) || 0;
+    var list = Array.isArray(procs) ? procs : [];
+
+    for (var i = 0; i < list.length; i++) {
+        var p = list[i];
+        if (!p || !p.pid) continue;
+        var rssKb = Number(p.rssKb) || 0;
+        if (rssKb <= 0) continue;
+
+        var key = String(p.pid);
+        var prev = prevState[key];
+        var ramSamples = (prev && Array.isArray(prev.ramSamples)) ? prev.ramSamples.slice() : [];
+        var hotTicks = (prev && prev.hotTicks) ? Number(prev.hotTicks) : 0;
+        var ioTicks = (prev && prev.ioTicks) ? Number(prev.ioTicks) : 0;
+
+        var lastRam = ramSamples.length > 0 ? ramSamples[ramSamples.length - 1] : null;
+        if (!lastRam || (ts - lastRam.ts) >= 5000) {
+            ramSamples.push({ ts: ts, kb: rssKb });
+            if (ramSamples.length > 8) ramSamples = ramSamples.slice(ramSamples.length - 8);
+        }
+
+        var cpu = Number(p.cpu) || 0;
+        var gpu = Number(p.gpu) || 0;
+        hotTicks = (cpu >= 65 || gpu >= 65) ? (hotTicks + 1) : 0;
+
+        var ioBps = (Number(p.diskReadBps) || 0) + (Number(p.diskWriteBps) || 0);
+        ioTicks = (ioBps >= 26214400) ? (ioTicks + 1) : 0;
+
+        nextState[key] = { ramSamples: ramSamples, hotTicks: hotTicks, ioTicks: ioTicks };
+
+        var isLeak = false;
+        if (ramSamples.length >= 5) {
+            var tail = ramSamples.slice(ramSamples.length - 5);
+            var nonDec = true;
+            var strictInc = 0;
+            for (var s = 1; s < tail.length; s++) {
+                if (tail[s].kb < tail[s - 1].kb) {
+                    nonDec = false;
+                    break;
+                }
+                if (tail[s].kb > tail[s - 1].kb) strictInc += 1;
+            }
+            var baseKb = tail[0].kb;
+            var deltaKb = tail[tail.length - 1].kb - baseKb;
+            if (nonDec && strictInc >= 3 && deltaKb >= 32768 && baseKb > 0 && (deltaKb / baseKb) >= 0.08) {
+                isLeak = true;
+            }
+        }
+
+        if (hotTicks >= 4) badges[key] = "HOT";
+        else if (isLeak) badges[key] = "LEAK";
+        else if (ioTicks >= 3) badges[key] = "IO";
+    }
+
+    return { state: nextState, badges: badges };
+}
