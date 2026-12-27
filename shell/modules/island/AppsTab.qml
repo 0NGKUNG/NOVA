@@ -6,6 +6,7 @@ import Quickshell.Services.SystemTray
 import "../../config"
 import "../../services"
 import "./tasks"
+import "./tasks/TaskModelBuilder.js" as ModelBuilder
 
 // NOVA Task Manager v2 (Argus-inspired, NOVA Catppuccin Frosted Glass, native C nova-sysmon backend)
 Item {
@@ -101,57 +102,13 @@ Item {
 
     ListModel { id: unifiedModel }
 
-    // -------- Formatters & Heatmap helpers --------
-    function pushHist(arr, val) {
-        const next = arr.slice(-35);
-        next.push(val);
-        return next;
-    }
-
-    function numOr(v, fb) {
-        const n = Number(v);
-        return isFinite(n) ? n : fb;
-    }
-
-    function formatCpu(pct) {
-        const v = Number(pct || 0);
-        if (v < 0.05) return "0%";
-        return (v >= 10 ? v.toFixed(0) : v.toFixed(1)) + "%";
-    }
-
-    function formatRam(kb) {
-        const v = Number(kb || 0);
-        if (v <= 0) return "0 MB";
-        if (v >= 1048576) return (v / 1048576).toFixed(2) + " GB";
-        return Math.max(1, Math.round(v / 1024)) + " MB";
-    }
-
-    function formatRateShort(bps) {
-        const v = Number(bps || 0);
-        if (v >= 1073741824) return (v / 1073741824).toFixed(1) + " GB/s";
-        if (v >= 1048576) {
-            const mb = v / 1048576;
-            return (mb >= 10 ? mb.toFixed(0) : mb.toFixed(1)) + " MB/s";
-        }
-        if (v >= 1024) return Math.round(v / 1024) + " KB/s";
-        return Math.round(v) + " B/s";
-    }
-
-    function formatRateOrZero(bps) {
-        const v = Number(bps || 0);
-        if (v < 512) return "0";
-        return formatRateShort(v);
-    }
-
-    function formatUptime(sec) {
-        const s = Math.max(0, Math.floor(Number(sec || 0)));
-        const d = Math.floor(s / 86400);
-        const h = Math.floor((s % 86400) / 3600);
-        const m = Math.floor((s % 3600) / 60);
-        if (d > 0) return d + "d " + h + "h";
-        if (h > 0) return h + "h " + m + "m";
-        return m + "m";
-    }
+    // -------- Formatters & Heatmap helpers (delegated to TaskModelBuilder.js) --------
+    function numOr(v, fb) { return ModelBuilder.numOr(v, fb); }
+    function formatCpu(pct) { return ModelBuilder.formatCpu(pct); }
+    function formatRam(kb) { return ModelBuilder.formatRam(kb); }
+    function formatRateShort(bps) { return ModelBuilder.formatRateShort(bps); }
+    function formatRateOrZero(bps) { return ModelBuilder.formatRateOrZero(bps); }
+    function formatUptime(sec) { return ModelBuilder.formatUptime(sec); }
 
     function cpuColor(pct) {
         const v = Number(pct || 0);
@@ -267,83 +224,10 @@ Item {
     onExpandedAppPidsChanged: root.syncUnifiedModel()
     onWindowTrayEpochChanged: if (!root.paused && !root.listMoving) root.syncUnifiedModel()
 
-    // -------- Model Builder (in-place diff keeps scroll position locked) --------
-    function makeRow(o) {
-        return {
-            rowKey: String(o.rowKey || ""),
-            rowKind: String(o.rowKind || "proc"),
-            isTray: Boolean(o.isTray),
-            hasKids: Boolean(o.hasKids),
-            title: String(o.title || ""),
-            subtitle: String(o.subtitle || ""),
-            iconSrc: String(o.iconSrc || ""),
-            badge: String(o.badge || ""),
-            winAddr: String(o.winAddr || ""),
-            pid: Math.trunc(numOr(o.pid, 0)),
-            state: String(o.state || "S"),
-            treeCount: Math.trunc(numOr(o.treeCount, 0)),
-            cpu: numOr(o.cpu, -1),
-            rssKb: numOr(o.rssKb, 0),
-            diskBps: numOr(o.diskBps, 0),
-            netBps: numOr(o.netBps, 0),
-            netRxBps: numOr(o.netRxBps, 0),
-            netTxBps: numOr(o.netTxBps, 0),
-            gpu: numOr(o.gpu, -1),
-            vramKb: numOr(o.vramKb, 0),
-            comm: String(o.comm || ""),
-            sectionCount: Math.trunc(numOr(o.sectionCount, 0))
-        };
-    }
-
-    function sameRow(a, b) {
-        if (!a || !b) return false;
-        return a.rowKey === b.rowKey
-            && a.rowKind === b.rowKind
-            && a.pid === b.pid
-            && a.title === b.title
-            && a.badge === b.badge
-            && a.state === b.state
-            && a.treeCount === b.treeCount
-            && a.cpu === b.cpu
-            && a.rssKb === b.rssKb
-            && a.diskBps === b.diskBps
-            && a.netBps === b.netBps
-            && a.gpu === b.gpu
-            && a.vramKb === b.vramKb
-            && a.sectionCount === b.sectionCount;
-    }
-
-    function cmpRows(a, b) {
-        const dir = root.sortAsc ? 1 : -1;
-        if (root.sortBy === "name") {
-            const na = (a.title || a.comm || "").toLowerCase();
-            const nb = (b.title || b.comm || "").toLowerCase();
-            return na.localeCompare(nb) * dir;
-        }
-        if (root.sortBy === "ram") return (a.rssKb - b.rssKb) * dir;
-        if (root.sortBy === "disk") return (a.diskBps - b.diskBps) * dir;
-        if (root.sortBy === "net") return (a.netBps - b.netBps) * dir;
-        if (root.sortBy === "gpu") {
-            const gd = a.gpu - b.gpu;
-            if (Math.abs(gd) > 0.05) return gd * dir;
-            return (a.vramKb - b.vramKb) * dir;
-        }
-        const cd = a.cpu - b.cpu;
-        if (Math.abs(cd) > 0.05) return cd * dir;
-        return (a.rssKb - b.rssKb) * dir;
-    }
-
+    // -------- Model Builder (delegated to pure-JS TaskModelBuilder.js) --------
     function syncUnifiedModel() {
-        const q = root.filterText.trim().toLowerCase();
-        const tree = root.pidTreeStats || ({});
-        const ownedPids = ({});
-        const apps = [];
         const nextPayloads = ({});
-        const nextTreePids = ({});
-
-        let appCpu = 0, appRam = 0, appDisk = 0, appNet = 0, appGpu = 0;
-
-        // 1. Hyprland Windows (aggregated process trees, filtering unmapped/Wine helper windows)
+        const winDescriptors = [];
         const wins = Hyprland.toplevels.values;
         for (let i = 0; i < wins.length; i++) {
             const tl = wins[i];
@@ -352,256 +236,60 @@ Item {
             const cls = ipc.class ? String(ipc.class) : "";
             const title = String(tl.title || ipc.title || cls || "");
             if (!title) continue;
-            const wsId = tl.workspace ? tl.workspace.id : 0;
             const pid = ipc.pid ? parseInt(ipc.pid, 10) : 0;
-            const ts = (pid > 0 && tree[String(pid)]) ? tree[String(pid)] : null;
-            // Skip unmapped/hidden helper windows (e.g. Wine/XWayland "Default IME", "BaseWnd...", etc.)
-            // that have no workspace and no tracked process tree, or unclassed helpers with no stats.
-            if (wsId <= 0 && !ts) continue;
-            if (!cls && !ts) continue;
-            if (pid > 0 && ownedPids[String(pid)] && !ts && !cls) continue;
-            const desk = cls ? DesktopEntries.heuristicLookup(cls) : null;
-            const iconSrc = (desk && desk.icon) ? Quickshell.iconPath(desk.icon, true) : "";
             const winAddr = ipc.address ? String(ipc.address) : "";
-            const pids = (ts && Array.isArray(ts.pids)) ? ts.pids : (pid > 0 ? [pid] : []);
-            for (let p = 0; p < pids.length; p++) ownedPids[String(pids[p])] = true;
-            const kids = (ts && Array.isArray(ts.children)) ? ts.children : [];
-            const badge = wsId > 0 ? ("WS " + wsId) : "";
-            if (q) {
-                const hay = (title + " " + cls + " " + badge + " " + String(pid)).toLowerCase();
-                let kidHit = false;
-                for (let c = 0; c < kids.length; c++) {
-                    if (String(kids[c].comm || "").toLowerCase().indexOf(q) !== -1) { kidHit = true; break; }
-                }
-                if (hay.indexOf(q) === -1 && !kidHit) continue;
-            }
             const rk = "win:" + (winAddr || (String(pid) + ":" + i));
+            const desk = cls ? DesktopEntries.heuristicLookup(cls) : null;
             nextPayloads[rk] = tl;
-            nextTreePids[rk] = pids;
-            const diskB = ts ? (numOr(ts.diskReadBps, 0) + numOr(ts.diskWriteBps, 0)) : 0;
-            const netRxB = ts ? numOr(ts.netRxBps, 0) : 0;
-            const netTxB = ts ? numOr(ts.netTxBps, 0) : 0;
-            const netB = netRxB + netTxB;
-            const cPct = ts ? numOr(ts.cpu, 0) : -1;
-            const rKb = ts ? numOr(ts.rssKb, 0) : 0;
-            const gPct = ts ? numOr(ts.gpu, 0) : -1;
-            if (cPct > 0) appCpu += cPct;
-            appRam += rKb;
-            appDisk += diskB;
-            appNet += netB;
-            if (gPct > 0) appGpu += gPct;
-
-            apps.push({
-                row: makeRow({
-                    rowKey: rk,
-                    rowKind: "app",
-                    isTray: false,
-                    hasKids: kids.length > 0,
-                    title: title,
-                    subtitle: cls || "Window",
-                    iconSrc: iconSrc,
-                    badge: badge,
-                    winAddr: winAddr,
-                    pid: pid,
-                    treeCount: ts ? numOr(ts.count, 1) : 1,
-                    cpu: cPct,
-                    rssKb: rKb,
-                    diskBps: diskB,
-                    netBps: netB,
-                    netRxBps: netRxB,
-                    netTxBps: netTxB,
-                    gpu: gPct,
-                    vramKb: ts ? numOr(ts.vramKb, 0) : 0
-                }),
-                children: kids
+            winDescriptors.push({
+                rowKey: rk,
+                cls: cls,
+                title: title,
+                wsId: tl.workspace ? tl.workspace.id : 0,
+                pid: pid,
+                winAddr: winAddr,
+                iconSrc: (desk && desk.icon) ? Quickshell.iconPath(desk.icon, true) : ""
             });
         }
 
-        // 2. Tray apps (resolve real PIDs from root.processes so tray apps support Kill / Suspend / Priority)
+        const trayDescriptors = [];
         const trays = SystemTray.items.values;
-        const trayRows = [];
-        const srcProcs = root.processes || [];
         for (let j = 0; j < trays.length; j++) {
             const it = trays[j];
             if (!it) continue;
             const rawId = String(it.id || "");
-            const label = String(it.tooltipTitle || it.title || rawId || "Tray App");
-            if (q && (label + " tray " + rawId).toLowerCase().indexOf(q) === -1) continue;
             const rk = "tray:" + rawId + ":" + j;
             nextPayloads[rk] = it;
-
-            // Match tray ID / title against running processes (e.g. "steam" -> steam + steamwebhelper)
-            const idKey = rawId.toLowerCase().replace(/\s+/g, "");
-            const titleKey = label.toLowerCase().replace(/\s+/g, "");
-            let mainPid = 0;
-            let mainState = "S";
-            const matchedPids = [];
-            if (idKey.length >= 2) {
-                for (let p = 0; p < srcProcs.length; p++) {
-                    const pr = srcProcs[p];
-                    if (!pr || !pr.pid) continue;
-                    const cm = String(pr.comm || "").toLowerCase();
-                    const exact = (cm === idKey || cm === titleKey);
-                    if (exact) {
-                        matchedPids.push(pr.pid);
-                        if (mainPid === 0) {
-                            mainPid = pr.pid;
-                            mainState = pr.state || "S";
-                        }
-                    }
-                }
-                if (mainPid === 0 && matchedPids.length > 0) mainPid = matchedPids[0];
-            }
-
-            nextTreePids[rk] = matchedPids;
-            trayRows.push({
-                row: makeRow({
-                    rowKey: rk,
-                    rowKind: "app",
-                    isTray: true,
-                    pid: mainPid,
-                    state: mainState,
-                    title: label,
-                    subtitle: rawId || "System Tray",
-                    iconSrc: it.icon || "",
-                    badge: "Tray",
-                    cpu: -1,
-                    gpu: -1
-                }),
-                children: []
+            trayDescriptors.push({
+                rowKey: rk,
+                rawId: rawId,
+                label: String(it.tooltipTitle || it.title || rawId || "Tray App"),
+                iconSrc: it.icon || ""
             });
         }
 
-        apps.sort((a, b) => cmpRows(a.row, b.row));
-        const allApps = apps.concat(trayRows);
+        const built = ModelBuilder.buildUnifiedRows({
+            windows: winDescriptors,
+            trays: trayDescriptors,
+            processes: root.processes || [],
+            pidTreeStats: root.pidTreeStats || ({}),
+            filterText: root.filterText,
+            sortBy: root.sortBy,
+            sortAsc: root.sortAsc,
+            groupAppsOpen: root.groupAppsOpen,
+            groupBgOpen: root.groupBgOpen,
+            expandedAppPids: root.expandedAppPids,
+            selectedRowKey: root.selectedRowKey
+        });
 
-        // 3. Background processes (zero double-counting)
-        const bg = [];
-        let bgCpu = 0, bgRam = 0, bgDisk = 0, bgNet = 0, bgGpu = 0;
-        const src = root.processes || [];
-        for (let i = 0; i < src.length; i++) {
-            const pr = src[i];
-            if (!pr) continue;
-            if (!q && ownedPids[String(pr.pid)]) continue;
-            if (q && String(pr.comm || "").toLowerCase().indexOf(q) === -1 && String(pr.pid || "").indexOf(q) === -1) continue;
-            const diskB = numOr(pr.diskReadBps, 0) + numOr(pr.diskWriteBps, 0);
-            const netRxB = numOr(pr.netRxBps, 0);
-            const netTxB = numOr(pr.netTxBps, 0);
-            const netB = netRxB + netTxB;
-            bgCpu += numOr(pr.cpu, 0);
-            bgRam += numOr(pr.rssKb, 0);
-            bgDisk += diskB;
-            bgNet += netB;
-            bgGpu += numOr(pr.gpu, 0);
-            bg.push(makeRow({
-                rowKey: "proc:" + String(pr.pid),
-                rowKind: "proc",
-                pid: pr.pid,
-                state: pr.state || "S",
-                comm: pr.comm || "process",
-                cpu: numOr(pr.cpu, 0),
-                rssKb: numOr(pr.rssKb, 0),
-                diskBps: diskB,
-                netBps: netB,
-                netRxBps: netRxB,
-                netTxBps: netTxB,
-                gpu: numOr(pr.gpu, 0),
-                vramKb: numOr(pr.vramKb, 0)
-            }));
-        }
-        bg.sort((a, b) => cmpRows(a, b));
-        const trimmedBg = bg.slice(0, 75);
-
-        const rows = [];
-        if (allApps.length > 0) {
-            rows.push(makeRow({
-                rowKey: "sec:APPS",
-                rowKind: "section",
-                title: "Apps",
-                sectionCount: allApps.length,
-                cpu: Math.min(100, appCpu),
-                rssKb: appRam,
-                diskBps: appDisk,
-                netBps: appNet,
-                gpu: Math.min(100, appGpu)
-            }));
-            if (root.groupAppsOpen) {
-                for (let i = 0; i < allApps.length; i++) {
-                    const entry = allApps[i];
-                    const a = entry.row;
-                    rows.push(a);
-                    if (!a.isTray && a.pid > 0 && root.expandedAppPids[String(a.pid)] && entry.children.length > 0) {
-                        for (let c = 0; c < entry.children.length; c++) {
-                            const ch = entry.children[c];
-                            rows.push(makeRow({
-                                rowKey: "child:" + String(a.pid) + ":" + String(ch.pid),
-                                rowKind: "child",
-                                pid: ch.pid,
-                                state: ch.state || "S",
-                                comm: ch.comm || "process",
-                                cpu: numOr(ch.cpu, 0),
-                                rssKb: numOr(ch.rssKb, 0),
-                                diskBps: numOr(ch.diskReadBps, 0) + numOr(ch.diskWriteBps, 0),
-                                netBps: numOr(ch.netRxBps, 0) + numOr(ch.netTxBps, 0),
-                                netRxBps: numOr(ch.netRxBps, 0),
-                                netTxBps: numOr(ch.netTxBps, 0),
-                                gpu: numOr(ch.gpu, 0),
-                                vramKb: numOr(ch.vramKb, 0)
-                            }));
-                        }
-                    }
-                }
-            }
-        }
-        if (trimmedBg.length > 0) {
-            rows.push(makeRow({
-                rowKey: "sec:BACKGROUND",
-                rowKind: "section",
-                title: "Background processes",
-                sectionCount: bg.length,
-                cpu: Math.min(100, bgCpu),
-                rssKb: bgRam,
-                diskBps: bgDisk,
-                netBps: bgNet,
-                gpu: Math.min(100, bgGpu)
-            }));
-            if (root.groupBgOpen) {
-                for (let i = 0; i < trimmedBg.length; i++) rows.push(trimmedBg[i]);
-            }
-        }
-
-        // Refresh live stats for currently selected row
-        if (root.selectedRowKey.length > 0) {
-            for (let i = 0; i < rows.length; i++) {
-                if (rows[i].rowKey === root.selectedRowKey) {
-                    root.selectedRowInfo = {
-                        kind: rows[i].rowKind,
-                        pid: rows[i].pid,
-                        name: rows[i].rowKind === "app" ? rows[i].title : rows[i].comm,
-                        badge: rows[i].badge,
-                        winAddr: rows[i].winAddr,
-                        isTray: rows[i].isTray,
-                        state: rows[i].state,
-                        cpu: rows[i].cpu,
-                        rssKb: rows[i].rssKb,
-                        diskBps: rows[i].diskBps,
-                        netBps: rows[i].netBps,
-                        netRxBps: rows[i].netRxBps,
-                        netTxBps: rows[i].netTxBps,
-                        gpu: rows[i].gpu,
-                        vramKb: rows[i].vramKb
-                    };
-                    break;
-                }
-            }
-        }
-
+        if (built.selectedRowInfo) root.selectedRowInfo = built.selectedRowInfo;
         root.appPayloads = nextPayloads;
-        root.appTreePids = nextTreePids;
+        root.appTreePids = built.treePids;
 
+        const rows = built.rows;
         for (let i = 0; i < rows.length; i++) {
             if (i < unifiedModel.count) {
-                if (!sameRow(unifiedModel.get(i), rows[i])) {
+                if (!ModelBuilder.sameRow(unifiedModel.get(i), rows[i])) {
                     unifiedModel.set(i, rows[i]);
                 }
             } else {

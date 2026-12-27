@@ -251,6 +251,101 @@ function runAll(mods) {
     }), "/home/user");
     assertEq(goodLocal.values.daemonBaseUrl, "http://localhost:47920", "ConfigLoader strips trailing slash on valid loopback");
 
+    // ---- 6. TaskModelBuilder ----
+    var TM = mods.TaskModelBuilder;
+    assertEq(TM.formatCpu(0.01), "0%", "TaskModelBuilder formatCpu zero threshold");
+    assertEq(TM.formatCpu(4.36), "4.4%", "TaskModelBuilder formatCpu <10 decimal");
+    assertEq(TM.formatCpu(42.7), "43%", "TaskModelBuilder formatCpu >=10 integer");
+    assertEq(TM.formatRam(0), "0 MB", "TaskModelBuilder formatRam zero");
+    assertEq(TM.formatRam(51200), "50 MB", "TaskModelBuilder formatRam MB");
+    assertEq(TM.formatRam(2097152), "2.00 GB", "TaskModelBuilder formatRam GB");
+    assertEq(TM.formatRateShort(2048), "2 KB/s", "TaskModelBuilder formatRateShort KB/s");
+    assertEq(TM.formatRateOrZero(100), "0", "TaskModelBuilder formatRateOrZero noise floor");
+    assertEq(TM.formatUptime(90061), "1d 1h", "TaskModelBuilder formatUptime days");
+    assertEq(TM.formatUptime(3720), "1h 2m", "TaskModelBuilder formatUptime hours");
+    assertEq(TM.formatUptime(180), "3m", "TaskModelBuilder formatUptime minutes");
+
+    var ra = TM.makeRow({ rowKey: "a", title: "Alpha", cpu: 10, rssKb: 500 });
+    var rb = TM.makeRow({ rowKey: "b", title: "Beta", cpu: 30, rssKb: 100 });
+    assert(TM.cmpRows(ra, rb, "cpu", false) > 0, "TaskModelBuilder cmpRows cpu desc");
+    assert(TM.cmpRows(ra, rb, "name", true) < 0, "TaskModelBuilder cmpRows name asc");
+    assert(TM.cmpRows(ra, rb, "ram", false) < 0, "TaskModelBuilder cmpRows ram desc");
+
+    var built = TM.buildUnifiedRows({
+        windows: [{ rowKey: "win:1", cls: "kitty", title: "Terminal", wsId: 1, pid: 100, winAddr: "0x1", iconSrc: "" }],
+        trays: [{ rowKey: "tray:steam:0", rawId: "steam", label: "Steam", iconSrc: "" }],
+        processes: [
+            { pid: 100, comm: "kitty", state: "S", cpu: 5, rssKb: 1000 },
+            { pid: 101, comm: "bash", state: "S", cpu: 1, rssKb: 200 },
+            { pid: 200, comm: "steam", state: "S", cpu: 2, rssKb: 3000 },
+            { pid: 300, comm: "daemon", state: "S", cpu: 0.5, rssKb: 400 }
+        ],
+        pidTreeStats: {
+            "100": {
+                cpu: 6, rssKb: 1200, count: 2, pids: [100, 101],
+                children: [{ pid: 101, comm: "bash", state: "S", cpu: 1, rssKb: 200 }]
+            }
+        },
+        filterText: "",
+        sortBy: "cpu",
+        sortAsc: false,
+        groupAppsOpen: true,
+        groupBgOpen: true,
+        expandedAppPids: { "100": true },
+        selectedRowKey: "proc:300"
+    });
+    assertEq(built.treePids["tray:steam:0"].length, 1, "TaskModelBuilder matches tray PID");
+    assertEq(built.treePids["tray:steam:0"][0], 200, "TaskModelBuilder resolves steam tray PID");
+    assert(built.rows.some(function(r) { return r.rowKey === "child:100:101"; }), "TaskModelBuilder expands child row");
+    assert(!built.rows.some(function(r) { return r.rowKey === "proc:100"; }), "TaskModelBuilder excludes owned window PID from bg");
+    assert(!built.rows.some(function(r) { return r.rowKey === "proc:101"; }), "TaskModelBuilder excludes owned child PID from bg");
+    assert(built.rows.some(function(r) { return r.rowKey === "proc:300"; }), "TaskModelBuilder keeps unowned bg proc");
+    assert(built.selectedRowInfo && built.selectedRowInfo.pid === 300, "TaskModelBuilder refreshes selectedRowInfo");
+
+    var filtered = TM.buildUnifiedRows({
+        windows: [{ rowKey: "win:1", cls: "kitty", title: "Terminal", wsId: 1, pid: 100 }],
+        processes: [{ pid: 300, comm: "daemon", cpu: 1, rssKb: 100 }],
+        filterText: "term"
+    });
+    assert(filtered.rows.some(function(r) { return r.rowKey === "win:1"; }), "TaskModelBuilder filter keeps matching window");
+    assert(!filtered.rows.some(function(r) { return r.rowKey === "proc:300"; }), "TaskModelBuilder filter drops non-matching proc");
+
+    // ---- 7. AgentKeyRouter ----
+    var KR = mods.AgentKeyRouter;
+    assertEq(KR.routeComposerKey({ key: "2", ctrl: true }).action, "select_session_index", "KeyRouter Ctrl+2");
+    assertEq(KR.routeComposerKey({ key: "2", ctrl: true }).arg, 1, "KeyRouter Ctrl+2 zero-indexed arg");
+    assertEq(KR.routeComposerKey({ key: "o", ctrl: true }).action, "toggle_steps", "KeyRouter Ctrl+O");
+    assertEq(KR.routeComposerKey({ key: "n", ctrl: true }).action, "new_chat", "KeyRouter Ctrl+N");
+    assertEq(KR.routeComposerKey({ key: "w", ctrl: true }).action, "close_chat", "KeyRouter Ctrl+W");
+    assertEq(KR.routeComposerKey({ key: "c", ctrl: true, hasSession: true, isSessionLive: true, hasSelection: false }).action, "stop_session", "KeyRouter Ctrl+C stops live session");
+    assertEq(KR.routeComposerKey({ key: "c", ctrl: true, hasSession: true, isSessionLive: true, hasSelection: true }).action, "noop", "KeyRouter Ctrl+C respects text selection");
+    assertEq(KR.routeComposerKey({ key: "Left", ctrl: true }).arg, -1, "KeyRouter Ctrl+Left cycles prev");
+    assertEq(KR.routeComposerKey({ key: "Up", alt: true }).action, "history_prev", "KeyRouter Alt+Up history");
+    assertEq(KR.routeComposerKey({ key: "4", alt: true }).action, "select_island_tab", "KeyRouter Alt+4 switches tab");
+    assertEq(KR.routeComposerKey({ key: "4", alt: true }).arg, 3, "KeyRouter Alt+4 index 3");
+    assertEq(KR.routeComposerKey({ key: "Backtab" }).action, "cycle_permission", "KeyRouter Shift+Tab cycles permission");
+    assertEq(KR.routeComposerKey({ key: "Escape" }).action, "escape", "KeyRouter Escape");
+    assertEq(KR.routeComposerKey({ key: "Tab", fileMenuOpen: true }).action, "file_accept", "KeyRouter file picker accept");
+    assertEq(KR.routeComposerKey({ key: "Return", slashMenuOpen: true }).action, "slash_execute", "KeyRouter slash execute");
+    assertEq(KR.routeComposerKey({ key: "y", hasSessionApproval: true, hasInputText: false }).action, "approval_allow", "KeyRouter y approves");
+    assertEq(KR.routeComposerKey({ key: "a", hasSessionApproval: true, hasInputText: false }).action, "approval_allow_session", "KeyRouter a approves session");
+    assertEq(KR.routeComposerKey({ key: "n", hasSessionApproval: true, hasInputText: false }).action, "approval_deny", "KeyRouter n denies");
+    assertEq(KR.routeComposerKey({ key: "y", hasSessionApproval: true, hasInputText: true }).action, "noop", "KeyRouter y types normally when composer non-empty");
+    assertEq(KR.routeComposerKey({ key: "Return", shift: false }).action, "submit", "KeyRouter Enter submits");
+    assertEq(KR.routeComposerKey({ key: "Return", shift: true }).accepted, false, "KeyRouter Shift+Enter inserts newline");
+    assertEq(KR.routeComposerKey({ key: "Up", cursorPosition: 0 }).action, "focus_sub_bar", "KeyRouter Up at pos 0 jumps to bar");
+
+    assertEq(KR.parseInitialQuery("search:foo"), null, "KeyRouter ignores non-agent query");
+    assertEq(KR.parseInitialQuery("agent:model").kind, "model", "KeyRouter parses agent:model");
+    var ms = KR.parseInitialQuery("agent:model:2:3");
+    assert(ms.kind === "model_select" && ms.arg === "2" && ms.subArg === "3", "KeyRouter parses agent:model:idx:zone");
+    assertEq(KR.parseInitialQuery("agent:effort:high").arg, "high", "KeyRouter parses agent:effort:high");
+    assertEq(KR.parseInitialQuery("agent:history").arg, "resume", "KeyRouter maps history -> resume");
+    assertEq(KR.parseInitialQuery("agent:admin:mcp").arg, "mcp", "KeyRouter parses agent:admin:mcp");
+    assertEq(KR.parseInitialQuery("agent:admin").arg, "mcp", "KeyRouter defaults agent:admin -> mcp");
+    assertEq(KR.parseInitialQuery("agent:slash:diff").arg, "diff", "KeyRouter parses agent:slash:diff");
+    assertEq(KR.parseInitialQuery("agent:restore_orch").kind, "restore_orch", "KeyRouter parses agent:restore_orch");
+
     return { passed: passed, failed: failed, failures: failures };
 }
 
