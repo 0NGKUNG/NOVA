@@ -17,7 +17,9 @@ Item {
     property var panelWindow: null
 
     // View & UI state
-    property string subView: "processes" // "processes" | "performance" | "services" | "connections" | "startup"
+    property string subView: "processes" // "processes" | "services" | "connections" | "startup"
+    property string focusedMetric: ""    // "" | "cpu" | "memory" | "disk" | "network" | "gpu"
+    property var _iconCache: ({})
     property string sortBy: "cpu"        // "cpu" | "ram" | "disk" | "gpu" | "name"
     property bool sortAsc: false
     property string filterText: ""
@@ -86,7 +88,7 @@ Item {
     readonly property var pidTreeStats: TaskMonitor.pidTreeStats
     readonly property var topGpuProcs: TaskMonitor.topGpuProcs
 
-    // Persistent 36-sample sparkline histories
+    // Persistent 60-sample sparkline histories + parallel metadata
     readonly property var cpuHist: TaskMonitor.cpuHist
     readonly property var ramHist: TaskMonitor.ramHist
     readonly property var gpuHist: TaskMonitor.gpuHist
@@ -96,6 +98,7 @@ Item {
     readonly property var netHist: TaskMonitor.netHist
     readonly property var netRxHist: TaskMonitor.netRxHist
     readonly property var netTxHist: TaskMonitor.netTxHist
+    readonly property var historyMeta: TaskMonitor.historyMeta
     readonly property int historyTick: TaskMonitor.historyTick
 
     readonly property int windowTrayEpoch: Hyprland.toplevels.values.length * 1000 + SystemTray.items.values.length
@@ -173,7 +176,7 @@ Item {
     Connections {
         target: TaskMonitor
         function onSampleUpdated() {
-            if (!root.listMoving && root.subView === "processes") {
+            if (!root.listMoving && root.subView === "processes" && root.focusedMetric === "") {
                 root.syncUnifiedModel();
             }
         }
@@ -210,10 +213,17 @@ Item {
 
     onSubViewChanged: {
         root.confirmKillKey = "";
+        if (subView !== "processes") root.focusedMetric = "";
         if (subView === "services") TaskMonitor.fetchServices();
         else if (subView === "connections") TaskMonitor.fetchConnections();
         else if (subView === "startup") TaskMonitor.fetchStartup();
-        else if (subView === "processes") root.syncUnifiedModel();
+        else if (subView === "processes" && root.focusedMetric === "") root.syncUnifiedModel();
+    }
+
+    onFocusedMetricChanged: {
+        if (root.focusedMetric === "" && root.subView === "processes") {
+            root.syncUnifiedModel();
+        }
     }
 
     onFilterTextChanged: if (subView === "processes") root.syncUnifiedModel()
@@ -239,7 +249,16 @@ Item {
             const pid = ipc.pid ? parseInt(ipc.pid, 10) : 0;
             const winAddr = ipc.address ? String(ipc.address) : "";
             const rk = "win:" + (winAddr || (String(pid) + ":" + i));
-            const desk = cls ? DesktopEntries.heuristicLookup(cls) : null;
+            let iconSrc = "";
+            if (cls) {
+                if (root._iconCache[cls] !== undefined) {
+                    iconSrc = root._iconCache[cls];
+                } else {
+                    const desk = DesktopEntries.heuristicLookup(cls);
+                    iconSrc = (desk && desk.icon) ? Quickshell.iconPath(desk.icon, true) : "";
+                    root._iconCache[cls] = iconSrc;
+                }
+            }
             nextPayloads[rk] = tl;
             winDescriptors.push({
                 rowKey: rk,
@@ -248,7 +267,7 @@ Item {
                 wsId: tl.workspace ? tl.workspace.id : 0,
                 pid: pid,
                 winAddr: winAddr,
-                iconSrc: (desk && desk.icon) ? Quickshell.iconPath(desk.icon, true) : ""
+                iconSrc: iconSrc
             });
         }
 
@@ -438,7 +457,7 @@ Item {
 
     // -------- NovaIsland keyboard interface --------
     function stepSubTab(delta) {
-        const order = ["processes", "performance", "services", "connections", "startup"];
+        const order = ["processes", "services", "connections", "startup"];
         let idx = order.indexOf(root.subView);
         if (idx < 0) idx = 0;
         root.subView = order[(idx + delta + order.length) % order.length];
@@ -451,6 +470,13 @@ Item {
     }
 
     function handleEscape() {
+        if (root.focusedMetric.length > 0) {
+            if (focusLoader.item && typeof focusLoader.item.clearPin === "function" && focusLoader.item.clearPin()) {
+                return true;
+            }
+            root.focusedMetric = "";
+            return true;
+        }
         if (procView && typeof procView.closeContextMenu === "function" && procView.closeContextMenu()) {
             return true;
         }
@@ -480,7 +506,9 @@ Item {
                 root.confirmKillKey = "";
                 Hyprland.refreshToplevels();
                 TaskMonitor.ensureRunning();
-                root.syncUnifiedModel();
+                if (root.subView === "processes" && root.focusedMetric === "") {
+                    root.syncUnifiedModel();
+                }
                 toplevelSyncTimer.restart();
             }
         }
@@ -507,7 +535,6 @@ Item {
             Repeater {
                 model: [
                     { id: "processes",   label: "Processes" },
-                    { id: "performance", label: "Performance" },
                     { id: "services",    label: "Services" },
                     { id: "connections", label: "Connections" },
                     { id: "startup",     label: "Startup" }
@@ -562,7 +589,7 @@ Item {
 
             // Inline Search Pill
             Rectangle {
-                visible: root.subView !== "performance"
+                visible: !(root.subView === "processes" && root.focusedMetric.length > 0)
                 Layout.preferredWidth: 230
                 Layout.preferredHeight: 26
                 radius: 8
@@ -632,7 +659,7 @@ Item {
 
             // Expand/Collapse Groups toggle
             Rectangle {
-                visible: root.subView === "processes"
+                visible: root.subView === "processes" && root.focusedMetric === ""
                 width: 28; height: 26; radius: 7
                 color: grpMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceCard
                 Text {
@@ -650,7 +677,7 @@ Item {
 
             // Inspector Pane toggle
             Rectangle {
-                visible: root.subView === "processes"
+                visible: root.subView === "processes" && root.focusedMetric === ""
                 width: 28; height: 26; radius: 7
                 color: root.inspectorOpen ? Theme.accentTint : (insMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceCard)
                 border.width: root.inspectorOpen ? 1 : 0
@@ -678,27 +705,40 @@ Item {
 
             TaskSparkStrip {
                 tm: root
+                focusedMetric: root.focusedMetric
                 onMetricClicked: metricId => {
-                    perfView.activeMetric = metricId;
-                    root.subView = "performance";
+                    root.focusedMetric = (root.focusedMetric === metricId) ? "" : metricId;
                 }
             }
 
             TaskProcessesView {
                 id: procView
+                visible: root.focusedMetric === ""
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 tm: root
                 unifiedModel: unifiedModel
             }
-        }
 
-        TaskPerformanceView {
-            id: perfView
-            visible: root.subView === "performance"
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            tm: root
+            Loader {
+                id: focusLoader
+                active: root.subView === "processes" && root.focusedMetric.length > 0
+                visible: active
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                sourceComponent: Component {
+                    MonitorFocusView {
+                        tm: root
+                        metric: root.focusedMetric
+                        onCloseRequested: Qt.callLater(() => { root.focusedMetric = ""; })
+                        onFilterProcessRequested: procName => {
+                            filterInput.text = procName;
+                            root.filterText = procName;
+                            Qt.callLater(() => { root.focusedMetric = ""; });
+                        }
+                    }
+                }
+            }
         }
 
         Loader {
