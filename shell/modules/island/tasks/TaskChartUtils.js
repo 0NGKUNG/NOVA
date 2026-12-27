@@ -24,7 +24,7 @@ function drawSpark(canvas, vals, cap, strokeRgba, fillRgba, clipRadius) {
     const w = canvas.width;
     const h = canvas.height;
     const maxV = Math.max(1, Number(cap || 100));
-    const maxPts = 36;
+    const maxPts = 60;
     const stepX = w / (maxPts - 1);
     const startX = Math.max(0, w - (vals.length - 1) * stepX);
     const useClip = Number(clipRadius || 0) > 0;
@@ -67,7 +67,7 @@ function drawSpark(canvas, vals, cap, strokeRgba, fillRgba, clipRadius) {
     if (useClip) ctx.restore();
 }
 
-function drawMainChart(canvas, s1, c1, f1, s2, c2, f2, cap, gridRgba) {
+function drawMainChart(canvas, s1, c1, f1, s2, c2, f2, cap, gridRgba, opts) {
     if (!canvas || canvas.width <= 0 || canvas.height <= 0) return;
     const ctx = canvas.getContext("2d");
     const w = canvas.width;
@@ -91,18 +91,26 @@ function drawMainChart(canvas, s1, c1, f1, s2, c2, f2, cap, gridRgba) {
         ctx.stroke();
     }
 
+    const maxPts = (opts && opts.maxPts) ? Number(opts.maxPts) : 60;
+    const maxV = Math.max(1, Number(cap || 100));
+    const stepX = w / Math.max(1, maxPts - 1);
+
+    function pointPos(vals, idx) {
+        const ox = Math.max(0, w - (vals.length - 1) * stepX);
+        const x = ox + idx * stepX;
+        const norm = Math.max(0, Math.min(1, Number(vals[idx] || 0) / maxV));
+        const y = h - norm * (h - 6) - 3;
+        return { x: x, y: y };
+    }
+
     function drawSeries(vals, stroke, fill) {
         if (!vals || vals.length < 2) return;
-        const maxV = Math.max(1, Number(cap || 100));
-        const stepX = w / 35.0;
         const ox = Math.max(0, w - (vals.length - 1) * stepX);
         ctx.beginPath();
         for (let i = 0; i < vals.length; i++) {
-            const x = ox + i * stepX;
-            const norm = Math.max(0, Math.min(1, Number(vals[i] || 0) / maxV));
-            const y = h - norm * (h - 6) - 3;
-            if (i === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
+            const pt = pointPos(vals, i);
+            if (i === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
         }
         ctx.strokeStyle = stroke;
         ctx.lineWidth = 2.0;
@@ -117,4 +125,51 @@ function drawMainChart(canvas, s1, c1, f1, s2, c2, f2, cap, gridRgba) {
 
     if (s1) drawSeries(s1, c1, f1);
     if (s2) drawSeries(s2, c2, f2);
+
+    if (opts && Array.isArray(opts.spikeIndices) && s1 && s1.length > 0) {
+        const sCol = opts.spikeColor || c1;
+        for (let k = 0; k < opts.spikeIndices.length; k++) {
+            const si = opts.spikeIndices[k];
+            if (si < 0 || si >= s1.length) continue;
+            const spt = pointPos(s1, si);
+            ctx.beginPath();
+            ctx.arc(spt.x, spt.y, 2.6, 0, Math.PI * 2);
+            ctx.fillStyle = sCol;
+            ctx.fill();
+        }
+    }
+
+    if (opts && opts.activeIdx !== undefined && opts.activeIdx >= 0 && s1 && opts.activeIdx < s1.length) {
+        const ai = opts.activeIdx;
+        const p1 = pointPos(s1, ai);
+        ctx.strokeStyle = opts.guideColor || gridRgba;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(Math.round(p1.x) + 0.5, 0);
+        ctx.lineTo(Math.round(p1.x) + 0.5, h);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(p1.x, p1.y, 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = f1;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(p1.x, p1.y, 3.0, 0, Math.PI * 2);
+        ctx.fillStyle = c1;
+        ctx.fill();
+
+        if (s2 && ai < s2.length) {
+            const p2 = pointPos(s2, ai);
+            ctx.beginPath();
+            ctx.arc(p2.x, p2.y, 5.0, 0, Math.PI * 2);
+            ctx.fillStyle = f2;
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.arc(p2.x, p2.y, 2.8, 0, Math.PI * 2);
+            ctx.fillStyle = c2;
+            ctx.fill();
+        }
+    }
 }
