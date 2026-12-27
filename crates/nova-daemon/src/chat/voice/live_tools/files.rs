@@ -1,0 +1,822 @@
+use super::schema::{LiveFunctionCall, LiveToolOutcome};
+use crate::chat::voice::audio_io::notes_dir;
+use chrono::{DateTime, Local};
+use serde_json::{json, Value};
+use std::fs;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const MAX_TEXT_READ_BYTES: u64 = 512 * 1024;
+const MAX_FIND_RESULTS: usize = 25;
+const MAX_GREP_LINES: usize = 25;
+const MAX_GREP_LINE_CHARS: usize = 160;
+
+const SENSITIVE_COMPONENTS: &[&str] = &[
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".kube",
+    ".password-store",
+    ".git",
+    "ipc.token",
+    "secrets.json",
+    "auth.token",
+    ".netrc",
+    ".npmrc",
+    "id_rsa",
+    "id_ed25519",
+    "cookies.sqlite",
+    "logins.json",
+    "key4.db",
+    "cert9.db",
+];
+
+fn ok_outcome(response: Value, summary: String) -> LiveToolOutcome {
+    LiveToolOutcome {
+        response,
+        post_action: None,
+        summary,
+        inline_image: None,
+    }
+}
+
+fn err_outcome(error: String, summary: String) -> LiveToolOutcome {
+    LiveToolOutcome {
+        response: json!({ "ok": false, "error": error }),
+        post_action: None,
+        summary,
+        inline_image: None,
+    }
+}
+
+pub(super) fn home_dir() -> Result<PathBuf, String> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| "HOME environment variable is not set.".to_string())
+}
+
+pub fn to_portable_path(path: &Path) -> String {
+    if let Ok(home) = home_dir() {
+        if let Ok(rel) = path.strip_prefix(&home) {
+            let s = rel.to_string_lossy();
+            return if s.is_empty() {
+                "~".to_string()
+            } else {
+                format!("~/{s}")
+            };
+        }
+    }
+    path.to_string_lossy().to_string()
+}
+
+pub fn is_sensitive_path(path: &Path) -> bool {
+    for comp in path.components() {
+        if let Component::Normal(os) = comp {
+            let name = os.to_string_lossy().to_ascii_lowercase();
+            if SENSITIVE_COMPONENTS.contains(&name.as_str()) {
+                return true;
+            }
+            if name == ".env" || name.starts_with(".env.") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn is_safe_note_filename(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.len() > 128 || !trimmed.ends_with(".md") {
+        return false;
+    }
+    !trimmed.contains('/')
+        && !trimmed.contains('\\')
+        && !trimmed.contains("..")
+        && !trimmed.chars().any(char::is_control)
+}
+
+pub(super) fn resolve_safe_user_path(raw: &str, must_exist: bool) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Path cannot be empty.".to_string());
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err("Path contains invalid control characters.".to_string());
+    }
+    let home = home_dir()?;
+    let home_canon = fs::canonicalize(&home).unwrap_or_else(|_| home.clone());
+
+    let expanded = if trimmed == "~" {
+        home.clone()
+    } else if let Some(rest) = trimmed.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        let p = PathBuf::from(trimmed);
+        if p.is_absolute() {
+            p
+        } else {
+            home.join(p)
+        }
+    };
+
+    if is_sensitive_path(&expanded) {
+        return Err("Access to sensitive credential/token paths is blocked.".to_string());
+    }
+
+    let resolved = if must_exist {
+        if !expanded.exists() {
+            return Err(format!(
+                "Path does not exist: {}",
+                to_portable_path(&expanded)
+            ));
+        }
+        fs::canonicalize(&expanded).map_err(|e| format!("Failed resolving path: {e}"))?
+    } else {
+        let parent = expanded
+            .parent()
+            .ok_or_else(|| "Invalid destination path.".to_string())?;
+        let file_name = expanded
+            .file_name()
+            .ok_or_else(|| "Invalid destination filename.".to_string())?;
+        let parent_canon = fs::canonicalize(parent)
+            .map_err(|e| format!("Destination folder does not exist: {e}"))?;
+        parent_canon.join(file_name)
+    };
+
+    if !resolved.starts_with(&home_canon) {
+        return Err("Path must stay inside the user's home directory.".to_string());
+    }
+    if is_sensitive_path(&resolved) {
+        return Err("Access to sensitive credential/token paths is blocked.".to_string());
+    }
+    Ok(resolved)
+}
+
+fn resolve_search_roots(scope: Option<&str>) -> Result<Vec<PathBuf>, String> {
+    let home = home_dir()?;
+    let cleaned = scope.unwrap_or("").trim().to_ascii_lowercase();
+    if cleaned.is_empty() || cleaned == "all" {
+        let defaults = ["Documents", "Downloads", "Projects", "Desktop"];
+        let roots: Vec<PathBuf> = defaults
+            .iter()
+            .map(|d| home.join(d))
+            .filter(|p| p.is_dir())
+            .collect();
+        if roots.is_empty() {
+            return Ok(vec![home]);
+        }
+        return Ok(roots);
+    }
+
+    let named = match cleaned.as_str() {
+        "documents" | "docs" => Some(home.join("Documents")),
+        "downloads" => Some(home.join("Downloads")),
+        "projects" | "code" => Some(home.join("Projects")),
+        "desktop" => Some(home.join("Desktop")),
+        "notes" | "voice_notes" => Some(notes_dir()),
+        _ => None,
+    };
+    if let Some(dir) = named {
+        if dir.is_dir() {
+            return Ok(vec![dir]);
+        }
+        return Err(format!("Folder does not exist: {}", to_portable_path(&dir)));
+    }
+
+    let raw_scope = scope.unwrap_or("").trim();
+    let custom = resolve_safe_user_path(raw_scope, true)?;
+    if !custom.is_dir() {
+        return Err("Search scope must be a directory.".to_string());
+    }
+    Ok(vec![custom])
+}
+
+fn is_safe_extension(ext: &str) -> bool {
+    !ext.is_empty() && ext.len() <= 12 && ext.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+fn is_safe_timespan(span: &str) -> bool {
+    if span.len() < 2 || span.len() > 10 {
+        return false;
+    }
+    let (num, unit) = span.split_at(span.len() - 1);
+    !num.is_empty()
+        && num.chars().all(|c| c.is_ascii_digit())
+        && matches!(unit, "s" | "m" | "h" | "d" | "w")
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> (String, bool) {
+    let mut out = String::new();
+    let mut iter = s.chars();
+    for _ in 0..max_chars {
+        match iter.next() {
+            Some(c) => out.push(c),
+            None => return (out, false),
+        }
+    }
+    if iter.next().is_some() {
+        (out, true)
+    } else {
+        (out, false)
+    }
+}
+
+fn exec_desktop_files(args: &Value) -> LiveToolOutcome {
+    let action = args
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+
+    match action.as_str() {
+        "find" => {
+            let roots = match resolve_search_roots(args.get("scope").and_then(Value::as_str)) {
+                Ok(r) => r,
+                Err(e) => return err_outcome(e.clone(), e),
+            };
+            let query = args
+                .get("query")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let ext = args
+                .get("extension")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
+                .filter(|s| !s.is_empty());
+            if let Some(ref e) = ext {
+                if !is_safe_extension(e) {
+                    let msg = format!("Invalid file extension '{e}'.");
+                    return err_outcome(msg.clone(), msg);
+                }
+            }
+            let within = args
+                .get("changed_within")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let Some(w) = within {
+                if !is_safe_timespan(w) {
+                    let msg =
+                        "Invalid changed_within value (use e.g. '24h', '7d', '2w').".to_string();
+                    return err_outcome(msg.clone(), msg);
+                }
+            }
+
+            let mut cmd = Command::new("fd");
+            cmd.args(["--color", "never", "--max-results", "60"]);
+            if let Some(ref e) = ext {
+                cmd.args(["--extension", e]);
+            }
+            if let Some(w) = within {
+                cmd.args(["--changed-within", w]);
+            }
+            cmd.arg("--");
+            cmd.arg(if query.is_empty() { "." } else { query });
+            for r in &roots {
+                cmd.arg(r);
+            }
+
+            let out = match cmd.output() {
+                Ok(o) => o,
+                Err(e) => {
+                    return err_outcome(
+                        format!("Failed running fd: {e}"),
+                        "File search failed".to_string(),
+                    )
+                }
+            };
+            let text = String::from_utf8_lossy(&out.stdout);
+            let mut files = Vec::new();
+            for line in text.lines() {
+                if files.len() >= MAX_FIND_RESULTS {
+                    break;
+                }
+                let p = PathBuf::from(line.trim());
+                if line.trim().is_empty() || is_sensitive_path(&p) {
+                    continue;
+                }
+                let name = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_string();
+                let ext_out = p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                files.push(json!({
+                    "path": to_portable_path(&p),
+                    "name": name,
+                    "ext": ext_out,
+                    "isDir": p.is_dir(),
+                }));
+            }
+            let count = files.len();
+            ok_outcome(
+                json!({ "ok": true, "count": count, "files": files }),
+                format!("Found {count} file(s)"),
+            )
+        }
+        "grep" => {
+            let query = args
+                .get("query")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            if query.is_empty() {
+                let msg = "Provide query text to search inside files.".to_string();
+                return err_outcome(msg.clone(), msg);
+            }
+            let roots = match resolve_search_roots(args.get("scope").and_then(Value::as_str)) {
+                Ok(r) => r,
+                Err(e) => return err_outcome(e.clone(), e),
+            };
+            let mut cmd = Command::new("rg");
+            cmd.args([
+                "--color",
+                "never",
+                "--no-heading",
+                "--line-number",
+                "--max-count",
+                "3",
+                "--max-filesize",
+                "2M",
+                "-i",
+                "--fixed-strings",
+                "--glob",
+                "!.git",
+                "--glob",
+                "!target",
+                "--glob",
+                "!node_modules",
+                "--glob",
+                "!.env*",
+                "--glob",
+                "!secrets.json",
+                "--glob",
+                "!*.token",
+                "--",
+                query,
+            ]);
+            for r in &roots {
+                cmd.arg(r);
+            }
+
+            let out = match cmd.output() {
+                Ok(o) => o,
+                Err(e) => {
+                    return err_outcome(
+                        format!("Failed running rg: {e}"),
+                        "Text search failed".to_string(),
+                    )
+                }
+            };
+            let text = String::from_utf8_lossy(&out.stdout);
+            let mut matches = Vec::new();
+            for line in text.lines() {
+                if matches.len() >= MAX_GREP_LINES {
+                    break;
+                }
+                let mut parts = line.splitn(3, ':');
+                let Some(path_str) = parts.next() else {
+                    continue;
+                };
+                let line_no = parts
+                    .next()
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let content = parts.next().unwrap_or("").trim();
+                let p = PathBuf::from(path_str);
+                if is_sensitive_path(&p) {
+                    continue;
+                }
+                let (snippet, _) = truncate_chars(content, MAX_GREP_LINE_CHARS);
+                matches.push(json!({
+                    "path": to_portable_path(&p),
+                    "line": line_no,
+                    "snippet": snippet,
+                }));
+            }
+            let count = matches.len();
+            ok_outcome(
+                json!({ "ok": true, "query": query, "count": count, "matches": matches }),
+                format!("Found {count} text match(es)"),
+            )
+        }
+        "read_text" => {
+            let raw_path = args.get("path").and_then(Value::as_str).unwrap_or("");
+            let path = match resolve_safe_user_path(raw_path, true) {
+                Ok(p) => p,
+                Err(e) => return err_outcome(e.clone(), e),
+            };
+            if !path.is_file() {
+                let msg = "Target path is not a regular file.".to_string();
+                return err_outcome(msg.clone(), msg);
+            }
+            let max_chars = args
+                .get("max_chars")
+                .and_then(Value::as_u64)
+                .unwrap_or(4000)
+                .clamp(200, 10_000) as usize;
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+
+            let (raw_text, source_kind) = if ext == "pdf" {
+                let mut cmd = Command::new("pdftotext");
+                cmd.arg("-layout");
+                if let Some(p1) = args.get("page_start").and_then(Value::as_i64) {
+                    if p1 >= 1 {
+                        cmd.args(["-f", &p1.to_string()]);
+                    }
+                }
+                if let Some(p2) = args.get("page_end").and_then(Value::as_i64) {
+                    if p2 >= 1 {
+                        cmd.args(["-l", &p2.to_string()]);
+                    }
+                }
+                cmd.arg(&path).arg("-");
+                let out = match cmd.output() {
+                    Ok(o) => o,
+                    Err(e) => {
+                        return err_outcome(
+                            format!("Failed running pdftotext: {e}"),
+                            "PDF extraction failed".to_string(),
+                        );
+                    }
+                };
+                if !out.status.success() {
+                    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    return err_outcome(
+                        if err.is_empty() {
+                            "pdftotext failed to extract text.".to_string()
+                        } else {
+                            err
+                        },
+                        "PDF extraction failed".to_string(),
+                    );
+                }
+                (String::from_utf8_lossy(&out.stdout).to_string(), "pdf")
+            } else {
+                let file = match fs::File::open(&path) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        return err_outcome(
+                            format!("Failed opening file: {e}"),
+                            "Read failed".to_string(),
+                        )
+                    }
+                };
+                let mut buf = Vec::new();
+                if let Err(e) = file.take(MAX_TEXT_READ_BYTES).read_to_end(&mut buf) {
+                    return err_outcome(
+                        format!("Failed reading file: {e}"),
+                        "Read failed".to_string(),
+                    );
+                }
+                match String::from_utf8(buf) {
+                    Ok(s) => (s, "text"),
+                    Err(_) => {
+                        let msg = "File appears to be binary or non-UTF-8.".to_string();
+                        return err_outcome(msg.clone(), msg);
+                    }
+                }
+            };
+
+            let (content, truncated) = truncate_chars(&raw_text, max_chars);
+            let portable = to_portable_path(&path);
+            let fname = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("file")
+                .to_string();
+            ok_outcome(
+                json!({
+                    "ok": true,
+                    "path": portable,
+                    "kind": source_kind,
+                    "truncated": truncated,
+                    "content": content,
+                }),
+                format!("Read {fname} ({source_kind})"),
+            )
+        }
+        "open" => {
+            let raw_path = args.get("path").and_then(Value::as_str).unwrap_or("");
+            let path = match resolve_safe_user_path(raw_path, true) {
+                Ok(p) => p,
+                Err(e) => return err_outcome(e.clone(), e),
+            };
+            let app = args
+                .get("app")
+                .and_then(Value::as_str)
+                .unwrap_or("default")
+                .trim()
+                .to_ascii_lowercase();
+            let bin = match app.as_str() {
+                "" | "default" | "xdg-open" => "xdg-open",
+                "rnote" => "rnote",
+                "nautilus" | "files" => "nautilus",
+                "zen" | "browser" => "zen-browser",
+                other => {
+                    let msg = format!(
+                        "Unsupported open app '{other}'. Use default, rnote, nautilus, or zen."
+                    );
+                    return err_outcome(msg.clone(), msg);
+                }
+            };
+            let res = Command::new("setsid")
+                .arg("-f")
+                .arg(bin)
+                .arg(&path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+            match res {
+                Ok(_) => {
+                    let portable = to_portable_path(&path);
+                    let fname = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("item")
+                        .to_string();
+                    ok_outcome(
+                        json!({ "ok": true, "opened": portable, "app": bin }),
+                        format!("Opened {fname} ({bin})"),
+                    )
+                }
+                Err(e) => err_outcome(
+                    format!("Failed launching {bin}: {e}"),
+                    format!("Open failed ({bin})"),
+                ),
+            }
+        }
+        other => {
+            let msg = format!(
+                "Unknown desktop_files action '{other}'. Use find, grep, read_text, or open."
+            );
+            err_outcome(msg.clone(), msg)
+        }
+    }
+}
+
+fn list_note_files() -> Result<Vec<(PathBuf, String, u64, std::time::SystemTime)>, String> {
+    let dir = notes_dir();
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut items = Vec::new();
+    let entries = fs::read_dir(&dir).map_err(|e| format!("Failed reading voice_notes dir: {e}"))?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let Some(fname) = p.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+            continue;
+        };
+        if !is_safe_note_filename(&fname) {
+            continue;
+        }
+        let meta = entry.metadata().ok();
+        let bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let modified = meta
+            .and_then(|m| m.modified().ok())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        items.push((p, fname, bytes, modified));
+    }
+    items.sort_by_key(|a| std::cmp::Reverse(a.3));
+    Ok(items)
+}
+
+fn format_mtime(t: std::time::SystemTime) -> String {
+    let dt: DateTime<Local> = t.into();
+    dt.format("%Y-%m-%d %H:%M").to_string()
+}
+
+fn exec_voice_notes(args: &Value) -> LiveToolOutcome {
+    let action = args
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+
+    match action.as_str() {
+        "list" => {
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(15)
+                .clamp(1, 40) as usize;
+            let items = match list_note_files() {
+                Ok(i) => i,
+                Err(e) => return err_outcome(e.clone(), e),
+            };
+            let notes: Vec<Value> = items
+                .into_iter()
+                .take(limit)
+                .map(|(path, fname, bytes, mtime)| {
+                    let preview = fs::read_to_string(&path)
+                        .ok()
+                        .and_then(|body| {
+                            body.lines()
+                                .map(str::trim)
+                                .find(|l| !l.is_empty())
+                                .map(|l| truncate_chars(l, 80).0)
+                        })
+                        .unwrap_or_default();
+                    json!({
+                        "filename": fname,
+                        "modified": format_mtime(mtime),
+                        "bytes": bytes,
+                        "preview": preview,
+                    })
+                })
+                .collect();
+            let count = notes.len();
+            ok_outcome(
+                json!({ "ok": true, "count": count, "notes": notes }),
+                format!("Listed {count} note(s)"),
+            )
+        }
+        "search" => {
+            let query = args
+                .get("query")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            if query.is_empty() {
+                let msg = "Provide query to search voice notes.".to_string();
+                return err_outcome(msg.clone(), msg);
+            }
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(10)
+                .clamp(1, 25) as usize;
+            let q_lower = query.to_ascii_lowercase();
+            let items = match list_note_files() {
+                Ok(i) => i,
+                Err(e) => return err_outcome(e.clone(), e),
+            };
+            let mut hits = Vec::new();
+            for (path, fname, _, mtime) in items {
+                if hits.len() >= limit {
+                    break;
+                }
+                let body = fs::read_to_string(&path).unwrap_or_default();
+                let name_hit = fname.to_ascii_lowercase().contains(&q_lower);
+                let line_hit = body
+                    .lines()
+                    .find(|l| l.to_ascii_lowercase().contains(&q_lower))
+                    .map(|l| truncate_chars(l.trim(), 140).0);
+                if name_hit || line_hit.is_some() {
+                    hits.push(json!({
+                        "filename": fname,
+                        "modified": format_mtime(mtime),
+                        "snippet": line_hit.unwrap_or_default(),
+                    }));
+                }
+            }
+            let count = hits.len();
+            ok_outcome(
+                json!({ "ok": true, "query": query, "count": count, "notes": hits }),
+                format!("Found {count} matching note(s)"),
+            )
+        }
+        "read" => {
+            let raw_name = args
+                .get("filename")
+                .or_else(|| args.get("query"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            if raw_name.is_empty() {
+                let msg = "Provide filename (or unique substring) to read a note.".to_string();
+                return err_outcome(msg.clone(), msg);
+            }
+            let max_chars = args
+                .get("max_chars")
+                .and_then(Value::as_u64)
+                .unwrap_or(6000)
+                .clamp(200, 12_000) as usize;
+            let items = match list_note_files() {
+                Ok(i) => i,
+                Err(e) => return err_outcome(e.clone(), e),
+            };
+            let needle = raw_name.to_ascii_lowercase();
+            let chosen = if is_safe_note_filename(raw_name) {
+                items.into_iter().find(|(_, f, _, _)| f == raw_name)
+            } else {
+                let matches: Vec<_> = items
+                    .into_iter()
+                    .filter(|(_, f, _, _)| f.to_ascii_lowercase().contains(&needle))
+                    .collect();
+                if matches.len() > 1 {
+                    let names = matches
+                        .iter()
+                        .take(5)
+                        .map(|(_, f, _, _)| f.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let msg =
+                        format!("Multiple notes matched ({names}). Specify the exact filename.");
+                    return err_outcome(msg.clone(), msg);
+                }
+                matches.into_iter().next()
+            };
+            let Some((path, fname, _, mtime)) = chosen else {
+                let msg = format!("Note '{raw_name}' not found.");
+                return err_outcome(msg.clone(), msg);
+            };
+            let body = match fs::read_to_string(&path) {
+                Ok(s) => s,
+                Err(e) => {
+                    return err_outcome(
+                        format!("Failed reading note: {e}"),
+                        "Read note failed".to_string(),
+                    )
+                }
+            };
+            let (content, truncated) = truncate_chars(&body, max_chars);
+            ok_outcome(
+                json!({
+                    "ok": true,
+                    "filename": fname,
+                    "modified": format_mtime(mtime),
+                    "truncated": truncated,
+                    "content": content,
+                }),
+                format!("Read note {fname}"),
+            )
+        }
+        "create" => {
+            let content = args
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if content.is_empty() {
+                let msg = "Note content cannot be empty.".to_string();
+                return err_outcome(msg.clone(), msg);
+            }
+            let title = args
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let dir = notes_dir();
+            if let Err(e) = fs::create_dir_all(&dir) {
+                return err_outcome(
+                    format!("Failed creating voice_notes directory: {e}"),
+                    "Create note failed".to_string(),
+                );
+            }
+            let stamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
+            let fname = format!("{stamp}-note.md");
+            let dest = dir.join(&fname);
+            let now_human = Local::now().format("%Y-%m-%d %H:%M").to_string();
+            let body = if let Some(t) = title {
+                format!("# {t}\n\n_Created {now_human}_\n\n{content}\n")
+            } else {
+                format!("# Voice Note\n\n_Created {now_human}_\n\n{content}\n")
+            };
+            if let Err(e) = fs::write(&dest, body) {
+                return err_outcome(
+                    format!("Failed writing note: {e}"),
+                    "Create note failed".to_string(),
+                );
+            }
+            ok_outcome(
+                json!({
+                    "ok": true,
+                    "filename": fname,
+                    "path": to_portable_path(&dest),
+                }),
+                format!("Saved note {fname}"),
+            )
+        }
+        other => {
+            let msg =
+                format!("Unknown voice_notes action '{other}'. Use list, search, read, or create.");
+            err_outcome(msg.clone(), msg)
+        }
+    }
+}
+
+pub(super) fn exec_files_tool(call: &LiveFunctionCall) -> LiveToolOutcome {
+    match call.name.as_str() {
+        "desktop_files" => exec_desktop_files(&call.args),
+        "voice_notes" => exec_voice_notes(&call.args),
+        _ => unreachable!(),
+    }
+}

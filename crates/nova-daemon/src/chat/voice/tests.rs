@@ -666,3 +666,101 @@ fn desktop_awareness_phase1_builders_and_validators() {
         vec!["-t", "jpeg", "-q", "80", "-s", "1", "-"]
     );
 }
+
+#[test]
+fn app_integrations_phase2_helpers_and_safety() {
+    // Pure-Rust mozLz40\0 decompressor: literals + back-reference match
+    // Raw output: "ABCDABCDABCD" (12 bytes)
+    // Token 0x44 => 4 literal bytes ("ABCD"), offset 4 (0x04,0x00), match length 4+4=8 bytes
+    let mut payload = b"mozLz40\0".to_vec();
+    payload.extend_from_slice(&12u32.to_le_bytes());
+    payload.push(0x44);
+    payload.extend_from_slice(b"ABCD");
+    payload.extend_from_slice(&4u16.to_le_bytes());
+    assert_eq!(decompress_mozlz4(&payload).unwrap(), b"ABCDABCDABCD");
+
+    // Bad header, truncated, invalid offset, >32 MiB size cap
+    assert!(decompress_mozlz4(b"BADMAGIC1234").is_err());
+    assert!(decompress_mozlz4(b"mozLz40\0").is_err());
+    let mut oversized = b"mozLz40\0".to_vec();
+    oversized.extend_from_slice(&(64u32 * 1024 * 1024).to_le_bytes());
+    assert!(decompress_mozlz4(&oversized).is_err());
+    let mut bad_offset = b"mozLz40\0".to_vec();
+    bad_offset.extend_from_slice(&8u32.to_le_bytes());
+    bad_offset.push(0x10);
+    bad_offset.push(b'A');
+    bad_offset.extend_from_slice(&5u16.to_le_bytes()); // offset > out.len()
+    assert!(decompress_mozlz4(&bad_offset).is_err());
+
+    // Zen session tab extraction, sorting & filtering
+    let sess = json!({
+        "windows": [{
+            "selected": 2,
+            "tabs": [
+                { "index": 1, "pinned": false, "entries": [{ "title": "Docs", "url": "https://docs.rs" }] },
+                { "index": 1, "pinned": false, "entries": [{ "title": "YouTube Music", "url": "https://music.youtube.com" }] },
+                { "index": 1, "pinned": true,  "entries": [{ "title": "GitHub NOVA", "url": "https://github.com/0NGKUNG/NOVA" }] }
+            ]
+        }]
+    });
+    let all_tabs = extract_zen_tabs_from_session(&sess, None, 10);
+    assert_eq!(all_tabs["count"], 3);
+    assert_eq!(all_tabs["tabs"][0]["title"], "YouTube Music");
+    assert_eq!(all_tabs["tabs"][0]["active"], true);
+    assert_eq!(all_tabs["tabs"][1]["title"], "GitHub NOVA");
+    assert_eq!(all_tabs["tabs"][1]["pinned"], true);
+    let filtered = extract_zen_tabs_from_session(&sess, Some("docs"), 10);
+    assert_eq!(filtered["count"], 1);
+
+    // Zen shortcut Lua builder & validation
+    assert_eq!(
+        build_zen_shortcut_lua("new_tab", "0xabc").unwrap(),
+        "hl.dsp.send_shortcut({ mods = \"CTRL\", key = \"t\", window = \"address:0xabc\" })"
+    );
+    assert_eq!(
+        build_zen_shortcut_lua("prev_tab", "0xabc").unwrap(),
+        "hl.dsp.send_shortcut({ mods = \"CTRL SHIFT\", key = \"Tab\", window = \"address:0xabc\" })"
+    );
+    assert!(build_zen_shortcut_lua("bad_cmd", "0xabc").is_err());
+    assert!(build_zen_shortcut_lua("new_tab", "0x1); os.execute()").is_err());
+
+    // Path & secret safety + voice note filename safety
+    assert!(is_sensitive_path(std::path::Path::new(
+        "/tmp/home/.ssh/id_ed25519"
+    )));
+    assert!(is_sensitive_path(std::path::Path::new(
+        "/tmp/home/app/.env.local"
+    )));
+    assert!(is_sensitive_path(std::path::Path::new(
+        "/tmp/home/.local/share/nova/ipc.token"
+    )));
+    assert!(!is_sensitive_path(std::path::Path::new(
+        "/tmp/home/Documents/os_slides.pdf"
+    )));
+    assert!(is_safe_note_filename("20261227-120000-note.md"));
+    assert!(!is_safe_note_filename("../evil.md"));
+    assert!(!is_safe_note_filename("sub/note.md"));
+    assert!(!is_safe_note_filename("note.txt"));
+
+    // playerctl metadata parsing & seek arg builder
+    let sample = "mpv\tPaused\tArtist A\tSong A\t15000000\t120000000\nfirefox\tPlaying\tmilet\tFly High\t65000000\t249000000\n";
+    let parsed = parse_playerctl_metadata(sample);
+    assert_eq!(parsed["count"], 2);
+    assert_eq!(parsed["activePlayer"]["player"], "firefox");
+    assert_eq!(parsed["activePlayer"]["positionText"], "1:05");
+    assert_eq!(parsed["activePlayer"]["lengthText"], "4:09");
+    assert_eq!(
+        build_playerctl_seek_args(Some(15), None, Some("firefox")).unwrap(),
+        vec!["-p", "firefox", "position", "15+"]
+    );
+    assert_eq!(
+        build_playerctl_seek_args(Some(-10), None, None).unwrap(),
+        vec!["position", "10-"]
+    );
+    assert_eq!(
+        build_playerctl_seek_args(None, Some(90), None).unwrap(),
+        vec!["position", "90"]
+    );
+    assert!(build_playerctl_seek_args(Some(10), None, Some("mpv; rm")).is_err());
+    assert!(build_playerctl_seek_args(Some(0), None, None).is_err());
+}

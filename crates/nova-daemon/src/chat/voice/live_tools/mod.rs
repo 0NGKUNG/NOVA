@@ -1,3 +1,5 @@
+mod apps;
+mod files;
 mod hypr;
 mod notch;
 mod notch_actions;
@@ -5,6 +7,13 @@ mod schema;
 mod screen;
 mod system;
 
+#[allow(unused_imports)]
+pub use apps::{
+    build_playerctl_seek_args, build_zen_shortcut_lua, decompress_mozlz4,
+    extract_zen_tabs_from_session, parse_playerctl_metadata,
+};
+#[allow(unused_imports)]
+pub use files::{is_safe_note_filename, is_sensitive_path};
 #[allow(unused_imports)]
 pub use hypr::{
     build_hypr_close_lua, build_hypr_close_tab_lua, build_hypr_float_lua,
@@ -68,6 +77,8 @@ pub fn execute_live_tool(core: &crate::state::AppCore, call: &LiveFunctionCall) 
         "list_workspaces" | "switch_workspace" | "close_window" | "close_tab" | "hypr_window"
         | "hypr_monitor" => hypr::exec_hypr_tool(core, call),
         "see_screen" => screen::exec_see_screen(call),
+        "desktop_files" | "voice_notes" => files::exec_files_tool(call),
+        "zen_browser" | "dev_apps" => apps::exec_apps_tool(call),
         "start_recording" | "remember_fact" | "forget_memory" | "set_volume" | "open_app"
         | "open_url" | "open_agy_terminal" | "send_agy_prompt" | "media_control"
         | "stop_session" => system::exec_system_tool(core, call),
