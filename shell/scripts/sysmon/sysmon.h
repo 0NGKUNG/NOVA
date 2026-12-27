@@ -178,6 +178,7 @@ extern CachedProcRate *g_cached_rates;
 extern size_t g_cached_rates_len;
 
 extern double g_last_gpu_pct;
+extern double g_last_gpu_eng[MAX_ENG];
 extern uint64_t g_last_gpu_vram_kb;
 
 extern char g_gpu_card_dir[128];

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import "../../../config"
+import "../../../services"
 import "TaskChartUtils.js" as Charts
 import "MonitorHistory.js" as History
 
@@ -18,11 +19,73 @@ RowLayout {
 
     property int hoverIdx: -1
     property int pinnedIdx: -1
+    property string activeRange: "3m" // "3m" | "15m" | "1h" | "24h"
+    property var remoteSamples: []
+    property int remoteMaxPts: 60
+    property bool loadingRange: false
     readonly property int activeIdx: pinnedIdx >= 0 ? pinnedIdx : hoverIdx
     readonly property bool isInspecting: activeIdx >= 0
+    readonly property bool isRemoteRange: activeRange !== "3m"
+    readonly property int chartMaxPts: isRemoteRange ? Math.max(2, remoteMaxPts) : History.HISTORY_MAX
 
-    readonly property real diskCap: Math.max(5, Math.max(Charts.dynamicCap(tm.diskReadHist, 4, 1.25), Charts.dynamicCap(tm.diskWriteHist, 4, 1.25)))
-    readonly property real netCap: Math.max(256, Math.max(Charts.dynamicCap(tm.netRxHist, 200, 1.25), Charts.dynamicCap(tm.netTxHist, 200, 1.25)))
+    readonly property var activeMeta: {
+        const _tick = tm.historyTick;
+        return focusRoot.isRemoteRange ? (focusRoot.remoteSamples || []) : (tm.historyMeta || []);
+    }
+
+    function seriesFromMeta(key) {
+        const m = focusRoot.activeMeta || [];
+        const out = [];
+        for (let i = 0; i < m.length; i++) {
+            const e = m[i];
+            if (!e) { out.push(0); continue; }
+            if (key === "cpu") out.push(Number(e.cpu || 0));
+            else if (key === "memory") out.push(Number(e.ram || 0));
+            else if (key === "gpu") out.push(Number(e.gpu || 0));
+            else if (key === "diskRead") out.push(Number(e.diskReadMb || 0));
+            else if (key === "diskWrite") out.push(Number(e.diskWriteMb || 0));
+            else if (key === "netRx") out.push(Number(e.netRxKb || 0));
+            else if (key === "netTx") out.push(Number(e.netTxKb || 0));
+            else out.push(0);
+        }
+        return out;
+    }
+
+    readonly property var sCpu: isRemoteRange ? seriesFromMeta("cpu") : (tm.cpuHist || [])
+    readonly property var sRam: isRemoteRange ? seriesFromMeta("memory") : (tm.ramHist || [])
+    readonly property var sGpu: isRemoteRange ? seriesFromMeta("gpu") : (tm.gpuHist || [])
+    readonly property var sDiskRead: isRemoteRange ? seriesFromMeta("diskRead") : (tm.diskReadHist || [])
+    readonly property var sDiskWrite: isRemoteRange ? seriesFromMeta("diskWrite") : (tm.diskWriteHist || [])
+    readonly property var sNetRx: isRemoteRange ? seriesFromMeta("netRx") : (tm.netRxHist || [])
+    readonly property var sNetTx: isRemoteRange ? seriesFromMeta("netTx") : (tm.netTxHist || [])
+
+    readonly property real diskCap: Math.max(5, Math.max(Charts.dynamicCap(sDiskRead, 4, 1.25), Charts.dynamicCap(sDiskWrite, 4, 1.25)))
+    readonly property real netCap: Math.max(256, Math.max(Charts.dynamicCap(sNetRx, 200, 1.25), Charts.dynamicCap(sNetTx, 200, 1.25)))
+
+    function selectRange(r) {
+        const next = (r === "15m" || r === "1h" || r === "24h") ? r : "3m";
+        if (focusRoot.activeRange === next && next === "3m") return;
+        focusRoot.activeRange = next;
+        focusRoot.hoverIdx = -1;
+        focusRoot.pinnedIdx = -1;
+        if (next === "3m") {
+            focusRoot.loadingRange = false;
+            mainChart.requestPaint();
+            return;
+        }
+        focusRoot.loadingRange = true;
+        TaskMonitor.fetchHistoryRange(next, res => {
+            if (focusRoot.activeRange !== next) return;
+            focusRoot.loadingRange = false;
+            if (res && res.ok && Array.isArray(res.samples)) {
+                focusRoot.remoteMaxPts = Number(res.maxPts || 90);
+                focusRoot.remoteSamples = res.samples;
+            } else {
+                focusRoot.remoteSamples = [];
+            }
+            mainChart.requestPaint();
+        });
+    }
 
     readonly property color accentCol: {
         if (metric === "cpu") return Theme.accent;
@@ -50,23 +113,23 @@ RowLayout {
     }
 
     readonly property var currentSeries: {
-        if (metric === "cpu") return tm.cpuHist || [];
-        if (metric === "memory") return tm.ramHist || [];
-        if (metric === "gpu") return tm.gpuHist || [];
-        if (metric === "disk") return tm.diskReadHist || [];
-        return tm.netRxHist || [];
+        if (metric === "cpu") return focusRoot.sCpu;
+        if (metric === "memory") return focusRoot.sRam;
+        if (metric === "gpu") return focusRoot.sGpu;
+        if (metric === "disk") return focusRoot.sDiskRead;
+        return focusRoot.sNetRx;
     }
     readonly property int currentSeriesLen: currentSeries ? currentSeries.length : 0
 
     readonly property var snapInfo: {
         const _tick = tm.historyTick;
         if (!focusRoot.isInspecting) return { entry: null, snapEntry: null, exact: false, offset: -1 };
-        return History.findSnapshotForIndex(tm.historyMeta || [], focusRoot.activeIdx);
+        return History.findSnapshotForIndex(focusRoot.activeMeta || [], focusRoot.activeIdx);
     }
 
     readonly property var recentSpikes: {
         const _tick = tm.historyTick;
-        return History.topSpikesForMetric(tm.historyMeta || [], focusRoot.metric, 3);
+        return History.topSpikesForMetric(focusRoot.activeMeta || [], focusRoot.metric, 3);
     }
 
     readonly property var spikeIndices: {
@@ -123,10 +186,19 @@ RowLayout {
     onMetricChanged: {
         focusRoot.hoverIdx = -1;
         focusRoot.pinnedIdx = -1;
+        if (focusRoot.metric === "disk") TaskMonitor.fetchNvmeSmart(false);
         if (visible) mainChart.requestPaint();
     }
     onActiveIdxChanged: if (visible) mainChart.requestPaint()
-    onVisibleChanged: if (visible) mainChart.requestPaint()
+    onVisibleChanged: {
+        if (visible) {
+            if (focusRoot.metric === "disk") TaskMonitor.fetchNvmeSmart(false);
+            mainChart.requestPaint();
+        }
+    }
+    Component.onCompleted: {
+        if (focusRoot.metric === "disk") TaskMonitor.fetchNvmeSmart(false);
+    }
 
     spacing: 10
 
@@ -197,6 +269,43 @@ RowLayout {
                         font.family: Theme.fontUI
                         font.pixelSize: 9
                         elide: Text.ElideRight
+                    }
+                }
+
+                // Range switcher (3m · 15m · 1h · 24h)
+                Row {
+                    spacing: 3
+                    Repeater {
+                        model: ["3m", "15m", "1h", "24h"]
+                        delegate: Rectangle {
+                            id: rngBtn
+                            required property string modelData
+                            readonly property bool active: focusRoot.activeRange === rngBtn.modelData
+                            implicitWidth: rngTxt.implicitWidth + 10
+                            implicitHeight: 20
+                            radius: 5
+                            color: rngBtn.active
+                                ? Theme.alpha(focusRoot.accentCol, 0.22)
+                                : (rm.containsMouse ? Theme.islandPillHover : Theme.alpha(Theme.textWhite, 0.06))
+                            border.width: rngBtn.active ? 1 : 0
+                            border.color: focusRoot.accentCol
+                            Text {
+                                id: rngTxt
+                                anchors.centerIn: parent
+                                text: rngBtn.modelData
+                                color: rngBtn.active ? focusRoot.accentCol : Theme.textSecondary
+                                font.family: Theme.fontUI
+                                font.pixelSize: 9
+                                font.weight: rngBtn.active ? Font.Bold : Font.Medium
+                            }
+                            MouseArea {
+                                id: rm
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: focusRoot.selectRange(rngBtn.modelData)
+                            }
+                        }
                     }
                 }
 
@@ -277,7 +386,7 @@ RowLayout {
                     Connections {
                         target: focusRoot.tm
                         function onHistoryTickChanged() {
-                            if (focusRoot.visible) mainChart.requestPaint();
+                            if (focusRoot.visible && !focusRoot.isRemoteRange) mainChart.requestPaint();
                         }
                     }
                     onWidthChanged: if (focusRoot.visible) requestPaint()
@@ -287,22 +396,22 @@ RowLayout {
                     onPaint: {
                         const grid = Theme.toCanvasRgba(Theme.textWhite, 0.06);
                         const opts = {
-                            maxPts: History.HISTORY_MAX,
+                            maxPts: focusRoot.chartMaxPts,
                             activeIdx: focusRoot.activeIdx,
                             spikeIndices: focusRoot.spikeIndices,
                             spikeColor: Theme.toCanvasRgba(focusRoot.accentCol, 0.90),
                             guideColor: Theme.toCanvasRgba(Theme.textWhite, 0.28)
                         };
                         if (focusRoot.metric === "cpu") {
-                            Charts.drawMainChart(mainChart, focusRoot.tm.cpuHist, Theme.toCanvasRgba(Theme.accent, 0.95), Theme.toCanvasRgba(Theme.accent, 0.18), null, "", "", 100, grid, opts);
+                            Charts.drawMainChart(mainChart, focusRoot.sCpu, Theme.toCanvasRgba(Theme.accent, 0.95), Theme.toCanvasRgba(Theme.accent, 0.18), null, "", "", 100, grid, opts);
                         } else if (focusRoot.metric === "memory") {
-                            Charts.drawMainChart(mainChart, focusRoot.tm.ramHist, Theme.toCanvasRgba(Theme.mauve, 0.95), Theme.toCanvasRgba(Theme.mauve, 0.18), null, "", "", 100, grid, opts);
+                            Charts.drawMainChart(mainChart, focusRoot.sRam, Theme.toCanvasRgba(Theme.mauve, 0.95), Theme.toCanvasRgba(Theme.mauve, 0.18), null, "", "", 100, grid, opts);
                         } else if (focusRoot.metric === "gpu") {
-                            Charts.drawMainChart(mainChart, focusRoot.tm.gpuHist, Theme.toCanvasRgba(Theme.pink, 0.95), Theme.toCanvasRgba(Theme.pink, 0.18), null, "", "", 100, grid, opts);
+                            Charts.drawMainChart(mainChart, focusRoot.sGpu, Theme.toCanvasRgba(Theme.pink, 0.95), Theme.toCanvasRgba(Theme.pink, 0.18), null, "", "", 100, grid, opts);
                         } else if (focusRoot.metric === "disk") {
-                            Charts.drawMainChart(mainChart, focusRoot.tm.diskReadHist, Theme.toCanvasRgba(Theme.cyan, 0.95), Theme.toCanvasRgba(Theme.cyan, 0.16), focusRoot.tm.diskWriteHist, Theme.toCanvasRgba(Theme.yellow, 0.95), Theme.toCanvasRgba(Theme.yellow, 0.16), focusRoot.diskCap, grid, opts);
+                            Charts.drawMainChart(mainChart, focusRoot.sDiskRead, Theme.toCanvasRgba(Theme.cyan, 0.95), Theme.toCanvasRgba(Theme.cyan, 0.16), focusRoot.sDiskWrite, Theme.toCanvasRgba(Theme.yellow, 0.95), Theme.toCanvasRgba(Theme.yellow, 0.16), focusRoot.diskCap, grid, opts);
                         } else {
-                            Charts.drawMainChart(mainChart, focusRoot.tm.netRxHist, Theme.toCanvasRgba(Theme.green, 0.95), Theme.toCanvasRgba(Theme.green, 0.16), focusRoot.tm.netTxHist, Theme.toCanvasRgba(Theme.accent, 0.95), Theme.toCanvasRgba(Theme.accent, 0.14), focusRoot.netCap, grid, opts);
+                            Charts.drawMainChart(mainChart, focusRoot.sNetRx, Theme.toCanvasRgba(Theme.green, 0.95), Theme.toCanvasRgba(Theme.green, 0.16), focusRoot.sNetTx, Theme.toCanvasRgba(Theme.accent, 0.95), Theme.toCanvasRgba(Theme.accent, 0.14), focusRoot.netCap, grid, opts);
                         }
                     }
                 }
@@ -355,13 +464,12 @@ RowLayout {
 
                 // Bottom time-span labels (oldest -> Now)
                 Text {
-                    visible: focusRoot.tm.historyMeta && focusRoot.tm.historyMeta.length > 1
+                    visible: focusRoot.activeMeta && focusRoot.activeMeta.length > 1
                     anchors.bottom: parent.bottom
                     anchors.left: parent.left
                     anchors.margins: 7
                     text: {
-                        const _tick = focusRoot.tm.historyTick;
-                        const m = focusRoot.tm.historyMeta;
+                        const m = focusRoot.activeMeta;
                         return (m && m.length > 0 && m[0].timeLabel) ? String(m[0].timeLabel) : "";
                     }
                     color: Theme.textDim
@@ -369,11 +477,11 @@ RowLayout {
                     font.pixelSize: 8
                 }
                 Text {
-                    visible: focusRoot.tm.historyMeta && focusRoot.tm.historyMeta.length > 0
+                    visible: focusRoot.activeMeta && focusRoot.activeMeta.length > 0
                     anchors.bottom: parent.bottom
                     anchors.right: parent.right
                     anchors.margins: 7
-                    text: "Now"
+                    text: focusRoot.loadingRange ? "Loading…" : (focusRoot.isRemoteRange ? focusRoot.activeRange : "Now")
                     color: Theme.textDim
                     font.family: Theme.fontUI
                     font.pixelSize: 8
@@ -384,11 +492,11 @@ RowLayout {
                     hoverEnabled: true
                     cursorShape: Qt.CrossCursor
                     onPositionChanged: mouse => {
-                        focusRoot.hoverIdx = History.indexFromX(mouse.x, width, focusRoot.currentSeriesLen, History.HISTORY_MAX);
+                        focusRoot.hoverIdx = History.indexFromX(mouse.x, width, focusRoot.currentSeriesLen, focusRoot.chartMaxPts);
                     }
                     onExited: focusRoot.hoverIdx = -1
                     onClicked: mouse => {
-                        const idx = History.indexFromX(mouse.x, width, focusRoot.currentSeriesLen, History.HISTORY_MAX);
+                        const idx = History.indexFromX(mouse.x, width, focusRoot.currentSeriesLen, focusRoot.chartMaxPts);
                         if (idx < 0) return;
                         focusRoot.pinnedIdx = (focusRoot.pinnedIdx === idx) ? -1 : idx;
                     }
@@ -550,6 +658,56 @@ RowLayout {
                 }
 
                 Text {
+                    text: "GPU ENGINES"
+                    color: Theme.textMuted
+                    font.family: Theme.fontUI
+                    font.pixelSize: 8
+                    font.weight: Font.Bold
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Repeater {
+                        model: {
+                            const e = focusRoot.tm.gpuEngines || ({});
+                            return [
+                                { l: "RENDER / 3D", v: Number(e.render || 0), c: Theme.pink },
+                                { l: "VIDEO", v: Number(e.video || 0), c: Theme.cyan },
+                                { l: "COPY", v: Number(e.copy || 0), c: Theme.yellow },
+                                { l: "COMPUTE", v: Number(e.compute || 0), c: Theme.mauve }
+                            ];
+                        }
+                        delegate: Rectangle {
+                            id: engCard
+                            required property var modelData
+                            readonly property real pct: Math.max(0, Math.min(100, Number(modelData.v || 0)))
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            implicitHeight: 40
+                            radius: 6
+                            color: Theme.alpha(Theme.textWhite, 0.05)
+                            clip: true
+
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.bottom: parent.bottom
+                                height: 3
+                                width: Math.round(parent.width * (engCard.pct / 100.0))
+                                color: engCard.modelData.c
+                            }
+
+                            ColumnLayout {
+                                anchors.centerIn: parent
+                                spacing: 1
+                                Text { Layout.alignment: Qt.AlignHCenter; text: engCard.modelData.l; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 7; font.weight: Font.Bold }
+                                Text { Layout.alignment: Qt.AlignHCenter; text: engCard.pct.toFixed(engCard.pct > 0 && engCard.pct < 10 ? 1 : 0) + "%"; color: engCard.pct > 0 ? engCard.modelData.c : Theme.textSecondary; font.family: Theme.fontUI; font.pixelSize: 11; font.weight: Font.DemiBold }
+                            }
+                        }
+                    }
+                }
+
+                Text {
                     text: "GPU readings include compositor rendering (Hyprland) alongside apps on Wayland."
                     color: Theme.textDim
                     font.family: Theme.fontUI
@@ -608,6 +766,61 @@ RowLayout {
                             width: parent.width * Math.min(1, Number(focusRoot.tm.staticInfo.rootUsePct || 0) / 100.0)
                             radius: 6
                             color: Theme.yellow
+                        }
+                    }
+                }
+
+                // NVMe SMART Health (from UDisks2, no root required)
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    visible: !!(focusRoot.tm.nvmeSmart && focusRoot.tm.nvmeSmart.ok)
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            text: "NVME SMART HEALTH"
+                            color: Theme.textMuted
+                            font.family: Theme.fontUI
+                            font.pixelSize: 8
+                            font.weight: Font.Bold
+                        }
+                        Item { Layout.fillWidth: true }
+                        Text {
+                            readonly property string st: String((focusRoot.tm.nvmeSmart && focusRoot.tm.nvmeSmart.selftestStatus) || "")
+                            visible: st.length > 0
+                            text: "Self-test: " + st
+                            color: st === "success" ? Theme.green : Theme.yellow
+                            font.family: Theme.fontUI
+                            font.pixelSize: 8
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Repeater {
+                            model: {
+                                const s = focusRoot.tm.nvmeSmart || ({});
+                                const hp = Number(s.healthPct || 0);
+                                const me = Number(s.mediaErrors || 0);
+                                return [
+                                    { l: "HEALTH", v: hp + "%", c: hp >= 80 ? Theme.green : (hp >= 50 ? Theme.yellow : Theme.red) },
+                                    { l: "SPARE", v: Number(s.availSpare || 0) + "%", c: Theme.textPrimary },
+                                    { l: "POWER-ON", v: Number(s.powerOnHours || 0) + " h", c: Theme.textPrimary },
+                                    { l: "WRITTEN", v: Number(s.totalWrittenTb || 0).toFixed(1) + " TB", c: Theme.yellow },
+                                    { l: "ERRORS", v: String(me), c: me === 0 ? Theme.green : Theme.red }
+                                ];
+                            }
+                            delegate: Rectangle {
+                                required property var modelData
+                                Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 38; radius: 6; color: Theme.alpha(Theme.textWhite, 0.05)
+                                ColumnLayout {
+                                    anchors.centerIn: parent; spacing: 1
+                                    Text { Layout.alignment: Qt.AlignHCenter; text: modelData.l; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 7; font.weight: Font.Bold }
+                                    Text { Layout.alignment: Qt.AlignHCenter; text: modelData.v; color: modelData.c; font.family: Theme.fontUI; font.pixelSize: 10; font.weight: Font.DemiBold }
+                                }
+                            }
                         }
                     }
                 }
@@ -706,8 +919,10 @@ RowLayout {
                     text: {
                         if (!focusRoot.snapInfo.snapEntry) return "No process snapshot captured yet";
                         if (focusRoot.snapInfo.exact) return "Exact snapshot from this moment";
-                        const approxSec = focusRoot.snapInfo.offset * 3;
-                        return "Nearest snapshot (~" + approxSec + "s away · " + focusRoot.snapInfo.snapEntry.timeLabel + ")";
+                        const stepSec = focusRoot.activeRange === "24h" ? 600 : (focusRoot.activeRange === "1h" ? 30 : (focusRoot.activeRange === "15m" ? 10 : 3));
+                        const approxSec = focusRoot.snapInfo.offset * stepSec;
+                        const distTxt = approxSec >= 60 ? (Math.round(approxSec / 60) + "m") : (approxSec + "s");
+                        return "Nearest snapshot (~" + distTxt + " away · " + focusRoot.snapInfo.snapEntry.timeLabel + ")";
                     }
                     color: focusRoot.snapInfo.exact ? Theme.green : (focusRoot.snapInfo.snapEntry ? Theme.yellow : Theme.textMuted)
                     font.family: Theme.fontUI

@@ -4,6 +4,7 @@ pub(crate) mod agy_hooks;
 pub(crate) mod chat;
 pub(crate) mod fs_utils;
 pub(crate) mod models;
+pub(crate) mod monitor_store;
 pub(crate) mod risk;
 pub(crate) mod server;
 pub(crate) mod state;

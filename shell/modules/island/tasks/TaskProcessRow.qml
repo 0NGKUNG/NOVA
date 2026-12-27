@@ -25,6 +25,7 @@ Item {
     required property string subtitle
     required property string iconSrc
     required property string badge
+    required property string anomaly
     required property string winAddr
     required property int pid
     required property string state
@@ -229,6 +230,7 @@ Item {
                         + iconWrap.width + 6
                         + (treePill.visible ? treePill.width + 6 : 0)
                         + (badgePill.visible ? badgePill.width + 6 : 0)
+                        + (anomPill.visible ? anomPill.width + 6 : 0)
                         + (susPill.visible ? susPill.width + 6 : 0)
                     readonly property real maxTitleW: Math.max(0, nameCell.width - extrasW)
                     readonly property real naturalW: Math.ceil(Math.max(nameTitleMetrics.advanceWidth, nameTitleMetrics.boundingRect.width)) + 2
@@ -276,6 +278,29 @@ Item {
                         font.family: Theme.fontUI
                         font.pixelSize: 8
                         font.weight: Font.DemiBold
+                    }
+                }
+
+                Rectangle {
+                    id: anomPill
+                    visible: rowItem.anomaly.length > 0
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: anomTxt.implicitWidth + 8
+                    height: 14
+                    radius: 4
+                    color: rowItem.anomaly === "HOT"
+                        ? Theme.alpha(Theme.red, 0.22)
+                        : (rowItem.anomaly === "LEAK" ? Theme.alpha(Theme.yellow, 0.22) : Theme.alpha(Theme.peach, 0.22))
+                    Text {
+                        id: anomTxt
+                        anchors.centerIn: parent
+                        text: rowItem.anomaly
+                        color: rowItem.anomaly === "HOT"
+                            ? Theme.red
+                            : (rowItem.anomaly === "LEAK" ? Theme.yellow : Theme.peach)
+                        font.family: Theme.fontUI
+                        font.pixelSize: 8
+                        font.weight: Font.Bold
                     }
                 }
 

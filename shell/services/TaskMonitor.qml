@@ -56,6 +56,14 @@ Singleton {
     property int gpuMaxMhz: 0
     property real gpuVramKb: 0
     property string gpuDriver: ""
+    property var gpuEngines: ({ render: 0, video: 0, copy: 0, compute: 0 })
+    property var nvmeSmart: ({})
+    property double _lastSmartFetchMs: 0
+    property var procDetails: ({})
+    property var procAnomalies: ({})
+    property var _anomalyState: ({})
+    property double _lastDaemonIngestMs: 0
+    property bool _hydratedFromDaemon: false
 
     property int batPct: -1
     property real batWatts: 0
@@ -185,6 +193,36 @@ Singleton {
             root.extraStatusMsg = ok ? ("Done: " + act + " " + unit) : (obj.error || "Action failed");
             extraStatusTimer.restart();
             root.extraActionCompleted(ok, act, unit);
+        } else if (obj.type === "affinity-action") {
+            const ok = !!obj.ok;
+            if (ok && Number(obj.pid || 0) === Number((root.procDetails && root.procDetails.pid) || 0)) {
+                root.procDetails = Object.assign({}, root.procDetails, { affinity: obj.affinity || [] });
+            }
+            root.extraStatusMsg = ok
+                ? ("Affinity applied (" + (obj.affinity ? obj.affinity.length : 0) + " cores)")
+                : String(obj.error || "Affinity update failed");
+            extraStatusTimer.restart();
+        }
+    }
+
+    function _handleDetailsJson(line) {
+        const s = String(line || "").trim();
+        if (!s) return;
+        let obj = null;
+        try { obj = JSON.parse(s); } catch (e) { return; }
+        if (!obj || !obj.type) return;
+        if (obj.type === "proc-details") {
+            root.procDetails = obj;
+        } else if (obj.type === "nvme-smart") {
+            root.nvmeSmart = obj;
+        }
+    }
+
+    Process {
+        id: detailsProc
+        running: false
+        stdout: SplitParser {
+            onRead: line => root._handleDetailsJson(line)
         }
     }
 
@@ -213,6 +251,85 @@ Singleton {
     function fetchServices() { root.runExtraFetch(["services", root.serviceScope]); }
     function fetchConnections() { root.runExtraFetch(["connections"]); }
     function fetchStartup() { root.runExtraFetch(["startup"]); }
+
+    function fetchProcDetails(pid) {
+        const p = parseInt(pid, 10) || 0;
+        if (p <= 0) return;
+        if (detailsProc.running) detailsProc.running = false;
+        detailsProc.command = ["python3", root.extraScript, "proc-details", String(p)];
+        detailsProc.running = true;
+    }
+
+    function fetchNvmeSmart(force) {
+        const now = Date.now();
+        if (!force && root.nvmeSmart && root.nvmeSmart.ok && (now - root._lastSmartFetchMs) < 300000) return;
+        root._lastSmartFetchMs = now;
+        if (detailsProc.running) detailsProc.running = false;
+        detailsProc.command = ["python3", root.extraScript, "nvme-smart"];
+        detailsProc.running = true;
+    }
+
+    function setProcessAffinity(pid, coresArr) {
+        const p = parseInt(pid, 10) || 0;
+        if (p <= 1 || !Array.isArray(coresArr) || coresArr.length === 0) return;
+        if (extraActionProc.running) return;
+        extraActionProc.command = ["python3", root.extraScript, "set-affinity", String(p), coresArr.join(",")];
+        extraActionProc.running = true;
+    }
+
+    function hydrateFromDaemon() {
+        if (root._hydratedFromDaemon || !DaemonClient.tokenReady) return;
+        root._hydratedFromDaemon = true;
+        DaemonClient.apiCall("GET", "/api/monitor/history?range=3m", null, res => {
+            if (!res || !res.ok || !Array.isArray(res.samples)) return;
+            if (res.samples.length <= root.historyMeta.length) return;
+            const cpuH = [], ramH = [], gpuH = [], dH = [], drH = [], dwH = [], nH = [], rxH = [], txH = [], meta = [];
+            for (let i = 0; i < res.samples.length; i++) {
+                const s = res.samples[i];
+                if (!s) continue;
+                cpuH.push(numOr(s.cpu, 0));
+                ramH.push(numOr(s.ram, 0));
+                gpuH.push(numOr(s.gpu, 0));
+                dH.push(numOr(s.diskMb, 0));
+                drH.push(numOr(s.diskReadMb, 0));
+                dwH.push(numOr(s.diskWriteMb, 0));
+                nH.push(numOr(s.netKb, 0));
+                rxH.push(numOr(s.netRxKb, 0));
+                txH.push(numOr(s.netTxKb, 0));
+                meta.push(s);
+            }
+            root.cpuHist = cpuH;
+            root.ramHist = ramH;
+            root.gpuHist = gpuH;
+            root.diskHist = dH;
+            root.diskReadHist = drH;
+            root.diskWriteHist = dwH;
+            root.netHist = nH;
+            root.netRxHist = rxH;
+            root.netTxHist = txH;
+            root.historyMeta = meta;
+            root.historyTick += 1;
+        });
+    }
+
+    function ingestToDaemon(entry, force) {
+        if (!entry || !DaemonClient.tokenReady) return;
+        const now = Date.now();
+        if (!force && (now - root._lastDaemonIngestMs) < 3000) return;
+        root._lastDaemonIngestMs = now;
+        DaemonClient.apiCall("POST", "/api/monitor/ingest", entry, null);
+    }
+
+    function fetchHistoryRange(range, cb) {
+        const clean = (range === "15m" || range === "1h" || range === "24h") ? range : "3m";
+        if (!DaemonClient.tokenReady) {
+            if (cb) cb({ ok: false, range: clean, maxPts: 60, samples: [] });
+            return;
+        }
+        DaemonClient.apiCall("GET", "/api/monitor/history?range=" + clean, null, res => {
+            if (cb) cb(res || { ok: false, range: clean, maxPts: 60, samples: [] });
+        });
+    }
 
     function runServiceAction(action, unit, scope) {
         if (extraActionProc.running) return;
@@ -301,6 +418,7 @@ Singleton {
         }
         root.historyMeta = pushHist(root.historyMeta, entry);
         root.historyTick += 1;
+        root.ingestToDaemon(entry, entry.hasTop);
 
         if (isQuick && !root.activeOpen && sysmonProc.running && root._procReady && !DesktopService.fullscreenActive) {
             root._bgTickCount += 1;
@@ -345,11 +463,22 @@ Singleton {
         if (obj.gpuVramKb !== undefined) {
             root.gpuVramKb = numOr(obj.gpuVramKb, root.gpuVramKb);
         }
+        if (obj.gpuEngines && typeof obj.gpuEngines === "object") {
+            root.gpuEngines = {
+                render: numOr(obj.gpuEngines.render, 0),
+                video: numOr(obj.gpuEngines.video, 0),
+                copy: numOr(obj.gpuEngines.copy, 0),
+                compute: numOr(obj.gpuEngines.compute, 0)
+            };
+        }
         if (Array.isArray(obj.procs)) {
             root.processes = obj.procs;
             const gp = obj.procs.filter(p => p && (Number(p.gpu || 0) > 0 || Number(p.vramKb || 0) > 0));
             gp.sort((a, b) => (Number(b.gpu || 0) - Number(a.gpu || 0)) || (Number(b.vramKb || 0) - Number(a.vramKb || 0)));
             root.topGpuProcs = gp.slice(0, 5);
+            const anom = History.updateAnomalyTracker(root._anomalyState, obj.procs, Date.now());
+            root._anomalyState = anom.state;
+            root.procAnomalies = anom.badges;
         }
 
         if (!root.activeOpen && root._pendingBgSnap) {
@@ -363,6 +492,7 @@ Singleton {
                 copy[copy.length - 1] = last;
                 root.historyMeta = copy;
                 root.historyTick += 1;
+                root.ingestToDaemon(last, true);
             }
             return;
         }
@@ -463,8 +593,16 @@ Singleton {
         }
     }
 
+    Connections {
+        target: DaemonClient
+        function onConnectionReady() {
+            root.hydrateFromDaemon();
+        }
+    }
+
     Component.onCompleted: {
         Hyprland.refreshToplevels();
         root.ensureRunning();
+        if (DaemonClient.tokenReady) root.hydrateFromDaemon();
     }
 }

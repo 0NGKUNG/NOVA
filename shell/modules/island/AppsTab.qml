@@ -76,6 +76,10 @@ Item {
     readonly property int gpuMaxMhz: TaskMonitor.gpuMaxMhz
     readonly property real gpuVramKb: TaskMonitor.gpuVramKb
     readonly property string gpuDriver: TaskMonitor.gpuDriver
+    readonly property var gpuEngines: TaskMonitor.gpuEngines
+    readonly property var nvmeSmart: TaskMonitor.nvmeSmart
+    readonly property var procDetails: TaskMonitor.procDetails
+    readonly property var procAnomalies: TaskMonitor.procAnomalies
 
     readonly property int batPct: TaskMonitor.batPct
     readonly property real batWatts: TaskMonitor.batWatts
@@ -298,6 +302,7 @@ Item {
             groupAppsOpen: root.groupAppsOpen,
             groupBgOpen: root.groupBgOpen,
             expandedAppPids: root.expandedAppPids,
+            anomalies: root.procAnomalies,
             selectedRowKey: root.selectedRowKey
         });
 
@@ -360,6 +365,7 @@ Item {
             netBps: netBps, netRxBps: netRxBps, netTxBps: netTxBps, gpu: gpu, vramKb: vramKb
         };
         root.inspectorOpen = true;
+        if (Number(pid || 0) > 0) TaskMonitor.fetchProcDetails(pid);
     }
 
     function clearSelection() {

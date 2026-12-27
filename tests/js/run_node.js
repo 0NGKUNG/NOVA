@@ -92,7 +92,8 @@ const mods = {
         "metricValueForEntry",
         "findSnapshotForIndex",
         "topSpikesForMetric",
-        "indexFromX"
+        "indexFromX",
+        "updateAnomalyTracker"
     ])
 };
 
