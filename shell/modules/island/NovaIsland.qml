@@ -34,10 +34,18 @@ Rectangle {
     ]
     property string displayedTab: IslandState.activeTab
     property int lastTabIndex: 0
+    property var lastTabSize: ({})
     property bool isTabSwitching: false
     readonly property var activeLoader: tabSlots.itemAt(activeTabIndex)
     readonly property int activeTabIndex: tabIndexFor(IslandState.activeTab)
     readonly property var displayedLoader: tabSlots.itemAt(tabIndexFor(root.displayedTab))
+
+    function recordTabSize(tabId, item) {
+        if (!tabId || !item) return;
+        const w = item.preferredWidth ? Number(item.preferredWidth) : root.fallbackWidthForTab(tabId);
+        const h = item.preferredHeight ? Number(item.preferredHeight) : root.fallbackHeightForTab(tabId);
+        if (w > 0 && h > 0) root.lastTabSize[tabId] = { w: w, h: h };
+    }
 
     function loaderForTab(tabId) { return tabSlots.itemAt(tabIndexFor(tabId)); }
     function tabIndexFor(tabId) {
@@ -67,8 +75,11 @@ Rectangle {
 
     function handleSlotLoaded(loaderRef) {
         if (!loaderRef) return;
-        if (loaderRef.item && "panelWindow" in loaderRef.item) {
-            loaderRef.item.panelWindow = root.panelWindow;
+        if (loaderRef.item) {
+            root.recordTabSize(loaderRef.slotTab, loaderRef.item);
+            if ("panelWindow" in loaderRef.item) {
+                loaderRef.item.panelWindow = root.panelWindow;
+            }
         }
         if (!root.expanded || loaderRef !== root.activeLoader) return;
         if (IslandState.navZone === "content" && loaderRef.item && typeof loaderRef.item.focusContent === "function") {
@@ -137,6 +148,7 @@ Rectangle {
             const id = root.tabMeta[i].id;
             if (id === "agents" && MissionControlService.activeSessionCount > 0) continue;
             if (id === "chat" && ChatService.chatStreaming) continue;
+            root.recordTabSize(id, loader.item);
             loader.active = false;
         }
     }
@@ -158,6 +170,8 @@ Rectangle {
     }
 
     function fallbackWidthForTab(tab) {
+        const cached = root.lastTabSize[tab];
+        if (cached && cached.w > 0) return cached.w;
         if (tab === "agents" || tab === "chat") return 920;
         if (tab === "clip") return 840;
         if (tab === "apps") return 1060;
@@ -166,6 +180,8 @@ Rectangle {
     }
 
     function fallbackHeightForTab(tab) {
+        const cached = root.lastTabSize[tab];
+        if (cached && cached.h > 0) return cached.h;
         if (tab === "agents" || tab === "chat") return 460;
         if (tab === "apps") return 580;
         if (tab === "system") return 370;
@@ -223,17 +239,19 @@ Rectangle {
     readonly property int questionWidth: Math.min(maxWidth, 580)
     readonly property int questionHeight: questionCard.cardHeight
     readonly property int toastWidth: Math.min(maxWidth, 400)
-    readonly property bool displayedSlotReady: !!(displayedLoader && displayedLoader.status === Loader.Ready && displayedLoader.item !== null)
+    readonly property string sizingTab: root.expanded ? IslandState.activeTab : root.displayedTab
+    readonly property var sizingLoader: tabSlots.itemAt(tabIndexFor(root.sizingTab))
+    readonly property bool sizingSlotReady: !!(sizingLoader && sizingLoader.status === Loader.Ready && sizingLoader.item !== null)
     readonly property int expandedWidth: Math.min(
         maxWidth,
-        (displayedSlotReady && displayedLoader.item.preferredWidth)
-            ? displayedLoader.item.preferredWidth
-            : fallbackWidthForTab(root.displayedTab)
+        (sizingSlotReady && sizingLoader.item.preferredWidth)
+            ? sizingLoader.item.preferredWidth
+            : fallbackWidthForTab(root.sizingTab)
     )
     readonly property int expandedHeight: headerHeight + (
-        displayedSlotReady
-            ? displayedLoader.item.preferredHeight
-            : fallbackHeightForTab(root.displayedTab)
+        sizingSlotReady
+            ? sizingLoader.item.preferredHeight
+            : fallbackHeightForTab(root.sizingTab)
     )
 
     readonly property real targetWidth: {
@@ -266,6 +284,8 @@ Rectangle {
 
     function animateAxis(seq, pauseObj, animObj, propName, targetVal, delayMs, dur, curve) {
         if (!root._readyForAnim) { root[propName] = targetVal; return; }
+        if (seq.running && Math.abs(animObj.to - targetVal) < 0.5) return;
+        if (!seq.running && Math.abs(root[propName] - targetVal) < 0.5) return;
         seq.stop();
         pauseObj.duration = Math.round(delayMs * root.animSlowMo);
         animObj.duration = Math.round(dur * root.animSlowMo);
@@ -276,6 +296,8 @@ Rectangle {
 
     function animateGeometry(anim, propName, targetVal, dur, curve) {
         if (!root._readyForAnim) { root[propName] = targetVal; return; }
+        if (anim.running && Math.abs(anim.to - targetVal) < 0.5) return;
+        if (!anim.running && Math.abs(root[propName] - targetVal) < 0.5) return;
         anim.stop();
         anim.duration = Math.round(dur * root.animSlowMo);
         anim.easing.bezierCurve = curve;
@@ -590,7 +612,10 @@ Rectangle {
                         }
                     }
 
-                    onLoaded: root.handleSlotLoaded(tabSlotLoader)
+                    onLoaded: {
+                        root.recordTabSize(slotTab, item);
+                        root.handleSlotLoaded(tabSlotLoader);
+                    }
                 }
             }
         }
