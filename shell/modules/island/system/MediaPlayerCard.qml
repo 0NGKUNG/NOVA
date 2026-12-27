@@ -21,6 +21,7 @@ ClippingRectangle {
     color: (mediaCard.pl !== null && mediaCard.hasArt && mediaCard.isMonochromeArt)
         ? Theme.alpha(Theme.textOnAccent, 0.92)
         : Theme.surfaceCard
+    Behavior on color { ColorAnimation { duration: 220 } }
 
     Behavior on Layout.minimumHeight { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
     Behavior on Layout.preferredHeight { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
@@ -34,6 +35,8 @@ ClippingRectangle {
     // Prefer MediaViz.activePlayer (matches collapsed notch), falling back cleanly
     readonly property var pl: MediaViz.activePlayer
     property bool _directArtFailed: false
+    property string _loadedBgUrl: ""
+    property string _loadedThumbUrl: ""
 
     readonly property string directArtUrl: {
         if (!pl) return "";
@@ -102,30 +105,52 @@ ClippingRectangle {
 
     onPlChanged: mediaCard._directArtFailed = false
     onDirectArtUrlChanged: mediaCard._directArtFailed = false
+    onHasArtChanged: {
+        if (!hasArt) {
+            mediaCard._loadedBgUrl = "";
+            mediaCard._loadedThumbUrl = "";
+        }
+    }
     onShowLyricsAreaChanged: if (showLyricsArea) snapLyricsToCurrent()
     // Single trigger prevents duplicate crop-art spawns
     onTrackIdentityKeyChanged: Qt.callLater(mediaCard._syncTrackMedia)
     Component.onCompleted: Qt.callLater(mediaCard._syncTrackMedia)
 
-    // Gaussian-blurred album-art backdrop
+    // Preload uncropped backdrop art into Qt's cache so track swaps and border-crop completion never flash
     Image {
-        id: mediaBgImg
-        anchors.fill: parent
+        id: mediaBgPreload
         visible: false
-        source: mediaCard.displayArtUrl
+        source: mediaCard.artUrl
         sourceSize.width: 48
         sourceSize.height: 48
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
+        cache: true
         onStatusChanged: {
-            if (status === Image.Error && !mediaCard._directArtFailed
+            if (status === Image.Ready && String(source).length > 0) {
+                mediaCard._loadedBgUrl = String(source);
+            } else if (status === Image.Error && !mediaCard._directArtFailed
                 && mediaCard.directArtUrl.length > 0 && mediaCard.fallbackArtUrl.length > 0) {
                 mediaCard._directArtFailed = true;
             }
         }
     }
 
+    // Gaussian-blurred album-art backdrop (synchronous cache hit -> zero intermediate blank frame)
+    Image {
+        id: mediaBgImg
+        anchors.fill: parent
+        visible: false
+        source: mediaCard._loadedBgUrl
+        sourceSize.width: 48
+        sourceSize.height: 48
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: false
+        cache: true
+    }
+
     MultiEffect {
+        id: bgEffect
         anchors.fill: parent
         anchors.margins: -18
         visible: opacity > 0.01
@@ -138,14 +163,15 @@ ClippingRectangle {
         brightness: 0.06
         layer.enabled: true
         layer.smooth: true
-        opacity: (mediaCard.hasArt && !mediaCard.isMonochromeArt && mediaBgImg.status === Image.Ready) ? 0.60 : 0.0
+        opacity: (mediaCard.hasArt && !mediaCard.isMonochromeArt && mediaCard._loadedBgUrl.length > 0 && mediaBgImg.status === Image.Ready) ? 0.60 : 0.0
         Behavior on opacity { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
     }
 
-    // Mocha dark gradient veil keeping lyrics crisp on bright covers
+    // Mocha dark gradient veil keeping lyrics crisp on bright covers (synced with bgEffect fade)
     Rectangle {
         anchors.fill: parent
-        visible: mediaCard.hasArt && !mediaCard.isMonochromeArt && mediaBgImg.status === Image.Ready
+        visible: bgEffect.opacity > 0.01
+        opacity: Math.min(1.0, bgEffect.opacity / 0.60)
         gradient: Gradient {
             GradientStop { position: 0.0; color: Theme.alpha(Theme.textOnAccent, 0.34) }
             GradientStop { position: 0.55; color: Theme.alpha(Theme.textOnAccent, 0.41) }
@@ -180,24 +206,38 @@ ClippingRectangle {
                 radius: Theme.radiusLg
                 color: Theme.alpha(Theme.textPrimary, 0.13)
 
+                // Preload thumbnail into cache before swapping so crop completion never flashes placeholder
                 Image {
-                    id: mediaThumbImg
-                    anchors.fill: parent
-                    visible: opacity > 0.01
+                    id: mediaThumbPreload
+                    visible: false
                     source: mediaCard.displayArtUrl
                     sourceSize.width: 84
                     sourceSize.height: 84
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
-                    cache: false
-                    opacity: (mediaCard.hasArt && status === Image.Ready) ? 1.0 : 0.0
-                    Behavior on opacity { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+                    cache: true
                     onStatusChanged: {
-                        if (status === Image.Error && !mediaCard._directArtFailed
+                        if (status === Image.Ready && String(source).length > 0) {
+                            mediaCard._loadedThumbUrl = String(source);
+                        } else if (status === Image.Error && !mediaCard._directArtFailed
                             && mediaCard.directArtUrl.length > 0 && mediaCard.fallbackArtUrl.length > 0) {
                             mediaCard._directArtFailed = true;
                         }
                     }
+                }
+
+                Image {
+                    id: mediaThumbImg
+                    anchors.fill: parent
+                    visible: opacity > 0.01
+                    source: mediaCard._loadedThumbUrl
+                    sourceSize.width: 84
+                    sourceSize.height: 84
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: false
+                    cache: true
+                    opacity: (mediaCard.hasArt && mediaCard._loadedThumbUrl.length > 0 && status === Image.Ready) ? 1.0 : 0.0
+                    Behavior on opacity { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
                 }
 
                 Text {
