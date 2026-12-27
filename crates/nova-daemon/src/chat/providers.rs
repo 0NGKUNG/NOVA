@@ -204,7 +204,8 @@ pub(super) fn resolve_effective_system_prompt(
             format!("{persona_prompt}\n\nAdditional user instructions:\n{custom_prompt}")
         }
     };
-    super::memory::append_memory_prompt(&base)
+    let with_mem = super::memory::append_memory_prompt(&base);
+    crate::knowledge::append_self_knowledge_prompt(&with_mem)
 }
 
 pub(super) struct ProviderTurnParams<'a> {

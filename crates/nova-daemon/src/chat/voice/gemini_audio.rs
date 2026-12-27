@@ -668,13 +668,14 @@ pub fn build_live_setup_object(
                 },
                 "sessionResumption": {},
             });
-            // Inject shared memory + voice tool instructions into LiveTalk / Quiz (skip LiveTranslate).
+            // Inject shared memory + self-knowledge digest + voice tool instructions into LiveTalk / Quiz (skip LiveTranslate).
             let with_mem = crate::chat::memory::append_memory_prompt(&instruction);
+            let with_self = crate::knowledge::append_self_knowledge_prompt(&with_mem);
             let tool_hint = super::live_tools::live_tool_system_hint();
-            let live_instruction = if with_mem.trim().is_empty() {
+            let live_instruction = if with_self.trim().is_empty() {
                 tool_hint.to_string()
             } else {
-                format!("{with_mem}\n\n{tool_hint}")
+                format!("{with_self}\n\n{tool_hint}")
             };
             setup["systemInstruction"] = json!({
                 "parts": [{ "text": live_instruction }]
