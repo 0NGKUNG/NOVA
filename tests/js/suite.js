@@ -346,6 +346,64 @@ function runAll(mods) {
     assertEq(KR.parseInitialQuery("agent:slash:diff").arg, "diff", "KeyRouter parses agent:slash:diff");
     assertEq(KR.parseInitialQuery("agent:restore_orch").kind, "restore_orch", "KeyRouter parses agent:restore_orch");
 
+    // ---- 8. MonitorHistory ----
+    var MH = mods.MonitorHistory;
+    assertEq(MH.HISTORY_MAX, 60, "MonitorHistory HISTORY_MAX is 60");
+    var sampleTs = new Date(2026, 11, 27, 9, 5, 7).getTime();
+    assertEq(MH.formatTimeLabel(sampleTs), "09:05:07", "MonitorHistory formatTimeLabel pads HH:MM:SS");
+
+    var sampleProcs = [
+        { pid: 10, comm: "idle", cpu: 0.01, rssKb: 10240, diskReadBps: 0, diskWriteBps: 0, netRxBps: 0, netTxBps: 0, gpu: 0, vramKb: 0 },
+        { pid: 20, comm: "zen", cpu: 14.2, rssKb: 2097152, diskReadBps: 524288, diskWriteBps: 524288, netRxBps: 2048, netTxBps: 1024, gpu: 12.5, vramKb: 262144 },
+        { pid: 30, comm: "cargo", cpu: 72.8, rssKb: 524288, diskReadBps: 10485760, diskWriteBps: 2097152, netRxBps: 0, netTxBps: 0, gpu: 0, vramKb: 0 },
+        { pid: 40, comm: "hyprland", cpu: 4.5, rssKb: 262144, diskReadBps: 0, diskWriteBps: 0, netRxBps: 0, netTxBps: 0, gpu: 38.2, vramKb: 524288 }
+    ];
+    var top = MH.extractTopConsumers(sampleProcs, 2);
+    assertEq(top.cpu.length, 2, "MonitorHistory cpu top limited to 2");
+    assertEq(top.cpu[0].comm, "cargo", "MonitorHistory cpu sorted desc");
+    assertEq(top.cpu[0].label, "73%", "MonitorHistory cpu >=10 rounded");
+    assertEq(top.memory[0].comm, "zen", "MonitorHistory memory sorted desc");
+    assertEq(top.memory[0].label, "2.00 GB", "MonitorHistory memory GB label");
+    assertEq(top.disk[0].comm, "cargo", "MonitorHistory disk sorted desc");
+    assertEq(top.network.length, 1, "MonitorHistory network skips zero entries");
+    assertEq(top.network[0].label, "3 KB/s", "MonitorHistory network KB/s label");
+    assertEq(top.gpu[0].comm, "hyprland", "MonitorHistory gpu sorted desc");
+
+    assert(!MH.isSpikeSample({ cpu: 5, gpu: 4, diskMb: 0.2, netKb: 50, ram: 30 }), "MonitorHistory idle not a spike");
+    assert(MH.isSpikeSample({ cpu: 32, gpu: 0, diskMb: 0, netKb: 0, ram: 20 }), "MonitorHistory cpu>=30 is spike");
+    assert(MH.isSpikeSample({ cpu: 5, gpu: 40, diskMb: 0, netKb: 0, ram: 20 }), "MonitorHistory gpu>=35 is spike");
+    assert(MH.isSpikeSample({ cpu: 5, gpu: 0, diskMb: 15, netKb: 0, ram: 20 }), "MonitorHistory disk>=12MB is spike");
+    assert(MH.isSpikeSample({ cpu: 5, gpu: 0, diskMb: 0, netKb: 4096, ram: 20 }), "MonitorHistory net>=2048KB is spike");
+    assert(MH.isSpikeSample({ cpu: 5, gpu: 0, diskMb: 0, netKb: 0, ram: 85 }), "MonitorHistory ram>=80 is spike");
+
+    var meta = [
+        { timeLabel: "10:00:00", cpu: 8,  hasTop: false, top: null },
+        { timeLabel: "10:00:03", cpu: 22, hasTop: true,  top: top },
+        { timeLabel: "10:00:06", cpu: 10, hasTop: false, top: null },
+        { timeLabel: "10:00:09", cpu: 12, hasTop: false, top: null },
+        { timeLabel: "10:00:12", cpu: 45, hasTop: true,  top: top },
+        { timeLabel: "10:00:15", cpu: 65, hasTop: true,  top: top },
+        { timeLabel: "10:00:18", cpu: 55, hasTop: true,  top: top },
+        { timeLabel: "10:00:21", cpu: 40, hasTop: true,  top: top }
+    ];
+    var snapExact = MH.findSnapshotForIndex(meta, 1);
+    assert(snapExact.exact && snapExact.offset === 0 && snapExact.snapEntry === meta[1], "MonitorHistory exact snapshot");
+    var snapNear = MH.findSnapshotForIndex(meta, 2);
+    assert(!snapNear.exact && snapNear.offset === 1 && snapNear.snapEntry === meta[1], "MonitorHistory nearest left snapshot");
+    var snapNone = MH.findSnapshotForIndex([{ timeLabel: "10:00:00", cpu: 5, hasTop: false, top: null }], 0);
+    assert(!snapNone.exact && snapNone.snapEntry === null && snapNone.offset === -1, "MonitorHistory no snapshot available");
+
+    var spikes = MH.topSpikesForMetric(meta, "cpu", 3);
+    assertEq(spikes.length, 2, "MonitorHistory spikes respect 4-sample spacing");
+    assertEq(spikes[0].index, 5, "MonitorHistory highest spike first");
+    assertEq(spikes[1].index, 1, "MonitorHistory second spaced spike");
+
+    assertEq(MH.indexFromX(0, 590, 60, 60), 0, "MonitorHistory indexFromX left edge");
+    assertEq(MH.indexFromX(590, 590, 60, 60), 59, "MonitorHistory indexFromX right edge");
+    assertEq(MH.indexFromX(0, 590, 10, 60), 0, "MonitorHistory indexFromX clamps partial left");
+    assertEq(MH.indexFromX(590, 590, 10, 60), 9, "MonitorHistory indexFromX partial right");
+    assertEq(MH.indexFromX(100, 590, 0, 60), -1, "MonitorHistory indexFromX empty returns -1");
+
     return { passed: passed, failed: failed, failures: failures };
 }
 

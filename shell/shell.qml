@@ -55,6 +55,7 @@ ShellRoot {
 
     Component.onCompleted: {
         root.islandMounted = root.islandWanted;
+        TaskMonitor.ensureRunning();
     }
 
     onIslandWantedChanged: {

@@ -6,6 +6,7 @@ import "../../shell/modules/island/agents/AgentThemeUtils.js" as AgentThemeUtils
 import "../../shell/config/ConfigLoader.js" as ConfigLoader
 import "../../shell/modules/island/tasks/TaskModelBuilder.js" as TaskModelBuilder
 import "../../shell/modules/island/agents/AgentKeyRouter.js" as AgentKeyRouter
+import "../../shell/modules/island/tasks/MonitorHistory.js" as MonitorHistory
 import "suite.js" as Suite
 
 // Headless Qt 6 V4 JS unit test runner:
@@ -19,7 +20,8 @@ QtObject {
             AgentThemeUtils: AgentThemeUtils,
             ConfigLoader: ConfigLoader,
             TaskModelBuilder: TaskModelBuilder,
-            AgentKeyRouter: AgentKeyRouter
+            AgentKeyRouter: AgentKeyRouter,
+            MonitorHistory: MonitorHistory
         });
         for (var i = 0; i < res.failures.length; i++) {
             console.error(res.failures[i]);

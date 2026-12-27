@@ -83,6 +83,16 @@ const mods = {
     AgentKeyRouter: loadPragmaModule("shell/modules/island/agents/AgentKeyRouter.js", [
         "routeComposerKey",
         "parseInitialQuery"
+    ]),
+    MonitorHistory: loadPragmaModule("shell/modules/island/tasks/MonitorHistory.js", [
+        "HISTORY_MAX",
+        "formatTimeLabel",
+        "extractTopConsumers",
+        "isSpikeSample",
+        "metricValueForEntry",
+        "findSnapshotForIndex",
+        "topSpikesForMetric",
+        "indexFromX"
     ])
 };
 
