@@ -145,7 +145,7 @@ impl AppCore {
             .unwrap_or_default();
 
         let ipc_token = ensure_token_file("ipc.token");
-        let (events_tx, _) = broadcast::channel(128);
+        let (events_tx, _) = broadcast::channel(32);
 
         let core = Self {
             inner: Arc::new(Mutex::new(InnerState {
@@ -174,7 +174,7 @@ impl AppCore {
 
     #[cfg(test)]
     pub(crate) fn new_for_test(token: &str) -> Self {
-        let (events_tx, _) = broadcast::channel(64);
+        let (events_tx, _) = broadcast::channel(32);
         Self {
             inner: Arc::new(Mutex::new(InnerState {
                 settings: NovaSettings::default(),
@@ -460,16 +460,14 @@ impl AppCore {
     }
 
     pub fn broadcast_snapshot(&self, sound_cue: Option<&str>) {
-        let snap = self.snapshot();
+        // Avoid allocating or retaining multi-MB snapshots in the broadcast ring buffer.
+        // Subscribers build a fresh snapshot on demand when triggered (coalescing bursts).
+        if self.events_tx.receiver_count() == 0 {
+            return;
+        }
         let _ = self.events_tx.send(json!({
-            "type": "approvals",
-            "pendingApprovals": snap.pending_approvals,
-            "pendingQuestions": snap.pending_questions
-        }));
-        let _ = self.events_tx.send(json!({
-            "type": "snapshot",
-            "sound": sound_cue,
-            "data": snap
+            "type": "_snapshot_dirty",
+            "sound": sound_cue
         }));
     }
 

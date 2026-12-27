@@ -143,7 +143,7 @@ Item {
 
     Component.onCompleted: {
         feed.syncMessagesModel();
-        feed.scrollToBottom();
+        Qt.callLater(() => feed.scrollToBottom());
     }
 
     Timer {
@@ -197,7 +197,7 @@ Item {
 
             width: msgList.width - msgList.leftMargin - msgList.rightMargin
             implicitHeight: msgItem.implicitHeight + (rowWrap.compactTop ? -8 : 0)
-            height: Math.max(0, implicitHeight)
+            height: Math.max(16, implicitHeight)
 
             ChatMessageDelegate {
                 id: msgItem
