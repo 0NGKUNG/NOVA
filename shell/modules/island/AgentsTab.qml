@@ -41,7 +41,7 @@ Item {
     readonly property int preferredWidth: 920
     readonly property bool hasContentBelowBar: !!root.session || popovers.isOpen || approvalStrip.visible || utilityCard.visible
     readonly property int preferredHeight: {
-        const baseChrome = 36 + composerDock.implicitHeight;
+        const baseChrome = 40 + composerDock.implicitHeight;
         if (!root.session) {
             if (popovers.isOpen || approvalStrip.visible || utilityCard.visible) {
                 const extra = popovers.implicitHeight
@@ -779,7 +779,7 @@ Item {
         AgentContextBar {
             id: contextBar
             Layout.fillWidth: true
-            Layout.preferredHeight: 36
+            Layout.preferredHeight: 40
             controller: root
             barFocused: IslandState.navZone === "sub"
             barFocusIndex: root.barFocusIndex
