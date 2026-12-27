@@ -9,10 +9,11 @@
 - `topbar` — toggle the optional flush top bar.
 - `osd <kind>` / `focus` / `prompt <action>` — trigger OSDs, focus input, or handle urgent approval prompts.
 
-## Live Voice Modes & Tools
+## Unified Tool Engine (Live Voice & Chat)
 
-- **Modes:** `live` (NOVA Live, `gemini-live-1`, Thai/English female assistant), `quiz` (Spoken Mock Quiz), `translate` (Live Translation, `gemini-4-live-translate`, no tools), plus recording/dictation modes (`note-record`, `meeting`, `ptt`).
-- **Current Live Voice Tools:**
+- **Voice Modes:** `live` (NOVA Live, `gemini-live-1`, Thai/English female assistant), `quiz` (Spoken Mock Quiz), `translate` (Live Translation, `gemini-4-live-translate`, no tools), plus recording/dictation modes (`note-record`, `meeting`, `ptt`).
+- **Chat Tool Calling:** All API Chat providers (Gemini Interactions, OpenAI/Groq/OpenRouter/Ollama with auto-fallback, and Anthropic) share the same local tool belt below via `crates/nova-daemon/src/chat/tools.rs` (excluding voice-only `start_recording` and `stop_session`).
+- **Shared Tools:**
   - `nova_knowledge` — look up NOVA's own wiki pages, architecture, notch features, shortcuts, or recent git commits.
   - `control_notch` / `get_notch_state` — open/close/switch/read any notch page.
   - `notch_system` — brightness, volume/mute/mic/sink, Wi-Fi, Bluetooth, Night Light, Stay Awake, Power Saver, Charge Limit, Auto-Rotate, DND, clear notifications, display mode, topbar, keyboard layout.
