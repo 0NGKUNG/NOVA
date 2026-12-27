@@ -39,6 +39,7 @@ PanelWindow {
 
         // LEFT ZONE: Workspaces
         Workspaces {
+            monitor: win._monitor
             anchors.left: parent.left
             anchors.leftMargin: 14
             anchors.verticalCenter: parent.verticalCenter
