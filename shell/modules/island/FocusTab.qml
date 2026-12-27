@@ -3,12 +3,12 @@ import QtQuick.Layouts
 import "../../config"
 import "../../services"
 
-// Focus Pomodoro Timer & Quick Today Schedule / Tasks (synced with nova-daemon /api/calendar)
+// Focus Pomodoro Timer & Quick Today Schedule / Tasks (backed by FocusService & CalendarService)
 Item {
     id: root
 
     readonly property int preferredWidth: 620
-    readonly property int taskCount: NovaDaemon.calendarItems ? NovaDaemon.calendarItems.length : 0
+    readonly property int taskCount: CalendarService.calendarItems ? CalendarService.calendarItems.length : 0
     readonly property int tasksAreaHeight: taskCount === 0 ? 34 : Math.min(248, taskCount * 43 - 5)
     readonly property int preferredHeight: 8 + 76 + 8 + 36 + 8 + tasksAreaHeight + 12
 
@@ -22,24 +22,22 @@ Item {
             startTime = m[1];
             title = m[2].trim();
         }
-        NovaDaemon.addCalendarItem(title, startTime, "Personal");
+        CalendarService.addCalendarItem(title, startTime, "Personal");
         taskInput.text = "";
     }
 
     function focusContent(ch) {
-        if (ch && ch.length > 0) {
-            taskInput.text += ch;
-        }
+        if (ch && ch.length > 0) taskInput.text += ch;
         taskInput.cursorPosition = taskInput.text.length;
         taskInput.forceActiveFocus();
     }
 
     function stepSubTab(delta) {
         const order = ["focus", "short", "long"];
-        let idx = order.indexOf(NovaDaemon.focusMode);
+        let idx = order.indexOf(FocusService.focusMode);
         if (idx < 0) idx = 0;
         const nextIdx = (idx + delta + order.length) % order.length;
-        NovaDaemon.setFocusMode(order[nextIdx]);
+        FocusService.setFocusMode(order[nextIdx]);
     }
 
     Timer {
@@ -57,7 +55,7 @@ Item {
     Connections {
         target: IslandState
         function onOpenSerialChanged() {
-            focusTimer.restart();
+            if (IslandState.activeTab === "focus") focusTimer.restart();
         }
     }
 
@@ -82,14 +80,13 @@ Item {
             anchors.bottomMargin: 10
             spacing: 8
 
-            // Single horizontal controls row: Mode pills | spacer | Countdown + Status | Start/Pause | Reset
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
 
                 Row {
                     Layout.alignment: Qt.AlignVCenter
-                    spacing: 6
+                    spacing: Theme.spaceSm
 
                     Repeater {
                         model: [
@@ -101,14 +98,14 @@ Item {
                         delegate: Rectangle {
                             id: modePill
                             required property var modelData
-                            readonly property bool active: NovaDaemon.focusMode === modelData.id
+                            readonly property bool active: FocusService.focusMode === modelData.id
                             readonly property bool navFocused: modePill.active && IslandState.navZone === "sub"
 
                             implicitWidth: modeTxt.implicitWidth + 14
                             implicitHeight: 26
                             radius: 7
                             color: modePill.navFocused
-                                ? "#2effffff"
+                                ? Theme.alpha(Theme.textPrimary, 0.18)
                                 : (modePill.active ? Theme.islandPill : (mMouse.containsMouse ? Theme.glassPillHover : "transparent"))
 
                             Rectangle {
@@ -137,7 +134,7 @@ Item {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: NovaDaemon.setFocusMode(modePill.modelData.id)
+                                onClicked: FocusService.setFocusMode(modePill.modelData.id)
                             }
                         }
                     }
@@ -147,8 +144,8 @@ Item {
 
                 Text {
                     Layout.alignment: Qt.AlignVCenter
-                    text: NovaDaemon.focusRunning ? "Running" : "Paused"
-                    color: NovaDaemon.focusRunning ? Theme.green : Theme.textMuted
+                    text: FocusService.focusRunning ? "Running" : "Paused"
+                    color: FocusService.focusRunning ? Theme.green : Theme.textMuted
                     font.family: Theme.fontUI
                     font.pixelSize: 11
                     font.weight: Font.Medium
@@ -156,7 +153,7 @@ Item {
 
                 Text {
                     Layout.alignment: Qt.AlignVCenter
-                    text: NovaDaemon.focusTimeText
+                    text: FocusService.focusTimeText
                     color: Theme.textPrimary
                     font.family: Theme.fontUI
                     font.pixelSize: 24
@@ -167,14 +164,14 @@ Item {
                     Layout.alignment: Qt.AlignVCenter
                     implicitWidth: toggleTxt.implicitWidth + 18
                     implicitHeight: 28
-                    radius: 8
+                    radius: Theme.radiusMd
                     color: toggleMouse.containsMouse ? Theme.islandPillHover : Theme.islandPill
 
                     Text {
                         id: toggleTxt
                         anchors.centerIn: parent
-                        text: NovaDaemon.focusRunning ? "Pause" : "Start"
-                        color: NovaDaemon.focusRunning ? Theme.yellow : Theme.accent
+                        text: FocusService.focusRunning ? "Pause" : "Start"
+                        color: FocusService.focusRunning ? Theme.yellow : Theme.accent
                         font.family: Theme.fontUI
                         font.pixelSize: 12
                         font.weight: Font.DemiBold
@@ -185,7 +182,7 @@ Item {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: NovaDaemon.toggleFocus()
+                        onClicked: FocusService.toggleFocus()
                     }
                 }
 
@@ -193,7 +190,7 @@ Item {
                     Layout.alignment: Qt.AlignVCenter
                     implicitWidth: resetTxt.implicitWidth + 14
                     implicitHeight: 28
-                    radius: 8
+                    radius: Theme.radiusMd
                     color: resetMouse.containsMouse ? Theme.islandPillHover : "transparent"
 
                     Text {
@@ -210,27 +207,23 @@ Item {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: NovaDaemon.resetFocus()
+                        onClicked: FocusService.resetFocus()
                     }
                 }
             }
 
-            // Thin borderless progress track pinned along card bottom
             Rectangle {
                 Layout.fillWidth: true
                 height: 4
                 radius: 2
-                color: "#1cffffff"
+                color: Theme.alpha(Theme.textPrimary, 0.11)
 
                 Rectangle {
-                    width: parent.width * NovaDaemon.focusProgress
+                    width: parent.width * FocusService.focusProgress
                     height: parent.height
                     radius: 2
-                    color: NovaDaemon.focusRunning ? Theme.green : Theme.accent
-
-                    Behavior on width {
-                        NumberAnimation { duration: 250 }
-                    }
+                    color: FocusService.focusRunning ? Theme.green : Theme.accent
+                    Behavior on width { NumberAnimation { duration: 250 } }
                 }
             }
         }
@@ -246,7 +239,7 @@ Item {
         anchors.right: parent.right
         anchors.rightMargin: 14
         height: 36
-        radius: 10
+        radius: Theme.radiusLg
         color: Theme.surfaceCard
 
         RowLayout {
@@ -265,15 +258,13 @@ Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     color: Theme.textPrimary
-                    selectionColor: "#5589b4fa"
+                    selectionColor: Theme.selectionBg
                     selectedTextColor: Theme.textPrimary
                     font.family: Theme.fontUI
                     font.pixelSize: 12
                     clip: true
 
-                    onActiveFocusChanged: {
-                        if (activeFocus) IslandState.navZone = "content";
-                    }
+                    onActiveFocusChanged: { if (activeFocus) IslandState.navZone = "content"; }
 
                     Keys.onEscapePressed: event => {
                         event.accepted = true;
@@ -284,40 +275,15 @@ Item {
                         IslandState.navZone = "sub";
                     }
                     Keys.onLeftPressed: event => {
-                        if (taskInput.text.length === 0) {
-                            event.accepted = true;
-                            IslandState.stepMainTab(-1);
-                        } else {
-                            event.accepted = false;
-                        }
+                        if (taskInput.text.length === 0) { event.accepted = true; IslandState.stepMainTab(-1); }
+                        else event.accepted = false;
                     }
                     Keys.onRightPressed: event => {
-                        if (taskInput.text.length === 0) {
-                            event.accepted = true;
-                            IslandState.stepMainTab(1);
-                        } else {
-                            event.accepted = false;
-                        }
+                        if (taskInput.text.length === 0) { event.accepted = true; IslandState.stepMainTab(1); }
+                        else event.accepted = false;
                     }
-                    Keys.onReturnPressed: event => {
-                        event.accepted = true;
-                        root.addTaskFromInput();
-                    }
-                    Keys.onEnterPressed: event => {
-                        event.accepted = true;
-                        root.addTaskFromInput();
-                    }
-                    Keys.onPressed: event => {
-                        if (event.modifiers & Qt.AltModifier) {
-                            if (event.key === Qt.Key_1) { event.accepted = true; IslandState.switchTab("search"); }
-                            else if (event.key === Qt.Key_2) { event.accepted = true; IslandState.switchTab("agents"); }
-                            else if (event.key === Qt.Key_3) { event.accepted = true; IslandState.switchTab("chat"); }
-                            else if (event.key === Qt.Key_4) { event.accepted = true; IslandState.switchTab("system"); }
-                            else if (event.key === Qt.Key_5) { event.accepted = true; IslandState.switchTab("apps"); }
-                            else if (event.key === Qt.Key_6) { event.accepted = true; IslandState.switchTab("focus"); }
-                            else if (event.key === Qt.Key_7) { event.accepted = true; IslandState.switchTab("clip"); }
-                        }
-                    }
+                    Keys.onReturnPressed: event => { event.accepted = true; root.addTaskFromInput(); }
+                    Keys.onEnterPressed: event => { event.accepted = true; root.addTaskFromInput(); }
                 }
 
                 Text {
@@ -360,7 +326,7 @@ Item {
         }
     }
 
-    // 3. Scrollable Tasks List (expands cleanly with task count up to 248px)
+    // 3. Scrollable Tasks List
     Item {
         anchors.top: addBox.bottom
         anchors.topMargin: 8
@@ -377,12 +343,12 @@ Item {
             spacing: 5
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            model: NovaDaemon.calendarItems
+            model: CalendarService.calendarItems
 
             delegate: Rectangle {
                 id: taskRow
                 required property var modelData
-                readonly property string todayStr: NovaDaemon.todayDateString()
+                readonly property string todayStr: CalendarService.todayDateString()
                 readonly property bool isDone: !!(modelData.doneDates && modelData.doneDates[todayStr])
 
                 width: tasksList.width
@@ -395,7 +361,7 @@ Item {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: NovaDaemon.toggleCalendarDone(taskRow.modelData.id)
+                    onClicked: CalendarService.toggleCalendarDone(taskRow.modelData.id)
                 }
 
                 RowLayout {
@@ -404,19 +370,18 @@ Item {
                     anchors.rightMargin: 10
                     spacing: 8
 
-                    // Check circle
                     Rectangle {
                         Layout.alignment: Qt.AlignVCenter
                         width: 16
                         height: 16
                         radius: 8
-                        color: taskRow.isDone ? Theme.green : "#24ffffff"
+                        color: taskRow.isDone ? Theme.green : Theme.alpha(Theme.textPrimary, 0.14)
 
                         Text {
                             anchors.centerIn: parent
                             visible: taskRow.isDone
                             text: "✓"
-                            color: "#11111b"
+                            color: Theme.textOnAccent
                             font.family: Theme.fontUI
                             font.pixelSize: 10
                             font.weight: Font.Bold
@@ -457,8 +422,8 @@ Item {
                         Layout.alignment: Qt.AlignVCenter
                         implicitWidth: 22
                         implicitHeight: 22
-                        radius: 6
-                        color: delMouse.containsMouse ? "#35f38ba8" : "transparent"
+                        radius: Theme.radiusSm
+                        color: delMouse.containsMouse ? Theme.alpha(Theme.red, 0.21) : "transparent"
 
                         Text {
                             anchors.centerIn: parent
@@ -473,7 +438,7 @@ Item {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: NovaDaemon.deleteCalendarItem(taskRow.modelData.id)
+                            onClicked: CalendarService.deleteCalendarItem(taskRow.modelData.id)
                         }
                     }
                 }
@@ -482,7 +447,7 @@ Item {
 
         Text {
             anchors.centerIn: parent
-            visible: NovaDaemon.calendarItems.length === 0
+            visible: CalendarService.calendarItems.length === 0
             text: "No tasks or schedule items yet"
             color: Theme.textMuted
             font.family: Theme.fontUI

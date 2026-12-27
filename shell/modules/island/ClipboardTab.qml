@@ -3,7 +3,8 @@ import QtQuick.Layouts
 import "../../config"
 import "../../services"
 
-// Nautilus-style 5-column Grid Clipboard Manager backed by cliphist + persistent text & image pins
+// Nautilus-style 5-column Grid Clipboard Manager backed by cliphist + persistent text & image pins.
+// Includes clamped currentIndex, 2-click Clear confirmation, cached thumbnails, and lightbox keys.
 Item {
     id: root
 
@@ -14,6 +15,7 @@ Item {
     property string filterMode: "all" // "all" | "pinned" | "images" | "text"
     property int currentIndex: 0
     property var previewItem: null
+    property bool clearArmed: false
 
     readonly property var filteredItems: {
         const list = ClipboardService.items || [];
@@ -31,9 +33,46 @@ Item {
         return out;
     }
 
+    onFilteredItemsChanged: {
+        if (filteredItems.length === 0) currentIndex = 0;
+        else if (currentIndex >= filteredItems.length) currentIndex = filteredItems.length - 1;
+    }
+
+    onPreviewItemChanged: {
+        if (previewItem !== null) {
+            Qt.callLater(() => lightboxKeyHost.forceActiveFocus());
+        } else if (IslandState.open && IslandState.activeTab === "clip" && IslandState.navZone === "content") {
+            Qt.callLater(() => searchInput.forceActiveFocus());
+        }
+    }
+
+    Timer {
+        id: clearArmTimer
+        interval: 3000
+        repeat: false
+        onTriggered: root.clearArmed = false
+    }
+
+    function cyclePreview(delta) {
+        if (!root.previewItem) return;
+        const imgs = root.filteredItems.filter(it => it && it.isImage);
+        if (imgs.length <= 1) return;
+        let idx = -1;
+        for (let i = 0; i < imgs.length; i++) {
+            if (imgs[i].id === root.previewItem.id) { idx = i; break; }
+        }
+        const nextIdx = (idx + delta + imgs.length) % imgs.length;
+        root.previewItem = imgs[nextIdx];
+    }
+
     function handleEscape() {
         if (root.previewItem !== null) {
             root.previewItem = null;
+            return true;
+        }
+        if (root.clearArmed) {
+            root.clearArmed = false;
+            clearArmTimer.stop();
             return true;
         }
         return false;
@@ -53,9 +92,7 @@ Item {
     }
 
     function focusContent(ch) {
-        if (ch && ch.length > 0) {
-            searchInput.text += ch;
-        }
+        if (ch && ch.length > 0) searchInput.text += ch;
         searchInput.cursorPosition = searchInput.text.length;
         searchInput.forceActiveFocus();
     }
@@ -74,6 +111,8 @@ Item {
         ClipboardService.refresh();
         currentIndex = 0;
         previewItem = null;
+        clearArmed = false;
+        clearArmTimer.stop();
         focusTimer.restart();
     }
 
@@ -81,7 +120,7 @@ Item {
         id: focusTimer
         interval: 20
         onTriggered: {
-            if (IslandState.open && IslandState.activeTab === "clip" && IslandState.navZone === "content") {
+            if (IslandState.open && IslandState.activeTab === "clip" && IslandState.navZone === "content" && root.previewItem === null) {
                 searchInput.forceActiveFocus();
             }
         }
@@ -106,7 +145,7 @@ Item {
         anchors.right: parent.right
         anchors.rightMargin: 14
         height: 36
-        radius: 10
+        radius: Theme.radiusLg
         color: Theme.surfaceCard
 
         RowLayout {
@@ -132,15 +171,13 @@ Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     color: Theme.textPrimary
-                    selectionColor: "#5589b4fa"
+                    selectionColor: Theme.selectionBg
                     selectedTextColor: Theme.textPrimary
                     font.family: Theme.fontUI
                     font.pixelSize: 12
                     clip: true
 
-                    onActiveFocusChanged: {
-                        if (activeFocus) IslandState.navZone = "content";
-                    }
+                    onActiveFocusChanged: { if (activeFocus) IslandState.navZone = "content"; }
 
                     onTextChanged: {
                         root.query = text;
@@ -149,18 +186,13 @@ Item {
 
                     Keys.onEscapePressed: event => {
                         event.accepted = true;
-                        if (!root.handleEscape() && searchInput.text.length > 0) {
-                            searchInput.text = "";
-                        }
+                        if (!root.handleEscape() && searchInput.text.length > 0) searchInput.text = "";
                     }
                     Keys.onDownPressed: event => { event.accepted = true; root.moveSelection(clipGrid.cols); }
                     Keys.onUpPressed: event => {
                         event.accepted = true;
-                        if (root.currentIndex < clipGrid.cols) {
-                            IslandState.navZone = "sub";
-                        } else {
-                            root.moveSelection(-clipGrid.cols);
-                        }
+                        if (root.currentIndex < clipGrid.cols) IslandState.navZone = "sub";
+                        else root.moveSelection(-clipGrid.cols);
                     }
                     Keys.onLeftPressed: event => {
                         if (searchInput.text.length === 0) {
@@ -183,15 +215,7 @@ Item {
                     Keys.onReturnPressed: event => { event.accepted = true; root.activateIndex(root.currentIndex); }
                     Keys.onEnterPressed: event => { event.accepted = true; root.activateIndex(root.currentIndex); }
                     Keys.onPressed: event => {
-                        if (event.modifiers & Qt.AltModifier) {
-                            if (event.key === Qt.Key_1) { event.accepted = true; IslandState.switchTab("search"); }
-                            else if (event.key === Qt.Key_2) { event.accepted = true; IslandState.switchTab("agents"); }
-                            else if (event.key === Qt.Key_3) { event.accepted = true; IslandState.switchTab("chat"); }
-                            else if (event.key === Qt.Key_4) { event.accepted = true; IslandState.switchTab("system"); }
-                            else if (event.key === Qt.Key_5) { event.accepted = true; IslandState.switchTab("apps"); }
-                            else if (event.key === Qt.Key_6) { event.accepted = true; IslandState.switchTab("focus"); }
-                            else if (event.key === Qt.Key_7) { event.accepted = true; IslandState.switchTab("clip"); }
-                        } else if (event.modifiers & Qt.ControlModifier) {
+                        if (event.modifiers & Qt.ControlModifier) {
                             if (event.key === Qt.Key_J) { event.accepted = true; root.moveSelection(clipGrid.cols); }
                             else if (event.key === Qt.Key_K) { event.accepted = true; root.moveSelection(-clipGrid.cols); }
                         }
@@ -213,7 +237,7 @@ Item {
         }
     }
 
-    // 2. Filter Strip (All | Pinned | Images | Text) + Status + Clear
+    // 2. Filter Strip + 2-click Clear
     RowLayout {
         id: filterRow
         anchors.top: searchBox.bottom
@@ -223,7 +247,7 @@ Item {
         anchors.right: parent.right
         anchors.rightMargin: 14
         height: 24
-        spacing: 6
+        spacing: Theme.spaceSm
 
         Repeater {
             model: [
@@ -241,12 +265,10 @@ Item {
 
                 implicitWidth: fLbl.implicitWidth + 14
                 implicitHeight: 22
-                radius: 6
+                radius: Theme.radiusSm
                 color: fChip.navFocused
-                    ? "#2effffff"
-                    : (fChip.active
-                        ? Theme.islandPill
-                        : (fMouse.containsMouse ? Theme.glassPillHover : Theme.surfaceCard))
+                    ? Theme.alpha(Theme.textPrimary, 0.18)
+                    : (fChip.active ? Theme.islandPill : (fMouse.containsMouse ? Theme.glassPillHover : Theme.surfaceCard))
                 Behavior on color { ColorAnimation { duration: 120 } }
 
                 Rectangle {
@@ -307,16 +329,20 @@ Item {
         Rectangle {
             implicitWidth: clrTxt.implicitWidth + 12
             implicitHeight: 22
-            radius: 6
-            color: clrMouse.containsMouse ? "#35f38ba8" : Theme.surfaceCard
+            radius: Theme.radiusSm
+            color: root.clearArmed
+                ? Theme.alpha(Theme.red, 0.34)
+                : (clrMouse.containsMouse ? Theme.alpha(Theme.red, 0.21) : Theme.surfaceCard)
+            Behavior on color { ColorAnimation { duration: 110 } }
 
             Text {
                 id: clrTxt
                 anchors.centerIn: parent
-                text: "Clear"
-                color: clrMouse.containsMouse ? Theme.red : Theme.textSecondary
+                text: root.clearArmed ? "Clear all?" : "Clear"
+                color: (root.clearArmed || clrMouse.containsMouse) ? Theme.red : Theme.textSecondary
                 font.family: Theme.fontUI
                 font.pixelSize: 11
+                font.weight: root.clearArmed ? Font.Bold : Font.Normal
             }
 
             MouseArea {
@@ -324,12 +350,21 @@ Item {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: ClipboardService.clearHistory()
+                onClicked: {
+                    if (root.clearArmed) {
+                        clearArmTimer.stop();
+                        root.clearArmed = false;
+                        ClipboardService.clearHistory();
+                    } else {
+                        root.clearArmed = true;
+                        clearArmTimer.restart();
+                    }
+                }
             }
         }
     }
 
-    // 3. Nautilus-Style 5-Column Grid (Image-only & Text-only clean cards)
+    // 3. Nautilus-Style 5-Column Grid
     Item {
         anchors.top: filterRow.bottom
         anchors.topMargin: 8
@@ -365,14 +400,13 @@ Item {
                     id: clipCard
                     anchors.fill: parent
                     anchors.margins: 4
-                    radius: 10
+                    radius: Theme.radiusLg
                     clip: true
                     color: clipCell.selected
                         ? Theme.islandPill
                         : (clipCell.hovered ? Theme.glassPillHover : Theme.surfaceCard)
                     border.width: clipCell.selected ? 1 : 0
-                    border.color: clipCell.selected ? "#55ffffff" : "transparent"
-
+                    border.color: clipCell.selected ? Theme.alpha(Theme.textPrimary, 0.33) : "transparent"
                     Behavior on color { ColorAnimation { duration: 100 } }
 
                     MouseArea {
@@ -391,7 +425,7 @@ Item {
                         }
                     }
 
-                    // IMAGE CARD: pure full-bleed image only (no text label)
+                    // Cached thumbnail (each clip item has a unique thumbPath)
                     Image {
                         anchors.fill: parent
                         visible: clipCell.modelData.isImage && (clipCell.modelData.thumbPath || "").length > 0
@@ -400,7 +434,7 @@ Item {
                         sourceSize.height: 180
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
-                        cache: false
+                        cache: true
                     }
 
                     Text {
@@ -412,7 +446,6 @@ Item {
                         font.pixelSize: 24
                     }
 
-                    // TEXT CARD: pure clean wrapped text only (no extra chrome)
                     Text {
                         anchors.fill: parent
                         anchors.margins: 10
@@ -428,9 +461,7 @@ Item {
                         verticalAlignment: Text.AlignTop
                     }
 
-                    // Floating top-right micro action bar (pin always shown; View/Pin/Delete on hover)
                     Rectangle {
-                        id: cardActions
                         anchors.top: parent.top
                         anchors.right: parent.right
                         anchors.topMargin: 5
@@ -438,91 +469,44 @@ Item {
                         visible: clipCell.modelData.pinned || clipCell.hovered
                         implicitWidth: actRow.implicitWidth + 6
                         implicitHeight: 22
-                        radius: 6
-                        color: "#cc11111b"
+                        radius: Theme.radiusSm
+                        color: Theme.surfaceScrim
 
-                        HoverHandler {
-                            id: actionBarHover
-                        }
+                        HoverHandler { id: actionBarHover }
 
                         Row {
                             id: actRow
                             anchors.centerIn: parent
                             spacing: 2
 
-                            // View Image (images only, on hover)
                             Rectangle {
                                 visible: clipCell.modelData.isImage && clipCell.hovered
                                 width: 18
                                 height: 18
-                                radius: 4
-                                color: viewImgMouse.containsMouse ? "#30ffffff" : "transparent"
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "󰈈"
-                                    color: viewImgMouse.containsMouse ? Theme.accent : Theme.textSecondary
-                                    font.family: Theme.fontIcon
-                                    font.pixelSize: 11
-                                }
-
-                                MouseArea {
-                                    id: viewImgMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.previewItem = clipCell.modelData
-                                }
+                                radius: Theme.radiusXs
+                                color: viewImgMouse.containsMouse ? Theme.alpha(Theme.textPrimary, 0.19) : "transparent"
+                                Text { anchors.centerIn: parent; text: "󰈈"; color: viewImgMouse.containsMouse ? Theme.accent : Theme.textSecondary; font.family: Theme.fontIcon; font.pixelSize: 11 }
+                                MouseArea { id: viewImgMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.previewItem = clipCell.modelData }
                             }
 
-                            // Pin / Unpin (both images AND text)
                             Rectangle {
                                 visible: clipCell.modelData.pinned || clipCell.hovered
                                 width: 18
                                 height: 18
-                                radius: 4
-                                color: pinMouse.containsMouse ? "#35f9e2af" : "transparent"
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "󰐃"
-                                    color: clipCell.modelData.pinned ? Theme.yellow : Theme.textSecondary
-                                    font.family: Theme.fontIcon
-                                    font.pixelSize: 11
-                                }
-
-                                MouseArea {
-                                    id: pinMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: ClipboardService.togglePin(clipCell.modelData)
-                                }
+                                radius: Theme.radiusXs
+                                color: pinMouse.containsMouse ? Theme.alpha(Theme.yellow, 0.21) : "transparent"
+                                Text { anchors.centerIn: parent; text: "󰐃"; color: clipCell.modelData.pinned ? Theme.yellow : Theme.textSecondary; font.family: Theme.fontIcon; font.pixelSize: 11 }
+                                MouseArea { id: pinMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: ClipboardService.togglePin(clipCell.modelData) }
                             }
 
-                            // Delete (on hover)
                             Rectangle {
                                 visible: clipCell.hovered
                                 width: 18
                                 height: 18
-                                radius: 4
-                                color: delMouse.containsMouse ? "#35f38ba8" : "transparent"
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "×"
-                                    color: delMouse.containsMouse ? Theme.red : Theme.textSecondary
-                                    font.family: Theme.fontUI
-                                    font.pixelSize: 12
-                                }
-
-                                MouseArea {
-                                    id: delMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: ClipboardService.deleteItem(clipCell.modelData)
-                                }
+                                radius: Theme.radiusXs
+                                color: delMouse.containsMouse ? Theme.alpha(Theme.red, 0.21) : "transparent"
+                                Text { anchors.centerIn: parent; text: "×"; color: delMouse.containsMouse ? Theme.red : Theme.textSecondary; font.family: Theme.fontUI; font.pixelSize: 12 }
+                                MouseArea { id: delMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: ClipboardService.deleteItem(clipCell.modelData) }
                             }
                         }
                     }
@@ -546,19 +530,47 @@ Item {
         }
     }
 
-    // 4. Inline Image-Only Lightbox Preview Overlay
+    // 4. Inline Image-Only Lightbox Preview Overlay with keyboard shortcuts
     Rectangle {
         id: imgLightbox
         anchors.fill: parent
         anchors.margins: 8
         radius: 13
-        color: "#ea0b0b12"
+        color: Theme.surfaceOverlay
         opacity: root.previewItem !== null ? 1.0 : 0.0
         visible: opacity > 0.01
         enabled: root.previewItem !== null
+        Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
-        Behavior on opacity {
-            NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+        Item {
+            id: lightboxKeyHost
+            focus: root.previewItem !== null
+            Keys.onPressed: event => {
+                if (!root.previewItem) return;
+                if (event.key === Qt.Key_Escape) {
+                    event.accepted = true;
+                    root.previewItem = null;
+                } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    event.accepted = true;
+                    ClipboardService.copyItem(root.previewItem);
+                    root.previewItem = null;
+                    IslandState.close();
+                } else if (event.key === Qt.Key_P) {
+                    event.accepted = true;
+                    ClipboardService.togglePin(root.previewItem);
+                    root.previewItem = null;
+                } else if (event.key === Qt.Key_Delete) {
+                    event.accepted = true;
+                    ClipboardService.deleteItem(root.previewItem);
+                    root.previewItem = null;
+                } else if (event.key === Qt.Key_Left) {
+                    event.accepted = true;
+                    root.cyclePreview(-1);
+                } else if (event.key === Qt.Key_Right) {
+                    event.accepted = true;
+                    root.cyclePreview(1);
+                }
+            }
         }
 
         MouseArea {
@@ -577,23 +589,19 @@ Item {
             sourceSize.height: 600
             fillMode: Image.PreserveAspectFit
             asynchronous: true
-            cache: false
+            cache: true
         }
 
-        // Floating Bottom Pill Toolbar
         Rectangle {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 14
             anchors.horizontalCenter: parent.horizontalCenter
             implicitWidth: lbBar.implicitWidth + 16
             implicitHeight: 34
-            radius: 10
-            color: "#f2181825"
+            radius: Theme.radiusLg
+            color: Theme.glassPanel
 
-            MouseArea {
-                anchors.fill: parent
-                onClicked: mouse => mouse.accepted = true
-            }
+            MouseArea { anchors.fill: parent; onClicked: mouse => mouse.accepted = true }
 
             RowLayout {
                 id: lbBar
@@ -605,25 +613,10 @@ Item {
                     implicitHeight: 24
                     radius: 7
                     color: lbCopyMouse.containsMouse ? Theme.islandPillHover : Theme.islandPill
-                    Text {
-                        id: lbCopyTxt
-                        anchors.centerIn: parent
-                        text: "Copy"
-                        color: Theme.accent
-                        font.family: Theme.fontUI
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
-                    }
+                    Text { id: lbCopyTxt; anchors.centerIn: parent; text: "Copy"; color: Theme.accent; font.family: Theme.fontUI; font.pixelSize: 11; font.weight: Font.DemiBold }
                     MouseArea {
-                        id: lbCopyMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (root.previewItem) ClipboardService.copyItem(root.previewItem);
-                            root.previewItem = null;
-                            IslandState.close();
-                        }
+                        id: lbCopyMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: { if (root.previewItem) ClipboardService.copyItem(root.previewItem); root.previewItem = null; IslandState.close(); }
                     }
                 }
 
@@ -631,27 +624,16 @@ Item {
                     implicitWidth: lbPinTxt.implicitWidth + 16
                     implicitHeight: 24
                     radius: 7
-                    color: lbPinMouse.containsMouse ? "#35f9e2af" : Theme.surfaceCard
+                    color: lbPinMouse.containsMouse ? Theme.alpha(Theme.yellow, 0.21) : Theme.surfaceCard
                     Text {
-                        id: lbPinTxt
-                        anchors.centerIn: parent
+                        id: lbPinTxt; anchors.centerIn: parent
                         text: (root.previewItem && root.previewItem.pinned) ? "Unpin" : "Pin"
                         color: (root.previewItem && root.previewItem.pinned) ? Theme.yellow : Theme.textPrimary
-                        font.family: Theme.fontUI
-                        font.pixelSize: 11
-                        font.weight: Font.Medium
+                        font.family: Theme.fontUI; font.pixelSize: 11; font.weight: Font.Medium
                     }
                     MouseArea {
-                        id: lbPinMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (root.previewItem) {
-                                ClipboardService.togglePin(root.previewItem);
-                                root.previewItem = null;
-                            }
-                        }
+                        id: lbPinMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: { if (root.previewItem) { ClipboardService.togglePin(root.previewItem); root.previewItem = null; } }
                     }
                 }
 
@@ -659,26 +641,11 @@ Item {
                     implicitWidth: lbDelTxt.implicitWidth + 16
                     implicitHeight: 24
                     radius: 7
-                    color: lbDelMouse.containsMouse ? "#45f38ba8" : Theme.surfaceCard
-                    Text {
-                        id: lbDelTxt
-                        anchors.centerIn: parent
-                        text: "Delete"
-                        color: lbDelMouse.containsMouse ? Theme.red : Theme.textSecondary
-                        font.family: Theme.fontUI
-                        font.pixelSize: 11
-                    }
+                    color: lbDelMouse.containsMouse ? Theme.alpha(Theme.red, 0.27) : Theme.surfaceCard
+                    Text { id: lbDelTxt; anchors.centerIn: parent; text: "Delete"; color: lbDelMouse.containsMouse ? Theme.red : Theme.textSecondary; font.family: Theme.fontUI; font.pixelSize: 11 }
                     MouseArea {
-                        id: lbDelMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (root.previewItem) {
-                                ClipboardService.deleteItem(root.previewItem);
-                                root.previewItem = null;
-                            }
-                        }
+                        id: lbDelMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: { if (root.previewItem) { ClipboardService.deleteItem(root.previewItem); root.previewItem = null; } }
                     }
                 }
 
@@ -687,21 +654,8 @@ Item {
                     implicitHeight: 24
                     radius: 7
                     color: lbClsMouse.containsMouse ? Theme.glassPillHover : "transparent"
-                    Text {
-                        id: lbClsTxt
-                        anchors.centerIn: parent
-                        text: "Close"
-                        color: Theme.textMuted
-                        font.family: Theme.fontUI
-                        font.pixelSize: 11
-                    }
-                    MouseArea {
-                        id: lbClsMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.previewItem = null
-                    }
+                    Text { id: lbClsTxt; anchors.centerIn: parent; text: "Close"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 11 }
+                    MouseArea { id: lbClsMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.previewItem = null }
                 }
             }
         }
