@@ -42,6 +42,7 @@ pub enum ApprovalWaiter {
         rpc_id: Value,
         options: Vec<AcpPermissionOption>,
     },
+    LocalConfirm(std::sync::mpsc::SyncSender<bool>),
 }
 
 /// Persistent warm ACP worker handle kept per active NOVA session.

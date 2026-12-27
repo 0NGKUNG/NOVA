@@ -1,0 +1,849 @@
+use super::hypr::{find_target_window, is_safe_hypr_address, run_hypr_dispatch, run_hypr_json};
+use super::schema::{LiveFunctionCall, LiveToolOutcome};
+use crate::fs_utils::nova_data_dir;
+use crate::state::AppCore;
+use chrono::Utc;
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const MAX_ACTIONS_PER_MINUTE: usize = 25;
+const MAX_TYPE_TEXT_CHARS: usize = 500;
+const APPROVAL_TIMEOUT_SECS: u64 = 45;
+const AUDIT_FILE_NAME: &str = "computer_use_audit.jsonl";
+
+struct ComputerUseGuard {
+    armed: bool,
+    recent_timestamps: VecDeque<Instant>,
+}
+
+impl Default for ComputerUseGuard {
+    fn default() -> Self {
+        Self {
+            armed: true,
+            recent_timestamps: VecDeque::new(),
+        }
+    }
+}
+
+fn guard_state() -> &'static Mutex<ComputerUseGuard> {
+    static STATE: OnceLock<Mutex<ComputerUseGuard>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(ComputerUseGuard::default()))
+}
+
+fn ok_outcome(response: Value, summary: String) -> LiveToolOutcome {
+    LiveToolOutcome {
+        response,
+        post_action: None,
+        summary,
+        inline_image: None,
+    }
+}
+
+fn err_outcome(error: String, summary: String) -> LiveToolOutcome {
+    LiveToolOutcome {
+        response: json!({ "ok": false, "error": error }),
+        post_action: None,
+        summary,
+        inline_image: None,
+    }
+}
+
+pub fn is_computer_use_armed() -> bool {
+    guard_state().lock().map(|g| g.armed).unwrap_or(false)
+}
+
+pub fn set_computer_use_armed(armed: bool, core: Option<&AppCore>) -> usize {
+    if let Ok(mut g) = guard_state().lock() {
+        g.armed = armed;
+    }
+    if !armed {
+        if let Some(c) = core {
+            return c.cancel_local_approvals();
+        }
+    }
+    0
+}
+
+fn check_and_record_rate_limit() -> Result<usize, String> {
+    let mut g = guard_state()
+        .lock()
+        .map_err(|_| "Computer Use guard mutex poisoned.".to_string())?;
+    let now = Instant::now();
+    let window = Duration::from_secs(60);
+    while g
+        .recent_timestamps
+        .front()
+        .is_some_and(|t| now.duration_since(*t) > window)
+    {
+        g.recent_timestamps.pop_front();
+    }
+    if g.recent_timestamps.len() >= MAX_ACTIONS_PER_MINUTE {
+        return Err(format!(
+            "Rate limit reached ({MAX_ACTIONS_PER_MINUTE} computer-use actions/minute). Wait briefly or pause."
+        ));
+    }
+    g.recent_timestamps.push_back(now);
+    Ok(MAX_ACTIONS_PER_MINUTE - g.recent_timestamps.len())
+}
+
+fn rate_limit_remaining() -> usize {
+    let Ok(mut g) = guard_state().lock() else {
+        return 0;
+    };
+    let now = Instant::now();
+    let window = Duration::from_secs(60);
+    while g
+        .recent_timestamps
+        .front()
+        .is_some_and(|t| now.duration_since(*t) > window)
+    {
+        g.recent_timestamps.pop_front();
+    }
+    MAX_ACTIONS_PER_MINUTE.saturating_sub(g.recent_timestamps.len())
+}
+
+fn command_exists(bin: &str) -> bool {
+    Command::new("which")
+        .arg(bin)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn current_uid_from_proc() -> Option<String> {
+    let status = fs::read_to_string("/proc/self/status").ok()?;
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("Uid:") {
+            return rest.split_whitespace().next().map(str::to_string);
+        }
+    }
+    None
+}
+
+fn ydotoold_socket_path() -> Option<PathBuf> {
+    if let Some(custom) = std::env::var_os("YDOTOOL_SOCKET").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(custom));
+    }
+    let uid = current_uid_from_proc()?;
+    Some(PathBuf::from(format!("/run/user/{uid}/.ydotool_socket")))
+}
+
+fn ydotoold_socket_available() -> bool {
+    ydotoold_socket_path().map(|p| p.exists()).unwrap_or(false)
+}
+
+fn audit_log_path() -> PathBuf {
+    nova_data_dir().join(AUDIT_FILE_NAME)
+}
+
+fn append_audit_entry(action: &str, target_class: &str, approved: bool, ok: bool, summary: &str) {
+    let path = audit_log_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let entry = json!({
+        "ts": Utc::now().to_rfc3339(),
+        "action": action,
+        "targetClass": target_class,
+        "approved": approved,
+        "ok": ok,
+        "summary": summary,
+    });
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{entry}");
+    }
+}
+
+fn read_recent_audit(limit: usize) -> Vec<Value> {
+    let path = audit_log_path();
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    raw.lines()
+        .rev()
+        .take(limit)
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .collect()
+}
+
+pub fn computer_use_status_json() -> Value {
+    json!({
+        "ok": true,
+        "armed": is_computer_use_armed(),
+        "rateLimitMaxPerMin": MAX_ACTIONS_PER_MINUTE,
+        "rateLimitRemaining": rate_limit_remaining(),
+        "backends": {
+            "hyprctl": command_exists("hyprctl"),
+            "wtype": command_exists("wtype"),
+            "ydotool": command_exists("ydotool"),
+            "ydotooldSocket": ydotoold_socket_available(),
+        },
+        "recentAudit": read_recent_audit(8),
+    })
+}
+
+pub fn is_blocked_window_target(class: &str, title: &str) -> bool {
+    let cls_l = class.trim().to_ascii_lowercase();
+    let title_l = title.trim().to_ascii_lowercase();
+    const BLOCKED_CLASSES: &[&str] = &[
+        "polkit",
+        "pinentry",
+        "hyprlock",
+        "gcr-prompter",
+        "ssh-askpass",
+        "kwallet",
+        "keepass",
+        "bitwarden",
+        "1password",
+        "seahorse",
+    ];
+    const BLOCKED_TITLES: &[&str] = &[
+        "password",
+        "passphrase",
+        "authentication required",
+        "authenticate",
+        "unlock keyring",
+        "sudo",
+    ];
+    BLOCKED_CLASSES.iter().any(|b| cls_l.contains(b))
+        || BLOCKED_TITLES.iter().any(|b| title_l.contains(b))
+}
+
+pub fn is_terminal_window(class: &str) -> bool {
+    let cls_l = class.trim().to_ascii_lowercase();
+    const TERMINALS: &[&str] = &[
+        "kitty",
+        "alacritty",
+        "foot",
+        "wezterm",
+        "konsole",
+        "gnome-terminal",
+        "xterm",
+    ];
+    TERMINALS.iter().any(|t| cls_l.contains(t))
+}
+
+fn normalize_mods(raw: Option<&str>) -> Result<String, String> {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(String::new());
+    };
+    let mut parts = Vec::new();
+    for tok in s.split(|c: char| c.is_whitespace() || c == '+') {
+        let t = tok.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let norm = match t.to_ascii_uppercase().as_str() {
+            "CTRL" | "CONTROL" => "CTRL",
+            "SHIFT" => "SHIFT",
+            "ALT" | "META" => "ALT",
+            "SUPER" | "WIN" | "LOGO" => "SUPER",
+            other => {
+                return Err(format!(
+                    "Invalid modifier '{other}'. Use CTRL, SHIFT, ALT, or SUPER."
+                ));
+            }
+        };
+        if !parts.contains(&norm) {
+            parts.push(norm);
+        }
+    }
+    Ok(parts.join(" "))
+}
+
+pub fn classify_computer_use_risk(
+    action: &str,
+    mods: Option<&str>,
+    key: Option<&str>,
+    target_class: &str,
+) -> (&'static str, bool, String) {
+    if is_terminal_window(target_class) && action != "move_cursor" {
+        return (
+            "high",
+            true,
+            format!("Input targets interactive terminal '{target_class}'"),
+        );
+    }
+    match action {
+        "move_cursor" | "scroll" => ("low", false, "Pointer movement/scroll".to_string()),
+        "hotkey" => {
+            let norm_mods = normalize_mods(mods).unwrap_or_default();
+            let k = key.unwrap_or("").trim();
+            let k_low = k.to_ascii_lowercase();
+            let safe_unmod = norm_mods.is_empty()
+                && matches!(
+                    k_low.as_str(),
+                    "tab"
+                        | "escape"
+                        | "left"
+                        | "right"
+                        | "up"
+                        | "down"
+                        | "page_up"
+                        | "page_down"
+                        | "home"
+                        | "end"
+                        | "space"
+                        | "f5"
+                );
+            let safe_ctrl = norm_mods == "CTRL" && matches!(k_low.as_str(), "c" | "f" | "l" | "a");
+            let safe_alt = norm_mods == "ALT" && matches!(k_low.as_str(), "left" | "right");
+            if safe_unmod || safe_ctrl || safe_alt {
+                ("low", false, "Safe navigation shortcut".to_string())
+            } else {
+                (
+                    "medium",
+                    true,
+                    "Confirm keyboard shortcut before sending".to_string(),
+                )
+            }
+        }
+        "type_text" => (
+            "medium",
+            true,
+            "Confirm typing text into active window".to_string(),
+        ),
+        "click" | "double_click" | "right_click" | "middle_click" => {
+            ("medium", true, "Confirm mouse click action".to_string())
+        }
+        _ => ("high", true, "Confirm computer-use action".to_string()),
+    }
+}
+
+pub fn build_computer_use_hotkey_lua(
+    mods: Option<&str>,
+    key: &str,
+    address: Option<&str>,
+) -> Result<String, String> {
+    let norm_mods = normalize_mods(mods)?;
+    let clean_key = key.trim();
+    if clean_key.is_empty()
+        || clean_key.len() > 24
+        || !clean_key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return Err(format!("Invalid key name '{clean_key}'."));
+    }
+    if let Some(addr) = address {
+        if !is_safe_hypr_address(addr) {
+            return Err("Invalid Hyprland window address.".to_string());
+        }
+        Ok(format!(
+            "hl.dsp.send_shortcut({{ mods = \"{norm_mods}\", key = \"{clean_key}\", window = \"address:{addr}\" }})"
+        ))
+    } else {
+        Ok(format!(
+            "hl.dsp.send_shortcut({{ mods = \"{norm_mods}\", key = \"{clean_key}\" }})"
+        ))
+    }
+}
+
+pub fn build_cursor_move_lua(x: i64, y: i64) -> Result<String, String> {
+    if !(-10_000..=20_000).contains(&x) || !(-10_000..=20_000).contains(&y) {
+        return Err("Cursor coordinates are out of safe bounds (-10000..20000).".to_string());
+    }
+    Ok(format!("hl.dsp.cursor.move({{ x = {x}, y = {y} }})"))
+}
+
+pub fn build_ydotool_click_args(action: &str) -> Result<Vec<String>, String> {
+    match action {
+        "click" => Ok(vec!["click".to_string(), "0xC0".to_string()]),
+        "double_click" => Ok(vec![
+            "click".to_string(),
+            "--repeat".to_string(),
+            "2".to_string(),
+            "--next-delay".to_string(),
+            "50".to_string(),
+            "0xC0".to_string(),
+        ]),
+        "right_click" => Ok(vec!["click".to_string(), "0xC1".to_string()]),
+        "middle_click" => Ok(vec!["click".to_string(), "0xC2".to_string()]),
+        other => Err(format!("Unknown click action '{other}'.")),
+    }
+}
+
+pub fn build_ydotool_scroll_args(dx: i64, dy: i64) -> Result<Vec<String>, String> {
+    if dx == 0 && dy == 0 {
+        return Err("Provide non-zero dx or dy for scroll.".to_string());
+    }
+    if !(-30..=30).contains(&dx) || !(-30..=30).contains(&dy) {
+        return Err("Scroll delta must be between -30 and 30.".to_string());
+    }
+    Ok(vec![
+        "mousemove".to_string(),
+        "--wheel".to_string(),
+        "--".to_string(),
+        dx.to_string(),
+        dy.to_string(),
+    ])
+}
+
+fn run_ydotool(args: &[String]) -> Result<(), String> {
+    if !command_exists("ydotool") {
+        return Err("ydotool is not installed (sudo pacman -S ydotool).".to_string());
+    }
+    if !ydotoold_socket_available() {
+        return Err(
+            "ydotoold is not running. Start it with: systemctl --user enable --now ydotool.service"
+                .to_string(),
+        );
+    }
+    let out = Command::new("ydotool")
+        .args(args)
+        .output()
+        .map_err(|e| format!("Failed running ydotool: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        Err(if stderr.is_empty() {
+            "ydotool command failed.".to_string()
+        } else {
+            stderr
+        })
+    }
+}
+
+fn run_type_text(
+    text: &str,
+    target_class: &str,
+    addr: Option<&str>,
+) -> Result<&'static str, String> {
+    if command_exists("wtype") {
+        let out = Command::new("wtype")
+            .arg("--")
+            .arg(text)
+            .output()
+            .map_err(|e| format!("Failed running wtype: {e}"))?;
+        if out.status.success() {
+            return Ok("wtype");
+        }
+    }
+    // Fallback: wl-copy + paste shortcut
+    let mut copy_child = Command::new("wl-copy")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("wtype unavailable and wl-copy failed: {e}"))?;
+    if let Some(mut stdin) = copy_child.stdin.take() {
+        let _ = stdin.write_all(text.as_bytes());
+    }
+    let status = copy_child
+        .wait()
+        .map_err(|e| format!("wl-copy wait failed: {e}"))?;
+    if !status.success() {
+        return Err("wl-copy failed while pasting text.".to_string());
+    }
+    let mods = if is_terminal_window(target_class) {
+        "CTRL SHIFT"
+    } else {
+        "CTRL"
+    };
+    let expr = build_computer_use_hotkey_lua(Some(mods), "v", addr)?;
+    run_hypr_dispatch(&expr)?;
+    Ok("wl-copy+paste")
+}
+
+fn inspect_target_window(args: &Value) -> Result<(Option<String>, String, String), String> {
+    if let Some(addr) = args
+        .get("address")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if !is_safe_hypr_address(addr) {
+            return Err("Invalid Hyprland window address.".to_string());
+        }
+        let clients = run_hypr_json(&["clients", "-j"])?;
+        if let Some(win) = clients.as_array().and_then(|arr| {
+            arr.iter()
+                .find(|c| c.get("address").and_then(Value::as_str) == Some(addr))
+        }) {
+            let cls = win
+                .get("class")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let title = win
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            return Ok((Some(addr.to_string()), cls, title));
+        }
+        return Ok((Some(addr.to_string()), String::new(), String::new()));
+    }
+    if let Some(app) = args
+        .get("app")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let target = find_target_window(Some(app), None)?;
+        if let Some((addr, label)) = target {
+            let clients = run_hypr_json(&["clients", "-j"])?;
+            let (cls, title) = clients
+                .as_array()
+                .and_then(|arr| {
+                    arr.iter()
+                        .find(|c| c.get("address").and_then(Value::as_str) == Some(&addr))
+                })
+                .map(|w| {
+                    (
+                        w.get("class")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        w.get("title")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                    )
+                })
+                .unwrap_or((label, String::new()));
+            return Ok((Some(addr), cls, title));
+        }
+    }
+    if let Ok(active) = run_hypr_json(&["activewindow", "-j"]) {
+        let addr = active
+            .get("address")
+            .and_then(Value::as_str)
+            .filter(|a| is_safe_hypr_address(a))
+            .map(str::to_string);
+        let cls = active
+            .get("class")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let title = active
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        return Ok((addr, cls, title));
+    }
+    Ok((None, String::new(), String::new()))
+}
+
+fn preview_for_approval(text: &str) -> String {
+    let clean: String = text
+        .chars()
+        .take(48)
+        .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+        .collect();
+    if text.chars().count() > 48 {
+        format!("{clean}…")
+    } else {
+        clean
+    }
+}
+
+pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> LiveToolOutcome {
+    let action = call
+        .args
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+
+    match action.as_str() {
+        "status" => {
+            let st = computer_use_status_json();
+            let armed = st["armed"].as_bool().unwrap_or(false);
+            return ok_outcome(
+                st,
+                if armed {
+                    "Computer Use: armed".to_string()
+                } else {
+                    "Computer Use: paused".to_string()
+                },
+            );
+        }
+        "pause" => {
+            let cancelled = set_computer_use_armed(false, Some(core));
+            append_audit_entry("pause", "", false, true, "Kill switch activated");
+            return ok_outcome(
+                json!({ "ok": true, "armed": false, "cancelledApprovals": cancelled }),
+                "Computer Use paused".to_string(),
+            );
+        }
+        "resume" => {
+            set_computer_use_armed(true, None);
+            append_audit_entry("resume", "", false, true, "Resumed");
+            return ok_outcome(
+                json!({ "ok": true, "armed": true }),
+                "Computer Use resumed".to_string(),
+            );
+        }
+        "move_cursor" | "click" | "double_click" | "right_click" | "middle_click" | "scroll"
+        | "hotkey" | "type_text" => {}
+        other => {
+            let msg = format!(
+                "Unknown computer_use action '{other}'. Use status, pause, resume, move_cursor, click, double_click, right_click, middle_click, scroll, hotkey, or type_text."
+            );
+            return err_outcome(msg.clone(), msg);
+        }
+    }
+
+    if !is_computer_use_armed() {
+        let msg = "Computer Use is paused. Resume it first with computer_use(action='resume')."
+            .to_string();
+        return err_outcome(msg.clone(), msg);
+    }
+
+    let (target_addr, target_class, target_title) = match inspect_target_window(&call.args) {
+        Ok(res) => res,
+        Err(e) => return err_outcome(e.clone(), e),
+    };
+
+    if is_blocked_window_target(&target_class, &target_title) {
+        let msg = format!("Blocked computer-use input on sensitive window '{target_class}'.");
+        append_audit_entry(&action, &target_class, false, false, "blocked-sensitive");
+        return err_outcome(msg.clone(), msg);
+    }
+
+    let mods_arg = call.args.get("mods").and_then(Value::as_str);
+    let key_arg = call.args.get("key").and_then(Value::as_str);
+
+    // Pre-validate action arguments before requesting user approval or counting rate limit.
+    let approval_cmd_label = match action.as_str() {
+        "move_cursor" => {
+            let (Some(x), Some(y)) = (
+                call.args.get("x").and_then(Value::as_i64),
+                call.args.get("y").and_then(Value::as_i64),
+            ) else {
+                let msg = "Provide integer x and y coordinates for move_cursor.".to_string();
+                return err_outcome(msg.clone(), msg);
+            };
+            if let Err(e) = build_cursor_move_lua(x, y) {
+                return err_outcome(e.clone(), e);
+            }
+            format!("move_cursor ({x}, {y})")
+        }
+        "click" | "double_click" | "right_click" | "middle_click" => {
+            if let (Some(x), Some(y)) = (
+                call.args.get("x").and_then(Value::as_i64),
+                call.args.get("y").and_then(Value::as_i64),
+            ) {
+                if let Err(e) = build_cursor_move_lua(x, y) {
+                    return err_outcome(e.clone(), e);
+                }
+                format!("{action} ({x}, {y}) in {target_class}")
+            } else {
+                format!("{action} at cursor in {target_class}")
+            }
+        }
+        "scroll" => {
+            let dx = call.args.get("dx").and_then(Value::as_i64).unwrap_or(0);
+            let dy = call.args.get("dy").and_then(Value::as_i64).unwrap_or(0);
+            if let Err(e) = build_ydotool_scroll_args(dx, dy) {
+                return err_outcome(e.clone(), e);
+            }
+            format!("scroll ({dx}, {dy})")
+        }
+        "hotkey" => {
+            let k = key_arg.unwrap_or("");
+            if let Err(e) = build_computer_use_hotkey_lua(mods_arg, k, target_addr.as_deref()) {
+                return err_outcome(e.clone(), e);
+            }
+            let norm_m = normalize_mods(mods_arg).unwrap_or_default();
+            if norm_m.is_empty() {
+                format!("hotkey {k} in {target_class}")
+            } else {
+                format!("hotkey {norm_m}+{k} in {target_class}")
+            }
+        }
+        "type_text" => {
+            let text = call.args.get("text").and_then(Value::as_str).unwrap_or("");
+            if text.is_empty() {
+                let msg = "Text cannot be empty for type_text.".to_string();
+                return err_outcome(msg.clone(), msg);
+            }
+            if text.chars().count() > MAX_TYPE_TEXT_CHARS {
+                let msg = format!("type_text exceeds {MAX_TYPE_TEXT_CHARS} character limit.");
+                return err_outcome(msg.clone(), msg);
+            }
+            if text.chars().any(|c| c == '\0' || c == '\x1b') {
+                let msg = "type_text rejects NUL and ESC control bytes.".to_string();
+                return err_outcome(msg.clone(), msg);
+            }
+            format!(
+                "type ({} chars) into {target_class}: \"{}\"",
+                text.chars().count(),
+                preview_for_approval(text)
+            )
+        }
+        _ => unreachable!(),
+    };
+
+    if let Err(e) = check_and_record_rate_limit() {
+        append_audit_entry(&action, &target_class, false, false, "rate-limited");
+        return err_outcome(e.clone(), e);
+    }
+
+    let (risk_level, needs_approval, reason) =
+        classify_computer_use_risk(&action, mods_arg, key_arg, &target_class);
+    let mut approved = !needs_approval;
+    if needs_approval {
+        let label = if target_class.is_empty() {
+            "Desktop"
+        } else {
+            &target_class
+        };
+        match core.request_local_approval(
+            &format!("computer_use:{action}"),
+            Some(approval_cmd_label.clone()),
+            label,
+            risk_level,
+            &reason,
+            Duration::from_secs(APPROVAL_TIMEOUT_SECS),
+        ) {
+            Ok(true) => approved = true,
+            Ok(false) => {
+                append_audit_entry(&action, &target_class, false, false, "user-denied");
+                return err_outcome(
+                    "Action denied by user in NOVA notch.".to_string(),
+                    "Action denied".to_string(),
+                );
+            }
+            Err(e) => {
+                append_audit_entry(&action, &target_class, false, false, "approval-timeout");
+                return err_outcome(e.clone(), e);
+            }
+        }
+    }
+
+    // Focus explicit target window if requested before pointer/typing actions.
+    if matches!(
+        action.as_str(),
+        "click" | "double_click" | "right_click" | "middle_click" | "scroll" | "type_text"
+    ) && (call
+        .args
+        .get("address")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty())
+        || call
+            .args
+            .get("app")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty()))
+    {
+        if let Some(ref addr) = target_addr {
+            let _ = run_hypr_dispatch(&format!("hl.dsp.focus({{ window = \"address:{addr}\" }})"));
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    let exec_res: Result<(Value, String), String> = match action.as_str() {
+        "move_cursor" => {
+            let x = call.args["x"].as_i64().unwrap_or(0);
+            let y = call.args["y"].as_i64().unwrap_or(0);
+            build_cursor_move_lua(x, y)
+                .and_then(|expr| run_hypr_dispatch(&expr))
+                .map(|_| {
+                    (
+                        json!({ "ok": true, "action": "move_cursor", "x": x, "y": y }),
+                        format!("Moved cursor to ({x}, {y})"),
+                    )
+                })
+        }
+        "click" | "double_click" | "right_click" | "middle_click" => {
+            let maybe_move = if let (Some(x), Some(y)) = (
+                call.args.get("x").and_then(Value::as_i64),
+                call.args.get("y").and_then(Value::as_i64),
+            ) {
+                build_cursor_move_lua(x, y).and_then(|expr| {
+                    run_hypr_dispatch(&expr)?;
+                    std::thread::sleep(Duration::from_millis(25));
+                    Ok(())
+                })
+            } else {
+                Ok(())
+            };
+            maybe_move
+                .and_then(|_| build_ydotool_click_args(&action))
+                .and_then(|args_vec| run_ydotool(&args_vec))
+                .map(|_| {
+                    (
+                        json!({ "ok": true, "action": action, "window": target_class }),
+                        format!("{action} ({target_class})"),
+                    )
+                })
+        }
+        "scroll" => {
+            let dx = call.args.get("dx").and_then(Value::as_i64).unwrap_or(0);
+            let dy = call.args.get("dy").and_then(Value::as_i64).unwrap_or(0);
+            let maybe_move = if let (Some(x), Some(y)) = (
+                call.args.get("x").and_then(Value::as_i64),
+                call.args.get("y").and_then(Value::as_i64),
+            ) {
+                build_cursor_move_lua(x, y).and_then(|expr| {
+                    run_hypr_dispatch(&expr)?;
+                    std::thread::sleep(Duration::from_millis(25));
+                    Ok(())
+                })
+            } else {
+                Ok(())
+            };
+            maybe_move
+                .and_then(|_| build_ydotool_scroll_args(dx, dy))
+                .and_then(|args_vec| run_ydotool(&args_vec))
+                .map(|_| {
+                    (
+                        json!({ "ok": true, "action": "scroll", "dx": dx, "dy": dy }),
+                        format!("Scrolled ({dx}, {dy})"),
+                    )
+                })
+        }
+        "hotkey" => {
+            let k = key_arg.unwrap_or("");
+            build_computer_use_hotkey_lua(mods_arg, k, target_addr.as_deref())
+                .and_then(|expr| run_hypr_dispatch(&expr))
+                .map(|_| {
+                    (
+                        json!({ "ok": true, "action": "hotkey", "window": target_class }),
+                        approval_cmd_label.clone(),
+                    )
+                })
+        }
+        "type_text" => {
+            let text = call.args.get("text").and_then(Value::as_str).unwrap_or("");
+            let char_count = text.chars().count();
+            run_type_text(text, &target_class, target_addr.as_deref()).map(|backend| {
+                (
+                    json!({ "ok": true, "action": "type_text", "chars": char_count, "backend": backend, "window": target_class }),
+                    format!("Typed {char_count} char(s) via {backend}"),
+                )
+            })
+        }
+        _ => unreachable!(),
+    };
+
+    match exec_res {
+        Ok((resp, summary)) => {
+            // Never log raw typed text into audit log
+            let audit_summary = if action == "type_text" {
+                summary.clone()
+            } else {
+                approval_cmd_label
+            };
+            append_audit_entry(&action, &target_class, approved, true, &audit_summary);
+            ok_outcome(resp, summary)
+        }
+        Err(e) => {
+            append_audit_entry(&action, &target_class, approved, false, &e);
+            err_outcome(e.clone(), e)
+        }
+    }
+}

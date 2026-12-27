@@ -1,4 +1,5 @@
 mod apps;
+mod computer_use;
 mod files;
 mod hypr;
 mod notch;
@@ -11,6 +12,12 @@ mod system;
 pub use apps::{
     build_playerctl_seek_args, build_zen_shortcut_lua, decompress_mozlz4,
     extract_zen_tabs_from_session, parse_playerctl_metadata,
+};
+#[allow(unused_imports)]
+pub use computer_use::{
+    build_computer_use_hotkey_lua, build_cursor_move_lua, build_ydotool_click_args,
+    build_ydotool_scroll_args, classify_computer_use_risk, computer_use_status_json,
+    is_blocked_window_target, is_computer_use_armed, set_computer_use_armed,
 };
 #[allow(unused_imports)]
 pub use files::{is_safe_note_filename, is_sensitive_path};
@@ -79,6 +86,7 @@ pub fn execute_live_tool(core: &crate::state::AppCore, call: &LiveFunctionCall) 
         "see_screen" => screen::exec_see_screen(call),
         "desktop_files" | "voice_notes" => files::exec_files_tool(call),
         "zen_browser" | "dev_apps" => apps::exec_apps_tool(call),
+        "computer_use" => computer_use::exec_computer_use(core, call),
         "start_recording" | "remember_fact" | "forget_memory" | "set_volume" | "open_app"
         | "open_url" | "open_agy_terminal" | "send_agy_prompt" | "media_control"
         | "stop_session" => system::exec_system_tool(core, call),

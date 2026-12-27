@@ -764,3 +764,122 @@ fn app_integrations_phase2_helpers_and_safety() {
     assert!(build_playerctl_seek_args(Some(10), None, Some("mpv; rm")).is_err());
     assert!(build_playerctl_seek_args(Some(0), None, None).is_err());
 }
+
+#[test]
+fn computer_use_phase3_safety_builders_and_approval_gate() {
+    // Hard-blocked password/auth windows
+    assert!(is_blocked_window_target(
+        "polkit-kde-authentication-agent-1",
+        "Authenticate"
+    ));
+    assert!(is_blocked_window_target("pinentry-gtk", "Passphrase"));
+    assert!(is_blocked_window_target("hyprlock", ""));
+    assert!(is_blocked_window_target("Bitwarden", "Vault"));
+    assert!(is_blocked_window_target("zen", "Unlock Keyring"));
+    assert!(!is_blocked_window_target("zen", "GitHub - NOVA"));
+    assert!(!is_blocked_window_target(
+        "com.github.flxzt.rnote",
+        "Lecture 4"
+    ));
+    assert!(!is_blocked_window_target("kitty", "nvim"));
+
+    // Risk classification
+    assert!(!classify_computer_use_risk("move_cursor", None, None, "zen").1);
+    assert!(!classify_computer_use_risk("scroll", None, None, "zen").1);
+    assert!(!classify_computer_use_risk("hotkey", None, Some("Tab"), "zen").1);
+    assert!(!classify_computer_use_risk("hotkey", Some("CTRL"), Some("f"), "zen").1);
+    assert!(!classify_computer_use_risk("hotkey", Some("ALT"), Some("Left"), "zen").1);
+    assert!(classify_computer_use_risk("hotkey", None, Some("Return"), "zen").1);
+    assert!(classify_computer_use_risk("hotkey", Some("CTRL"), Some("w"), "zen").1);
+    assert!(classify_computer_use_risk("type_text", None, None, "zen").1);
+    assert!(classify_computer_use_risk("click", None, None, "zen").1);
+    // Terminals always high-risk and gated (except move_cursor)
+    let (lvl, needs, _) = classify_computer_use_risk("hotkey", None, Some("Tab"), "kitty");
+    assert_eq!(lvl, "high");
+    assert!(needs);
+    assert!(!classify_computer_use_risk("move_cursor", None, None, "kitty").1);
+
+    // Hotkey / cursor / ydotool builders
+    assert_eq!(
+        build_computer_use_hotkey_lua(Some("ctrl+shift"), "t", Some("0xabc")).unwrap(),
+        "hl.dsp.send_shortcut({ mods = \"CTRL SHIFT\", key = \"t\", window = \"address:0xabc\" })"
+    );
+    assert_eq!(
+        build_computer_use_hotkey_lua(None, "Escape", None).unwrap(),
+        "hl.dsp.send_shortcut({ mods = \"\", key = \"Escape\" })"
+    );
+    assert!(build_computer_use_hotkey_lua(Some("BADMOD"), "a", None).is_err());
+    assert!(build_computer_use_hotkey_lua(None, "a; os.execute()", None).is_err());
+    assert!(build_computer_use_hotkey_lua(None, "a", Some("0x1; bad")).is_err());
+
+    assert_eq!(
+        build_cursor_move_lua(400, 300).unwrap(),
+        "hl.dsp.cursor.move({ x = 400, y = 300 })"
+    );
+    assert!(build_cursor_move_lua(999_999, 0).is_err());
+    assert_eq!(
+        build_ydotool_click_args("click").unwrap(),
+        vec!["click", "0xC0"]
+    );
+    assert_eq!(
+        build_ydotool_click_args("double_click").unwrap(),
+        vec!["click", "--repeat", "2", "--next-delay", "50", "0xC0"]
+    );
+    assert_eq!(
+        build_ydotool_click_args("right_click").unwrap(),
+        vec!["click", "0xC1"]
+    );
+    assert_eq!(
+        build_ydotool_scroll_args(0, -5).unwrap(),
+        vec!["mousemove", "--wheel", "--", "0", "-5"]
+    );
+    assert!(build_ydotool_scroll_args(0, 0).is_err());
+    assert!(build_ydotool_scroll_args(0, 99).is_err());
+
+    // End-to-end local approval card allow + cancel kill switch
+    let core = crate::state::AppCore::new_for_test("cu-approval-test");
+    let core_bg = core.clone();
+    let handle = std::thread::spawn(move || {
+        core_bg.request_local_approval(
+            "computer_use:click",
+            Some("click (100, 200)".to_string()),
+            "zen",
+            "medium",
+            "Confirm mouse click action",
+            std::time::Duration::from_secs(5),
+        )
+    });
+    let mut approval_id = None;
+    for _ in 0..50 {
+        if let Some(p) = core.inner.lock().unwrap().pending_approvals.first() {
+            approval_id = Some(p.id.clone());
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let id = approval_id.expect("local approval should appear in pending_approvals");
+    core.resolve_approval(&id, "allow", None, None, None)
+        .unwrap();
+    assert!(handle.join().unwrap().unwrap());
+
+    // Kill switch immediately cancels pending local approval
+    let core_bg2 = core.clone();
+    let handle2 = std::thread::spawn(move || {
+        core_bg2.request_local_approval(
+            "computer_use:type_text",
+            Some("type (5 chars)".to_string()),
+            "kitty",
+            "high",
+            "Input targets terminal",
+            std::time::Duration::from_secs(5),
+        )
+    });
+    for _ in 0..50 {
+        if !core.inner.lock().unwrap().pending_approvals.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(core.cancel_local_approvals(), 1);
+    assert!(!handle2.join().unwrap().unwrap());
+}

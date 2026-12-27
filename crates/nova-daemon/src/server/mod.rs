@@ -219,6 +219,9 @@ pub(crate) fn build_http_router(core: AppCore) -> Router {
         .route("/settings", post(api_save_settings))
         .route("/monitor/ingest", post(monitor::api_monitor_ingest))
         .route("/knowledge", get(knowledge::api_knowledge))
+        .route("/computer-use/status", get(api_computer_use_status))
+        .route("/computer-use/stop", post(api_computer_use_stop))
+        .route("/computer-use/resume", post(api_computer_use_resume))
         .route("/monitor/history", get(monitor::api_monitor_history))
         .route(
             "/calendar",
@@ -831,6 +834,32 @@ async fn api_events_stream(
         axum::body::Body::from_stream(stream),
     )
         .into_response()
+}
+
+async fn api_computer_use_status() -> Response {
+    (
+        StatusCode::OK,
+        Json(crate::chat::voice::live_tools::computer_use_status_json()),
+    )
+        .into_response()
+}
+
+async fn api_computer_use_stop(State(core): State<AppCore>) -> Response {
+    let cancelled = crate::chat::voice::live_tools::set_computer_use_armed(false, Some(&core));
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "armed": false,
+            "cancelledApprovals": cancelled,
+        })),
+    )
+        .into_response()
+}
+
+async fn api_computer_use_resume() -> Response {
+    crate::chat::voice::live_tools::set_computer_use_armed(true, None);
+    (StatusCode::OK, Json(json!({ "ok": true, "armed": true }))).into_response()
 }
 
 #[cfg(test)]
