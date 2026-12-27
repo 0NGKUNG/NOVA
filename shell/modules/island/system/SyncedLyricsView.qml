@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import "../../../config"
 import "../../../services"
 
@@ -40,6 +41,25 @@ Item {
     visible: opacity > 0.01
     Behavior on opacity { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
 
+    // Vertical alpha mask fading top & bottom edges seamlessly into the blurred backdrop
+    Item {
+        id: lyricsFadeMask
+        anchors.fill: lyricsList
+        visible: false
+        layer.enabled: true
+        layer.smooth: true
+
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0.00; color: "transparent" }
+                GradientStop { position: stage.showFullLyrics ? 0.20 : 0.26; color: Theme.textWhite }
+                GradientStop { position: stage.showFullLyrics ? 0.80 : 0.74; color: Theme.textWhite }
+                GradientStop { position: 1.00; color: "transparent" }
+            }
+        }
+    }
+
     ListView {
         id: lyricsList
         property bool userScrolling: false
@@ -47,6 +67,16 @@ Item {
         property bool _needsSnap: true
         anchors.fill: parent
         clip: true
+        layer.enabled: stage.visible && stage.showing
+        layer.smooth: true
+        layer.effect: MultiEffect {
+            maskEnabled: true
+            maskSource: lyricsFadeMask
+            maskThresholdMin: 0.0
+            maskSpreadAtMin: 1.0
+            maskThresholdMax: 1.0
+            maskSpreadAtMax: 0.0
+        }
         interactive: true
         boundsBehavior: Flickable.StopAtBounds
         spacing: stage.showFullLyrics ? 10 : 5
