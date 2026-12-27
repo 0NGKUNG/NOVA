@@ -34,6 +34,7 @@ pub fn live_tool_system_hint() -> &'static str {
         "start_recording (switches live chat into audio recording; confirm in 1 short sentence), ",
         "control_notch (expand/collapse NOVA notch or switch pages: search, windows, agents, chat, system, calendar, notifs, power, apps, focus, clip; returns compact status — call get_notch_state only when you need to read page contents), ",
         "get_notch_state (read the currently open notch page, any specific page, or 'all', plus recent page changes the user made), ",
+        "nova_knowledge (look up NOVA's own wiki, architecture, notch features, shortcuts, or recent git changes), ",
         "remember_fact/forget_memory (shared memory), set_volume (volume/mute), open_app (desktop apps), ",
         "open_url (websites/YouTube search), media_control (play/pause/skip), stop_session (hang up). ",
         "CONFIRMATION STYLE: After a quick tool succeeds, reply with only 1-4 words (e.g. 'หน้า 3 แล้วค่ะ', 'เรียบร้อยค่ะ', 'โอเคค่ะ', 'Done') — never verbose lead-ins like 'ได้เลยค่ะ เดี๋ยวโนวาจัดการ…'. ",
@@ -296,6 +297,24 @@ pub fn live_function_declarations() -> Vec<Value> {
                     "page": {
                         "type": "STRING",
                         "description": "Optional page to inspect: current (default), all, search, windows, agents, chat, system, calendar, notifs, power, apps, focus, clip."
+                    }
+                }
+            }
+        }),
+        json!({
+            "name": "nova_knowledge",
+            "behavior": "BLOCKING",
+            "description": "Look up NOVA's own self-knowledge wiki (overview, architecture, notch-features, workflows-and-shortcuts) or live recent git commits/changes. Call when the user asks about how NOVA works, what features the notch has, shortcuts/commands, project structure, or what changed recently.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "topic": {
+                        "type": "STRING",
+                        "description": "Optional wiki topic: list, overview, architecture, notch-features, workflows-and-shortcuts, or recent."
+                    },
+                    "query": {
+                        "type": "STRING",
+                        "description": "Optional search keywords across all wiki sections and recent commits (e.g. 'monitor history', 'calendar icons', 'auth token')."
                     }
                 }
             }

@@ -11,6 +11,8 @@ mod voice;
 
 mod http;
 
+mod knowledge;
+
 mod monitor;
 
 mod workspace;
@@ -216,6 +218,7 @@ pub(crate) fn build_http_router(core: AppCore) -> Router {
         .route("/rules/delete", post(api_delete_rule))
         .route("/settings", post(api_save_settings))
         .route("/monitor/ingest", post(monitor::api_monitor_ingest))
+        .route("/knowledge", get(knowledge::api_knowledge))
         .route("/monitor/history", get(monitor::api_monitor_history))
         .route(
             "/calendar",

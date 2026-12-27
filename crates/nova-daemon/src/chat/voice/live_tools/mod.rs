@@ -21,6 +21,36 @@ use serde_json::json;
 
 pub fn execute_live_tool(core: &crate::state::AppCore, call: &LiveFunctionCall) -> LiveToolOutcome {
     match call.name.as_str() {
+        "nova_knowledge" => {
+            let topic = call.args.get("topic").and_then(|v| v.as_str());
+            let query = call.args.get("query").and_then(|v| v.as_str());
+            let response = crate::knowledge::query_knowledge(topic, query, 10, false);
+            let ok = response
+                .get("ok")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let summary = if ok {
+                if let Some(q) = query.filter(|s| !s.trim().is_empty()) {
+                    format!("Looked up NOVA wiki for '{q}'")
+                } else {
+                    format!(
+                        "Loaded NOVA wiki topic '{}'",
+                        topic.unwrap_or("list").trim()
+                    )
+                }
+            } else {
+                response
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Knowledge lookup failed")
+                    .to_string()
+            };
+            LiveToolOutcome {
+                response,
+                post_action: None,
+                summary,
+            }
+        }
         "control_notch" => notch::exec_control_notch(call),
         "get_notch_state" => notch::exec_get_notch_state(call),
         "list_workspaces" | "switch_workspace" | "close_window" | "close_tab" => {
