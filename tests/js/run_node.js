@@ -61,6 +61,12 @@ const mods = {
         "relPath",
         "toolDisplayName",
         "dedupeDiffs"
+    ]),
+    ConfigLoader: loadPragmaModule("shell/config/ConfigLoader.js", [
+        "ACCENT_PRESETS",
+        "isLoopbackUrl",
+        "expandHome",
+        "mergeConfig"
     ])
 };
 

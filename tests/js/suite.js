@@ -166,6 +166,91 @@ function runAll(mods) {
     });
     assertEq(deduped.length, 3, "Utils dedupeDiffs removes duplicate paths");
 
+    // ---- 5. ConfigLoader ----
+    var C = mods.ConfigLoader;
+    var cfgDefaults = {
+        barHeight: 32,
+        barMarginX: 0,
+        barMarginTop: 0,
+        persistentWorkspaces: 5,
+        enableBuiltinIsland: true,
+        enableTopBar: false,
+        daemonBaseUrl: "http://127.0.0.1:47920",
+        terminalBin: "kitty",
+        volumeStep: 5,
+        brightnessStep: 5,
+        maxNotifHistory: 80,
+        taskHistoryLen: 36,
+        defaultInternalMonitor: "eDP-1",
+        internalModeNormal: "2880x1800@120",
+        internalModeSaver: "2880x1800@48",
+        internalScale: 2,
+        powerSaverScript: "/home/user/.config/hypr/scripts/power-saver.sh",
+        accentPreset: "blue",
+        fontUI: "Adwaita Sans",
+        fontMono: "JetBrainsMono Nerd Font"
+    };
+
+    var emptyCfg = C.mergeConfig(cfgDefaults, "   ", "/home/user");
+    assert(emptyCfg.valid === true && emptyCfg.error === "" && !emptyCfg.hasTopBarOverride, "ConfigLoader empty input valid");
+    assertEq(emptyCfg.values.barHeight, 32, "ConfigLoader empty input keeps default barHeight");
+
+    var badJson = C.mergeConfig(cfgDefaults, "{not valid json", "/home/user");
+    assert(badJson.valid === false && badJson.error.length > 0, "ConfigLoader rejects malformed JSON");
+    assertEq(badJson.values.terminalBin, "kitty", "ConfigLoader keeps defaults on malformed JSON");
+
+    var arrJson = C.mergeConfig(cfgDefaults, "[1,2,3]", "/home/user");
+    assert(arrJson.valid === false && arrJson.error.length > 0, "ConfigLoader rejects non-object root");
+
+    var validOverride = C.mergeConfig(cfgDefaults, JSON.stringify({
+        defaultInternalMonitor: "eDP-2",
+        internalScale: 1.5,
+        internalModeNormal: "preferred",
+        terminalBin: "foot",
+        accentPreset: "Mauve",
+        enableTopBar: true,
+        powerSaverScript: "~/bin/saver.sh"
+    }), "/home/user");
+    assert(validOverride.valid === true && validOverride.hasTopBarOverride === true, "ConfigLoader accepts valid partial override");
+    assertEq(validOverride.values.defaultInternalMonitor, "eDP-2", "ConfigLoader overrides monitor");
+    assertEq(validOverride.values.internalScale, 1.5, "ConfigLoader supports fractional scale");
+    assertEq(validOverride.values.internalModeNormal, "preferred", "ConfigLoader accepts preferred mode");
+    assertEq(validOverride.values.terminalBin, "foot", "ConfigLoader overrides terminalBin");
+    assertEq(validOverride.values.accentPreset, "mauve", "ConfigLoader normalizes accentPreset");
+    assertEq(validOverride.values.enableTopBar, true, "ConfigLoader overrides enableTopBar");
+    assertEq(validOverride.values.powerSaverScript, "/home/user/bin/saver.sh", "ConfigLoader expands ~ in powerSaverScript");
+    assertEq(validOverride.values.volumeStep, 5, "ConfigLoader preserves unspecified default");
+
+    var clamped = C.mergeConfig(cfgDefaults, JSON.stringify({
+        barHeight: 500,
+        volumeStep: 0,
+        internalScale: 9
+    }), "/home/user");
+    assertEq(clamped.values.barHeight, 72, "ConfigLoader clamps barHeight max");
+    assertEq(clamped.values.volumeStep, 1, "ConfigLoader clamps volumeStep min");
+    assertEq(clamped.values.internalScale, 4, "ConfigLoader clamps internalScale max");
+
+    assert(C.isLoopbackUrl("http://localhost:47920") === true, "ConfigLoader allows localhost loopback");
+    assert(C.isLoopbackUrl("http://[::1]:47920") === true, "ConfigLoader allows IPv6 loopback");
+    assert(C.isLoopbackUrl("http://192.168.1.5:47920") === false, "ConfigLoader blocks LAN URL");
+    assert(C.isLoopbackUrl("https://evil.example") === false, "ConfigLoader blocks external URL");
+
+    var badFields = C.mergeConfig(cfgDefaults, JSON.stringify({
+        daemonBaseUrl: "http://192.168.1.5:47920",
+        accentPreset: "neon-pink",
+        defaultInternalMonitor: "eDP-1; rm -rf /",
+        internalModeNormal: "bad-mode!"
+    }), "/home/user");
+    assertEq(badFields.values.daemonBaseUrl, "http://127.0.0.1:47920", "ConfigLoader rejects non-loopback daemonBaseUrl");
+    assertEq(badFields.values.accentPreset, "blue", "ConfigLoader rejects unknown accentPreset");
+    assertEq(badFields.values.defaultInternalMonitor, "eDP-1", "ConfigLoader rejects unsafe monitor name");
+    assertEq(badFields.values.internalModeNormal, "2880x1800@120", "ConfigLoader rejects invalid monitor mode");
+
+    var goodLocal = C.mergeConfig(cfgDefaults, JSON.stringify({
+        daemonBaseUrl: "http://localhost:47920/"
+    }), "/home/user");
+    assertEq(goodLocal.values.daemonBaseUrl, "http://localhost:47920", "ConfigLoader strips trailing slash on valid loopback");
+
     return { passed: passed, failed: failed, failures: failures };
 }
 

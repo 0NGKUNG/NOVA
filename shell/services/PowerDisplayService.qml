@@ -87,7 +87,7 @@ Singleton {
 
     // ---- Uni Power Saver preset ($XDG_CONFIG_HOME/hypr/scripts/power-saver.sh) ----
     property bool powerSaverActive: PowerProfiles.profile === PowerProfile.PowerSaver
-    readonly property string _powerSaverScript: Config.configDir + "/hypr/scripts/power-saver.sh"
+    readonly property string _powerSaverScript: Config.powerSaverScript
 
     Process {
         id: powerSaverCheckProc
@@ -335,7 +335,7 @@ Singleton {
                         disabled: !!m.disabled,
                         mirrorOf: String(m.mirrorOf || "none")
                     });
-                    if (name.indexOf("eDP") === 0) internalMon = m;
+                    if (name === Config.defaultInternalMonitor || name.indexOf("eDP") === 0 || name.indexOf("LVDS") === 0) internalMon = m;
                     else if (!externalMon) externalMon = m;
                 }
                 root.displays = list;

@@ -26,7 +26,7 @@ Singleton {
     readonly property color surfaceDivider:  "#18cdd6f4"
     readonly property color hairline:        "#14ffffff"
     readonly property color trackBg:         "#24ffffff"
-    readonly property color selectionBg:     "#5589b4fa"
+    readonly property color selectionBg:     alpha(accent, 0.33)
     readonly property color effortTrack:     "#5206060c"
     readonly property color effortDivider:   "#cc11111b"
 
@@ -46,11 +46,12 @@ Singleton {
     readonly property color textOnAccent:    "#11111b"
     readonly property color link:            "#7da8f0"
     readonly property color rail:            "#24cdd6f4"
-    readonly property color railAccent:      "#3889b4fa"
+    readonly property color railAccent:      alpha(accent, 0.22)
     readonly property color railThink:       "#30cba6f7"
 
     // Accents (Catppuccin Mocha)
-    readonly property color accent:          "#89b4fa"   // Blue
+    readonly property color blue:            "#89b4fa"   // Blue
+    readonly property color accent:          accentColorFor(Config.accentPreset)
     readonly property color accentSoft:      "#24ffffff" // Frosted white glass active workspace pill
     readonly property color cyan:            "#89dceb"   // Sky
     readonly property color green:           "#a6e3a1"   // Green
@@ -78,8 +79,8 @@ Singleton {
     readonly property color surfaceStepOut:         "#300a0a14"
     readonly property color surfaceEffortMiniTrack: "#2c313c"
     readonly property color surfaceEffortDarkTrack: "#5c06060c"
-    readonly property color surfaceUserBubble:      "#2989b4fa"
-    readonly property color surfaceNoticeBg:        "#1889b4fa"
+    readonly property color surfaceUserBubble:      alpha(accent, 0.16)
+    readonly property color surfaceNoticeBg:        alpha(accent, 0.10)
     readonly property color surfaceErrorBg:         "#1ef38ba8"
     readonly property color surfacePanelHover:      "#2effffff"
     readonly property color surfaceMenu:            "#d1484850"
@@ -120,8 +121,8 @@ Singleton {
     readonly property var _effortGlows: ["#9399b2", "#f9e2af", "#89b4fa", "#cba6f7"]
 
     // Semantic tints
-    readonly property color accentTint:      "#2689b4fa"
-    readonly property color accentTintHover: "#3d89b4fa"
+    readonly property color accentTint:      alpha(accent, 0.15)
+    readonly property color accentTintHover: alpha(accent, 0.24)
     readonly property color successTint:     "#24a6e3a1"
     readonly property color successTintHover:"#3ea6e3a1"
     readonly property color warnTint:        "#24f9e2af"
@@ -132,10 +133,10 @@ Singleton {
     // Calendar color palette
     readonly property var calPalette:        [accent, mauve, peach, yellow, green, red, cyan]
 
-    // Fonts
-    readonly property string fontUI:         "Adwaita Sans"
-    readonly property string fontMono:       "JetBrainsMono Nerd Font"
-    readonly property string fontIcon:       "JetBrainsMono Nerd Font"
+    // Fonts (configurable via ~/.config/nova/shell.json)
+    readonly property string fontUI:         Config.fontUI
+    readonly property string fontMono:       Config.fontMono
+    readonly property string fontIcon:       Config.fontMono
     readonly property int fontSizeBar:       12
     readonly property int fontSizeSmall:     11
     readonly property int fontSizeIcon:      13
@@ -160,6 +161,20 @@ Singleton {
     readonly property int animSlow:          300
 
     // Helpers
+    function accentColorFor(preset) {
+        const p = String(preset || "").trim().toLowerCase();
+        if (p === "mauve") return root.mauve;
+        if (p === "lavender") return root.lavender;
+        if (p === "teal") return root.teal;
+        if (p === "cyan") return root.cyan;
+        if (p === "green") return root.green;
+        if (p === "peach") return root.peach;
+        if (p === "pink") return root.pink;
+        if (p === "yellow") return root.yellow;
+        if (p === "red") return root.red;
+        return root.blue;
+    }
+
     function alpha(c, a) {
         const clamped = Math.max(0.0, Math.min(1.0, Number(a)));
         const col = Qt.tint(c, "transparent");
