@@ -849,15 +849,19 @@ fn computer_use_phase3_safety_builders_and_approval_gate() {
     assert!(build_cursor_move_lua(999_999, 0).is_err());
     assert_eq!(
         build_ydotool_click_args("click").unwrap(),
-        vec!["click", "0xC0"]
+        vec!["click", "--next-delay", "15", "0xC0"]
     );
     assert_eq!(
         build_ydotool_click_args("double_click").unwrap(),
-        vec!["click", "--repeat", "2", "--next-delay", "50", "0xC0"]
+        vec!["click", "--repeat", "2", "--next-delay", "35", "0xC0"]
     );
     assert_eq!(
         build_ydotool_click_args("right_click").unwrap(),
-        vec!["click", "0xC1"]
+        vec!["click", "--next-delay", "15", "0xC1"]
+    );
+    assert_eq!(
+        build_ydotool_click_args("middle_click").unwrap(),
+        vec!["click", "--next-delay", "15", "0xC2"]
     );
     assert_eq!(
         build_ydotool_scroll_args(0, -5).unwrap(),
@@ -912,6 +916,112 @@ fn computer_use_phase3_safety_builders_and_approval_gate() {
     }
     assert_eq!(core.cancel_local_approvals(), 1);
     assert!(!handle2.join().unwrap().unwrap());
+}
+
+#[test]
+fn screen_coordinate_mapping_and_voice_confirmation_gate() {
+    // 2880x1800 @ scale=2 -> 1440x900 logical
+    let mon = json!({
+        "x": 0,
+        "y": 0,
+        "width": 2880,
+        "height": 1800,
+        "scale": 2.0,
+        "transform": 0
+    });
+    let r = monitor_logical_region(&mon).expect("monitor logical region");
+    assert_eq!(
+        r,
+        CaptureRegion {
+            origin_x: 0,
+            origin_y: 0,
+            width: 1440,
+            height: 900,
+        }
+    );
+
+    // Rotated 90deg monitor swaps logical dimensions
+    let mon_rot = json!({
+        "x": 1440,
+        "y": 0,
+        "width": 2880,
+        "height": 1800,
+        "scale": 2.0,
+        "transform": 1
+    });
+    assert_eq!(
+        monitor_logical_region(&mon_rot).unwrap(),
+        CaptureRegion {
+            origin_x: 1440,
+            origin_y: 0,
+            width: 900,
+            height: 1440,
+        }
+    );
+
+    // Normalized 0..1000 -> logical pixels
+    assert_eq!(map_normalized_coords(500, 500, r).unwrap(), (720, 450));
+    assert_eq!(map_normalized_coords(156, 306, r).unwrap(), (225, 275));
+    assert_eq!(map_normalized_coords(1000, 1000, r).unwrap(), (1439, 899));
+    assert!(map_normalized_coords(1500, 500, r).is_err());
+
+    // Cropped window region offset
+    let win_r = CaptureRegion {
+        origin_x: 720,
+        origin_y: 40,
+        width: 700,
+        height: 840,
+    };
+    assert_eq!(map_normalized_coords(500, 500, win_r).unwrap(), (1070, 460));
+
+    // resolve_pointer_coords behavior
+    assert_eq!(
+        resolve_pointer_coords(500, 500, None, Some(r), None).unwrap(),
+        (720, 450, "normalized")
+    );
+    assert_eq!(
+        resolve_pointer_coords(1200, 400, None, Some(r), None).unwrap(),
+        (1200, 400, "pixels")
+    );
+    assert_eq!(
+        resolve_pointer_coords(500, 500, Some("pixels"), Some(r), None).unwrap(),
+        (500, 500, "pixels")
+    );
+    assert_eq!(
+        resolve_pointer_coords(500, 500, Some("normalized"), None, Some(win_r)).unwrap(),
+        (1070, 460, "normalized")
+    );
+
+    // Voice confirmation gate returns requiresConfirmation=true with ZERO popup approval cards
+    let core = crate::state::AppCore::new_for_test("cu-voice-confirm-test");
+    set_computer_use_armed(true, None);
+    let call = LiveFunctionCall {
+        id: "vc-1".to_string(),
+        name: "computer_use".to_string(),
+        args: json!({
+            "action": "hotkey",
+            "mods": "CTRL",
+            "key": "w",
+        }),
+    };
+    let outcome = execute_live_tool(&core, &call);
+    assert_eq!(outcome.response["ok"], json!(false));
+    assert_eq!(outcome.response["requiresConfirmation"], json!(true));
+    assert!(core.inner.lock().unwrap().pending_approvals.is_empty());
+
+    let click_call = LiveFunctionCall {
+        id: "vc-2".to_string(),
+        name: "computer_use".to_string(),
+        args: json!({
+            "action": "click",
+            "x": 500,
+            "y": 500,
+        }),
+    };
+    let click_outcome = execute_live_tool(&core, &click_call);
+    assert_eq!(click_outcome.response["ok"], json!(false));
+    assert_eq!(click_outcome.response["requiresConfirmation"], json!(true));
+    assert!(core.inner.lock().unwrap().pending_approvals.is_empty());
 }
 
 #[test]

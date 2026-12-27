@@ -2,9 +2,203 @@ use super::hypr::{client_matches_app, is_safe_hypr_address, is_safe_monitor_name
 use super::schema::{LiveFunctionCall, LiveToolOutcome, ToolInlineImage};
 use base64::Engine;
 use serde_json::{json, Value};
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 
 const MAX_INLINE_IMAGE_BYTES: usize = 1_500_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureRegion {
+    pub origin_x: i64,
+    pub origin_y: i64,
+    pub width: i64,
+    pub height: i64,
+}
+
+fn last_capture_store() -> &'static Mutex<Option<CaptureRegion>> {
+    static STORE: OnceLock<Mutex<Option<CaptureRegion>>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(None))
+}
+
+pub fn record_capture_region(region: CaptureRegion) {
+    if let Ok(mut g) = last_capture_store().lock() {
+        *g = Some(region);
+    }
+}
+
+pub fn last_capture_region() -> Option<CaptureRegion> {
+    last_capture_store().lock().ok().and_then(|g| *g)
+}
+
+pub fn monitor_logical_region(mon: &Value) -> Option<CaptureRegion> {
+    let x = mon.get("x").and_then(Value::as_i64).unwrap_or(0);
+    let y = mon.get("y").and_then(Value::as_i64).unwrap_or(0);
+    let raw_w = mon.get("width").and_then(Value::as_i64)?;
+    let raw_h = mon.get("height").and_then(Value::as_i64)?;
+    if raw_w <= 0 || raw_h <= 0 {
+        return None;
+    }
+    let scale = mon
+        .get("scale")
+        .and_then(Value::as_f64)
+        .filter(|s| *s > 0.0)
+        .unwrap_or(1.0);
+    let transform = mon.get("transform").and_then(Value::as_i64).unwrap_or(0);
+    let (phys_w, phys_h) = if transform.rem_euclid(2) == 1 {
+        (raw_h, raw_w)
+    } else {
+        (raw_w, raw_h)
+    };
+    let width = ((phys_w as f64) / scale).round() as i64;
+    let height = ((phys_h as f64) / scale).round() as i64;
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    Some(CaptureRegion {
+        origin_x: x,
+        origin_y: y,
+        width,
+        height,
+    })
+}
+
+fn all_monitors_bounding_region(monitors: &[Value]) -> Option<CaptureRegion> {
+    let mut min_x = i64::MAX;
+    let mut min_y = i64::MAX;
+    let mut max_x = i64::MIN;
+    let mut max_y = i64::MIN;
+    for m in monitors {
+        if m.get("disabled").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
+        if let Some(r) = monitor_logical_region(m) {
+            min_x = min_x.min(r.origin_x);
+            min_y = min_y.min(r.origin_y);
+            max_x = max_x.max(r.origin_x + r.width);
+            max_y = max_y.max(r.origin_y + r.height);
+        }
+    }
+    if min_x < max_x && min_y < max_y {
+        Some(CaptureRegion {
+            origin_x: min_x,
+            origin_y: min_y,
+            width: max_x - min_x,
+            height: max_y - min_y,
+        })
+    } else {
+        None
+    }
+}
+
+pub fn parse_jpeg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
+    if data.len() < 4 || data[0] != 0xFF || data[1] != 0xD8 {
+        return None;
+    }
+    let mut i = 2usize;
+    while i + 3 < data.len() {
+        if data[i] != 0xFF {
+            i += 1;
+            continue;
+        }
+        while i < data.len() && data[i] == 0xFF {
+            i += 1;
+        }
+        if i >= data.len() {
+            break;
+        }
+        let marker = data[i];
+        i += 1;
+        if marker == 0xD9 || marker == 0xDA {
+            break;
+        }
+        if marker == 0x01 || (0xD0..=0xD8).contains(&marker) {
+            continue;
+        }
+        if i + 1 >= data.len() {
+            break;
+        }
+        let seg_len = u16::from_be_bytes([data[i], data[i + 1]]) as usize;
+        if seg_len < 2 || i + seg_len > data.len() {
+            break;
+        }
+        if matches!(marker, 0xC0 | 0xC1 | 0xC2) && i + 6 < data.len() {
+            let h = u16::from_be_bytes([data[i + 3], data[i + 4]]) as u32;
+            let w = u16::from_be_bytes([data[i + 5], data[i + 6]]) as u32;
+            if w > 0 && h > 0 {
+                return Some((w, h));
+            }
+        }
+        i += seg_len;
+    }
+    None
+}
+
+pub fn overlay_coordinate_grid_jpeg(jpeg: &[u8]) -> Result<Vec<u8>, String> {
+    let (w, h) = parse_jpeg_dimensions(jpeg)
+        .ok_or_else(|| "Could not parse JPEG dimensions for grid overlay.".to_string())?;
+    let mut draw_cmds = String::with_capacity(2048);
+    // Subtle 100..900 lines (center 500 slightly stronger)
+    for step in (100..=900).step_by(100) {
+        let px = ((step as f64 / 1000.0) * w as f64).round() as u32;
+        let py = ((step as f64 / 1000.0) * h as f64).round() as u32;
+        let color = if step == 500 {
+            "rgba(137,180,250,0.52)"
+        } else {
+            "rgba(137,180,250,0.32)"
+        };
+        draw_cmds.push_str(&format!(
+            "stroke {color} stroke-width 1 line {px},0 {px},{h} line 0,{py} {w},{py} "
+        ));
+    }
+    // Readable edge labels along top & left with dark stroke halo
+    draw_cmds.push_str("font-size 12 font-weight 700 ");
+    for step in (100..=900).step_by(100) {
+        let px = ((step as f64 / 1000.0) * w as f64).round() as i64;
+        let py = ((step as f64 / 1000.0) * h as f64).round() as i64;
+        let lx = (px + 3).min(w as i64 - 28).max(2);
+        let ly = (py - 3).max(14).min(h as i64 - 4);
+        draw_cmds.push_str(&format!(
+            "fill rgba(205,214,244,0.95) stroke rgba(17,17,27,0.90) stroke-width 3 text {lx},14 '{step}' stroke none text {lx},14 '{step}' "
+        ));
+        draw_cmds.push_str(&format!(
+            "fill rgba(205,214,244,0.95) stroke rgba(17,17,27,0.90) stroke-width 3 text 4,{ly} '{step}' stroke none text 4,{ly} '{step}' "
+        ));
+    }
+
+    let mut child = Command::new("magick")
+        .args([
+            "jpeg:-",
+            "-draw",
+            &draw_cmds,
+            "-quality",
+            "82",
+            "jpeg:-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed launching magick for grid overlay: {e}"))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(jpeg)
+            .map_err(|e| format!("Failed writing JPEG to magick stdin: {e}"))?;
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("Failed waiting for magick: {e}"))?;
+    if !out.status.success() || out.stdout.is_empty() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "magick failed to render coordinate grid.".to_string()
+        } else {
+            format!("magick grid overlay failed: {stderr}")
+        });
+    }
+    Ok(out.stdout)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GrimTarget {
@@ -44,7 +238,7 @@ pub fn build_grim_args(target: &GrimTarget, scale: &str, quality: &str) -> Vec<S
     args
 }
 
-fn extract_window_geometry(win: &Value) -> Result<String, String> {
+fn extract_window_region(win: &Value) -> Result<CaptureRegion, String> {
     let at = win
         .get("at")
         .and_then(Value::as_array)
@@ -67,7 +261,20 @@ fn extract_window_geometry(win: &Value) -> Result<String, String> {
     let h = size[1]
         .as_i64()
         .ok_or_else(|| "Window height is invalid.".to_string())?;
-    build_grim_geometry(x, y, w, h)
+    if w <= 0 || h <= 0 {
+        return Err("Capture region must have positive width and height.".to_string());
+    }
+    Ok(CaptureRegion {
+        origin_x: x,
+        origin_y: y,
+        width: w,
+        height: h,
+    })
+}
+
+fn extract_window_geometry(win: &Value) -> Result<String, String> {
+    let r = extract_window_region(win)?;
+    build_grim_geometry(r.origin_x, r.origin_y, r.width, r.height)
 }
 
 fn compact_window_meta(win: &Value) -> Value {
@@ -233,9 +440,20 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
         .unwrap_or("normal")
         .trim()
         .to_ascii_lowercase();
+    let grid = call
+        .args
+        .get("grid")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let (scale, quality) = match detail.as_str() {
         "high" => ("1.0", "85"),
-        "normal" | "" => ("0.75", "78"),
+        "normal" | "" => {
+            if grid {
+                ("1.0", "82")
+            } else {
+                ("0.75", "78")
+            }
+        }
         other => {
             return LiveToolOutcome {
                 response: json!({ "ok": false, "error": format!("Unknown detail '{other}'. Use 'normal' or 'high'.") }),
@@ -260,116 +478,89 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
     let monitors = monitors_val.as_array().cloned().unwrap_or_default();
     let active_win = run_hypr_json(&["activewindow", "-j"]).ok();
 
-    let (grim_target, monitor_name, geom_str, label, active_meta) = match target_kind.as_str() {
-        "screen" | "" => {
-            let requested = call
-                .args
-                .get("monitor")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let mon_name = if let Some(m) = requested {
-                if !is_safe_monitor_name(m) {
+    let (grim_target, monitor_name, geom_str, capture_region, label, active_meta) =
+        match target_kind.as_str() {
+            "screen" | "" => {
+                let requested = call
+                    .args
+                    .get("monitor")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let mon_obj = if let Some(m) = requested {
+                    if !is_safe_monitor_name(m) {
+                        return LiveToolOutcome {
+                            response: json!({ "ok": false, "error": format!("Invalid monitor name '{m}'.") }),
+                            post_action: None,
+                            summary: "Invalid monitor name".to_string(),
+                            inline_image: None,
+                        };
+                    }
+                    monitors
+                        .iter()
+                        .find(|obj| obj.get("name").and_then(Value::as_str) == Some(m))
+                } else {
+                    monitors
+                        .iter()
+                        .find(|m| m.get("focused").and_then(Value::as_bool).unwrap_or(false))
+                        .or_else(|| monitors.first())
+                };
+                let mon_name = requested
+                    .map(str::to_string)
+                    .or_else(|| {
+                        mon_obj
+                            .and_then(|m| m.get("name"))
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_default();
+                if mon_name.is_empty() || !is_safe_monitor_name(&mon_name) {
                     return LiveToolOutcome {
-                        response: json!({ "ok": false, "error": format!("Invalid monitor name '{m}'.") }),
+                        response: json!({ "ok": false, "error": "Could not determine active monitor." }),
                         post_action: None,
-                        summary: "Invalid monitor name".to_string(),
+                        summary: "No active monitor".to_string(),
                         inline_image: None,
                     };
                 }
-                m.to_string()
-            } else {
-                monitors
-                    .iter()
-                    .find(|m| m.get("focused").and_then(Value::as_bool).unwrap_or(false))
-                    .or_else(|| monitors.first())
-                    .and_then(|m| m.get("name"))
+                let region = mon_obj.and_then(monitor_logical_region);
+                let meta = active_win
+                    .as_ref()
+                    .filter(|w| w.get("address").and_then(Value::as_str).is_some())
+                    .map(compact_window_meta)
+                    .unwrap_or(Value::Null);
+                (
+                    GrimTarget::Output(mon_name.clone()),
+                    Some(mon_name.clone()),
+                    None,
+                    region,
+                    format!("screen ({mon_name})"),
+                    meta,
+                )
+            }
+            "active_window" => {
+                let Some(ref win) = active_win else {
+                    return LiveToolOutcome {
+                        response: json!({ "ok": false, "error": "No focused window found." }),
+                        post_action: None,
+                        summary: "No focused window".to_string(),
+                        inline_image: None,
+                    };
+                };
+                if win
+                    .get("address")
                     .and_then(Value::as_str)
                     .unwrap_or("")
-                    .to_string()
-            };
-            if mon_name.is_empty() || !is_safe_monitor_name(&mon_name) {
-                return LiveToolOutcome {
-                    response: json!({ "ok": false, "error": "Could not determine active monitor." }),
-                    post_action: None,
-                    summary: "No active monitor".to_string(),
-                    inline_image: None,
-                };
-            }
-            let meta = active_win
-                .as_ref()
-                .filter(|w| w.get("address").and_then(Value::as_str).is_some())
-                .map(compact_window_meta)
-                .unwrap_or(Value::Null);
-            (
-                GrimTarget::Output(mon_name.clone()),
-                Some(mon_name.clone()),
-                None,
-                format!("screen ({mon_name})"),
-                meta,
-            )
-        }
-        "active_window" => {
-            let Some(ref win) = active_win else {
-                return LiveToolOutcome {
-                    response: json!({ "ok": false, "error": "No focused window found." }),
-                    post_action: None,
-                    summary: "No focused window".to_string(),
-                    inline_image: None,
-                };
-            };
-            if win
-                .get("address")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .is_empty()
-            {
-                return LiveToolOutcome {
-                    response: json!({ "ok": false, "error": "No focused window is currently active." }),
-                    post_action: None,
-                    summary: "No focused window".to_string(),
-                    inline_image: None,
-                };
-            }
-            let geom = match extract_window_geometry(win) {
-                Ok(g) => g,
-                Err(e) => {
+                    .is_empty()
+                {
                     return LiveToolOutcome {
-                        response: json!({ "ok": false, "error": e }),
+                        response: json!({ "ok": false, "error": "No focused window is currently active." }),
                         post_action: None,
-                        summary: e,
+                        summary: "No focused window".to_string(),
                         inline_image: None,
                     };
                 }
-            };
-            let meta = compact_window_meta(win);
-            let cls = win.get("class").and_then(Value::as_str).unwrap_or("window");
-            (
-                GrimTarget::Geometry(geom.clone()),
-                None,
-                Some(geom),
-                format!("window ({cls})"),
-                meta,
-            )
-        }
-        "window" => {
-            let clients_val = match run_hypr_json(&["clients", "-j"]) {
-                Ok(v) => v,
-                Err(e) => {
-                    return LiveToolOutcome {
-                        response: json!({ "ok": false, "error": e }),
-                        post_action: None,
-                        summary: "Screen capture failed".to_string(),
-                        inline_image: None,
-                    };
-                }
-            };
-            let clients = clients_val.as_array().cloned().unwrap_or_default();
-            let app = call.args.get("app").and_then(Value::as_str);
-            let ws = call.args.get("workspace").and_then(Value::as_i64);
-            let (win, win_label) =
-                match find_visible_window_for_capture(&clients, &monitors, app, ws) {
-                    Ok(res) => res,
+                let region = match extract_window_region(win) {
+                    Ok(r) => r,
                     Err(e) => {
                         return LiveToolOutcome {
                             response: json!({ "ok": false, "error": e }),
@@ -379,49 +570,112 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
                         };
                     }
                 };
-            let geom = match extract_window_geometry(&win) {
-                Ok(g) => g,
-                Err(e) => {
-                    return LiveToolOutcome {
-                        response: json!({ "ok": false, "error": e }),
-                        post_action: None,
-                        summary: e,
-                        inline_image: None,
+                let geom = match extract_window_geometry(win) {
+                    Ok(g) => g,
+                    Err(e) => {
+                        return LiveToolOutcome {
+                            response: json!({ "ok": false, "error": e }),
+                            post_action: None,
+                            summary: e,
+                            inline_image: None,
+                        };
+                    }
+                };
+                let meta = compact_window_meta(win);
+                let cls = win.get("class").and_then(Value::as_str).unwrap_or("window");
+                (
+                    GrimTarget::Geometry(geom.clone()),
+                    None,
+                    Some(geom),
+                    Some(region),
+                    format!("window ({cls})"),
+                    meta,
+                )
+            }
+            "window" => {
+                let clients_val = match run_hypr_json(&["clients", "-j"]) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return LiveToolOutcome {
+                            response: json!({ "ok": false, "error": e }),
+                            post_action: None,
+                            summary: "Screen capture failed".to_string(),
+                            inline_image: None,
+                        };
+                    }
+                };
+                let clients = clients_val.as_array().cloned().unwrap_or_default();
+                let app = call.args.get("app").and_then(Value::as_str);
+                let ws = call.args.get("workspace").and_then(Value::as_i64);
+                let (win, win_label) =
+                    match find_visible_window_for_capture(&clients, &monitors, app, ws) {
+                        Ok(res) => res,
+                        Err(e) => {
+                            return LiveToolOutcome {
+                                response: json!({ "ok": false, "error": e }),
+                                post_action: None,
+                                summary: e,
+                                inline_image: None,
+                            };
+                        }
                     };
-                }
-            };
-            let meta = compact_window_meta(&win);
-            (
-                GrimTarget::Geometry(geom.clone()),
-                None,
-                Some(geom),
-                win_label,
-                meta,
-            )
-        }
-        "all" => {
-            let meta = active_win
-                .as_ref()
-                .filter(|w| w.get("address").and_then(Value::as_str).is_some())
-                .map(compact_window_meta)
-                .unwrap_or(Value::Null);
-            (
-                GrimTarget::All,
-                None,
-                None,
-                "all monitors".to_string(),
-                meta,
-            )
-        }
-        other => {
-            return LiveToolOutcome {
-                response: json!({ "ok": false, "error": format!("Unknown target '{other}'. Use screen, active_window, window, or all.") }),
-                post_action: None,
-                summary: "Invalid see_screen target".to_string(),
-                inline_image: None,
-            };
-        }
-    };
+                let region = match extract_window_region(&win) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        return LiveToolOutcome {
+                            response: json!({ "ok": false, "error": e }),
+                            post_action: None,
+                            summary: e,
+                            inline_image: None,
+                        };
+                    }
+                };
+                let geom = match extract_window_geometry(&win) {
+                    Ok(g) => g,
+                    Err(e) => {
+                        return LiveToolOutcome {
+                            response: json!({ "ok": false, "error": e }),
+                            post_action: None,
+                            summary: e,
+                            inline_image: None,
+                        };
+                    }
+                };
+                let meta = compact_window_meta(&win);
+                (
+                    GrimTarget::Geometry(geom.clone()),
+                    None,
+                    Some(geom),
+                    Some(region),
+                    win_label,
+                    meta,
+                )
+            }
+            "all" => {
+                let meta = active_win
+                    .as_ref()
+                    .filter(|w| w.get("address").and_then(Value::as_str).is_some())
+                    .map(compact_window_meta)
+                    .unwrap_or(Value::Null);
+                let region = all_monitors_bounding_region(&monitors);
+                (
+                    GrimTarget::All,
+                    None,
+                    None,
+                    region,
+                    "all monitors".to_string(),
+                    meta,
+                )
+            }
+            other => {
+                return LiveToolOutcome {
+                    response: json!({ "ok": false, "error": format!("Unknown target '{other}'. Use screen, active_window, window, or all.") }),
+                    post_action: None,
+                    summary: "Invalid see_screen target".to_string(),
+                    inline_image: None,
+                };
+            }
+        };
 
     let mut jpeg = match run_grim_jpeg(&grim_target, scale, quality) {
         Ok(b) => b,
@@ -443,10 +697,43 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
         }
     }
 
+    let mut grid_applied = false;
+    if grid {
+        match overlay_coordinate_grid_jpeg(&jpeg) {
+            Ok(gridded) if gridded.len() <= MAX_INLINE_IMAGE_BYTES => {
+                jpeg = gridded;
+                grid_applied = true;
+            }
+            Ok(_) => {
+                eprintln!("[nova-live] see_screen grid image exceeded inline limit; using plain capture");
+            }
+            Err(e) => {
+                eprintln!("[nova-live] see_screen grid overlay skipped: {e}");
+            }
+        }
+    }
+
+    if let Some(region) = capture_region {
+        record_capture_region(region);
+    }
+
+    let (img_w, img_h) = parse_jpeg_dimensions(&jpeg).unwrap_or((0, 0));
+    let region_json = capture_region.map(|r| {
+        json!({
+            "originX": r.origin_x,
+            "originY": r.origin_y,
+            "width": r.width,
+            "height": r.height,
+        })
+    });
+
     let bytes = jpeg.len();
     let base64_data = base64::engine::general_purpose::STANDARD.encode(&jpeg);
     let kb = bytes.div_ceil(1024);
-    let summary = format!("Captured {label} ({kb} KB)");
+    let summary = format!(
+        "Captured {label}{} ({kb} KB)",
+        if grid_applied { " + grid" } else { "" }
+    );
 
     LiveToolOutcome {
         response: json!({
@@ -454,11 +741,16 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
             "target": target_kind,
             "monitor": monitor_name,
             "geometry": geom_str,
+            "captureRegion": region_json,
+            "imageWidth": img_w,
+            "imageHeight": img_h,
+            "gridOverlay": grid_applied,
+            "coordinateSystem": "normalized_1000",
             "activeWindow": active_meta,
             "bytes": bytes,
             "downscaled": downscaled,
             "mimeType": "image/jpeg",
-            "note": "Screen capture attached for visual inspection."
+            "note": "Screen capture attached. Pass normalized x,y in 0..1000 (left-to-right, top-to-bottom) relative to THIS screenshot directly to computer_use."
         }),
         post_action: None,
         summary,

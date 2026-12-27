@@ -1,5 +1,6 @@
 use super::hypr::{find_target_window, is_safe_hypr_address, run_hypr_dispatch, run_hypr_json};
 use super::schema::{LiveFunctionCall, LiveToolOutcome};
+use super::screen::{last_capture_region, monitor_logical_region, CaptureRegion};
 use crate::fs_utils::nova_data_dir;
 use crate::state::AppCore;
 use chrono::Utc;
@@ -14,7 +15,6 @@ use std::time::{Duration, Instant};
 
 const MAX_ACTIONS_PER_MINUTE: usize = 25;
 const MAX_TYPE_TEXT_CHARS: usize = 500;
-const APPROVAL_TIMEOUT_SECS: u64 = 45;
 const AUDIT_FILE_NAME: &str = "computer_use_audit.jsonl";
 
 struct ComputerUseGuard {
@@ -354,19 +354,115 @@ pub fn build_cursor_move_lua(x: i64, y: i64) -> Result<String, String> {
     Ok(format!("hl.dsp.cursor.move({{ x = {x}, y = {y} }})"))
 }
 
+pub fn map_normalized_coords(x: i64, y: i64, region: CaptureRegion) -> Result<(i64, i64), String> {
+    if region.width <= 0 || region.height <= 0 {
+        return Err("Capture region has invalid dimensions.".to_string());
+    }
+    if !(-10..=1010).contains(&x) || !(-10..=1010).contains(&y) {
+        return Err("Normalized coordinates must be in 0..1000.".to_string());
+    }
+    let nx = x.clamp(0, 1000) as f64 / 1000.0;
+    let ny = y.clamp(0, 1000) as f64 / 1000.0;
+    let lx = (region.origin_x + (nx * region.width as f64).round() as i64)
+        .clamp(region.origin_x, region.origin_x + region.width - 1);
+    let ly = (region.origin_y + (ny * region.height as f64).round() as i64)
+        .clamp(region.origin_y, region.origin_y + region.height - 1);
+    Ok((lx, ly))
+}
+
+pub fn resolve_pointer_coords(
+    x: i64,
+    y: i64,
+    coord_space: Option<&str>,
+    last_region: Option<CaptureRegion>,
+    fallback_monitor: Option<CaptureRegion>,
+) -> Result<(i64, i64, &'static str), String> {
+    let mode = coord_space
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    match mode.as_str() {
+        "pixels" => Ok((x, y, "pixels")),
+        "normalized" => {
+            let region = last_region
+                .or(fallback_monitor)
+                .ok_or_else(|| "No capture region or monitor available for normalized coordinates.".to_string())?;
+            let (lx, ly) = map_normalized_coords(x, y, region)?;
+            Ok((lx, ly, "normalized"))
+        }
+        "" => {
+            if (0..=1000).contains(&x) && (0..=1000).contains(&y) {
+                if let Some(region) = last_region.or(fallback_monitor) {
+                    let (lx, ly) = map_normalized_coords(x, y, region)?;
+                    return Ok((lx, ly, "normalized"));
+                }
+            }
+            Ok((x, y, "pixels"))
+        }
+        other => Err(format!(
+            "Unknown coord_space '{other}'. Use 'normalized' or 'pixels'."
+        )),
+    }
+}
+
+fn focused_monitor_logical_region() -> Option<CaptureRegion> {
+    let val = run_hypr_json(&["monitors", "-j"]).ok()?;
+    let mons = val.as_array()?;
+    let target = mons
+        .iter()
+        .find(|m| m.get("focused").and_then(Value::as_bool).unwrap_or(false))
+        .or_else(|| {
+            mons.iter()
+                .find(|m| !m.get("disabled").and_then(Value::as_bool).unwrap_or(false))
+        })?;
+    monitor_logical_region(target)
+}
+
+fn move_cursor_and_settle(x: i64, y: i64, for_click: bool) -> Result<(), String> {
+    if for_click {
+        let pre_x = if x > 0 { x - 1 } else { x + 1 };
+        let pre_expr = build_cursor_move_lua(pre_x, y)?;
+        run_hypr_dispatch(&pre_expr)?;
+        std::thread::sleep(Duration::from_millis(10));
+        let final_expr = build_cursor_move_lua(x, y)?;
+        run_hypr_dispatch(&final_expr)?;
+        std::thread::sleep(Duration::from_millis(55));
+    } else {
+        let expr = build_cursor_move_lua(x, y)?;
+        run_hypr_dispatch(&expr)?;
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    Ok(())
+}
+
 pub fn build_ydotool_click_args(action: &str) -> Result<Vec<String>, String> {
     match action {
-        "click" => Ok(vec!["click".to_string(), "0xC0".to_string()]),
+        "click" => Ok(vec![
+            "click".to_string(),
+            "--next-delay".to_string(),
+            "15".to_string(),
+            "0xC0".to_string(),
+        ]),
         "double_click" => Ok(vec![
             "click".to_string(),
             "--repeat".to_string(),
             "2".to_string(),
             "--next-delay".to_string(),
-            "50".to_string(),
+            "35".to_string(),
             "0xC0".to_string(),
         ]),
-        "right_click" => Ok(vec!["click".to_string(), "0xC1".to_string()]),
-        "middle_click" => Ok(vec!["click".to_string(), "0xC2".to_string()]),
+        "right_click" => Ok(vec![
+            "click".to_string(),
+            "--next-delay".to_string(),
+            "15".to_string(),
+            "0xC1".to_string(),
+        ]),
+        "middle_click" => Ok(vec![
+            "click".to_string(),
+            "--next-delay".to_string(),
+            "15".to_string(),
+            "0xC2".to_string(),
+        ]),
         other => Err(format!("Unknown click action '{other}'.")),
     }
 }
@@ -619,31 +715,61 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
 
     let mods_arg = call.args.get("mods").and_then(Value::as_str);
     let key_arg = call.args.get("key").and_then(Value::as_str);
+    let coord_space_arg = call.args.get("coord_space").and_then(Value::as_str);
+    let confirmed = call
+        .args
+        .get("confirm")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
 
-    // Pre-validate action arguments before requesting user approval or counting rate limit.
+    // Resolve optional pointer coordinates against the last see_screen capture region.
+    let raw_xy = match (
+        call.args.get("x").and_then(Value::as_i64),
+        call.args.get("y").and_then(Value::as_i64),
+    ) {
+        (Some(rx), Some(ry)) => Some((rx, ry)),
+        _ => None,
+    };
+    let resolved_xy: Option<(i64, i64, &'static str)> = if let Some((rx, ry)) = raw_xy {
+        if matches!(
+            action.as_str(),
+            "move_cursor" | "click" | "double_click" | "right_click" | "middle_click" | "scroll"
+        ) {
+            let last_reg = last_capture_region();
+            let fallback_mon = if last_reg.is_none() {
+                focused_monitor_logical_region()
+            } else {
+                None
+            };
+            match resolve_pointer_coords(rx, ry, coord_space_arg, last_reg, fallback_mon) {
+                Ok(res) => Some(res),
+                Err(e) => return err_outcome(e.clone(), e),
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    // Pre-validate action arguments before requesting voice confirmation or counting rate limit.
     let approval_cmd_label = match action.as_str() {
         "move_cursor" => {
-            let (Some(x), Some(y)) = (
-                call.args.get("x").and_then(Value::as_i64),
-                call.args.get("y").and_then(Value::as_i64),
-            ) else {
+            let Some((lx, ly, space)) = resolved_xy else {
                 let msg = "Provide integer x and y coordinates for move_cursor.".to_string();
                 return err_outcome(msg.clone(), msg);
             };
-            if let Err(e) = build_cursor_move_lua(x, y) {
+            if let Err(e) = build_cursor_move_lua(lx, ly) {
                 return err_outcome(e.clone(), e);
             }
-            format!("move_cursor ({x}, {y})")
+            format!("move_cursor ({lx}, {ly} {space})")
         }
         "click" | "double_click" | "right_click" | "middle_click" => {
-            if let (Some(x), Some(y)) = (
-                call.args.get("x").and_then(Value::as_i64),
-                call.args.get("y").and_then(Value::as_i64),
-            ) {
-                if let Err(e) = build_cursor_move_lua(x, y) {
+            if let Some((lx, ly, space)) = resolved_xy {
+                if let Err(e) = build_cursor_move_lua(lx, ly) {
                     return err_outcome(e.clone(), e);
                 }
-                format!("{action} ({x}, {y}) in {target_class}")
+                format!("{action} ({lx}, {ly} {space}) in {target_class}")
             } else {
                 format!("{action} at cursor in {target_class}")
             }
@@ -691,41 +817,30 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
         _ => unreachable!(),
     };
 
+    // Classify risk BEFORE rate limit so asking verbal voice confirmation does not burn a slot.
+    let (risk_level, needs_approval, reason) =
+        classify_computer_use_risk(&action, mods_arg, key_arg, &target_class);
+    let approved = !needs_approval || confirmed;
+    if needs_approval && !confirmed {
+        append_audit_entry(&action, &target_class, false, false, "awaiting-voice-confirm");
+        return LiveToolOutcome {
+            response: json!({
+                "ok": false,
+                "requiresConfirmation": true,
+                "riskLevel": risk_level,
+                "pendingAction": approval_cmd_label,
+                "reason": reason,
+                "error": "Ask the user verbally in 1 short sentence to approve or deny this action, then call computer_use again with confirm=true ONLY if they approve."
+            }),
+            post_action: None,
+            summary: format!("Awaiting voice confirm: {action}"),
+            inline_image: None,
+        };
+    }
+
     if let Err(e) = check_and_record_rate_limit() {
         append_audit_entry(&action, &target_class, false, false, "rate-limited");
         return err_outcome(e.clone(), e);
-    }
-
-    let (risk_level, needs_approval, reason) =
-        classify_computer_use_risk(&action, mods_arg, key_arg, &target_class);
-    let mut approved = !needs_approval;
-    if needs_approval {
-        let label = if target_class.is_empty() {
-            "Desktop"
-        } else {
-            &target_class
-        };
-        match core.request_local_approval(
-            &format!("computer_use:{action}"),
-            Some(approval_cmd_label.clone()),
-            label,
-            risk_level,
-            &reason,
-            Duration::from_secs(APPROVAL_TIMEOUT_SECS),
-        ) {
-            Ok(true) => approved = true,
-            Ok(false) => {
-                append_audit_entry(&action, &target_class, false, false, "user-denied");
-                return err_outcome(
-                    "Action denied by user in NOVA notch.".to_string(),
-                    "Action denied".to_string(),
-                );
-            }
-            Err(e) => {
-                append_audit_entry(&action, &target_class, false, false, "approval-timeout");
-                return err_outcome(e.clone(), e);
-            }
-        }
     }
 
     // Focus explicit target window if requested before pointer/typing actions.
@@ -751,27 +866,19 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
 
     let exec_res: Result<(Value, String), String> = match action.as_str() {
         "move_cursor" => {
-            let x = call.args["x"].as_i64().unwrap_or(0);
-            let y = call.args["y"].as_i64().unwrap_or(0);
-            build_cursor_move_lua(x, y)
+            let (lx, ly, space) = resolved_xy.unwrap_or((0, 0, "pixels"));
+            build_cursor_move_lua(lx, ly)
                 .and_then(|expr| run_hypr_dispatch(&expr))
                 .map(|_| {
                     (
-                        json!({ "ok": true, "action": "move_cursor", "x": x, "y": y }),
-                        format!("Moved cursor to ({x}, {y})"),
+                        json!({ "ok": true, "action": "move_cursor", "logicalX": lx, "logicalY": ly, "coordSpace": space }),
+                        format!("Moved cursor to ({lx}, {ly})"),
                     )
                 })
         }
         "click" | "double_click" | "right_click" | "middle_click" => {
-            let maybe_move = if let (Some(x), Some(y)) = (
-                call.args.get("x").and_then(Value::as_i64),
-                call.args.get("y").and_then(Value::as_i64),
-            ) {
-                build_cursor_move_lua(x, y).and_then(|expr| {
-                    run_hypr_dispatch(&expr)?;
-                    std::thread::sleep(Duration::from_millis(25));
-                    Ok(())
-                })
+            let maybe_move = if let Some((lx, ly, _)) = resolved_xy {
+                move_cursor_and_settle(lx, ly, true)
             } else {
                 Ok(())
             };
@@ -779,24 +886,31 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
                 .and_then(|_| build_ydotool_click_args(&action))
                 .and_then(|args_vec| run_ydotool(&args_vec))
                 .map(|_| {
+                    let (lx, ly, space) = resolved_xy
+                        .map(|(x, y, s)| (Some(x), Some(y), Some(s)))
+                        .unwrap_or((None, None, None));
                     (
-                        json!({ "ok": true, "action": action, "window": target_class }),
-                        format!("{action} ({target_class})"),
+                        json!({
+                            "ok": true,
+                            "action": action,
+                            "window": target_class,
+                            "logicalX": lx,
+                            "logicalY": ly,
+                            "coordSpace": space,
+                        }),
+                        if let (Some(x), Some(y)) = (lx, ly) {
+                            format!("{action} ({x}, {y}) in {target_class}")
+                        } else {
+                            format!("{action} ({target_class})")
+                        },
                     )
                 })
         }
         "scroll" => {
             let dx = call.args.get("dx").and_then(Value::as_i64).unwrap_or(0);
             let dy = call.args.get("dy").and_then(Value::as_i64).unwrap_or(0);
-            let maybe_move = if let (Some(x), Some(y)) = (
-                call.args.get("x").and_then(Value::as_i64),
-                call.args.get("y").and_then(Value::as_i64),
-            ) {
-                build_cursor_move_lua(x, y).and_then(|expr| {
-                    run_hypr_dispatch(&expr)?;
-                    std::thread::sleep(Duration::from_millis(25));
-                    Ok(())
-                })
+            let maybe_move = if let Some((lx, ly, _)) = resolved_xy {
+                move_cursor_and_settle(lx, ly, false)
             } else {
                 Ok(())
             };

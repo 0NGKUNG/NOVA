@@ -17,7 +17,8 @@ pub use apps::{
 pub use computer_use::{
     build_computer_use_hotkey_lua, build_cursor_move_lua, build_ydotool_click_args,
     build_ydotool_scroll_args, classify_computer_use_risk, computer_use_status_json,
-    is_blocked_window_target, is_computer_use_armed, set_computer_use_armed,
+    is_blocked_window_target, is_computer_use_armed, map_normalized_coords,
+    resolve_pointer_coords, set_computer_use_armed,
 };
 #[allow(unused_imports)]
 pub use files::{is_safe_note_filename, is_sensitive_path};
@@ -37,7 +38,11 @@ pub use schema::{
     LiveToolOutcome, ToolInlineImage,
 };
 #[allow(unused_imports)]
-pub use screen::{build_grim_args, build_grim_geometry, GrimTarget};
+pub use screen::{
+    build_grim_args, build_grim_geometry, last_capture_region, monitor_logical_region,
+    overlay_coordinate_grid_jpeg, parse_jpeg_dimensions, record_capture_region, CaptureRegion,
+    GrimTarget,
+};
 #[allow(unused_imports)]
 pub use system::{build_open_target_url, resolve_project_dir_in_home, resolve_safe_app_binary};
 
