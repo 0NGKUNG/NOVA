@@ -14,6 +14,7 @@ Item {
     readonly property int preferredWidth: 988
     readonly property int preferredHeight: 370
     property var panelWindow: null
+    property bool _panelOpenedByCmd: false
 
     function handleEscape() {
         if (calendarCard.handleEscape()) return true;
@@ -34,11 +35,20 @@ Item {
         }
     }
 
+    function consumePendingSystemPanel() {
+        const target = String(IslandState.systemPanelTarget || "");
+        IslandState.systemPanelTarget = "";
+        if (target.length > 0) {
+            root._panelOpenedByCmd = true;
+            rightPanel.setPanel(target);
+            return true;
+        }
+        return false;
+    }
+
     Component.onCompleted: {
         refreshNow(IslandState.hasPendingCalendarCommand);
-        if (IslandState.systemPanelTarget.length > 0) {
-            rightPanel.setPanel(IslandState.systemPanelTarget);
-        } else {
+        if (!root.consumePendingSystemPanel()) {
             rightPanel.resetPanel();
         }
         if (IslandState.hasPendingCalendarCommand) {
@@ -57,18 +67,24 @@ Item {
                 }
                 Qt.callLater(() => calendarCard.ensureNavFocus());
                 mediaCard.snapLyricsToCurrent();
-            }
-            if (IslandState.activeTab === "system" && IslandState.systemPanelTarget.length > 0) {
-                rightPanel.setPanel(IslandState.systemPanelTarget);
+                if (!root.consumePendingSystemPanel() && !root._panelOpenedByCmd) {
+                    rightPanel.resetPanel();
+                }
+                root._panelOpenedByCmd = false;
             } else {
+                root._panelOpenedByCmd = false;
                 rightPanel.resetPanel();
             }
         }
         function onSystemPanelCommandSerialChanged() {
-            rightPanel.setPanel(IslandState.systemPanelTarget);
+            if (!root.consumePendingSystemPanel()) {
+                root._panelOpenedByCmd = false;
+                rightPanel.resetPanel();
+            }
         }
         function onActiveTabChanged() {
             if (IslandState.activeTab !== "system") {
+                root._panelOpenedByCmd = false;
                 rightPanel.resetPanel();
             } else if (IslandState.open) {
                 mediaCard.snapLyricsToCurrent();
@@ -80,6 +96,8 @@ Item {
                     mediaCard.snapLyricsToCurrent();
                 }
             } else {
+                root._panelOpenedByCmd = false;
+                IslandState.systemPanelTarget = "";
                 calendarCard.clearHoverFocus();
                 rightPanel.resetPanel();
             }
