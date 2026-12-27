@@ -6,9 +6,9 @@ import "TaskChartUtils.js" as Charts
 import "MonitorHistory.js" as History
 
 // Hybrid interactive metric focus view shown below TaskSparkStrip when a card is clicked.
-// Left: clean 1-row header + segmented range bar + gradient hero chart with floating tooltip
-//       + compact zero-overflow hardware breakdown.
-// Right: live or time-travel top consumers ListView + conditional spike pills.
+// Left: clean 1-row header + segmented range bar + Pause button + balanced fillHeight gradient chart
+//       with floating tooltip + bottom-anchored compact hardware breakdown.
+// Right: live or follow-moment top consumers ListView + Peak/Prev/Next/Live controls + spike pills.
 RowLayout {
     id: focusRoot
 
@@ -19,15 +19,13 @@ RowLayout {
     signal filterProcessRequested(string procName)
 
     property int hoverIdx: -1
-    property int pinnedIdx: -1
+    property double pinnedTsMs: -1
     property real pointerX: 0
     property string activeRange: "3m" // "3m" | "15m" | "1h" | "24h"
     property var remoteSamples: []
     property int remoteMaxPts: 60
     property bool loadingRange: false
 
-    readonly property int activeIdx: pinnedIdx >= 0 ? pinnedIdx : hoverIdx
-    readonly property bool isInspecting: activeIdx >= 0
     readonly property bool isRemoteRange: activeRange !== "3m"
     readonly property int chartMaxPts: isRemoteRange ? Math.max(2, remoteMaxPts) : History.HISTORY_MAX
 
@@ -35,6 +33,13 @@ RowLayout {
         const _tick = tm.historyTick;
         return focusRoot.isRemoteRange ? (focusRoot.remoteSamples || []) : (tm.historyMeta || []);
     }
+
+    readonly property int pinnedIdx: focusRoot.pinnedTsMs > 0
+        ? History.findIndexByTs(focusRoot.activeMeta, focusRoot.pinnedTsMs)
+        : -1
+    readonly property int activeIdx: focusRoot.pinnedIdx >= 0 ? focusRoot.pinnedIdx : focusRoot.hoverIdx
+    readonly property bool isPinned: focusRoot.pinnedIdx >= 0
+    readonly property bool isInspecting: focusRoot.activeIdx >= 0
 
     function seriesFromMeta(key) {
         const m = focusRoot.activeMeta || [];
@@ -144,12 +149,51 @@ RowLayout {
         return liveTop[focusRoot.metric] || [];
     }
 
+    function pinIndex(idx) {
+        const m = focusRoot.activeMeta || [];
+        if (idx < 0 || idx >= m.length || !m[idx]) return;
+        const ts = Number(m[idx].tsMs) || -1;
+        if (ts <= 0) return;
+        focusRoot.pinnedTsMs = (focusRoot.pinnedTsMs === ts) ? -1 : ts;
+    }
+
+    function stepPin(delta) {
+        const m = focusRoot.activeMeta || [];
+        if (m.length === 0 || focusRoot.pinnedIdx < 0) return;
+        const nextIdx = Math.max(0, Math.min(m.length - 1, focusRoot.pinnedIdx + delta));
+        if (m[nextIdx] && Number(m[nextIdx].tsMs) > 0) {
+            focusRoot.pinnedTsMs = Number(m[nextIdx].tsMs);
+        }
+    }
+
+    function jumpToPeak() {
+        const m = focusRoot.activeMeta || [];
+        if (m.length === 0) return;
+        let bestIdx = 0;
+        let bestVal = -1;
+        let bestHasTop = false;
+        for (let i = 0; i < m.length; i++) {
+            const e = m[i];
+            if (!e) continue;
+            const v = History.metricValueForEntry(e, focusRoot.metric);
+            const ht = !!(e.hasTop && e.top);
+            if (v > bestVal || (v === bestVal && ht && !bestHasTop)) {
+                bestVal = v;
+                bestIdx = i;
+                bestHasTop = ht;
+            }
+        }
+        if (m[bestIdx] && Number(m[bestIdx].tsMs) > 0) {
+            focusRoot.pinnedTsMs = Number(m[bestIdx].tsMs);
+        }
+    }
+
     function selectRange(r) {
         const next = (r === "15m" || r === "1h" || r === "24h") ? r : "3m";
         if (focusRoot.activeRange === next && next === "3m") return;
         focusRoot.activeRange = next;
         focusRoot.hoverIdx = -1;
-        focusRoot.pinnedIdx = -1;
+        focusRoot.pinnedTsMs = -1;
         if (next === "3m") {
             focusRoot.loadingRange = false;
             mainChart.requestPaint();
@@ -201,8 +245,8 @@ RowLayout {
     }
 
     function clearPin() {
-        if (focusRoot.pinnedIdx >= 0) {
-            focusRoot.pinnedIdx = -1;
+        if (focusRoot.pinnedTsMs > 0) {
+            focusRoot.pinnedTsMs = -1;
             return true;
         }
         return false;
@@ -210,11 +254,13 @@ RowLayout {
 
     onMetricChanged: {
         focusRoot.hoverIdx = -1;
-        focusRoot.pinnedIdx = -1;
+        focusRoot.pinnedTsMs = -1;
         if (focusRoot.metric === "disk") TaskMonitor.fetchNvmeSmart(false);
         if (visible) mainChart.requestPaint();
     }
     onActiveIdxChanged: if (visible) mainChart.requestPaint()
+    onPinnedIdxChanged: if (visible) mainChart.requestPaint()
+    onActiveMetaChanged: if (visible) mainChart.requestPaint()
     onVisibleChanged: {
         if (visible) {
             if (focusRoot.metric === "disk") TaskMonitor.fetchNvmeSmart(false);
@@ -233,8 +279,6 @@ RowLayout {
         Layout.fillHeight: true
         radius: 11
         color: Theme.surfaceCard
-        border.width: 1
-        border.color: Theme.surfaceBorderSubtle
         clip: true
 
         ColumnLayout {
@@ -242,7 +286,7 @@ RowLayout {
             anchors.margins: 12
             spacing: 10
 
-            // Clean 1-row Header: dot + title + inline hardware model  |  segmented range bar
+            // Clean 1-row Header: dot + title + inline hardware model  |  segmented range bar + Pause button
             RowLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: false
@@ -278,8 +322,6 @@ RowLayout {
                     implicitHeight: 24
                     radius: 7
                     color: Theme.alpha(Theme.textWhite, 0.05)
-                    border.width: 1
-                    border.color: Theme.surfaceBorderSubtle
 
                     Row {
                         id: rngRow
@@ -321,19 +363,42 @@ RowLayout {
                         }
                     }
                 }
+
+                // Pause / Resume toggle right next to 3m..24h
+                Rectangle {
+                    width: 24
+                    height: 24
+                    radius: 7
+                    color: focusRoot.tm.paused
+                        ? Theme.alpha(Theme.yellow, 0.22)
+                        : (pauseBtnM.containsMouse ? Theme.islandPillHover : Theme.alpha(Theme.textWhite, 0.05))
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: focusRoot.tm.paused ? "▶" : "⏸"
+                        color: focusRoot.tm.paused ? Theme.yellow : Theme.textSecondary
+                        font.family: Theme.fontUI
+                        font.pixelSize: 9
+                    }
+
+                    MouseArea {
+                        id: pauseBtnM
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: focusRoot.tm.togglePaused()
+                    }
+                }
             }
 
-            // Hero Interactive Gradient Chart
+            // Hero Interactive Gradient Chart (fills all remaining vertical space cleanly)
             Rectangle {
                 id: chartFrame
                 Layout.fillWidth: true
-                Layout.fillHeight: false
-                Layout.minimumHeight: 182
-                Layout.preferredHeight: 196
+                Layout.fillHeight: true
+                Layout.minimumHeight: 168
                 radius: 10
                 color: Theme.surfaceRecessed
-                border.width: 1
-                border.color: Theme.surfaceBorderSubtle
                 clip: true
 
                 Canvas {
@@ -363,7 +428,7 @@ RowLayout {
                             activeIdx: focusRoot.activeIdx,
                             spikeIndices: focusRoot.spikeIndices,
                             spikeColor: Theme.toCanvasRgba(focusRoot.accentCol, 0.90),
-                            guideColor: Theme.toCanvasRgba(Theme.textWhite, 0.30)
+                            guideColor: Theme.toCanvasRgba(focusRoot.isPinned ? focusRoot.accentCol : Theme.textWhite, focusRoot.isPinned ? 0.55 : 0.30)
                         };
                         if (focusRoot.metric === "cpu") {
                             Charts.drawMainChart(mainChart, focusRoot.sCpu, Theme.toCanvasRgba(Theme.accent, 0.95), Theme.toCanvasRgba(Theme.accent, 0.28), null, "", "", 100, grid, opts);
@@ -413,7 +478,7 @@ RowLayout {
                     }
                 }
 
-                // Right-edge Y-axis labels (cap, mid, 0)
+                // Right-edge Y-axis labels (cap, mid)
                 Text {
                     anchors.top: parent.top
                     anchors.right: parent.right
@@ -478,25 +543,25 @@ RowLayout {
                     anchors.right: parent.right
                     anchors.bottomMargin: 4
                     anchors.rightMargin: 9
-                    text: focusRoot.loadingRange ? "Loading…" : (focusRoot.isRemoteRange ? focusRoot.activeRange : "Now")
-                    color: Theme.textDim
+                    text: focusRoot.loadingRange ? "Loading…" : (focusRoot.isRemoteRange ? focusRoot.activeRange : (focusRoot.tm.paused ? "Paused" : "Now"))
+                    color: focusRoot.tm.paused ? Theme.yellow : Theme.textDim
                     font.family: Theme.fontUI
                     font.pixelSize: 8
                 }
 
-                // Floating Glass Tooltip on hover/pin
+                // Floating Glass Tooltip on hover / follow-moment pin
                 Rectangle {
                     id: tipCard
                     visible: focusRoot.isInspecting && !!focusRoot.snapInfo.entry
                     z: 10
                     y: 28
                     x: focusRoot.tooltipXForIdx(focusRoot.activeIdx, mainChart.width, width) + 6
-                    width: Math.max(108, tipCol.implicitWidth + 16)
+                    width: Math.max(116, tipCol.implicitWidth + 16)
                     height: tipCol.implicitHeight + 10
                     radius: 7
                     color: Theme.surfaceOverlay
                     border.width: 1
-                    border.color: focusRoot.pinnedIdx >= 0 ? focusRoot.accentCol : Theme.surfaceBorderSubtle
+                    border.color: focusRoot.isPinned ? focusRoot.accentCol : Theme.surfaceBorderSubtle
 
                     Column {
                         id: tipCol
@@ -513,8 +578,8 @@ RowLayout {
 
                         Text {
                             text: String((focusRoot.snapInfo.entry && focusRoot.snapInfo.entry.timeLabel) || "")
-                                + (focusRoot.pinnedIdx >= 0 ? " · Pinned" : " · Click to pin")
-                            color: Theme.textMuted
+                                + (focusRoot.isPinned ? " · Following · click to unpin" : " · Click to follow")
+                            color: focusRoot.isPinned ? Theme.textSecondary : Theme.textMuted
                             font.family: Theme.fontUI
                             font.pixelSize: 8
                         }
@@ -532,19 +597,18 @@ RowLayout {
                     onExited: focusRoot.hoverIdx = -1
                     onClicked: mouse => {
                         const idx = History.indexFromX(mouse.x, width, focusRoot.currentSeriesLen, focusRoot.chartMaxPts);
-                        if (idx < 0) return;
-                        focusRoot.pinnedIdx = (focusRoot.pinnedIdx === idx) ? -1 : idx;
+                        focusRoot.pinIndex(idx);
                     }
                 }
             }
 
-            // ================= COMPACT HARDWARE BREAKDOWN =================
+            // ================= BOTTOM-ANCHORED HARDWARE BREAKDOWN =================
 
             // 1. CPU: Single-row vertical core bars + stats bar
             ColumnLayout {
                 visible: focusRoot.metric === "cpu"
                 Layout.fillWidth: true
-                Layout.fillHeight: true
+                Layout.fillHeight: false
                 spacing: 8
 
                 Text {
@@ -621,7 +685,7 @@ RowLayout {
                             required property var modelData
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
-                            implicitHeight: 36
+                            implicitHeight: 38
                             radius: 7
                             color: Theme.alpha(Theme.textWhite, 0.05)
                             ColumnLayout {
@@ -633,16 +697,14 @@ RowLayout {
                         }
                     }
                 }
-
-                Item { Layout.fillHeight: true }
             }
 
             // 2. Memory: Composition + ZRAM bars
             ColumnLayout {
                 visible: focusRoot.metric === "memory"
                 Layout.fillWidth: true
-                Layout.fillHeight: true
-                spacing: 12
+                Layout.fillHeight: false
+                spacing: 10
 
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -688,16 +750,14 @@ RowLayout {
                         }
                     }
                 }
-
-                Item { Layout.fillHeight: true }
             }
 
             // 3. GPU: Slim Clock/VRAM/Driver pills + 4 Engine bars
             ColumnLayout {
                 visible: focusRoot.metric === "gpu"
                 Layout.fillWidth: true
-                Layout.fillHeight: true
-                spacing: 10
+                Layout.fillHeight: false
+                spacing: 8
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -771,16 +831,14 @@ RowLayout {
                         }
                     }
                 }
-
-                Item { Layout.fillHeight: true }
             }
 
-            // 4. Disk: Root bar + NVMe SMART Health (no duplicate cards from top strip)
+            // 4. Disk: Root bar + NVMe SMART Health
             ColumnLayout {
                 visible: focusRoot.metric === "disk"
                 Layout.fillWidth: true
-                Layout.fillHeight: true
-                spacing: 12
+                Layout.fillHeight: false
+                spacing: 10
 
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -875,16 +933,14 @@ RowLayout {
                         }
                     }
                 }
-
-                Item { Layout.fillHeight: true }
             }
 
             // 5. Network: Download / Upload + Wi-Fi Signal bar
             ColumnLayout {
                 visible: focusRoot.metric === "network"
                 Layout.fillWidth: true
-                Layout.fillHeight: true
-                spacing: 12
+                Layout.fillHeight: false
+                spacing: 10
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -934,8 +990,6 @@ RowLayout {
                         }
                     }
                 }
-
-                Item { Layout.fillHeight: true }
             }
         }
     }
@@ -948,8 +1002,6 @@ RowLayout {
         Layout.fillHeight: true
         radius: 11
         color: Theme.surfaceCard
-        border.width: 1
-        border.color: Theme.surfaceBorderSubtle
         clip: true
 
         ColumnLayout {
@@ -957,50 +1009,121 @@ RowLayout {
             anchors.margins: 12
             spacing: 8
 
-            // Clean Header + conditional Live ↺ reset pill
+            // Follow-Moment / Live Header with Peak, Prev/Next step, and Live reset controls
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 2
+                spacing: 3
 
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 6
+                    spacing: 5
 
-                    Rectangle { width: 6; height: 6; radius: 3; color: focusRoot.pinnedIdx >= 0 ? focusRoot.accentCol : (focusRoot.isInspecting ? Theme.textPrimary : Theme.green) }
+                    Rectangle {
+                        width: 6
+                        height: 6
+                        radius: 3
+                        color: focusRoot.isPinned ? focusRoot.accentCol : (focusRoot.isInspecting ? Theme.textPrimary : Theme.green)
+                    }
 
                     Text {
                         Layout.fillWidth: true
-                        text: focusRoot.isInspecting
-                            ? ("AT " + ((focusRoot.snapInfo.entry && focusRoot.snapInfo.entry.timeLabel) || "—"))
-                            : "LIVE TOP CONSUMERS"
-                        color: Theme.textPrimary
+                        text: focusRoot.isPinned
+                            ? ("FOLLOWING " + ((focusRoot.snapInfo.entry && focusRoot.snapInfo.entry.timeLabel) || "—"))
+                            : (focusRoot.isInspecting
+                                ? ("AT " + ((focusRoot.snapInfo.entry && focusRoot.snapInfo.entry.timeLabel) || "—"))
+                                : "LIVE TOP CONSUMERS")
+                        color: focusRoot.isPinned ? focusRoot.accentCol : Theme.textPrimary
                         font.family: Theme.fontUI
                         font.pixelSize: 10
                         font.weight: Font.Bold
                         elide: Text.ElideRight
                     }
 
+                    // Jump to Peak pill when live
                     Rectangle {
-                        visible: focusRoot.pinnedIdx >= 0
-                        implicitWidth: rstTxt.implicitWidth + 10
-                        implicitHeight: 18
+                        visible: !focusRoot.isPinned && focusRoot.activeMeta.length > 0
+                        implicitWidth: pkTxt.implicitWidth + 10
+                        implicitHeight: 19
                         radius: 5
-                        color: rstM.containsMouse ? Theme.alpha(Theme.green, 0.24) : Theme.alpha(Theme.green, 0.14)
+                        color: pkM.containsMouse ? Theme.alpha(focusRoot.accentCol, 0.24) : Theme.alpha(Theme.textWhite, 0.06)
                         Text {
-                            id: rstTxt
+                            id: pkTxt
                             anchors.centerIn: parent
-                            text: "Live ↺"
-                            color: Theme.green
+                            text: "⚡ Peak"
+                            color: focusRoot.accentCol
                             font.family: Theme.fontUI
                             font.pixelSize: 8
                             font.weight: Font.Bold
                         }
                         MouseArea {
-                            id: rstM
+                            id: pkM
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: focusRoot.pinnedIdx = -1
+                            onClicked: focusRoot.jumpToPeak()
+                        }
+                    }
+
+                    // Prev / Next / Live controls when following a moment
+                    Row {
+                        visible: focusRoot.isPinned
+                        spacing: 3
+
+                        Rectangle {
+                            width: 19
+                            height: 19
+                            radius: 5
+                            opacity: focusRoot.pinnedIdx > 0 ? 1.0 : 0.35
+                            color: prevM.containsMouse && focusRoot.pinnedIdx > 0 ? Theme.islandPillHover : Theme.alpha(Theme.textWhite, 0.06)
+                            Text { anchors.centerIn: parent; text: "◀"; color: Theme.textSecondary; font.family: Theme.fontUI; font.pixelSize: 7 }
+                            MouseArea {
+                                id: prevM
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                enabled: focusRoot.pinnedIdx > 0
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: focusRoot.stepPin(-1)
+                            }
+                        }
+
+                        Rectangle {
+                            width: 19
+                            height: 19
+                            radius: 5
+                            opacity: focusRoot.pinnedIdx < (focusRoot.activeMeta.length - 1) ? 1.0 : 0.35
+                            color: nextM.containsMouse && focusRoot.pinnedIdx < (focusRoot.activeMeta.length - 1) ? Theme.islandPillHover : Theme.alpha(Theme.textWhite, 0.06)
+                            Text { anchors.centerIn: parent; text: "▶"; color: Theme.textSecondary; font.family: Theme.fontUI; font.pixelSize: 7 }
+                            MouseArea {
+                                id: nextM
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                enabled: focusRoot.pinnedIdx < (focusRoot.activeMeta.length - 1)
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: focusRoot.stepPin(1)
+                            }
+                        }
+
+                        Rectangle {
+                            implicitWidth: rstTxt.implicitWidth + 10
+                            implicitHeight: 19
+                            radius: 5
+                            color: rstM.containsMouse ? Theme.alpha(Theme.green, 0.24) : Theme.alpha(Theme.green, 0.14)
+                            Text {
+                                id: rstTxt
+                                anchors.centerIn: parent
+                                text: "Live"
+                                color: Theme.green
+                                font.family: Theme.fontUI
+                                font.pixelSize: 8
+                                font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                id: rstM
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: focusRoot.pinnedTsMs = -1
+                            }
                         }
                     }
                 }
@@ -1008,12 +1131,13 @@ RowLayout {
                 Text {
                     text: {
                         if (!focusRoot.isInspecting) return "Click any process to filter in Processes";
-                        if (!focusRoot.snapInfo.snapEntry) return "No process snapshot captured yet";
-                        if (focusRoot.snapInfo.exact) return "Exact snapshot from this moment";
+                        const valTxt = focusRoot.formatEntryValue(focusRoot.snapInfo.entry);
+                        if (!focusRoot.snapInfo.snapEntry) return valTxt + " · No snapshot captured";
+                        if (focusRoot.snapInfo.exact) return valTxt + " · Exact snapshot";
                         const stepSec = focusRoot.activeRange === "24h" ? 600 : (focusRoot.activeRange === "1h" ? 30 : (focusRoot.activeRange === "15m" ? 10 : 3));
                         const approxSec = focusRoot.snapInfo.offset * stepSec;
                         const distTxt = approxSec >= 60 ? (Math.round(approxSec / 60) + "m") : (approxSec + "s");
-                        return "Nearest snapshot (~" + distTxt + " away · " + focusRoot.snapInfo.snapEntry.timeLabel + ")";
+                        return valTxt + " · Nearest (~" + distTxt + " away)";
                     }
                     color: !focusRoot.isInspecting
                         ? Theme.textMuted
@@ -1156,8 +1280,6 @@ RowLayout {
                             color: spikePill.active
                                 ? Theme.alpha(focusRoot.accentCol, 0.24)
                                 : (sMouse.containsMouse ? Theme.islandPillHover : Theme.alpha(Theme.textWhite, 0.06))
-                            border.width: spikePill.active ? 1 : 0
-                            border.color: focusRoot.accentCol
 
                             Text {
                                 id: spikeTxt
@@ -1166,7 +1288,7 @@ RowLayout {
                                 color: spikePill.active ? focusRoot.accentCol : Theme.textSecondary
                                 font.family: Theme.fontUI
                                 font.pixelSize: 8
-                                font.weight: Font.Medium
+                                font.weight: spikePill.active ? Font.Bold : Font.Medium
                             }
 
                             MouseArea {
@@ -1174,9 +1296,7 @@ RowLayout {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    focusRoot.pinnedIdx = (focusRoot.pinnedIdx === spikePill.modelData.index) ? -1 : spikePill.modelData.index;
-                                }
+                                onClicked: focusRoot.pinIndex(spikePill.modelData.index)
                             }
                         }
                     }

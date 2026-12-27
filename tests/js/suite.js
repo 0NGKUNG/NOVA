@@ -404,6 +404,15 @@ function runAll(mods) {
     assertEq(MH.indexFromX(590, 590, 10, 60), 9, "MonitorHistory indexFromX partial right");
     assertEq(MH.indexFromX(100, 590, 0, 60), -1, "MonitorHistory indexFromX empty returns -1");
 
+    var tsMeta = [
+        { tsMs: 1000 },
+        { tsMs: 2000 },
+        { tsMs: 3000 }
+    ];
+    assertEq(MH.findIndexByTs(tsMeta, 2000), 1, "MonitorHistory findIndexByTs finds exact timestamp");
+    assertEq(MH.findIndexByTs(tsMeta.slice(1), 2000), 0, "MonitorHistory findIndexByTs follows shifted timestamp");
+    assertEq(MH.findIndexByTs(tsMeta.slice(2), 2000), -1, "MonitorHistory findIndexByTs returns -1 once scrolled off");
+
     // ---- 9. MonitorHistory anomaly tracker ----
     var tr = {};
     var res = null;

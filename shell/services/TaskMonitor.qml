@@ -13,7 +13,7 @@ import "."
 //   and triggers a smart SAMPLE snapshot on spikes (or periodically) for time-travel culprit inspection.
 // - When Monitor tab is open: sends SAMPLE (alternating SAMPLE_NOGPU on 0.5s mode for low overhead).
 // - When fullscreen is active: cleanly stops nova-sysmon (0% CPU / 0 KB RAM during games).
-// - Hosts lazy extra helpers (Services / Connections / Startup) with dedicated fetch & action processes.
+// - Hosts lazy extra helper (proc-details / nvme-smart / set-affinity).
 Singleton {
     id: root
 
@@ -95,16 +95,10 @@ Singleton {
     property bool _pendingBgSnap: false
     property int _bgTickCount: 0
 
-    // Lazy extra views state (0 cost until visited)
-    property string serviceScope: "user"
-    property string loadedServiceScope: ""
-    property var servicesItems: []
-    property var connectionsItems: []
-    property var startupItems: []
+    // On-demand action status message (e.g. CPU affinity updates)
     property string extraStatusMsg: ""
 
     signal sampleUpdated()
-    signal extraActionCompleted(bool ok, string action, string unit)
 
     function numOr(v, fb) {
         const n = Number(v);
@@ -179,21 +173,7 @@ Singleton {
         let obj = null;
         try { obj = JSON.parse(s); } catch (e) { return; }
         if (!obj || !obj.type) return;
-        if (obj.type === "services") {
-            root.loadedServiceScope = String(obj.scope || root.serviceScope || "user");
-            root.servicesItems = Array.isArray(obj.items) ? obj.items : [];
-        } else if (obj.type === "connections") {
-            root.connectionsItems = Array.isArray(obj.items) ? obj.items : [];
-        } else if (obj.type === "startup") {
-            root.startupItems = Array.isArray(obj.items) ? obj.items : [];
-        } else if (obj.type === "action") {
-            const ok = !!obj.ok;
-            const act = String(obj.action || "");
-            const unit = String(obj.unit || "");
-            root.extraStatusMsg = ok ? ("Done: " + act + " " + unit) : (obj.error || "Action failed");
-            extraStatusTimer.restart();
-            root.extraActionCompleted(ok, act, unit);
-        } else if (obj.type === "affinity-action") {
+        if (obj.type === "affinity-action") {
             const ok = !!obj.ok;
             if (ok && Number(obj.pid || 0) === Number((root.procDetails && root.procDetails.pid) || 0)) {
                 root.procDetails = Object.assign({}, root.procDetails, { affinity: obj.affinity || [] });
@@ -227,30 +207,12 @@ Singleton {
     }
 
     Process {
-        id: extraFetchProc
-        running: false
-        stdout: SplitParser {
-            onRead: line => root._handleExtraJson(line)
-        }
-    }
-
-    Process {
         id: extraActionProc
         running: false
         stdout: SplitParser {
             onRead: line => root._handleExtraJson(line)
         }
     }
-
-    function runExtraFetch(args) {
-        if (extraFetchProc.running) extraFetchProc.running = false;
-        extraFetchProc.command = ["python3", root.extraScript].concat(args);
-        extraFetchProc.running = true;
-    }
-
-    function fetchServices() { root.runExtraFetch(["services", root.serviceScope]); }
-    function fetchConnections() { root.runExtraFetch(["connections"]); }
-    function fetchStartup() { root.runExtraFetch(["startup"]); }
 
     function fetchProcDetails(pid) {
         const p = parseInt(pid, 10) || 0;
@@ -329,13 +291,6 @@ Singleton {
         DaemonClient.apiCall("GET", "/api/monitor/history?range=" + clean, null, res => {
             if (cb) cb(res || { ok: false, range: clean, maxPts: 60, samples: [] });
         });
-    }
-
-    function runServiceAction(action, unit, scope) {
-        if (extraActionProc.running) return;
-        const sc = scope ? String(scope) : root.serviceScope;
-        extraActionProc.command = ["python3", root.extraScript, "service-action", String(action), String(unit), sc];
-        extraActionProc.running = true;
     }
 
     function cycleSampleRate() {

@@ -183,7 +183,7 @@ Rectangle {
         const cached = root.lastTabSize[tab];
         if (cached && cached.h > 0) return cached.h;
         if (tab === "agents" || tab === "chat") return 460;
-        if (tab === "apps") return 580;
+        if (tab === "apps") return 540;
         if (tab === "system") return 370;
         if (tab === "clip") return 470;
         if (tab === "focus") return 200;
