@@ -82,6 +82,8 @@ Singleton {
     readonly property color surfaceNoticeBg:        "#1889b4fa"
     readonly property color surfaceErrorBg:         "#1ef38ba8"
     readonly property color surfacePanelHover:      "#2effffff"
+    readonly property color surfaceMenu:            "#d1484850"
+    readonly property color surfaceBorderSubtle:    "#16ffffff"
 
     // Extended feed & banner typography
     readonly property color textInlineCode:   "#9db4e6"

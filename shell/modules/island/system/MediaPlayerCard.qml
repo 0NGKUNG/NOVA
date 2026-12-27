@@ -7,7 +7,7 @@ import "../../../config"
 import "../../../services"
 
 // Adaptive media player card backed by shared LyricsService, MediaArtService, and MediaViz.
-// Zero Process {} instances and zero hardcoded paths.
+// Zero inline subprocesses and zero hardcoded paths.
 ClippingRectangle {
     id: mediaCard
 

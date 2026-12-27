@@ -1,8 +1,10 @@
 import QtQuick
 import QtQuick.Layouts
 import "../../../config"
+import "TaskChartUtils.js" as Charts
 
-// Master-Detail Performance View: only ONE large live Canvas paints per tick for minimum CPU overhead
+// Master-Detail Performance View with a static rail Repeater so mini Canvas FBOs
+// are created once and never rebuilt on telemetry ticks.
 RowLayout {
     id: perf
 
@@ -11,121 +13,79 @@ RowLayout {
 
     spacing: 10
 
-    function drawMini(canvas, vals, cap, strokeRgba, fillRgba) {
-        if (!canvas || canvas.width <= 0 || canvas.height <= 0) return;
-        const ctx = canvas.getContext("2d");
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        if (!vals || vals.length < 2) return;
-        const w = canvas.width;
-        const h = canvas.height;
-        const maxV = Math.max(1, cap);
-        const stepX = w / 35.0;
-        const ox = Math.max(0, w - (vals.length - 1) * stepX);
-        ctx.beginPath();
-        for (let i = 0; i < vals.length; i++) {
-            const x = ox + i * stepX;
-            const norm = Math.max(0, Math.min(1, Number(vals[i] || 0) / maxV));
-            const y = h - norm * (h - 2) - 1;
-            if (i === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
-        }
-        ctx.strokeStyle = strokeRgba;
-        ctx.lineWidth = 1.3;
-        ctx.stroke();
-        ctx.lineTo(w, h);
-        ctx.lineTo(ox, h);
-        ctx.closePath();
-        ctx.fillStyle = fillRgba;
-        ctx.fill();
+    readonly property real diskCap: Math.max(5, Math.max(Charts.dynamicCap(tm.diskReadHist, 4, 1.25), Charts.dynamicCap(tm.diskWriteHist, 4, 1.25)))
+    readonly property real netCap: Math.max(256, Math.max(Charts.dynamicCap(tm.netRxHist, 200, 1.25), Charts.dynamicCap(tm.netTxHist, 200, 1.25)))
+
+    function metricColor(id) {
+        if (id === "cpu") return Theme.accent;
+        if (id === "memory") return Theme.mauve;
+        if (id === "gpu") return Theme.pink;
+        if (id === "disk") return Theme.yellow;
+        return Theme.green;
     }
 
-    function drawMainChart(canvas, s1, c1, f1, s2, c2, f2, cap) {
-        if (!canvas || canvas.width <= 0 || canvas.height <= 0) return;
-        const ctx = canvas.getContext("2d");
-        const w = canvas.width;
-        const h = canvas.height;
-        ctx.clearRect(0, 0, w, h);
-
-        // Clean faint grid
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
-        ctx.lineWidth = 1;
-        for (let g = 1; g <= 3; g++) {
-            const gy = Math.round((h * g) / 4) + 0.5;
-            ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
-        }
-        for (let gx = 1; gx <= 5; gx++) {
-            const x = Math.round((w * gx) / 6) + 0.5;
-            ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
-        }
-
-        function drawSeries(vals, stroke, fill) {
-            if (!vals || vals.length < 2) return;
-            const maxV = Math.max(1, cap);
-            const stepX = w / 35.0;
-            const ox = Math.max(0, w - (vals.length - 1) * stepX);
-            ctx.beginPath();
-            for (let i = 0; i < vals.length; i++) {
-                const x = ox + i * stepX;
-                const norm = Math.max(0, Math.min(1, Number(vals[i] || 0) / maxV));
-                const y = h - norm * (h - 6) - 3;
-                if (i === 0) ctx.moveTo(x, y);
-                else ctx.lineTo(x, y);
-            }
-            ctx.strokeStyle = stroke;
-            ctx.lineWidth = 2.0;
-            ctx.lineJoin = "round";
-            ctx.stroke();
-            ctx.lineTo(w, h);
-            ctx.lineTo(ox, h);
-            ctx.closePath();
-            ctx.fillStyle = fill;
-            ctx.fill();
-        }
-
-        if (s1) drawSeries(s1, c1, f1);
-        if (s2) drawSeries(s2, c2, f2);
+    function metricLabel(id) {
+        if (id === "cpu") return "CPU";
+        if (id === "memory") return "Memory";
+        if (id === "gpu") return "GPU";
+        if (id === "disk") return "Disk";
+        return "Network";
     }
 
-    function maxOf(arr, fallback) {
-        let m = fallback;
-        if (arr) {
-            for (let i = 0; i < arr.length; i++) {
-                const v = Number(arr[i] || 0);
-                if (v > m) m = v;
-            }
-        }
-        return m * 1.25;
+    function metricHist(id) {
+        if (id === "cpu") return perf.tm.cpuHist;
+        if (id === "memory") return perf.tm.ramHist;
+        if (id === "gpu") return perf.tm.gpuHist;
+        if (id === "disk") return perf.tm.diskHist;
+        return perf.tm.netHist;
     }
 
-    readonly property real diskCap: Math.max(5, Math.max(maxOf(tm.diskReadHist, 4), maxOf(tm.diskWriteHist, 4)))
-    readonly property real netCap: Math.max(256, Math.max(maxOf(tm.netRxHist, 200), maxOf(tm.netTxHist, 200)))
+    function metricCap(id) {
+        if (id === "disk") return perf.diskCap;
+        if (id === "network") return perf.netCap;
+        return 100;
+    }
 
-    // Left selector rail (5 compact metric cards)
+    function metricValue(id) {
+        if (id === "cpu") return Math.round(perf.tm.cpuPct) + "%";
+        if (id === "memory") return perf.tm.ramUsedGb.toFixed(1) + " / " + perf.tm.ramTotalGb.toFixed(0) + "G";
+        if (id === "gpu") return Math.round(perf.tm.gpuPct) + "%";
+        if (id === "disk") return perf.tm.formatRateShort(perf.tm.diskReadBps + perf.tm.diskWriteBps);
+        return perf.tm.formatRateShort(perf.tm.netRxBps + perf.tm.netTxBps);
+    }
+
+    function metricSub(id) {
+        if (id === "cpu") return perf.tm.cpuGhz.toFixed(2) + " GHz · " + (perf.tm.tempC > 0 ? perf.tm.tempC + "°C" : "—");
+        if (id === "memory") return Math.round(perf.tm.ramPct) + "% · Cache " + perf.tm.cachedGb.toFixed(1) + "G";
+        if (id === "gpu") return perf.tm.gpuCurMhz + " MHz · " + Math.round(perf.tm.gpuVramKb / 1024) + " MB";
+        if (id === "disk") return "Active " + Math.round(perf.tm.diskActivePct) + "% · NVMe";
+        return (perf.tm.staticInfo.wifiIface || "Wi-Fi") + (perf.tm.wifiSignalPct > 0 ? " · " + perf.tm.wifiSignalPct + "%" : "");
+    }
+
+    onVisibleChanged: if (visible) mainChart.requestPaint()
+    onActiveMetricChanged: if (visible) mainChart.requestPaint()
+
+    // Left selector rail (static model keeps all 5 Canvas FBOs alive)
     ColumnLayout {
         Layout.preferredWidth: 192
         Layout.fillHeight: true
         spacing: 8
 
         Repeater {
-            model: [
-                { id: "cpu",     label: "CPU",     dot: "#89b4fa", rgba: "137,180,250", val: Math.round(perf.tm.cpuPct) + "%", sub: perf.tm.cpuGhz.toFixed(2) + " GHz · " + (perf.tm.tempC > 0 ? perf.tm.tempC + "°C" : "—"), hist: perf.tm.cpuHist, cap: 100 },
-                { id: "memory",  label: "Memory",  dot: "#cba6f7", rgba: "203,166,247", val: perf.tm.ramUsedGb.toFixed(1) + " / " + perf.tm.ramTotalGb.toFixed(0) + "G", sub: Math.round(perf.tm.ramPct) + "% · Cache " + perf.tm.cachedGb.toFixed(1) + "G", hist: perf.tm.ramHist, cap: 100 },
-                { id: "gpu",     label: "GPU",     dot: "#f5c2e7", rgba: "245,194,231", val: Math.round(perf.tm.gpuPct) + "%", sub: perf.tm.gpuCurMhz + " MHz · " + Math.round(perf.tm.gpuVramKb / 1024) + " MB", hist: perf.tm.gpuHist, cap: 100 },
-                { id: "disk",    label: "Disk",    dot: "#f9e2af", rgba: "249,226,175", val: perf.tm.formatRateShort(perf.tm.diskReadBps + perf.tm.diskWriteBps), sub: "Active " + Math.round(perf.tm.diskActivePct) + "% · NVMe", hist: perf.tm.diskHist, cap: perf.diskCap },
-                { id: "network", label: "Network", dot: "#a6e3a1", rgba: "166,227,161", val: perf.tm.formatRateShort(perf.tm.netRxBps + perf.tm.netTxBps), sub: (perf.tm.staticInfo.wifiIface || "Wi-Fi") + (perf.tm.wifiSignalPct > 0 ? " · " + perf.tm.wifiSignalPct + "%" : ""), hist: perf.tm.netHist, cap: perf.netCap }
-            ]
+            model: ["cpu", "memory", "gpu", "disk", "network"]
 
             delegate: Rectangle {
                 id: railCard
-                required property var modelData
-                readonly property bool active: perf.activeMetric === modelData.id
+                required property string modelData
+                readonly property bool active: perf.activeMetric === railCard.modelData
+                readonly property color dotCol: perf.metricColor(railCard.modelData)
 
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: 10
-                color: railCard.active ? "#26ffffff" : (railMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceCard)
+                color: railCard.active ? Theme.alpha(Theme.textWhite, 0.15) : (railMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceCard)
                 border.width: 1
-                border.color: railCard.active ? modelData.dot : "#14ffffff"
+                border.color: railCard.active ? railCard.dotCol : Theme.surfaceCard
                 clip: true
 
                 RowLayout {
@@ -137,38 +97,61 @@ RowLayout {
                         id: miniC
                         width: 52
                         height: 36
+
                         Connections {
                             target: perf.tm
                             function onHistoryTickChanged() {
                                 if (perf.visible) miniC.requestPaint();
                             }
                         }
+                        Connections {
+                            target: perf
+                            function onVisibleChanged() {
+                                if (perf.visible) miniC.requestPaint();
+                            }
+                        }
                         Component.onCompleted: if (perf.visible) requestPaint()
-                        onPaint: perf.drawMini(miniC, railCard.modelData.hist, railCard.modelData.cap, "rgba(" + railCard.modelData.rgba + ",0.95)", "rgba(" + railCard.modelData.rgba + ",0.16)")
+                        onPaint: Charts.drawSpark(
+                            miniC,
+                            perf.metricHist(railCard.modelData),
+                            perf.metricCap(railCard.modelData),
+                            Theme.toCanvasRgba(railCard.dotCol, 0.95),
+                            Theme.toCanvasRgba(railCard.dotCol, 0.16),
+                            0
+                        )
                     }
 
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 1
+
                         RowLayout {
                             Layout.fillWidth: true
                             Layout.fillHeight: false
                             spacing: 4
-                            Rectangle { width: 6; height: 6; radius: 3; color: railCard.modelData.dot }
-                            Text { text: railCard.modelData.label; color: Theme.textSecondary; font.family: Theme.fontUI; font.pixelSize: 10; font.weight: Font.DemiBold }
+                            Rectangle { width: 6; height: 6; radius: 3; color: railCard.dotCol }
+                            Text {
+                                text: perf.metricLabel(railCard.modelData)
+                                color: Theme.textSecondary
+                                font.family: Theme.fontUI
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                            }
                         }
+
                         Text {
                             Layout.fillWidth: true
-                            text: railCard.modelData.val
+                            text: perf.metricValue(railCard.modelData)
                             color: Theme.textPrimary
                             font.family: Theme.fontUI
                             font.pixelSize: 13
                             font.weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
+
                         Text {
                             Layout.fillWidth: true
-                            text: railCard.modelData.sub
+                            text: perf.metricSub(railCard.modelData)
                             color: Theme.textMuted
                             font.family: Theme.fontUI
                             font.pixelSize: 9
@@ -183,7 +166,7 @@ RowLayout {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        perf.activeMetric = railCard.modelData.id;
+                        perf.activeMetric = railCard.modelData;
                         mainChart.requestPaint();
                     }
                 }
@@ -198,7 +181,7 @@ RowLayout {
         radius: 11
         color: Theme.surfaceCard
         border.width: 1
-        border.color: "#16ffffff"
+        border.color: Theme.surfaceBorderSubtle
         clip: true
 
         ColumnLayout {
@@ -215,19 +198,15 @@ RowLayout {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 1
+
                     Text {
-                        text: {
-                            if (perf.activeMetric === "cpu") return "CPU";
-                            if (perf.activeMetric === "memory") return "Memory";
-                            if (perf.activeMetric === "gpu") return "GPU";
-                            if (perf.activeMetric === "disk") return "Disk I/O";
-                            return "Network";
-                        }
+                        text: perf.activeMetric === "disk" ? "Disk I/O" : perf.metricLabel(perf.activeMetric)
                         color: Theme.textPrimary
                         font.family: Theme.fontUI
                         font.pixelSize: 16
                         font.weight: Font.DemiBold
                     }
+
                     Text {
                         text: {
                             if (perf.activeMetric === "cpu") return (perf.tm.staticInfo.cpuModel || "CPU") + " · " + (perf.tm.staticInfo.cpuCores || 0) + "C / " + (perf.tm.staticInfo.cpuThreads || 0) + "T";
@@ -251,27 +230,21 @@ RowLayout {
                         if (perf.activeMetric === "disk") return perf.tm.formatRateShort(perf.tm.diskReadBps + perf.tm.diskWriteBps);
                         return perf.tm.formatRateShort(perf.tm.netRxBps + perf.tm.netTxBps);
                     }
-                    color: {
-                        if (perf.activeMetric === "cpu") return "#89b4fa";
-                        if (perf.activeMetric === "memory") return "#cba6f7";
-                        if (perf.activeMetric === "gpu") return "#f5c2e7";
-                        if (perf.activeMetric === "disk") return "#f9e2af";
-                        return "#a6e3a1";
-                    }
+                    color: perf.metricColor(perf.activeMetric)
                     font.family: Theme.fontUI
                     font.pixelSize: 22
                     font.weight: Font.DemiBold
                 }
             }
 
-            // Big active Canvas chart
+            // Main active Canvas chart
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: false
                 Layout.minimumHeight: 165
                 Layout.preferredHeight: 175
                 radius: 9
-                color: "#0cffffff"
+                color: Theme.alpha(Theme.textWhite, 0.05)
                 clip: true
 
                 Canvas {
@@ -290,23 +263,23 @@ RowLayout {
                     Component.onCompleted: if (perf.visible) requestPaint()
 
                     onPaint: {
+                        const grid = Theme.toCanvasRgba(Theme.textWhite, 0.06);
                         if (perf.activeMetric === "cpu") {
-                            perf.drawMainChart(mainChart, perf.tm.cpuHist, "rgba(137,180,250,0.95)", "rgba(137,180,250,0.18)", null, "", "", 100);
+                            Charts.drawMainChart(mainChart, perf.tm.cpuHist, Theme.toCanvasRgba(Theme.accent, 0.95), Theme.toCanvasRgba(Theme.accent, 0.18), null, "", "", 100, grid);
                         } else if (perf.activeMetric === "memory") {
-                            perf.drawMainChart(mainChart, perf.tm.ramHist, "rgba(203,166,247,0.95)", "rgba(203,166,247,0.18)", null, "", "", 100);
+                            Charts.drawMainChart(mainChart, perf.tm.ramHist, Theme.toCanvasRgba(Theme.mauve, 0.95), Theme.toCanvasRgba(Theme.mauve, 0.18), null, "", "", 100, grid);
                         } else if (perf.activeMetric === "gpu") {
-                            perf.drawMainChart(mainChart, perf.tm.gpuHist, "rgba(245,194,231,0.95)", "rgba(245,194,231,0.18)", null, "", "", 100);
+                            Charts.drawMainChart(mainChart, perf.tm.gpuHist, Theme.toCanvasRgba(Theme.pink, 0.95), Theme.toCanvasRgba(Theme.pink, 0.18), null, "", "", 100, grid);
                         } else if (perf.activeMetric === "disk") {
-                            perf.drawMainChart(mainChart, perf.tm.diskReadHist, "rgba(137,220,235,0.95)", "rgba(137,220,235,0.16)", perf.tm.diskWriteHist, "rgba(249,226,175,0.95)", "rgba(249,226,175,0.16)", perf.diskCap);
+                            Charts.drawMainChart(mainChart, perf.tm.diskReadHist, Theme.toCanvasRgba(Theme.cyan, 0.95), Theme.toCanvasRgba(Theme.cyan, 0.16), perf.tm.diskWriteHist, Theme.toCanvasRgba(Theme.yellow, 0.95), Theme.toCanvasRgba(Theme.yellow, 0.16), perf.diskCap, grid);
                         } else {
-                            perf.drawMainChart(mainChart, perf.tm.netRxHist, "rgba(166,227,161,0.95)", "rgba(166,227,161,0.16)", perf.tm.netTxHist, "rgba(137,180,250,0.95)", "rgba(137,180,250,0.14)", perf.netCap);
+                            Charts.drawMainChart(mainChart, perf.tm.netRxHist, Theme.toCanvasRgba(Theme.green, 0.95), Theme.toCanvasRgba(Theme.green, 0.16), perf.tm.netTxHist, Theme.toCanvasRgba(Theme.accent, 0.95), Theme.toCanvasRgba(Theme.accent, 0.14), perf.netCap, grid);
                         }
                     }
                 }
             }
 
-            // Metric-specific lower detail section
-            // 1. CPU: 14-thread bar grid + key stats
+            // 1. CPU: logical cores grid + key stats
             ColumnLayout {
                 visible: perf.activeMetric === "cpu"
                 Layout.fillWidth: true
@@ -331,7 +304,7 @@ RowLayout {
                             Layout.preferredWidth: 1
                             implicitHeight: 52
                             radius: 6
-                            color: "#0effffff"
+                            color: Theme.alpha(Theme.textWhite, 0.055)
                             clip: true
 
                             Rectangle {
@@ -343,7 +316,9 @@ RowLayout {
                                 topRightRadius: 0
                                 bottomLeftRadius: 6
                                 bottomRightRadius: 6
-                                color: parent.val >= 75 ? "#48f38ba8" : (parent.val >= 40 ? "#40f9e2af" : "#3a89b4fa")
+                                color: parent.val >= 75
+                                    ? Theme.alpha(Theme.red, 0.28)
+                                    : (parent.val >= 40 ? Theme.alpha(Theme.yellow, 0.25) : Theme.alpha(Theme.accent, 0.23))
                             }
                             Text { anchors.top: parent.top; anchors.topMargin: 3; anchors.left: parent.left; anchors.leftMargin: 5; text: "C" + index; color: Theme.textMuted; font.family: Theme.fontIcon; font.pixelSize: 8 }
                             Text { anchors.bottom: parent.bottom; anchors.bottomMargin: 4; anchors.horizontalCenter: parent.horizontalCenter; text: parent.val + "%"; color: Theme.textPrimary; font.family: Theme.fontUI; font.pixelSize: 10; font.weight: Font.DemiBold }
@@ -367,7 +342,7 @@ RowLayout {
                         ]
                         delegate: Rectangle {
                             required property var modelData
-                            Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 40; radius: 7; color: "#0effffff"
+                            Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 40; radius: 7; color: Theme.alpha(Theme.textWhite, 0.055)
                             ColumnLayout {
                                 anchors.centerIn: parent; spacing: 1
                                 Text { Layout.alignment: Qt.AlignHCenter; text: modelData.l; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 8; font.weight: Font.Bold }
@@ -378,7 +353,7 @@ RowLayout {
                 }
             }
 
-            // 2. Memory: segmented bar + ZRAM bar + stats
+            // 2. Memory: composition bar + ZRAM
             ColumnLayout {
                 visible: perf.activeMetric === "memory"
                 Layout.fillWidth: true
@@ -393,21 +368,21 @@ RowLayout {
                         Layout.fillWidth: true
                         height: 16
                         radius: 6
-                        color: "#14ffffff"
+                        color: Theme.surfaceCard
                         clip: true
                         readonly property real tot: Math.max(0.1, perf.tm.ramTotalGb)
                         Row {
                             anchors.fill: parent
-                            Rectangle { height: parent.height; width: parent.width * Math.min(1, perf.tm.ramUsedGb / parent.parent.tot); topLeftRadius: 6; bottomLeftRadius: 6; color: "#cba6f7" }
-                            Rectangle { height: parent.height; width: parent.width * Math.min(1 - perf.tm.ramUsedGb / parent.parent.tot, perf.tm.cachedGb / parent.parent.tot); color: "#6689b4fa" }
+                            Rectangle { height: parent.height; width: parent.width * Math.min(1, perf.tm.ramUsedGb / parent.parent.tot); topLeftRadius: 6; bottomLeftRadius: 6; color: Theme.mauve }
+                            Rectangle { height: parent.height; width: parent.width * Math.min(1 - perf.tm.ramUsedGb / parent.parent.tot, perf.tm.cachedGb / parent.parent.tot); color: Theme.alpha(Theme.accent, 0.40) }
                         }
                     }
                     RowLayout {
                         Layout.fillWidth: true
                         Layout.fillHeight: false
                         spacing: 14
-                        Text { text: "● In use: " + perf.tm.ramUsedGb.toFixed(1) + " GB"; color: "#cba6f7"; font.family: Theme.fontUI; font.pixelSize: 10 }
-                        Text { text: "● Cached: " + perf.tm.cachedGb.toFixed(1) + " GB"; color: "#89b4fa"; font.family: Theme.fontUI; font.pixelSize: 10 }
+                        Text { text: "● In use: " + perf.tm.ramUsedGb.toFixed(1) + " GB"; color: Theme.mauve; font.family: Theme.fontUI; font.pixelSize: 10 }
+                        Text { text: "● Cached: " + perf.tm.cachedGb.toFixed(1) + " GB"; color: Theme.accent; font.family: Theme.fontUI; font.pixelSize: 10 }
                         Text { text: "● Free: " + Math.max(0, perf.tm.ramTotalGb - perf.tm.ramUsedGb).toFixed(1) + " GB"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 10 }
                     }
                 }
@@ -420,13 +395,13 @@ RowLayout {
                         Layout.fillWidth: true
                         height: 10
                         radius: 5
-                        color: "#14ffffff"
+                        color: Theme.surfaceCard
                         clip: true
                         Rectangle {
                             height: parent.height
                             width: perf.tm.swapTotalGb > 0 ? parent.width * Math.min(1, perf.tm.swapUsedGb / perf.tm.swapTotalGb) : 0
                             radius: 5
-                            color: "#89dceb"
+                            color: Theme.cyan
                         }
                     }
                 }
@@ -434,7 +409,7 @@ RowLayout {
                 Item { Layout.fillHeight: true }
             }
 
-            // 3. GPU: clock bar + top 5 GPU/VRAM consumers
+            // 3. GPU: clock + top consumers
             ColumnLayout {
                 visible: perf.activeMetric === "gpu"
                 Layout.fillWidth: true
@@ -446,15 +421,15 @@ RowLayout {
                     Layout.fillHeight: false
                     spacing: 8
                     Rectangle {
-                        Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 44; radius: 7; color: "#0effffff"
+                        Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 44; radius: 7; color: Theme.alpha(Theme.textWhite, 0.055)
                         ColumnLayout {
                             anchors.centerIn: parent; spacing: 1
                             Text { Layout.alignment: Qt.AlignHCenter; text: "ACTIVE CLOCK"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 8; font.weight: Font.Bold }
-                            Text { Layout.alignment: Qt.AlignHCenter; text: perf.tm.gpuCurMhz + " / " + perf.tm.gpuMaxMhz + " MHz"; color: "#f5c2e7"; font.family: Theme.fontUI; font.pixelSize: 12; font.weight: Font.DemiBold }
+                            Text { Layout.alignment: Qt.AlignHCenter; text: perf.tm.gpuCurMhz + " / " + perf.tm.gpuMaxMhz + " MHz"; color: Theme.pink; font.family: Theme.fontUI; font.pixelSize: 12; font.weight: Font.DemiBold }
                         }
                     }
                     Rectangle {
-                        Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 44; radius: 7; color: "#0effffff"
+                        Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 44; radius: 7; color: Theme.alpha(Theme.textWhite, 0.055)
                         ColumnLayout {
                             anchors.centerIn: parent; spacing: 1
                             Text { Layout.alignment: Qt.AlignHCenter; text: "RESIDENT VRAM"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 8; font.weight: Font.Bold }
@@ -475,14 +450,14 @@ RowLayout {
                             Layout.fillWidth: true
                             implicitHeight: 24
                             radius: 6
-                            color: "#0cffffff"
+                            color: Theme.alpha(Theme.textWhite, 0.05)
                             RowLayout {
                                 anchors.fill: parent
                                 anchors.leftMargin: 8
                                 anchors.rightMargin: 8
                                 spacing: 8
                                 Text { Layout.fillWidth: true; text: modelData.comm + "  (" + modelData.pid + ")"; color: Theme.textPrimary; font.family: Theme.fontUI; font.pixelSize: 10; elide: Text.ElideRight }
-                                Text { text: Number(modelData.gpu || 0).toFixed(1) + "%"; color: "#f5c2e7"; font.family: Theme.fontUI; font.pixelSize: 10; font.weight: Font.DemiBold }
+                                Text { text: Number(modelData.gpu || 0).toFixed(1) + "%"; color: Theme.pink; font.family: Theme.fontUI; font.pixelSize: 10; font.weight: Font.DemiBold }
                                 Text { Layout.preferredWidth: 64; horizontalAlignment: Text.AlignRight; text: Math.round(Number(modelData.vramKb || 0) / 1024) + " MB"; color: Theme.textSecondary; font.family: Theme.fontUI; font.pixelSize: 10 }
                             }
                         }
@@ -492,7 +467,7 @@ RowLayout {
                 Item { Layout.fillHeight: true }
             }
 
-            // 4. Disk: Read/Write stats + / capacity bar
+            // 4. Disk: Read/Write + root capacity bar
             ColumnLayout {
                 visible: perf.activeMetric === "disk"
                 Layout.fillWidth: true
@@ -505,14 +480,14 @@ RowLayout {
                     spacing: 8
                     Repeater {
                         model: [
-                            { l: "READ", v: perf.tm.formatRateShort(perf.tm.diskReadBps), c: "#89dceb" },
-                            { l: "WRITE", v: perf.tm.formatRateShort(perf.tm.diskWriteBps), c: "#f9e2af" },
+                            { l: "READ", v: perf.tm.formatRateShort(perf.tm.diskReadBps), c: Theme.cyan },
+                            { l: "WRITE", v: perf.tm.formatRateShort(perf.tm.diskWriteBps), c: Theme.yellow },
                             { l: "ACTIVE", v: Math.round(perf.tm.diskActivePct) + "%", c: Theme.textPrimary },
                             { l: "TEMP", v: perf.tm.nvmeTempC > 0 ? (perf.tm.nvmeTempC + "°C") : "—", c: Theme.textPrimary }
                         ]
                         delegate: Rectangle {
                             required property var modelData
-                            Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 46; radius: 7; color: "#0effffff"
+                            Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 46; radius: 7; color: Theme.alpha(Theme.textWhite, 0.055)
                             ColumnLayout {
                                 anchors.centerIn: parent; spacing: 1
                                 Text { Layout.alignment: Qt.AlignHCenter; text: modelData.l; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 8; font.weight: Font.Bold }
@@ -533,13 +508,13 @@ RowLayout {
                         Layout.fillWidth: true
                         height: 12
                         radius: 6
-                        color: "#14ffffff"
+                        color: Theme.surfaceCard
                         clip: true
                         Rectangle {
                             height: parent.height
                             width: parent.width * Math.min(1, Number(perf.tm.staticInfo.rootUsePct || 0) / 100.0)
                             radius: 6
-                            color: "#f9e2af"
+                            color: Theme.yellow
                         }
                     }
                 }
@@ -547,7 +522,7 @@ RowLayout {
                 Item { Layout.fillHeight: true }
             }
 
-            // 5. Network: Download/Upload stats + Wi-Fi signal bar
+            // 5. Network: Download/Upload + Wi-Fi signal bar
             ColumnLayout {
                 visible: perf.activeMetric === "network"
                 Layout.fillWidth: true
@@ -560,14 +535,14 @@ RowLayout {
                     spacing: 8
                     Repeater {
                         model: [
-                            { l: "DOWNLOAD", v: perf.tm.formatRateShort(perf.tm.netRxBps), c: "#a6e3a1" },
-                            { l: "UPLOAD", v: perf.tm.formatRateShort(perf.tm.netTxBps), c: "#89b4fa" },
+                            { l: "DOWNLOAD", v: perf.tm.formatRateShort(perf.tm.netRxBps), c: Theme.green },
+                            { l: "UPLOAD", v: perf.tm.formatRateShort(perf.tm.netTxBps), c: Theme.accent },
                             { l: "INTERFACE", v: perf.tm.staticInfo.wifiIface || "—", c: Theme.textPrimary },
-                            { l: "SIGNAL", v: perf.tm.wifiSignalPct > 0 ? (perf.tm.wifiSignalPct + "%") : "—", c: "#a6e3a1" }
+                            { l: "SIGNAL", v: perf.tm.wifiSignalPct > 0 ? (perf.tm.wifiSignalPct + "%") : "—", c: Theme.green }
                         ]
                         delegate: Rectangle {
                             required property var modelData
-                            Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 46; radius: 7; color: "#0effffff"
+                            Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 46; radius: 7; color: Theme.alpha(Theme.textWhite, 0.055)
                             ColumnLayout {
                                 anchors.centerIn: parent; spacing: 1
                                 Text { Layout.alignment: Qt.AlignHCenter; text: modelData.l; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 8; font.weight: Font.Bold }
@@ -585,13 +560,13 @@ RowLayout {
                         Layout.fillWidth: true
                         height: 12
                         radius: 6
-                        color: "#14ffffff"
+                        color: Theme.surfaceCard
                         clip: true
                         Rectangle {
                             height: parent.height
                             width: parent.width * Math.min(1, perf.tm.wifiSignalPct / 100.0)
                             radius: 6
-                            color: "#a6e3a1"
+                            color: Theme.green
                         }
                     }
                 }

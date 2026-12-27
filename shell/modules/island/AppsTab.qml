@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Hyprland
-import Quickshell.Io
 import Quickshell.Services.SystemTray
 import "../../config"
 import "../../services"
@@ -26,10 +25,16 @@ Item {
     property bool groupBgOpen: true
     property bool expandedAppsReady: false
     property var expandedAppPids: ({})
-    property alias paused: TaskMonitor.paused
-    property alias listMoving: TaskMonitor.listMoving
+    readonly property bool paused: TaskMonitor.paused
+    readonly property bool listMoving: TaskMonitor.listMoving
     property int sampleIntervalMs: TaskMonitor.sampleIntervalMs
     property string confirmKillKey: ""
+
+    function setListMoving(v) { TaskMonitor.listMoving = !!v; }
+    function togglePaused() {
+        TaskMonitor.paused = !TaskMonitor.paused;
+        if (!TaskMonitor.paused) root.sendSample();
+    }
 
 
 
@@ -92,15 +97,7 @@ Item {
     readonly property var netTxHist: TaskMonitor.netTxHist
     readonly property int historyTick: TaskMonitor.historyTick
 
-    // Lazy extra views state (0 cost until visited)
-    property string serviceScope: "user"
-    property var servicesItems: []
-    property var connectionsItems: []
-    property var startupItems: []
-    property string extraStatusMsg: ""
-
     readonly property int windowTrayEpoch: Hyprland.toplevels.values.length * 1000 + SystemTray.items.values.length
-    readonly property string extraScript: Quickshell.env("HOME") + "/.config/quickshell/nova/scripts/nova-sysmon-extra.py"
 
     ListModel { id: unifiedModel }
 
@@ -158,56 +155,56 @@ Item {
 
     function cpuColor(pct) {
         const v = Number(pct || 0);
-        if (v >= 50) return "#f38ba8";
-        if (v >= 20) return "#f9e2af";
-        if (v >= 4) return "#89b4fa";
+        if (v >= 50) return Theme.red;
+        if (v >= 20) return Theme.yellow;
+        if (v >= 4) return Theme.accent;
         return Theme.textSecondary;
     }
 
     function cpuHeatBg(pct) {
         const v = Number(pct || 0);
-        if (v >= 50) return "#36f38ba8";
-        if (v >= 20) return "#2cf9e2af";
-        if (v >= 4) return "#1e89b4fa";
+        if (v >= 50) return Theme.alpha(Theme.red, 0.21);
+        if (v >= 20) return Theme.alpha(Theme.yellow, 0.17);
+        if (v >= 4) return Theme.alpha(Theme.accent, 0.12);
         return "transparent";
     }
 
     function ramHeatBg(kb) {
         const v = Number(kb || 0);
-        if (v >= 2097152) return "#32f38ba8";
-        if (v >= 1048576) return "#2af9e2af";
-        if (v >= 262144) return "#1cffffff";
+        if (v >= 2097152) return Theme.alpha(Theme.red, 0.20);
+        if (v >= 1048576) return Theme.alpha(Theme.yellow, 0.16);
+        if (v >= 262144) return Theme.glassPillHover;
         return "transparent";
     }
 
     function diskHeatBg(bps) {
         const v = Number(bps || 0);
-        if (v >= 10485760) return "#36f38ba8";
-        if (v >= 1048576) return "#2cf9e2af";
-        return "#16f9e2af";
+        if (v >= 10485760) return Theme.alpha(Theme.red, 0.21);
+        if (v >= 1048576) return Theme.alpha(Theme.yellow, 0.17);
+        return Theme.alpha(Theme.yellow, 0.09);
     }
 
     function netHeatBg(bps) {
         const v = Number(bps || 0);
-        if (v >= 5242880) return "#36f38ba8";
-        if (v >= 524288) return "#2ca6e3a1";
-        if (v >= 1024) return "#18a6e3a1";
+        if (v >= 5242880) return Theme.alpha(Theme.red, 0.21);
+        if (v >= 524288) return Theme.alpha(Theme.green, 0.17);
+        if (v >= 1024) return Theme.alpha(Theme.green, 0.09);
         return "transparent";
     }
 
     function gpuColor(pct) {
         const v = Number(pct || 0);
-        if (v >= 75) return "#f38ba8";
-        if (v >= 35) return "#f9e2af";
-        if (v >= 0.5) return "#f5c2e7";
+        if (v >= 75) return Theme.red;
+        if (v >= 35) return Theme.yellow;
+        if (v >= 0.5) return Theme.pink;
         return Theme.textMuted;
     }
 
     function gpuHeatBg(pct) {
         const v = Number(pct || 0);
-        if (v >= 75) return "#36f38ba8";
-        if (v >= 35) return "#2cf9e2af";
-        if (v >= 0.5) return "#24f5c2e7";
+        if (v >= 75) return Theme.alpha(Theme.red, 0.21);
+        if (v >= 35) return Theme.alpha(Theme.yellow, 0.17);
+        if (v >= 0.5) return Theme.alpha(Theme.pink, 0.14);
         return "transparent";
     }
 
@@ -222,6 +219,9 @@ Item {
             if (!root.listMoving && root.subView === "processes") {
                 root.syncUnifiedModel();
             }
+        }
+        function onExtraActionCompleted() {
+            postActionRefresh.restart();
         }
     }
 
@@ -241,61 +241,21 @@ Item {
     }
 
     Timer {
-        id: extraStatusTimer
-        interval: 2600
-        onTriggered: root.extraStatusMsg = ""
-    }
-
-    Timer {
         id: postActionRefresh
         interval: 450
         onTriggered: {
             root.sendSample();
-            if (root.subView === "services") root.fetchServices();
-            else if (root.subView === "connections") root.fetchConnections();
-            else if (root.subView === "startup") root.fetchStartup();
+            if (root.subView === "services") TaskMonitor.fetchServices();
+            else if (root.subView === "connections") TaskMonitor.fetchConnections();
+            else if (root.subView === "startup") TaskMonitor.fetchStartup();
         }
     }
-
-    // -------- Lazy On-Demand Extra Helper (Services / Connections / Startup) --------
-    Process {
-        id: extraProc
-        running: false
-        stdout: SplitParser {
-            onRead: line => {
-                const s = String(line || "").trim();
-                if (!s) return;
-                let obj = null;
-                try { obj = JSON.parse(s); } catch (e) { return; }
-                if (!obj || !obj.type) return;
-                if (obj.type === "services") root.servicesItems = Array.isArray(obj.items) ? obj.items : [];
-                else if (obj.type === "connections") root.connectionsItems = Array.isArray(obj.items) ? obj.items : [];
-                else if (obj.type === "startup") root.startupItems = Array.isArray(obj.items) ? obj.items : [];
-                else if (obj.type === "action") {
-                    root.extraStatusMsg = obj.ok ? ("Done: " + obj.action + " " + obj.unit) : (obj.error || "Action failed");
-                    extraStatusTimer.restart();
-                    postActionRefresh.restart();
-                }
-            }
-        }
-    }
-
-    function runExtra(args) {
-        if (extraProc.running) extraProc.running = false;
-        extraProc.command = ["python3", root.extraScript].concat(args);
-        extraProc.running = true;
-    }
-
-    function fetchServices() { runExtra(["services", root.serviceScope]); }
-    function fetchConnections() { runExtra(["connections"]); }
-    function fetchStartup() { runExtra(["startup"]); }
-    function runServiceAction(action, unit) { runExtra(["service-action", action, unit]); }
 
     onSubViewChanged: {
         root.confirmKillKey = "";
-        if (subView === "services") root.fetchServices();
-        else if (subView === "connections") root.fetchConnections();
-        else if (subView === "startup") root.fetchStartup();
+        if (subView === "services") TaskMonitor.fetchServices();
+        else if (subView === "connections") TaskMonitor.fetchConnections();
+        else if (subView === "startup") TaskMonitor.fetchStartup();
         else if (subView === "processes") root.syncUnifiedModel();
     }
 
@@ -693,14 +653,12 @@ Item {
             netBps: netBps, netRxBps: netRxBps, netTxBps: netTxBps, gpu: gpu, vramKb: vramKb
         };
         root.inspectorOpen = true;
-        TaskMonitor.inspectPid((!isTray && pid > 0) ? pid : 0);
     }
 
     function clearSelection() {
         root.selectedRowKey = "";
         root.selectedRowInfo = ({});
         root.confirmKillKey = "";
-        TaskMonitor.inspectPid(0);
     }
 
     function focusSelectedWindow(rowKey) {
@@ -805,6 +763,9 @@ Item {
     }
 
     function handleEscape() {
+        if (procView && typeof procView.closeContextMenu === "function" && procView.closeContextMenu()) {
+            return true;
+        }
         if (filterInput.text.length > 0) {
             filterInput.text = "";
             root.filterText = "";
@@ -874,7 +835,7 @@ Item {
                     implicitHeight: 26
                     radius: 7
                     color: tPill.navFocused
-                        ? "#32ffffff"
+                        ? Theme.alpha(Theme.textWhite, 0.20)
                         : (tPill.active ? Theme.islandPill : (tMouse.containsMouse ? Theme.glassPillHover : "transparent"))
                     Behavior on color { ColorAnimation { duration: 120 } }
 
@@ -919,7 +880,7 @@ Item {
                 radius: 8
                 color: Theme.surfaceCard
                 border.width: 1
-                border.color: filterInput.activeFocus ? "#5589b4fa" : "#18ffffff"
+                border.color: filterInput.activeFocus ? Theme.selectionBg : Theme.surfaceChip
 
                 RowLayout {
                     anchors.fill: parent
@@ -943,7 +904,7 @@ Item {
                             anchors.left: parent.left
                             anchors.right: parent.right
                             color: Theme.textPrimary
-                            selectionColor: "#5589b4fa"
+                            selectionColor: Theme.selectionBg
                             selectedTextColor: Theme.textPrimary
                             font.family: Theme.fontUI
                             font.pixelSize: 11
@@ -1003,13 +964,13 @@ Item {
             Rectangle {
                 visible: root.subView === "processes"
                 width: 28; height: 26; radius: 7
-                color: root.inspectorOpen ? "#2a89b4fa" : (insMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceCard)
+                color: root.inspectorOpen ? Theme.accentTint : (insMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceCard)
                 border.width: root.inspectorOpen ? 1 : 0
-                border.color: "#4489b4fa"
+                border.color: Theme.alpha(Theme.accent, 0.27)
                 Text {
                     anchors.centerIn: parent
                     text: "󰡎"
-                    color: root.inspectorOpen ? "#89b4fa" : Theme.textSecondary
+                    color: root.inspectorOpen ? Theme.accent : Theme.textSecondary
                     font.family: Theme.fontIcon
                     font.pixelSize: 13
                 }
@@ -1036,6 +997,7 @@ Item {
             }
 
             TaskProcessesView {
+                id: procView
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 tm: root
@@ -1051,15 +1013,31 @@ Item {
             tm: root
         }
 
-        TaskExtraViews {
-            visible: root.subView === "services" || root.subView === "connections" || root.subView === "startup"
+        Loader {
+            active: root.subView === "services"
+            visible: active
             Layout.fillWidth: true
             Layout.fillHeight: true
-            tm: root
-            mode: root.subView
+            sourceComponent: Component { TaskServicesView { tm: root } }
         }
 
-        // 3. Argus-style Bottom Status Bar
+        Loader {
+            active: root.subView === "connections"
+            visible: active
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            sourceComponent: Component { TaskConnectionsView { tm: root } }
+        }
+
+        Loader {
+            active: root.subView === "startup"
+            visible: active
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            sourceComponent: Component { TaskStartupView { tm: root } }
+        }
+
+        // 3. Bottom Status Bar
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: false
@@ -1067,7 +1045,7 @@ Item {
             Layout.preferredHeight: 26
             Layout.maximumHeight: 26
             radius: 8
-            color: "#10ffffff"
+            color: Theme.alpha(Theme.textWhite, 0.06)
 
             RowLayout {
                 anchors.fill: parent
@@ -1092,15 +1070,15 @@ Item {
                     implicitWidth: rateTxt.implicitWidth + 12
                     implicitHeight: 18
                     radius: 5
-                    color: rateMouse.containsMouse ? "#20ffffff" : "transparent"
+                    color: rateMouse.containsMouse ? Theme.alpha(Theme.textWhite, 0.13) : "transparent"
                     RowLayout {
                         anchors.centerIn: parent
                         spacing: 4
-                        Rectangle { width: 5; height: 5; radius: 2.5; color: root.paused ? "#f9e2af" : "#89b4fa" }
+                        Rectangle { width: 5; height: 5; radius: 3; color: root.paused ? Theme.yellow : Theme.accent }
                         Text {
                             id: rateTxt
                             text: root.paused ? "Paused" : ("Updates every " + (root.sampleIntervalMs % 1000 === 0 ? (root.sampleIntervalMs / 1000.0).toFixed(0) : (root.sampleIntervalMs / 1000.0).toFixed(1)) + "s")
-                            color: root.paused ? "#f9e2af" : Theme.textSecondary
+                            color: root.paused ? Theme.yellow : Theme.textSecondary
                             font.family: Theme.fontUI
                             font.pixelSize: 9
                         }
@@ -1114,20 +1092,17 @@ Item {
                 // Pause/Resume button
                 Rectangle {
                     width: 22; height: 18; radius: 5
-                    color: pauseMouse.containsMouse ? "#24ffffff" : "transparent"
+                    color: pauseMouse.containsMouse ? Theme.islandPill : "transparent"
                     Text {
                         anchors.centerIn: parent
                         text: root.paused ? "▶" : "⏸"
-                        color: root.paused ? "#a6e3a1" : Theme.textSecondary
+                        color: root.paused ? Theme.green : Theme.textSecondary
                         font.family: Theme.fontUI
                         font.pixelSize: 9
                     }
                     MouseArea {
                         id: pauseMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            TaskMonitor.paused = !TaskMonitor.paused;
-                            if (!TaskMonitor.paused) root.sendSample();
-                        }
+                        onClicked: root.togglePaused()
                     }
                 }
 
