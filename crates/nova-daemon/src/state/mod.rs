@@ -1,12 +1,12 @@
-mod transcripts;
-mod session_merge;
 mod background;
 mod hook_handler;
-use transcripts::*;
+mod session_merge;
+mod transcripts;
 use session_merge::*;
+use transcripts::*;
 
-mod cli_stream;
 pub mod acp_dispatch;
+mod cli_stream;
 pub mod past_sessions;
 pub mod warm_pool;
 
@@ -43,7 +43,7 @@ use crate::agents::{build_agent_descriptors, AgentProvider};
 
 use crate::agy_hooks::{inspect_antigravity_hooks, read_antigravity_app_permission_preset};
 
-use crate::fs_utils::{nova_data_dir, normalize_path_key};
+use crate::fs_utils::{normalize_path_key, nova_data_dir};
 
 use crate::models::{
     AgentSession, AgyHookStatus, ApprovalRule, ChatHistoryMeta, FileDiffPreview, FocusGroup,
@@ -318,8 +318,11 @@ impl AppCore {
         if session_ids.is_empty() {
             return;
         }
-        let targets: std::collections::HashSet<&str> =
-            session_ids.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+        let targets: std::collections::HashSet<&str> = session_ids
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
         if targets.is_empty() {
             return;
         }
@@ -1297,7 +1300,10 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
         let updated = mutate_queued_messages(&mut queue, "update", 1, Some("  edited second  "))
             .expect("update should succeed");
         assert_eq!(updated["ok"], true);
-        assert_eq!(queue, vec!["first".to_string(), "edited second".to_string()]);
+        assert_eq!(
+            queue,
+            vec!["first".to_string(), "edited second".to_string()]
+        );
 
         let deleted =
             mutate_queued_messages(&mut queue, "delete", 0, None).expect("delete should succeed");

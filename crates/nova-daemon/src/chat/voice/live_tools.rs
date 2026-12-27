@@ -120,8 +120,8 @@ fn call_island_ipc(args: &[&str]) -> Result<String, String> {
 
 fn query_notch_state(page: &str) -> Result<Value, String> {
     let raw = call_island_ipc(&["state", page])?;
-    let mut parsed: Value = serde_json::from_str(&raw)
-        .map_err(|e| format!("Invalid notch state JSON: {e}"))?;
+    let mut parsed: Value =
+        serde_json::from_str(&raw).map_err(|e| format!("Invalid notch state JSON: {e}"))?;
     if let Some(obj) = parsed.as_object_mut() {
         obj.insert("followAlong".to_string(), notch_context_snapshot());
     }
@@ -499,7 +499,9 @@ pub fn build_hypr_close_lua(address: Option<&str>) -> Result<String, String> {
             if !is_safe_hypr_address(addr) {
                 return Err("Invalid Hyprland window address.".to_string());
             }
-            Ok(format!("hl.dsp.window.close({{ window = \"address:{addr}\" }})"))
+            Ok(format!(
+                "hl.dsp.window.close({{ window = \"address:{addr}\" }})"
+            ))
         }
     }
 }
@@ -546,7 +548,10 @@ fn client_matches_app(cls: &str, title: &str, raw_query: &str) -> bool {
     cls_l.contains(&q) || title_l.contains(&q)
 }
 
-fn find_target_window(app: Option<&str>, workspace: Option<i64>) -> Result<Option<(String, String)>, String> {
+fn find_target_window(
+    app: Option<&str>,
+    workspace: Option<i64>,
+) -> Result<Option<(String, String)>, String> {
     let app_clean = app.map(str::trim).filter(|s| !s.is_empty());
     if app_clean.is_none() && workspace.is_none() {
         return Ok(None);
@@ -662,7 +667,12 @@ fn summarize_agent_tasks(core: &crate::state::AppCore) -> Vec<Value> {
     let mut ranked: Vec<(u8, Value)> = guard
         .sessions
         .iter()
-        .filter(|s| matches!(s.status.as_str(), "active" | "waiting_approval" | "error" | "idle"))
+        .filter(|s| {
+            matches!(
+                s.status.as_str(),
+                "active" | "waiting_approval" | "error" | "idle"
+            )
+        })
         .map(|s| {
             let prio = match s.status.as_str() {
                 "waiting_approval" => 0,
@@ -714,10 +724,8 @@ fn summarize_hypr_workspaces(core: &crate::state::AppCore) -> Result<Value, Stri
         .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
         .and_then(|v| v.get("id").and_then(Value::as_i64));
 
-    let workspaces: Vec<Value> =
-        serde_json::from_slice(&ws_out.stdout).unwrap_or_default();
-    let clients: Vec<Value> =
-        serde_json::from_slice(&clients_out.stdout).unwrap_or_default();
+    let workspaces: Vec<Value> = serde_json::from_slice(&ws_out.stdout).unwrap_or_default();
+    let clients: Vec<Value> = serde_json::from_slice(&clients_out.stdout).unwrap_or_default();
 
     let mut items = Vec::new();
     let mut used_ids = Vec::new();
@@ -894,9 +902,7 @@ pub fn resolve_project_dir_in_home(project: Option<&str>) -> Result<std::path::P
             }
         }
     }
-    Err(format!(
-        "Project '{raw}' was not found inside ~/Projects."
-    ))
+    Err(format!("Project '{raw}' was not found inside ~/Projects."))
 }
 
 fn apply_wpctl_volume(args: &Value) -> Result<String, String> {
@@ -1127,10 +1133,7 @@ pub fn execute_live_tool(core: &crate::state::AppCore, call: &LiveFunctionCall) 
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
             let mut cmd = Command::new("setsid");
-            cmd.arg("-f")
-                .arg("kitty")
-                .current_dir(&dir)
-                .arg(agy_path);
+            cmd.arg("-f").arg("kitty").current_dir(&dir).arg(agy_path);
             if let Some(p) = prompt {
                 cmd.arg("-i").arg(p);
             }
@@ -1444,9 +1447,9 @@ pub fn execute_live_tool(core: &crate::state::AppCore, call: &LiveFunctionCall) 
             };
             match ipc_res {
                 Ok(state_page) => {
-                    let tab_res = call_island_ipc(&["debug_focus"]).ok().and_then(|raw| {
-                        serde_json::from_str::<Value>(&raw).ok()
-                    });
+                    let tab_res = call_island_ipc(&["debug_focus"])
+                        .ok()
+                        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
                     let open = tab_res
                         .as_ref()
                         .and_then(|v| v.get("open"))
@@ -1458,7 +1461,11 @@ pub fn execute_live_tool(core: &crate::state::AppCore, call: &LiveFunctionCall) 
                         .and_then(Value::as_str)
                         .unwrap_or(state_page.as_str())
                         .to_string();
-                    let sub_tab = if state_page == "notifs" { "notifs" } else { "controls" };
+                    let sub_tab = if state_page == "notifs" {
+                        "notifs"
+                    } else {
+                        "controls"
+                    };
                     update_notch_context(open, &active_tab, sub_tab);
                     let summary = if action == "close" || action == "collapse" {
                         "Closed notch".to_string()
@@ -1499,8 +1506,14 @@ pub fn execute_live_tool(core: &crate::state::AppCore, call: &LiveFunctionCall) 
             match query_notch_state(&page) {
                 Ok(snapshot) => {
                     if let Some(open) = snapshot.get("open").and_then(Value::as_bool) {
-                        let tab = snapshot.get("activeTab").and_then(Value::as_str).unwrap_or("");
-                        let sub = snapshot.get("systemSubTab").and_then(Value::as_str).unwrap_or("");
+                        let tab = snapshot
+                            .get("activeTab")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        let sub = snapshot
+                            .get("systemSubTab")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
                         update_notch_context(open, tab, sub);
                     }
                     LiveToolOutcome {

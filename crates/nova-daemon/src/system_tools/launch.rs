@@ -167,7 +167,10 @@ pub fn discover_recent_workspaces(active_paths: &[String]) -> Vec<WorkspaceEntry
         if !is_dir {
             continue;
         }
-        let path_str = p.to_string_lossy().trim_end_matches(['\\', '/']).to_string();
+        let path_str = p
+            .to_string_lossy()
+            .trim_end_matches(['\\', '/'])
+            .to_string();
         if path_str.is_empty() {
             continue;
         }
@@ -265,7 +268,10 @@ pub fn launch_workspace_session(
 
 /// Brings the terminal or IDE window owning an agent session to the foreground.
 #[cfg(windows)]
-pub fn focus_session_window(chain: &[ProcessAncestor], fallback_workspace: &str) -> Result<String, String> {
+pub fn focus_session_window(
+    chain: &[ProcessAncestor],
+    fallback_workspace: &str,
+) -> Result<String, String> {
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, ShowWindow,
@@ -321,7 +327,10 @@ pub fn focus_session_window(chain: &[ProcessAncestor], fallback_workspace: &str)
 }
 
 #[cfg(not(windows))]
-pub fn focus_session_window(chain: &[ProcessAncestor], fallback_workspace: &str) -> Result<String, String> {
+pub fn focus_session_window(
+    chain: &[ProcessAncestor],
+    fallback_workspace: &str,
+) -> Result<String, String> {
     let target_pids: std::collections::HashSet<u32> = chain
         .iter()
         .filter(|p| !p.name.to_ascii_lowercase().contains("nova-hook"))
@@ -356,6 +365,7 @@ pub fn focus_session_window(chain: &[ProcessAncestor], fallback_workspace: &str)
     Ok("No matching Hyprland window found".to_string())
 }
 
+#[allow(dead_code)] // Cross-platform helper retained for file-reveal actions
 pub fn open_in_explorer(target_path: &str, select_file: bool) -> Result<(), String> {
     let trimmed = target_path.trim();
     if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {

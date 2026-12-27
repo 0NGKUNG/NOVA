@@ -286,7 +286,9 @@ fn normalize_payload(
         .unwrap_or_else(|| {
             if payload.get("tool_name").is_some() {
                 json!({"name":payload.get("tool_name"),"input":payload.get("tool_input")})
-            } else { Value::Null }
+            } else {
+                Value::Null
+            }
         });
 
     let tool_call_id = str_field(&tool_obj, &["id", "tool_use_id"])
@@ -617,19 +619,53 @@ mod tests {
             "",
             Some(r#"{"type":"agent-turn-complete","thread-id":"thread-123"}"#),
         );
-        assert_eq!(payload.get("type").and_then(Value::as_str), Some("agent-turn-complete"));
-        assert_eq!(payload.get("thread-id").and_then(Value::as_str), Some("thread-123"));
+        assert_eq!(
+            payload.get("type").and_then(Value::as_str),
+            Some("agent-turn-complete")
+        );
+        assert_eq!(
+            payload.get("thread-id").and_then(Value::as_str),
+            Some("thread-123")
+        );
     }
 
     #[test]
     fn claude_hook_payload_normalizes_tool_session_and_workspace_fields() {
-        let envelope=normalize_payload("claude",None,json!({"hook_event_name":"PreToolUse","session_id":"s-claude","cwd":"C:\\work\\nova","tool_name":"Bash","tool_input":{"command":"git status"},"transcript_path":"C:\\tmp\\s.jsonl"}));
-        assert_eq!(envelope.event,"PreToolUse");assert_eq!(envelope.conversation_id,"s-claude");assert_eq!(envelope.agent,"claude");assert_eq!(envelope.tool_name.as_deref(),Some("Bash"));assert_eq!(envelope.command_line.as_deref(),Some("git status"));assert_eq!(envelope.workspace_path,"C:\\work\\nova");
+        let envelope = normalize_payload(
+            "claude",
+            None,
+            json!({"hook_event_name":"PreToolUse","session_id":"s-claude","cwd":"C:\\work\\nova","tool_name":"Bash","tool_input":{"command":"git status"},"transcript_path":"C:\\tmp\\s.jsonl"}),
+        );
+        assert_eq!(envelope.event, "PreToolUse");
+        assert_eq!(envelope.conversation_id, "s-claude");
+        assert_eq!(envelope.agent, "claude");
+        assert_eq!(envelope.tool_name.as_deref(), Some("Bash"));
+        assert_eq!(envelope.command_line.as_deref(), Some("git status"));
+        assert_eq!(envelope.workspace_path, "C:\\work\\nova");
     }
 
     #[test]
     fn claude_pretool_output_uses_native_hook_specific_schema_and_offline_fails_open() {
-        assert_eq!(fail_open_stdout("claude","PreToolUse"),"{}");
-        let out=format_agent_output("claude","PreToolUse",HookRelayResponse{decision:Some("deny".into()),reason:Some("NOVA review".into()),..Default::default()});let v:Value=serde_json::from_str(&out).unwrap();assert_eq!(v.pointer("/hookSpecificOutput/hookEventName").and_then(Value::as_str),Some("PreToolUse"));assert_eq!(v.pointer("/hookSpecificOutput/permissionDecision").and_then(Value::as_str),Some("deny"));
+        assert_eq!(fail_open_stdout("claude", "PreToolUse"), "{}");
+        let out = format_agent_output(
+            "claude",
+            "PreToolUse",
+            HookRelayResponse {
+                decision: Some("deny".into()),
+                reason: Some("NOVA review".into()),
+                ..Default::default()
+            },
+        );
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            v.pointer("/hookSpecificOutput/hookEventName")
+                .and_then(Value::as_str),
+            Some("PreToolUse")
+        );
+        assert_eq!(
+            v.pointer("/hookSpecificOutput/permissionDecision")
+                .and_then(Value::as_str),
+            Some("deny")
+        );
     }
 }

@@ -6,10 +6,10 @@
 
 use super::profiles::resolve_where_binary;
 
-mod models;
 mod auth;
-pub use models::*;
+mod models;
 pub use auth::*;
+pub use models::*;
 
 use super::{
     silent_std_command, silent_tokio_command, AgentAdapter, AgentProvider, AgentStreamEvent,
@@ -100,7 +100,10 @@ pub fn resolve_cli_path() -> Option<PathBuf> {
             if let Some(home) = crate::fs_utils::user_home_dir() {
                 for p in [
                     home.join(".local").join("bin").join("agy"),
-                    home.join(".gemini").join("antigravity-cli").join("bin").join("agy"),
+                    home.join(".gemini")
+                        .join("antigravity-cli")
+                        .join("bin")
+                        .join("agy"),
                 ] {
                     if p.is_file() {
                         return Some(p);
@@ -170,7 +173,10 @@ pub fn build_agy_spawn_args(req: &AgentTurnRequest<'_>) -> Vec<String> {
     if let Some(m) = clean_model {
         args.push("--model".to_string());
         if is_orch {
-            args.push(resolve_orchestrator_wire_model(req.orchestrator_planner, &[]));
+            args.push(resolve_orchestrator_wire_model(
+                req.orchestrator_planner,
+                &[],
+            ));
         } else {
             args.push(m.to_string());
         }
@@ -252,11 +258,9 @@ pub fn build_agy_spawn_args(req: &AgentTurnRequest<'_>) -> Vec<String> {
             args.push(clean_dir.to_string());
         }
     }
-    if let Some(agent_name) = req
-        .custom_agent
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default") && !s.chars().any(|c| c.is_control()))
-    {
+    if let Some(agent_name) = req.custom_agent.map(str::trim).filter(|s| {
+        !s.is_empty() && !s.eq_ignore_ascii_case("default") && !s.chars().any(|c| c.is_control())
+    }) {
         args.push("--agent".to_string());
         args.push(agent_name.to_string());
     }
@@ -612,7 +616,9 @@ mod tests {
 
     #[test]
     fn nonexistent_credential_target_returns_false_safely() {
-        assert!(!has_generic_credential_target("__nova_nonexistent_test_target__"));
+        assert!(!has_generic_credential_target(
+            "__nova_nonexistent_test_target__"
+        ));
     }
 
     #[test]
@@ -621,7 +627,9 @@ mod tests {
             "Open https://accounts.google.com/o/oauth2/auth in your browser"
         ));
         assert!(looks_like_agy_auth_prompt("oauth error: invalid_grant"));
-        assert!(looks_like_agy_auth_prompt("Please enter the authorization code."));
+        assert!(looks_like_agy_auth_prompt(
+            "Please enter the authorization code."
+        ));
         assert!(looks_like_agy_auth_prompt(
             "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in."
         ));
@@ -629,7 +637,9 @@ mod tests {
             "Authentication required. Please visit the URL to log in:"
         ));
         assert!(!looks_like_agy_auth_prompt(r#"{"models":[]}"#));
-        assert!(!looks_like_agy_auth_prompt("request timed out connecting to endpoint"));
+        assert!(!looks_like_agy_auth_prompt(
+            "request timed out connecting to endpoint"
+        ));
 
         clear_agy_auth_required();
         assert!(!is_agy_auth_paused());
@@ -700,7 +710,10 @@ mod tests {
         assert_eq!(snap.windows[1].id, "gemini-5h");
         assert_eq!(snap.windows[1].remaining_percent, 58);
         assert_eq!(snap.windows[2].id, "3p-weekly");
-        assert_eq!(snap.windows[2].group.as_deref(), Some("Claude and GPT models"));
+        assert_eq!(
+            snap.windows[2].group.as_deref(),
+            Some("Claude and GPT models")
+        );
         assert_eq!(snap.windows[2].remaining_percent, 100);
         assert_eq!(snap.windows[3].id, "3p-5h");
         assert_eq!(snap.windows[3].remaining_percent, 100);
@@ -762,7 +775,10 @@ mod tests {
         let settings_idx = args_orch.iter().position(|a| a == "--settings").unwrap();
         let parsed: Value = serde_json::from_str(&args_orch[settings_idx + 1]).unwrap();
         assert_eq!(parsed["orchestrator"]["planner"], "gemini-4-carbon-high");
-        assert_eq!(parsed["orchestrator"]["executor"], "claude-sonnet-5-5-medium");
+        assert_eq!(
+            parsed["orchestrator"]["executor"],
+            "claude-sonnet-5-5-medium"
+        );
     }
 
     #[test]
@@ -798,9 +814,13 @@ mod tests {
     #[test]
     fn stream_parser_non_json_errors_and_image_prompt_formatting() {
         let init = AGY_ADAPTER
-            .parse_stream_line(r#"{"event":"init","conversation_id":"abc-123","init":{"model":"gemini-4-neon"}}"#)
+            .parse_stream_line(
+                r#"{"event":"init","conversation_id":"abc-123","init":{"model":"gemini-4-neon"}}"#,
+            )
             .unwrap();
-        assert!(matches!(init, AgentStreamEvent::Init { conversation_id: Some(c), model: Some(m) } if c == "abc-123" && m == "gemini-4-neon"));
+        assert!(
+            matches!(init, AgentStreamEvent::Init { conversation_id: Some(c), model: Some(m) } if c == "abc-123" && m == "gemini-4-neon")
+        );
 
         let delta = AGY_ADAPTER
             .parse_stream_line(r#"{"event":"step_update","step_update":{"text_delta":"Hi "}}"#)
@@ -808,36 +828,52 @@ mod tests {
         assert!(matches!(delta, AgentStreamEvent::TextDelta { delta: d } if d == "Hi "));
 
         let ui = AGY_ADAPTER
-            .parse_stream_line(r#"{"event":"step_update","step_update":{"step_type":"user_input"}}"#)
+            .parse_stream_line(
+                r#"{"event":"step_update","step_update":{"step_type":"user_input"}}"#,
+            )
             .unwrap();
         assert!(matches!(ui, AgentStreamEvent::UserInputAccepted));
 
         let tool = AGY_ADAPTER
             .parse_stream_line(r#"{"event":"step_update","step_update":{"step_type":"tool","tool_name":"read_file"}}"#)
             .unwrap();
-        assert!(matches!(tool, AgentStreamEvent::ToolStarted { tool_name, .. } if tool_name == "read_file"));
+        assert!(
+            matches!(tool, AgentStreamEvent::ToolStarted { tool_name, .. } if tool_name == "read_file")
+        );
 
         let resp = AGY_ADAPTER
-            .parse_stream_line(r#"{"event":"step_update","step_update":{"step_type":"agent_response"}}"#)
+            .parse_stream_line(
+                r#"{"event":"step_update","step_update":{"step_type":"agent_response"}}"#,
+            )
             .unwrap();
         assert!(matches!(resp, AgentStreamEvent::ResponseStarted));
 
         let res_ok = AGY_ADAPTER
-            .parse_stream_line(r#"{"event":"result","result":{"status":"SUCCESS","response":"Done"}}"#)
+            .parse_stream_line(
+                r#"{"event":"result","result":{"status":"SUCCESS","response":"Done"}}"#,
+            )
             .unwrap();
-        assert!(matches!(res_ok, AgentStreamEvent::TurnResult { ok: true, response: Some(r), .. } if r == "Done"));
+        assert!(
+            matches!(res_ok, AgentStreamEvent::TurnResult { ok: true, response: Some(r), .. } if r == "Done")
+        );
 
         let res_err = AGY_ADAPTER
             .parse_stream_line(r#"{"event":"result","result":{"status":"ERROR","error":"Boom"}}"#)
             .unwrap();
-        assert!(matches!(res_err, AgentStreamEvent::TurnResult { ok: false, error: Some(e), .. } if e == "Boom"));
+        assert!(
+            matches!(res_err, AgentStreamEvent::TurnResult { ok: false, error: Some(e), .. } if e == "Boom")
+        );
 
         assert_eq!(
-            AGY_ADAPTER.parse_non_json_error(r#"AGY_ERROR:{"short_error":"Quota exhausted"}"#).as_deref(),
+            AGY_ADAPTER
+                .parse_non_json_error(r#"AGY_ERROR:{"short_error":"Quota exhausted"}"#)
+                .as_deref(),
             Some("Quota exhausted")
         );
         assert_eq!(
-            AGY_ADAPTER.parse_non_json_error("error: something broke").as_deref(),
+            AGY_ADAPTER
+                .parse_non_json_error("error: something broke")
+                .as_deref(),
             Some("something broke")
         );
 
@@ -847,7 +883,9 @@ mod tests {
         assert!(single.contains("shot.png") && single.contains("read_file"));
         let p2 = PathBuf::from("c:\\tmp\\two.png");
         let multi = AGY_ADAPTER.format_prompt_with_images("Check both", &[p1, p2]);
-        assert!(multi.contains("shot.png") && multi.contains("two.png") && multi.contains("Check both"));
+        assert!(
+            multi.contains("shot.png") && multi.contains("two.png") && multi.contains("Check both")
+        );
     }
 
     #[test]
@@ -875,24 +913,38 @@ mod tests {
         assert!(!update_live_models_in_slot(&model_slot, &effort_less));
         {
             let g = model_slot.read().unwrap();
-            let neon = g.as_ref().unwrap().iter().find(|m| m.id == "gemini-4-neon").unwrap();
+            let neon = g
+                .as_ref()
+                .unwrap()
+                .iter()
+                .find(|m| m.id == "gemini-4-neon")
+                .unwrap();
             assert_eq!(neon.supported_efforts, vec!["high", "xhigh"]);
         }
 
         let cmd_slot: RwLock<Option<Vec<SlashCommandItem>>> = RwLock::new(None);
         assert!(seed_commands_in_slot(
             &cmd_slot,
-            vec![SlashCommandItem { name: "skill-a".into(), description: "First".into() }]
+            vec![SlashCommandItem {
+                name: "skill-a".into(),
+                description: "First".into()
+            }]
         ));
         assert!(!seed_commands_in_slot(
             &cmd_slot,
-            vec![SlashCommandItem { name: "skill-b".into(), description: "Second".into() }]
+            vec![SlashCommandItem {
+                name: "skill-b".into(),
+                description: "Second".into()
+            }]
         ));
         assert!(update_live_commands_in_slot(
             &cmd_slot,
             &[("/compact".to_string(), "Compact".to_string())]
         ));
-        assert_eq!(cmd_slot.read().unwrap().as_ref().unwrap()[0].name, "compact");
+        assert_eq!(
+            cmd_slot.read().unwrap().as_ref().unwrap()[0].name,
+            "compact"
+        );
 
         let fb = fallback_model_catalog();
         let orch = fb.iter().find(|m| m.id == ORCHESTRATOR_MODEL_ID).unwrap();

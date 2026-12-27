@@ -160,16 +160,17 @@ pub(super) struct WorkspaceFilesQuery {
     limit: Option<usize>,
 }
 
-pub(super) async fn api_workspace_files(
-    Query(q): Query<WorkspaceFilesQuery>,
-) -> impl IntoResponse {
+pub(super) async fn api_workspace_files(Query(q): Query<WorkspaceFilesQuery>) -> impl IntoResponse {
     let ws = q.workspace_path;
     let query = q.q.unwrap_or_default();
     let limit = q.limit.unwrap_or(24);
     match tokio::task::spawn_blocking(move || search_workspace_files(&ws, &query, limit)).await {
         Ok(Ok(files)) => (StatusCode::OK, Json(json!({ "ok": true, "files": files }))),
         Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
-        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, format!("File search task failed: {e}")),
+        Err(e) => err_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("File search task failed: {e}"),
+        ),
     }
 }
 
@@ -224,7 +225,10 @@ pub(super) async fn api_session_worktree_diff(
     {
         Ok(Ok(summary)) => (StatusCode::OK, Json(json!({ "ok": true, "diff": summary }))),
         Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
-        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, format!("Worktree diff task failed: {e}")),
+        Err(e) => err_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Worktree diff task failed: {e}"),
+        ),
     }
 }
 
@@ -254,7 +258,10 @@ pub(super) async fn api_session_worktree_merge(
     {
         Ok(Ok(val)) => (StatusCode::OK, Json(val)),
         Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
-        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, format!("Worktree merge task failed: {e}")),
+        Err(e) => err_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Worktree merge task failed: {e}"),
+        ),
     }
 }
 
@@ -273,6 +280,9 @@ pub(super) async fn api_session_worktree_discard(
     {
         Ok(Ok(val)) => (StatusCode::OK, Json(val)),
         Ok(Err(e)) => err_response(StatusCode::BAD_REQUEST, e),
-        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, format!("Worktree discard task failed: {e}")),
+        Err(e) => err_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Worktree discard task failed: {e}"),
+        ),
     }
 }

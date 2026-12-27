@@ -129,7 +129,11 @@ pub fn pick_permission_option_id(
         .or_else(|| options.first().map(|o| o.option_id.clone()))
 }
 
-pub(super) fn extract_tool_command_line(args: &Value, title: Option<&str>, kind: Option<&str>) -> Option<String> {
+pub(super) fn extract_tool_command_line(
+    args: &Value,
+    title: Option<&str>,
+    kind: Option<&str>,
+) -> Option<String> {
     for key in ["CommandLine", "command_line", "command", "cmd"] {
         if let Some(s) = args
             .get(key)
@@ -170,7 +174,10 @@ pub(super) fn extract_tool_target_file(args: &Value) -> Option<String> {
     None
 }
 
-pub(super) fn parse_permission_request(rpc_id: Value, params: &Value) -> Option<AcpPermissionRequest> {
+pub(super) fn parse_permission_request(
+    rpc_id: Value,
+    params: &Value,
+) -> Option<AcpPermissionRequest> {
     let session_id = params
         .get("sessionId")
         .and_then(|v| v.as_str())
@@ -246,7 +253,10 @@ pub(super) fn parse_tool_content(update: &Value) -> (Option<String>, Vec<AcpDiff
 
     if let Some(arr) = update.get("content").and_then(|v| v.as_array()) {
         for item in arr {
-            let item_type = item.get("type").and_then(|v| v.as_str()).unwrap_or_default();
+            let item_type = item
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
             if item_type == "diff" {
                 if let (Some(path), Some(new_text)) = (
                     item.get("path").and_then(|v| v.as_str()),
@@ -372,7 +382,10 @@ pub fn parse_session_update(params: &Value) -> Option<AcpNotification> {
                 .get("toolCallId")
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
-            let title = upd.get("title").and_then(|v| v.as_str()).map(str::to_string);
+            let title = upd
+                .get("title")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
             let tool_kind = upd.get("kind").and_then(|v| v.as_str()).map(str::to_string);
             let tool_name = upd
                 .get("name")

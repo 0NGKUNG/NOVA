@@ -30,7 +30,10 @@ pub(super) fn load_agy_cli_settings_root() -> Result<(PathBuf, Map<String, Value
     Ok((path, root))
 }
 
-pub(super) fn save_agy_cli_settings_root(path: &Path, root: Map<String, Value>) -> Result<(), String> {
+pub(super) fn save_agy_cli_settings_root(
+    path: &Path,
+    root: Map<String, Value>,
+) -> Result<(), String> {
     let serialized = serde_json::to_string_pretty(&Value::Object(root))
         .map_err(|e| format!("Failed serializing settings.json: {e}"))?;
     crate::fs_utils::atomic_write_text(path, &format!("{serialized}\n"))
@@ -58,7 +61,10 @@ pub(super) fn load_agy_shared_config_root() -> Result<(PathBuf, Map<String, Valu
     Ok((path, root))
 }
 
-pub(super) fn save_agy_shared_config_root(path: &Path, root: Map<String, Value>) -> Result<(), String> {
+pub(super) fn save_agy_shared_config_root(
+    path: &Path,
+    root: Map<String, Value>,
+) -> Result<(), String> {
     let serialized = serde_json::to_string_pretty(&Value::Object(root))
         .map_err(|e| format!("Failed serializing config.json: {e}"))?;
     crate::fs_utils::atomic_write_text(path, &format!("{serialized}\n"))
@@ -312,14 +318,20 @@ pub(super) fn apply_trusted_workspace_to_settings_map(
     if !matches!(action, "add" | "remove") {
         return Err("Action must be `add` or `remove`".into());
     }
-    let clean_path = workspace_path.trim().trim_end_matches(['\\', '/']).to_string();
+    let clean_path = workspace_path
+        .trim()
+        .trim_end_matches(['\\', '/'])
+        .to_string();
     if clean_path.is_empty() {
         return Err("Workspace path cannot be empty".into());
     }
     let mut list = read_string_array(&Value::Object(root.clone()), "trustedWorkspaces");
 
     if action == "add" {
-        if !list.iter().any(|existing| existing.eq_ignore_ascii_case(&clean_path)) {
+        if !list
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&clean_path))
+        {
             list.push(clean_path);
         }
     } else {
@@ -694,10 +706,7 @@ pub fn read_agy_desktop_app_policies_from_dir(cfg_dir: &Path) -> AgyDesktopAppPo
         enable_terminal_sandbox: user_settings
             .get("enableTerminalSandbox")
             .and_then(|v| v.as_bool()),
-        non_workspace_file_access_policy: str_opt(
-            user_settings,
-            "nonWorkspaceFileAccessPolicy",
-        ),
+        non_workspace_file_access_policy: str_opt(user_settings, "nonWorkspaceFileAccessPolicy"),
         browser_js_execution_policy: str_opt(user_settings, "browserJsExecutionPolicy"),
         remote_control_enabled: user_settings
             .get("remoteControlEnabled")
@@ -731,9 +740,7 @@ pub(super) fn normalize_permission_preset_wire(raw: &str) -> Result<&'static str
             Ok("AGENT_PERMISSION_PRESET_TURBO")
         }
         "AUTO" | "SMART" | "AGENT_PERMISSION_PRESET_AUTO" => Ok("AGENT_PERMISSION_PRESET_AUTO"),
-        "REVIEW" | "ASK" | "AGENT_PERMISSION_PRESET_REVIEW" => {
-            Ok("AGENT_PERMISSION_PRESET_REVIEW")
-        }
+        "REVIEW" | "ASK" | "AGENT_PERMISSION_PRESET_REVIEW" => Ok("AGENT_PERMISSION_PRESET_REVIEW"),
         "PLAN" | "AGENT_PERMISSION_PRESET_PLAN" => Ok("AGENT_PERMISSION_PRESET_PLAN"),
         "CUSTOM" | "AGENT_PERMISSION_PRESET_CUSTOM" => Ok("AGENT_PERMISSION_PRESET_CUSTOM"),
         _ => Err(format!("Unsupported permissionPreset '{raw}'")),
@@ -742,9 +749,7 @@ pub(super) fn normalize_permission_preset_wire(raw: &str) -> Result<&'static str
 
 pub(super) fn normalize_auto_execution_wire(raw: &str) -> Result<&'static str, String> {
     match raw.trim().to_ascii_uppercase().as_str() {
-        "OFF" | "CASCADE_COMMANDS_AUTO_EXECUTION_OFF" => {
-            Ok("CASCADE_COMMANDS_AUTO_EXECUTION_OFF")
-        }
+        "OFF" | "CASCADE_COMMANDS_AUTO_EXECUTION_OFF" => Ok("CASCADE_COMMANDS_AUTO_EXECUTION_OFF"),
         "AUTO" | "CASCADE_COMMANDS_AUTO_EXECUTION_AUTO" => {
             Ok("CASCADE_COMMANDS_AUTO_EXECUTION_AUTO")
         }
@@ -790,7 +795,10 @@ pub fn apply_desktop_policy_patch_to_config_map(
 
     if let Some(ref raw) = patch.permission_preset {
         let wire = normalize_permission_preset_wire(raw)?;
-        user_settings.insert("permissionPreset".to_string(), Value::String(wire.to_string()));
+        user_settings.insert(
+            "permissionPreset".to_string(),
+            Value::String(wire.to_string()),
+        );
     }
     if let Some(ref raw) = patch.auto_execution_policy {
         let wire = normalize_auto_execution_wire(raw)?;

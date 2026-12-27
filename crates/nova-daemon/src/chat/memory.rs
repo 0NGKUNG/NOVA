@@ -75,7 +75,9 @@ pub fn parse_memory_markdown(raw: &str) -> NovaMemory {
         }
         if t.starts_with("## ") {
             let heading = t.trim_start_matches('#').trim().to_ascii_lowercase();
-            if heading.contains("recent") || heading.contains("session") || heading.contains("recap")
+            if heading.contains("recent")
+                || heading.contains("session")
+                || heading.contains("recap")
             {
                 section = Section::Recent;
             } else {
@@ -423,7 +425,10 @@ pub async fn extract_and_merge_session_memory(
 
     let saved_recap = recap.map(|r| {
         let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M");
-        let entry = truncate_chars(&format!("[{stamp}] {source_label} · {r}"), MAX_SESSION_CHARS);
+        let entry = truncate_chars(
+            &format!("[{stamp}] {source_label} · {r}"),
+            MAX_SESSION_CHARS,
+        );
         mem.recent_sessions.insert(0, entry.clone());
         mem.recent_sessions.truncate(MAX_RECENT_SESSIONS);
         entry

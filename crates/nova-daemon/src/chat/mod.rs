@@ -1,11 +1,11 @@
 pub mod memory;
-mod storage;
-mod sse;
 mod providers;
+mod sse;
+mod storage;
 pub mod voice;
-pub use storage::*;
-pub use sse::*;
 pub use providers::*;
+pub use sse::*;
+pub use storage::*;
 
 use crate::agents::{adapter_for, AgentProvider, AgentStreamEvent, AgentTurnRequest};
 
@@ -185,7 +185,10 @@ fn build_cli_chat_prompt(
             };
             hist_lines.push(format!("{speaker}: {body}"));
         }
-        sections.push(format!("Conversation history:\n{}", hist_lines.join("\n\n")));
+        sections.push(format!(
+            "Conversation history:\n{}",
+            hist_lines.join("\n\n")
+        ));
     }
     let user_text = if prompt.trim().is_empty() {
         if attached_files_block.is_some() && !has_images {
@@ -337,11 +340,10 @@ pub fn start_chat_turn(core: AppCore, req: ChatSendRequest) -> Result<ChatSendSt
 }
 
 /// `(content, reasoning, resolved_model, cli_conversation_id)` of a finished chat turn.
-pub(super) type CliRelayOutcome = Result<(String, Option<String>, Option<String>, Option<String>), String>;
+pub(super) type CliRelayOutcome =
+    Result<(String, Option<String>, Option<String>, Option<String>), String>;
 
-async fn run_cli_relay_turn(
-    params: &ProviderTurnParams<'_>,
-) -> CliRelayOutcome {
+async fn run_cli_relay_turn(params: &ProviderTurnParams<'_>) -> CliRelayOutcome {
     let ProviderTurnParams {
         core,
         settings,
@@ -408,8 +410,12 @@ async fn run_cli_relay_turn(
             file_blocks.push(txt_block);
         }
     }
-    let attached_files_block = (!file_blocks.is_empty())
-        .then(|| format!("<attached_files>\n{}\n</attached_files>", file_blocks.join("\n")));
+    let attached_files_block = (!file_blocks.is_empty()).then(|| {
+        format!(
+            "<attached_files>\n{}\n</attached_files>",
+            file_blocks.join("\n")
+        )
+    });
 
     let resuming_same_cli = req
         .cli_conversation_id
@@ -497,7 +503,10 @@ async fn run_cli_relay_turn(
             for line in reader.lines().map_while(Result::ok) {
                 if let Some(ev) = adapter.parse_stream_line(&line) {
                     match ev {
-                        AgentStreamEvent::Init { conversation_id, model } => {
+                        AgentStreamEvent::Init {
+                            conversation_id,
+                            model,
+                        } => {
                             if conversation_id.is_some() {
                                 detected_conv_id = conversation_id;
                             }
@@ -539,7 +548,12 @@ async fn run_cli_relay_turn(
                         AgentStreamEvent::ErrorMessage { message } => {
                             stream_err = Some(message);
                         }
-                        AgentStreamEvent::TurnResult { ok, response, error, .. } => {
+                        AgentStreamEvent::TurnResult {
+                            ok,
+                            response,
+                            error,
+                            ..
+                        } => {
                             if let Some(resp) = response {
                                 if acc_content.trim().is_empty() {
                                     acc_content = resp.clone();
@@ -570,7 +584,9 @@ async fn run_cli_relay_turn(
             }
         }
 
-        let status = child.wait().map_err(|e| format!("CLI process error: {e}"))?;
+        let status = child
+            .wait()
+            .map_err(|e| format!("CLI process error: {e}"))?;
         let stderr_lines = stderr_handle
             .and_then(|h| h.join().ok())
             .unwrap_or_default();
@@ -639,10 +655,7 @@ mod tests {
             parse_openai_sse_data(r#"{"choices":[{"delta":{"content":"Hello"}}]}"#),
             vec![SseParsedEvent::Delta("Hello".to_string())]
         );
-        assert_eq!(
-            parse_openai_sse_data("[DONE]"),
-            vec![SseParsedEvent::Done]
-        );
+        assert_eq!(parse_openai_sse_data("[DONE]"), vec![SseParsedEvent::Done]);
         // Gemini Interactions API step.delta (text & thought_summary) + interaction.completed + error
         assert_eq!(
             parse_gemini_sse_data(
@@ -709,7 +722,10 @@ mod tests {
             normalize_legacy_model_id("gemini", "gemini-2.5-pro"),
             "gemini-4-neon"
         );
-        assert_eq!(normalize_legacy_model_id("openai", "gpt-4o-mini"), "gpt-6-luna");
+        assert_eq!(
+            normalize_legacy_model_id("openai", "gpt-4o-mini"),
+            "gpt-6-luna"
+        );
         assert_eq!(
             normalize_legacy_model_id("anthropic", "claude-3-7-sonnet-latest"),
             "claude-sonnet-5-5"
@@ -781,7 +797,9 @@ mod tests {
         assert_eq!(body["stream"], true);
         assert_eq!(body["system_instruction"], "Be brief.");
         assert!(body.get("temperature").is_none());
-        let steps = body["input"].as_array().expect("input must be StepList array");
+        let steps = body["input"]
+            .as_array()
+            .expect("input must be StepList array");
         assert_eq!(steps.len(), 3);
         assert_eq!(steps[0]["type"], "user_input");
         assert_eq!(steps[1]["type"], "model_output");
@@ -882,7 +900,10 @@ mod tests {
             .contains("fn main()"));
 
         let oai_text_only = build_openai_message_content("Explain", std::slice::from_ref(&txt_att));
-        assert!(oai_text_only.as_str().unwrap().contains("<attached_file name=\"main.rs\">"));
+        assert!(oai_text_only
+            .as_str()
+            .unwrap()
+            .contains("<attached_file name=\"main.rs\">"));
 
         let oai_mixed = build_openai_message_content("Explain", &[img_att, txt_att]);
         let parts = oai_mixed.as_array().unwrap();
@@ -906,6 +927,8 @@ mod tests {
 
         assert!(!is_chat_sandbox_path(""));
         assert!(!is_chat_sandbox_path(r"C:\Users\dev\Desktop\NOVA"));
-        assert!(!is_chat_sandbox_path(r"C:\Users\dev\Desktop\chat_sandbox_project"));
+        assert!(!is_chat_sandbox_path(
+            r"C:\Users\dev\Desktop\chat_sandbox_project"
+        ));
     }
 }

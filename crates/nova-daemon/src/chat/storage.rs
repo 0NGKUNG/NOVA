@@ -59,11 +59,7 @@ pub fn is_chat_sandbox_path(raw: &str) -> bool {
 }
 
 pub fn filter_persistent_threads(threads: &[ChatThread]) -> Vec<ChatThread> {
-    threads
-        .iter()
-        .filter(|t| !t.ephemeral)
-        .cloned()
-        .collect()
+    threads.iter().filter(|t| !t.ephemeral).cloned().collect()
 }
 
 pub fn load_chat_threads() -> Vec<ChatThread> {

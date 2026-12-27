@@ -7,7 +7,9 @@ pub fn parse_skill_md_frontmatter(raw: &str) -> Option<(String, String)> {
         return None;
     }
     let after_first = &trimmed[3..];
-    let end_idx = after_first.find("\n---").or_else(|| after_first.find("\r\n---"))?;
+    let end_idx = after_first
+        .find("\n---")
+        .or_else(|| after_first.find("\r\n---"))?;
     let fm = &after_first[..end_idx];
 
     let mut name: Option<String> = None;
@@ -276,7 +278,12 @@ pub fn list_agy_custom_agents(
             collect_agents_in_dir(&ws.join(folder).join("agents"), "workspace", true, &mut out);
         }
     }
-    collect_agents_in_dir(&root.join("config").join("agents"), "global", true, &mut out);
+    collect_agents_in_dir(
+        &root.join("config").join("agents"),
+        "global",
+        true,
+        &mut out,
+    );
 
     let plugins_dir = root.join("config").join("plugins");
     if let Ok(entries) = fs::read_dir(&plugins_dir) {
@@ -315,7 +322,9 @@ pub(super) fn find_leading_yaml_frontmatter_bounds(raw: &str) -> Option<(&str, &
     let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
     let after_open = if let Some(rest) = trimmed.strip_prefix("---\r\n") {
         rest
-    } else { trimmed.strip_prefix("---\n")? };
+    } else {
+        trimmed.strip_prefix("---\n")?
+    };
 
     let mut offset = 0usize;
     for line in after_open.split_inclusive('\n') {
@@ -402,7 +411,12 @@ pub fn parse_rule_md_frontmatter_summary(raw: &str) -> Option<String> {
     description.or(summary)
 }
 
-pub(super) fn build_rule_entry(id: &str, label: &str, scope: &str, path: PathBuf) -> AgyRuleFileEntry {
+pub(super) fn build_rule_entry(
+    id: &str,
+    label: &str,
+    scope: &str,
+    path: PathBuf,
+) -> AgyRuleFileEntry {
     let raw = fs::read_to_string(&path).ok();
     let exists = path.is_file() && raw.is_some();
     let content = raw.unwrap_or_default();
@@ -460,10 +474,7 @@ pub fn list_agy_rule_files(workspace_path: Option<&Path>) -> Vec<AgyRuleFileEntr
             .collect();
         extra.sort();
         for p in extra {
-            let fname = p
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("rule.md");
+            let fname = p.file_name().and_then(|s| s.to_str()).unwrap_or("rule.md");
             out.push(build_rule_entry(
                 &format!("global:rules/{fname}"),
                 &format!("Global rule · {fname}"),
@@ -497,10 +508,7 @@ pub fn list_agy_rule_files(workspace_path: Option<&Path>) -> Vec<AgyRuleFileEntr
                     .collect();
                 extra.sort();
                 for p in extra {
-                    let fname = p
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("rule.md");
+                    let fname = p.file_name().and_then(|s| s.to_str()).unwrap_or("rule.md");
                     out.push(build_rule_entry(
                         &format!("ws:{folder}/rules/{fname}"),
                         &format!("{folder}/rules/{fname}"),
@@ -627,8 +635,12 @@ pub fn validate_customization_path(
         }
     }
 
-    let ok_dir = allowed_dirs.iter().any(|dir| path_starts_with_ci(&resolved, dir));
-    let ok_file = allowed_files.iter().any(|file| path_equals_ci(&resolved, file));
+    let ok_dir = allowed_dirs
+        .iter()
+        .any(|dir| path_starts_with_ci(&resolved, dir));
+    let ok_file = allowed_files
+        .iter()
+        .any(|file| path_equals_ci(&resolved, file));
     if !ok_dir && !ok_file {
         return Err("Refusing access outside allowed AGY customization directories.".into());
     }
@@ -657,13 +669,14 @@ pub fn write_customization_file(
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("json"))
     {
-        let parsed: Value = serde_json::from_str(content)
-            .map_err(|e| format!("Invalid JSON: {e}"))?;
+        let parsed: Value =
+            serde_json::from_str(content).map_err(|e| format!("Invalid JSON: {e}"))?;
         if !parsed.is_object() {
             return Err("JSON configuration root must be a JSON object ({ ... })".into());
         }
         let shared_cfg = canonicalize_preserving_tail(&agy_shared_config_path());
-        let hooks_cfg = canonicalize_preserving_tail(&crate::agy_hooks::antigravity_hooks_json_path());
+        let hooks_cfg =
+            canonicalize_preserving_tail(&crate::agy_hooks::antigravity_hooks_json_path());
         if path_equals_ci(&path, &shared_cfg) || path_equals_ci(&path, &hooks_cfg) {
             write_dated_json_backup(&path, 5);
         }
@@ -748,7 +761,10 @@ pub fn create_agy_skill(
     };
     let target = base_dir.join("SKILL.md");
     if target.exists() {
-        return Err(format!("Skill `{slug}` already exists at {}", target.display()));
+        return Err(format!(
+            "Skill `{slug}` already exists at {}",
+            target.display()
+        ));
     }
     let safe_desc = desc.replace('"', "\\\"");
     let body_text = if body.trim().is_empty() {
@@ -783,7 +799,10 @@ pub fn create_agy_custom_agent(
     };
     let target = base_dir.join(format!("{slug}.md"));
     if target.exists() {
-        return Err(format!("Agent `{slug}` already exists at {}", target.display()));
+        return Err(format!(
+            "Agent `{slug}` already exists at {}",
+            target.display()
+        ));
     }
     let safe_desc = if desc.is_empty() {
         format!("Custom {slug} agent")

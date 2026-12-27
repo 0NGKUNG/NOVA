@@ -258,7 +258,10 @@ impl AppCore {
                 } else {
                     let mut lines = Vec::new();
                     for (idx, q) in pq.questions.iter().enumerate() {
-                        let ans = normalized_answers.get(idx).map(|s| s.as_str()).unwrap_or("");
+                        let ans = normalized_answers
+                            .get(idx)
+                            .map(|s| s.as_str())
+                            .unwrap_or("");
                         if !ans.is_empty() {
                             lines.push(format!("A{}: {} (Question: {})", idx + 1, ans, q.question));
                         } else {
@@ -282,13 +285,8 @@ impl AppCore {
             }
 
             let cid = pq.conversation_id.clone();
-            let still_waiting = g
-                .pending_approvals
-                .iter()
-                .any(|a| a.conversation_id == cid)
-                || g.pending_questions
-                    .iter()
-                    .any(|q| q.conversation_id == cid);
+            let still_waiting = g.pending_approvals.iter().any(|a| a.conversation_id == cid)
+                || g.pending_questions.iter().any(|q| q.conversation_id == cid);
 
             if let Some(sess) = g.sessions.iter_mut().find(|s| s.conversation_id == cid) {
                 if !passthrough_to_ide {
@@ -556,13 +554,9 @@ impl AppCore {
                 let target_prompt = g.sessions[pos].queued_messages.remove(index);
                 let preserved_queue = std::mem::take(&mut g.sessions[pos].queued_messages);
                 let sess = &g.sessions[pos];
-                let acp_active = g
-                    .acp_workers
-                    .get(&canonical)
-                    .is_some_and(|w| w.turn_active);
-                let busy = acp_active
-                    || sess.status == "active"
-                    || sess.status == "waiting_approval";
+                let acp_active = g.acp_workers.get(&canonical).is_some_and(|w| w.turn_active);
+                let busy =
+                    acp_active || sess.status == "active" || sess.status == "waiting_approval";
                 let provider_str = sess
                     .runtime_provider
                     .map(|p| p.id().to_string())
@@ -781,9 +775,9 @@ impl AppCore {
 
         let session_matches_workspace = |s: &crate::models::AgentSession| {
             normalize_workspace_key(&s.workspace_path) == target_key
-                || s.worktree
-                    .as_ref()
-                    .is_some_and(|w| normalize_workspace_key(&w.source_workspace_path) == target_key)
+                || s.worktree.as_ref().is_some_and(|w| {
+                    normalize_workspace_key(&w.source_workspace_path) == target_key
+                })
         };
 
         let (matching_cids, active_cids) = {
@@ -809,9 +803,8 @@ impl AppCore {
             let mut g = self.inner.lock().unwrap();
             let prev_len = g.sessions.len();
             let id_set: std::collections::HashSet<String> = matching_cids.into_iter().collect();
-            g.sessions.retain(|s| {
-                !session_matches_workspace(s) && !id_set.contains(&s.conversation_id)
-            });
+            g.sessions
+                .retain(|s| !session_matches_workspace(s) && !id_set.contains(&s.conversation_id));
             g.pending_approvals
                 .retain(|a| !id_set.contains(&a.conversation_id));
             g.pending_questions

@@ -164,7 +164,10 @@ pub fn resolve_acp_model_and_effort_with_orchestrator(
     let allowed_models = crate::agents::acp::extract_config_allowed_values(config_options, "model");
     if is_orchestrator_model_id(model_str) {
         return (
-            Some(resolve_orchestrator_wire_model(planner_slug, &allowed_models)),
+            Some(resolve_orchestrator_wire_model(
+                planner_slug,
+                &allowed_models,
+            )),
             None,
         );
     }
@@ -478,15 +481,36 @@ pub fn default_agy_slash_commands() -> Vec<SlashCommandItem> {
         description: description.to_string(),
     };
     vec![
-        mk("compact", "Compact conversation history to free up context window."),
+        mk(
+            "compact",
+            "Compact conversation history to free up context window.",
+        ),
         mk("plan", "Plan carefully before executing a task."),
-        mk("goal", "Run until the specified goal is completely finished."),
-        mk("grill-me", "Interview me to align on a plan and resolve design decisions."),
-        mk("learn", "Capture recent successes or corrections as reusable skills or rules."),
-        mk("boost", "Invoke deep multi-agent reasoning for complex coding or research tasks."),
+        mk(
+            "goal",
+            "Run until the specified goal is completely finished.",
+        ),
+        mk(
+            "grill-me",
+            "Interview me to align on a plan and resolve design decisions.",
+        ),
+        mk(
+            "learn",
+            "Capture recent successes or corrections as reusable skills or rules.",
+        ),
+        mk(
+            "boost",
+            "Invoke deep multi-agent reasoning for complex coding or research tasks.",
+        ),
         mk("browser", "Invoke a browser agent for live web tasks."),
-        mk("schedule", "Run an instruction on a recurring schedule or one-time timer."),
-        mk("teamwork", "Invoke a team of agents to tackle a large project."),
+        mk(
+            "schedule",
+            "Run an instruction on a recurring schedule or one-time timer.",
+        ),
+        mk(
+            "teamwork",
+            "Invoke a team of agents to tackle a large project.",
+        ),
     ]
 }
 

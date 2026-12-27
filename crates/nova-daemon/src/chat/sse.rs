@@ -155,7 +155,10 @@ pub fn parse_gemini_sse_data(event_name: &str, data: &str) -> Vec<SseParsedEvent
         .and_then(Value::as_array)
     {
         for part in parts {
-            let is_thought = part.get("thought").and_then(Value::as_bool).unwrap_or(false);
+            let is_thought = part
+                .get("thought")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             if let Some(text) = part.get("text").and_then(Value::as_str) {
                 if !text.is_empty() {
                     if is_thought {
@@ -191,7 +194,10 @@ pub fn parse_anthropic_sse_data(event_name: &str, data: &str) -> Vec<SseParsedEv
                 .and_then(Value::as_str)
                 .unwrap_or("");
             if delta_type == "thinking_delta" {
-                if let Some(t) = delta.and_then(|d| d.get("thinking")).and_then(Value::as_str) {
+                if let Some(t) = delta
+                    .and_then(|d| d.get("thinking"))
+                    .and_then(Value::as_str)
+                {
                     if !t.is_empty() {
                         return vec![SseParsedEvent::Reasoning(t.to_string())];
                     }

@@ -269,8 +269,6 @@ pub fn sanitize_mode_id(raw: &str) -> Result<String, String> {
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
                 c
-            } else if c.is_whitespace() {
-                '-'
             } else {
                 '-'
             }
@@ -289,12 +287,17 @@ pub fn sanitize_mode_id(raw: &str) -> Result<String, String> {
 pub fn validate_language_code(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 16 {
-        return Err("Language code must be a valid BCP-47 tag (e.g. 'en', 'th', 'en-US').".to_string());
+        return Err(
+            "Language code must be a valid BCP-47 tag (e.g. 'en', 'th', 'en-US').".to_string(),
+        );
     }
     let valid = trimmed
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '-')
-        && trimmed.chars().next().is_some_and(|c| c.is_ascii_alphabetic());
+        && trimmed
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic());
     if !valid {
         return Err(format!("Invalid BCP-47 language code '{trimmed}'."));
     }
@@ -397,7 +400,9 @@ pub fn delete_custom_voice_mode(id: &str) -> Result<Vec<VoiceModePreset>, String
     let before = custom.len();
     custom.retain(|m| !m.id.eq_ignore_ascii_case(&key));
     if custom.len() == before {
-        return Err(format!("Custom voice mode '{id}' not found (built-in modes cannot be deleted)."));
+        return Err(format!(
+            "Custom voice mode '{id}' not found (built-in modes cannot be deleted)."
+        ));
     }
     save_custom_voice_modes(&custom)?;
     Ok(list_voice_modes())

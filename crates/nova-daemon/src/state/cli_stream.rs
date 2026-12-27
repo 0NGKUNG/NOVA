@@ -3,7 +3,10 @@
 use super::truncate_chars;
 use crate::models::{AgentSession, FileDiffPreview, FocusGroup, SessionStep};
 
-pub(super) fn ensure_stream_focus_group<'a>(sess: &'a mut AgentSession, now: &str) -> &'a mut FocusGroup {
+pub(super) fn ensure_stream_focus_group<'a>(
+    sess: &'a mut AgentSession,
+    now: &str,
+) -> &'a mut FocusGroup {
     if sess.focus_groups.is_empty()
         || sess
             .focus_groups
@@ -67,7 +70,11 @@ pub(super) fn apply_stream_tool_start(
         event: "StreamToolStart".into(),
         tool_name: Some(tool_name.clone()),
         summary: truncate_chars(&summary, 180),
-        command_line: if tool_name == "run_command" { Some(truncate_chars(&summary, 480)) } else { None },
+        command_line: if tool_name == "run_command" {
+            Some(truncate_chars(&summary, 480))
+        } else {
+            None
+        },
         detail,
         verb,
         file_path,

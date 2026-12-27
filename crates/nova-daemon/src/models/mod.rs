@@ -1,13 +1,13 @@
-mod hook;
-mod chat;
-mod settings;
-mod session;
 mod agents;
-pub use hook::*;
-pub use chat::*;
-pub use settings::*;
-pub use session::*;
+mod chat;
+mod hook;
+mod session;
+mod settings;
 pub use agents::*;
+pub use chat::*;
+pub use hook::*;
+pub use session::*;
+pub use settings::*;
 
 use serde::{Deserialize, Serialize};
 

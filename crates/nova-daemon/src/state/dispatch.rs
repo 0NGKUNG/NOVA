@@ -6,12 +6,8 @@ use super::{
     discover_transcript_path, humanize_model_name, read_transcript_insights,
     snapshot_logs_into_latest_turn, truncate_chars, AppCore,
 };
-use crate::agents::{
-    adapter_for, agy, AgentProvider, AgentStreamEvent, AgentTurnRequest,
-};
-use crate::models::{
-    AgentSession, SessionTurn,
-};
+use crate::agents::{adapter_for, agy, AgentProvider, AgentStreamEvent, AgentTurnRequest};
+use crate::models::{AgentSession, SessionTurn};
 use crate::system_tools::{
     kill_owned_child_tree, save_file_attachment_to_disk, save_image_data_url_to_disk,
 };
@@ -20,9 +16,12 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-pub use super::warm_pool::WarmAgyWorker;
+use super::cli_stream::{
+    apply_stream_file_edit, apply_stream_tool_complete, apply_stream_tool_start, ToolCompleteEvent,
+    ToolStartEvent,
+};
 use super::warm_pool::is_warm_worker_compatible;
-use super::cli_stream::{apply_stream_file_edit, apply_stream_tool_complete, apply_stream_tool_start, ToolCompleteEvent, ToolStartEvent};
+pub use super::warm_pool::WarmAgyWorker;
 struct NextQueuedDispatch {
     cid: String,
     ws: String,
@@ -103,7 +102,9 @@ pub struct DispatchPromptParams<'a> {
     pub effort: Option<&'a str>,
     pub requested_provider: Option<&'a str>,
     pub requested_permission_preset: Option<&'a str>,
+    #[allow(dead_code)] // Reserved for provider-specific sandbox/approval policies
     pub requested_sandbox: Option<&'a str>,
+    #[allow(dead_code)]
     pub requested_approval: Option<&'a str>,
     pub sandbox_enabled: Option<bool>,
     pub extra_dirs: Option<&'a [String]>,
@@ -113,6 +114,7 @@ pub struct DispatchPromptParams<'a> {
     pub new_project: Option<bool>,
     pub disable_slash_commands: Option<bool>,
     pub json_schema: Option<&'a str>,
+    #[allow(dead_code)]
     pub service_tier: Option<&'a str>,
     pub orchestrator_planner: Option<&'a str>,
     pub orchestrator_executor: Option<&'a str>,
@@ -350,7 +352,10 @@ impl AppCore {
                 if let Some(sess) = g.sessions.iter_mut().find(|s| {
                     s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid)
                 }) {
-                    if sess.bg_running || sess.status == "active" || sess.status == "waiting_approval" {
+                    if sess.bg_running
+                        || sess.status == "active"
+                        || sess.status == "waiting_approval"
+                    {
                         sess.queued_messages.push(final_prompt.clone());
                         sess.updated_at = chrono::Utc::now().to_rfc3339();
                         ActiveAction::QueuedTurn
@@ -626,11 +631,7 @@ impl AppCore {
             let mut g = self.inner.lock().unwrap();
             let provider_key = adapter.id().to_string();
             g.settings.last_used_agent_provider = Some(provider_key.clone());
-            let cfg = g
-                .settings
-                .agent_configs
-                .entry(provider_key)
-                .or_default();
+            let cfg = g.settings.agent_configs.entry(provider_key).or_default();
             cfg.last_used_model = Some(req_model.clone().unwrap_or_default());
             cfg.last_used_effort = Some(req_effort.clone().unwrap_or_default());
             cfg.last_used_permission = Some(effective_preset.clone());
@@ -861,7 +862,9 @@ impl AppCore {
             images: &saved_paths,
             persistent_stream: use_persistent_stream,
             orchestrator_planner: resolved_orch_planner.as_deref(),
-            orchestrator_executor: resolved_orch_executor.as_deref().or(saved_orch_executor.as_deref()),
+            orchestrator_executor: resolved_orch_executor
+                .as_deref()
+                .or(saved_orch_executor.as_deref()),
             remote_agent: params.remote_agent.unwrap_or(false),
             remote_project: params.remote_project,
             new_project: params.new_project.unwrap_or(false),
@@ -1624,7 +1627,6 @@ impl AppCore {
             "pid": pid
         }))
     }
-
 }
 
 pub(crate) fn compute_hooks_active_for_provider(
@@ -1644,7 +1646,8 @@ pub(crate) fn apply_session_usage_telemetry(
         sess.context_used_tokens = Some(used);
     }
     if let Some(win) = window_tokens.filter(|&w| w > 0) {
-        sess.context_window_tokens = Some(sess.context_window_tokens.map_or(win, |prev| prev.max(win)));
+        sess.context_window_tokens =
+            Some(sess.context_window_tokens.map_or(win, |prev| prev.max(win)));
     }
     if let Some(cost) = cost_usd {
         sess.session_cost_usd = Some(cost);
@@ -1658,7 +1661,10 @@ mod tests {
     #[test]
     fn hooks_active_scoping_tracks_agy_hooks() {
         assert!(compute_hooks_active_for_provider(AgentProvider::Agy, true));
-        assert!(!compute_hooks_active_for_provider(AgentProvider::Agy, false));
+        assert!(!compute_hooks_active_for_provider(
+            AgentProvider::Agy,
+            false
+        ));
     }
 
     #[test]

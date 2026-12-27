@@ -10,20 +10,22 @@
 
 use crate::agents::acp::{AcpClient, AcpLaunchConfig};
 
-mod settings;
 mod customizations;
-mod plugins_mcp;
-mod ops;
 mod login;
-pub use settings::*;
+mod ops;
+mod plugins_mcp;
+mod settings;
 pub use customizations::*;
-pub use plugins_mcp::*;
-pub use ops::*;
 pub use login::*;
+pub use ops::*;
+pub use plugins_mcp::*;
+pub use settings::*;
 
 use crate::agents::{agy, silent_tokio_command};
 
-use crate::agy_hooks::{decode_file_uri_raw, extract_project_folder_uris, normalize_antigravity_app_preset};
+use crate::agy_hooks::{
+    decode_file_uri_raw, extract_project_folder_uris, normalize_antigravity_app_preset,
+};
 
 use crate::models::{
     AgyAdminOverview, AgyCliPermissionsConfig, AgyConversationStorageItem,
@@ -141,7 +143,10 @@ fn cached_account_tier_store() -> &'static RwLock<Option<String>> {
 }
 
 pub fn cached_cli_version() -> Option<String> {
-    cached_cli_version_store().read().ok().and_then(|g| g.clone())
+    cached_cli_version_store()
+        .read()
+        .ok()
+        .and_then(|g| g.clone())
 }
 
 pub fn cached_custom_agents() -> Vec<String> {
@@ -152,7 +157,10 @@ pub fn cached_custom_agents() -> Vec<String> {
 }
 
 pub fn cached_account_tier() -> Option<String> {
-    cached_account_tier_store().read().ok().and_then(|g| g.clone())
+    cached_account_tier_store()
+        .read()
+        .ok()
+        .and_then(|g| g.clone())
 }
 
 pub fn set_cached_account_tier(tier: Option<String>) {
@@ -286,7 +294,11 @@ pub async fn probe_agy_account_tier() -> Option<String> {
     tier
 }
 
-async fn run_agy_subcommand(cli: &Path, args: &[&str], timeout_secs: u64) -> Result<String, String> {
+async fn run_agy_subcommand(
+    cli: &Path,
+    args: &[&str],
+    timeout_secs: u64,
+) -> Result<String, String> {
     let mut cmd = silent_tokio_command(cli);
     agy::apply_no_browser_tokio_env(&mut cmd);
     cmd.args(args)
@@ -492,7 +504,10 @@ mod tests {
         let stdio_args = build_agy_mcp_add_args(
             "github",
             "npx",
-            &["-y".to_string(), "@modelcontextprotocol/server-github".to_string()],
+            &[
+                "-y".to_string(),
+                "@modelcontextprotocol/server-github".to_string(),
+            ],
             &["GITHUB_TOKEN=ghp_123".to_string()],
             &[],
         )
@@ -533,12 +548,10 @@ mod tests {
         assert_eq!(skills[0].scope, "workspace");
 
         let ws_str = tmp.to_string_lossy().to_string();
-        assert!(validate_customization_path(
-            &skill_file.to_string_lossy(),
-            Some(&ws_str),
-            false
-        )
-        .is_ok());
+        assert!(
+            validate_customization_path(&skill_file.to_string_lossy(), Some(&ws_str), false)
+                .is_ok()
+        );
 
         let traversal = format!("{}\\.agents\\..\\outside.txt", tmp.display());
         assert!(validate_customization_path(&traversal, Some(&ws_str), false).is_err());
@@ -635,7 +648,10 @@ mod tests {
         let ws = tmp.to_string_lossy().to_string();
 
         // Slugify checks
-        assert_eq!(slugify_kebab_name("  Deploy Check_v2 ").unwrap(), "deploy-check-v2");
+        assert_eq!(
+            slugify_kebab_name("  Deploy Check_v2 ").unwrap(),
+            "deploy-check-v2"
+        );
         assert!(slugify_kebab_name("---").is_err());
 
         // Create nested workspace skill inside already-existing `.agents` dir (Windows \\?\ bug guard)
@@ -684,8 +700,12 @@ mod tests {
 
         // Workspace rules listing + create/delete
         let ws_agents_md = tmp.join("AGENTS.md");
-        write_customization_file(&ws_agents_md.to_string_lossy(), "# Workspace rules\nLine 2\n", Some(&ws))
-            .unwrap();
+        write_customization_file(
+            &ws_agents_md.to_string_lossy(),
+            "# Workspace rules\nLine 2\n",
+            Some(&ws),
+        )
+        .unwrap();
         let rules = list_agy_rule_files(Some(&tmp));
         let ws_rule_entry = rules.iter().find(|r| r.id == "ws:AGENTS.md").unwrap();
         assert!(ws_rule_entry.exists);
@@ -693,9 +713,21 @@ mod tests {
 
         // Path containment guards: null byte, traversal, outside path, readonly plugin write refusal
         assert!(validate_customization_path("bad\0path.md", Some(&ws), false).is_err());
-        assert!(validate_customization_path(&format!("{}\\.agents\\..\\x.md", tmp.display()), Some(&ws), false).is_err());
-        let readonly_plugin = gemini_root_dir().join("config").join("plugins").join("fake").join("SKILL.md");
-        assert!(validate_customization_path(&readonly_plugin.to_string_lossy(), Some(&ws), false).is_err());
+        assert!(validate_customization_path(
+            &format!("{}\\.agents\\..\\x.md", tmp.display()),
+            Some(&ws),
+            false
+        )
+        .is_err());
+        let readonly_plugin = gemini_root_dir()
+            .join("config")
+            .join("plugins")
+            .join("fake")
+            .join("SKILL.md");
+        assert!(
+            validate_customization_path(&readonly_plugin.to_string_lossy(), Some(&ws), false)
+                .is_err()
+        );
 
         let _ = fs::remove_dir_all(&tmp);
     }
@@ -720,19 +752,26 @@ mod tests {
             Some("gemini-4-neon-xhigh"),
             Some("claude-sonnet-5-5-high")
         ));
-        assert!(!apply_orchestrator_to_settings_map(&mut root, Some("  "), None));
+        assert!(!apply_orchestrator_to_settings_map(
+            &mut root,
+            Some("  "),
+            None
+        ));
         assert_eq!(root["orchestrator"]["planner"], "gemini-4-neon-xhigh");
         assert_eq!(root["orchestrator"]["executor"], "claude-sonnet-5-5-high");
         assert_eq!(root["orchestrator"]["customFlag"], true);
         assert_eq!(root["colorScheme"], "adaptive");
 
         // Permission rules add/dedup/remove & validation
-        apply_permission_rule_to_settings_map(&mut root, "add", "allow", "command(git status)").unwrap();
-        apply_permission_rule_to_settings_map(&mut root, "add", "allow", "command(git status)").unwrap();
+        apply_permission_rule_to_settings_map(&mut root, "add", "allow", "command(git status)")
+            .unwrap();
+        apply_permission_rule_to_settings_map(&mut root, "add", "allow", "command(git status)")
+            .unwrap();
         apply_permission_rule_to_settings_map(&mut root, "add", "deny", "command(rm -rf)").unwrap();
         assert_eq!(root["permissions"]["allow"], json!(["command(git status)"]));
         assert_eq!(root["permissions"]["deny"], json!(["command(rm -rf)"]));
-        apply_permission_rule_to_settings_map(&mut root, "remove", "allow", "command(git status)").unwrap();
+        apply_permission_rule_to_settings_map(&mut root, "remove", "allow", "command(git status)")
+            .unwrap();
         assert_eq!(root["permissions"]["allow"], json!([]));
         assert!(apply_permission_rule_to_settings_map(&mut root, "add", "invalid", "x").is_err());
         assert!(apply_permission_rule_to_settings_map(&mut root, "nope", "allow", "x").is_err());
@@ -751,7 +790,14 @@ mod tests {
         assert!(build_agy_mcp_add_args("", "npx", &[], &[], &[]).is_err());
         assert!(build_agy_mcp_add_args("srv", "", &[], &[], &[]).is_err());
         assert!(build_agy_mcp_add_args("srv", "npx", &[], &["NO_EQUALS".into()], &[]).is_err());
-        assert!(build_agy_mcp_add_args("srv", "https://mcp.example.com", &[], &[], &["BadHeader".into()]).is_err());
+        assert!(build_agy_mcp_add_args(
+            "srv",
+            "https://mcp.example.com",
+            &[],
+            &[],
+            &["BadHeader".into()]
+        )
+        .is_err());
 
         let tmp = env::temp_dir().join(format!("nova-app-pol-{}", uuid::Uuid::new_v4()));
         let projects_dir = tmp.join("projects");
@@ -814,7 +860,8 @@ mod tests {
     }
 
     #[test]
-    fn shared_permission_mutations_preserve_unrecognized_config_json_keys_and_handle_fresh_installs() {
+    fn shared_permission_mutations_preserve_unrecognized_config_json_keys_and_handle_fresh_installs(
+    ) {
         let mut rich = json!({
             "plugins": { "canva": { "enabled": true } },
             "sidecars": { "enabled": true },
@@ -831,13 +878,19 @@ mod tests {
         .unwrap()
         .clone();
 
-        apply_shared_permission_rule_to_config_map(&mut rich, "add", "allow", "command(npm test)").unwrap();
-        apply_shared_permission_rule_to_config_map(&mut rich, "add", "allow", "command(npm test)").unwrap();
-        apply_shared_permission_rule_to_config_map(&mut rich, "add", "ask", "write_file(src/)").unwrap();
+        apply_shared_permission_rule_to_config_map(&mut rich, "add", "allow", "command(npm test)")
+            .unwrap();
+        apply_shared_permission_rule_to_config_map(&mut rich, "add", "allow", "command(npm test)")
+            .unwrap();
+        apply_shared_permission_rule_to_config_map(&mut rich, "add", "ask", "write_file(src/)")
+            .unwrap();
         assert_eq!(rich["plugins"]["canva"]["enabled"], true);
         assert_eq!(rich["sidecars"]["enabled"], true);
         assert_eq!(rich["customField"], "keep-me");
-        assert_eq!(rich["userSettings"]["permissionPreset"], "AGENT_PERMISSION_PRESET_TURBO");
+        assert_eq!(
+            rich["userSettings"]["permissionPreset"],
+            "AGENT_PERMISSION_PRESET_TURBO"
+        );
         assert_eq!(rich["userSettings"]["voiceName"], "Tari");
         assert_eq!(
             rich["userSettings"]["globalPermissionGrants"]["allow"],
@@ -848,14 +901,21 @@ mod tests {
             json!(["write_file(src/)"])
         );
 
-        apply_shared_permission_rule_to_config_map(&mut rich, "remove", "allow", "command(git status)").unwrap();
+        apply_shared_permission_rule_to_config_map(
+            &mut rich,
+            "remove",
+            "allow",
+            "command(git status)",
+        )
+        .unwrap();
         assert_eq!(
             rich["userSettings"]["globalPermissionGrants"]["allow"],
             json!(["command(npm test)"])
         );
 
         let mut fresh = Map::new();
-        apply_shared_permission_rule_to_config_map(&mut fresh, "add", "deny", "command(rm -rf /)").unwrap();
+        apply_shared_permission_rule_to_config_map(&mut fresh, "add", "deny", "command(rm -rf /)")
+            .unwrap();
         assert_eq!(
             fresh["userSettings"]["globalPermissionGrants"]["deny"],
             json!(["command(rm -rf /)"])
@@ -864,7 +924,8 @@ mod tests {
 
     #[test]
     fn parses_rule_md_frontmatter_description_and_summary_and_skips_frontmatter_in_preview() {
-        let with_desc = "---\ndescription: \"Workspace build & test rules\"\n---\n# Rules\nAlways run tests.";
+        let with_desc =
+            "---\ndescription: \"Workspace build & test rules\"\n---\n# Rules\nAlways run tests.";
         assert_eq!(
             parse_rule_md_frontmatter_summary(with_desc).as_deref(),
             Some("Workspace build & test rules")
@@ -874,7 +935,8 @@ mod tests {
             "# Rules\nAlways run tests."
         );
 
-        let with_multiline_summary = "---\nsummary: >-\n  Multi-line rule\n  guidance.\n---\nBody line";
+        let with_multiline_summary =
+            "---\nsummary: >-\n  Multi-line rule\n  guidance.\n---\nBody line";
         assert_eq!(
             parse_rule_md_frontmatter_summary(with_multiline_summary).as_deref(),
             Some("Multi-line rule guidance.")
@@ -1003,15 +1065,33 @@ mod tests {
         };
         apply_desktop_policy_patch_to_config_map(&mut root, &patch).unwrap();
 
-        assert_eq!(root["plugins"]["gmail"]["installedFrom"]["version"], "0.0.7");
+        assert_eq!(
+            root["plugins"]["gmail"]["installedFrom"]["version"],
+            "0.0.7"
+        );
         assert_eq!(root["sidecars"]["swarm/swarm_board"]["projectId"], "p-1");
         assert_eq!(root["userSettings"]["voiceName"], "Tari");
-        assert_eq!(root["userSettings"]["customThemeSeedsDark"]["accent"], "#fff");
-        assert_eq!(root["userSettings"]["permissionPreset"], "AGENT_PERMISSION_PRESET_AUTO");
-        assert_eq!(root["userSettings"]["autoExecutionPolicy"], "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER");
+        assert_eq!(
+            root["userSettings"]["customThemeSeedsDark"]["accent"],
+            "#fff"
+        );
+        assert_eq!(
+            root["userSettings"]["permissionPreset"],
+            "AGENT_PERMISSION_PRESET_AUTO"
+        );
+        assert_eq!(
+            root["userSettings"]["autoExecutionPolicy"],
+            "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER"
+        );
         assert_eq!(root["userSettings"]["enableTerminalSandbox"], true);
-        assert_eq!(root["userSettings"]["nonWorkspaceFileAccessPolicy"], "AGENT_SETTING_POLICY_ASK");
-        assert_eq!(root["userSettings"]["browserJsExecutionPolicy"], "BROWSER_JS_EXECUTION_POLICY_DISABLED");
+        assert_eq!(
+            root["userSettings"]["nonWorkspaceFileAccessPolicy"],
+            "AGENT_SETTING_POLICY_ASK"
+        );
+        assert_eq!(
+            root["userSettings"]["browserJsExecutionPolicy"],
+            "BROWSER_JS_EXECUTION_POLICY_DISABLED"
+        );
         assert_eq!(root["userSettings"]["remoteControlEnabled"], false);
 
         let bad = AgyDesktopPolicyPatch {
@@ -1059,7 +1139,15 @@ mod tests {
             validate_agy_conversation_id(" 7a40568a-9360-471a-9c15-1592b917046e ").unwrap(),
             "7a40568a-9360-471a-9c15-1592b917046e"
         );
-        for bad in ["", "abc", "--yes", "--older-than", "../foo", "a/b", "id with spaces"] {
+        for bad in [
+            "",
+            "abc",
+            "--yes",
+            "--older-than",
+            "../foo",
+            "a/b",
+            "id with spaces",
+        ] {
             assert!(
                 validate_agy_conversation_id(bad).is_err(),
                 "expected invalid id rejection for {bad:?}"

@@ -6,7 +6,9 @@ use super::*;
 pub fn has_generic_credential_target(target_name: &str) -> bool {
     use std::ffi::c_void;
     use windows::core::PCWSTR;
-    use windows::Win32::Security::Credentials::{CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC};
+    use windows::Win32::Security::Credentials::{
+        CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC,
+    };
 
     let wide: Vec<u16> = target_name
         .encode_utf16()
@@ -15,7 +17,8 @@ pub fn has_generic_credential_target(target_name: &str) -> bool {
     let mut cred_ptr: *mut CREDENTIALW = std::ptr::null_mut();
     // SAFETY: `wide` is null-terminated and valid for the duration of `CredReadW`;
     // any returned pointer is freed immediately via `CredFree` without reading `CredentialBlob`.
-    let ok = unsafe { CredReadW(PCWSTR(wide.as_ptr()), CRED_TYPE_GENERIC, 0, &mut cred_ptr) }.is_ok();
+    let ok =
+        unsafe { CredReadW(PCWSTR(wide.as_ptr()), CRED_TYPE_GENERIC, 0, &mut cred_ptr) }.is_ok();
     if !cred_ptr.is_null() {
         unsafe { CredFree(cred_ptr as *const c_void) };
     }
@@ -32,7 +35,11 @@ pub fn has_generic_credential_target(target_name: &str) -> bool {
 /// Prevents background `agy.exe` calls from triggering an interactive browser OAuth popup
 /// while the user is signed out or switching accounts in Antigravity Desktop App.
 pub fn has_agy_auth_credential() -> bool {
-    for var in ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"] {
+    for var in [
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+    ] {
         if std::env::var_os(var)
             .map(|v| !v.to_string_lossy().trim().is_empty())
             .unwrap_or(false)
@@ -105,7 +112,10 @@ pub fn parse_agy_usage_json(raw: &[u8]) -> Result<AgentUsageSnapshot, String> {
 
     let mut windows = Vec::new();
     for group in groups {
-        let group_name = group.get("name").and_then(Value::as_str).map(str::to_string);
+        let group_name = group
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         for bucket in group
             .get("buckets")
             .and_then(Value::as_array)

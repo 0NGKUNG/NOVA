@@ -129,8 +129,11 @@ async fn security_gate(State(core): State<AppCore>, mut req: Request, next: Next
     if let Some(origin_hdr) = req.headers().get(ORIGIN) {
         let origin_str = origin_hdr.to_str().unwrap_or_default();
         if !is_trusted_origin(origin_str) {
-            return err_response(StatusCode::FORBIDDEN, "Untrusted Origin blocked by NOVA security policy")
-                .into_response();
+            return err_response(
+                StatusCode::FORBIDDEN,
+                "Untrusted Origin blocked by NOVA security policy",
+            )
+            .into_response();
         }
     }
 
@@ -229,7 +232,10 @@ pub async fn start_core_http_server(
         .route("/chat/local-models", post(chat::api_chat_local_models))
         .route("/chat/command", post(voice::api_chat_command))
         .route("/chat/memory", get(voice::api_chat_memory_get))
-        .route("/chat/memory/remember", post(voice::api_chat_memory_remember))
+        .route(
+            "/chat/memory/remember",
+            post(voice::api_chat_memory_remember),
+        )
         .route("/chat/memory/forget", post(voice::api_chat_memory_forget))
         .route("/chat/memory/clear", post(voice::api_chat_memory_clear))
         .route("/chat/memory/extract", post(voice::api_chat_memory_extract))
@@ -266,12 +272,12 @@ pub async fn start_core_http_server(
             "/agent/sessions/meta",
             post(api_update_past_cli_session_meta),
         )
-        .route(
-            "/agent/sessions/delete",
-            post(api_delete_past_cli_sessions),
-        )
+        .route("/agent/sessions/delete", post(api_delete_past_cli_sessions))
         .route("/agy/admin", get(agy::api_agy_admin_overview))
-        .route("/agent/workspace-skills", get(agy::api_agent_workspace_skills))
+        .route(
+            "/agent/workspace-skills",
+            get(agy::api_agent_workspace_skills),
+        )
         .route("/agy/workspace-skills", get(agy::api_agy_workspace_skills))
         .route("/agy/permissions", post(agy::api_agy_permissions_mutate))
         .route("/agy/cli-settings", post(agy::api_agy_cli_settings))
@@ -655,5 +661,10 @@ async fn api_events_stream(
         HeaderValue::from_static("no"),
     );
 
-    (StatusCode::OK, headers, axum::body::Body::from_stream(stream)).into_response()
+    (
+        StatusCode::OK,
+        headers,
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response()
 }
