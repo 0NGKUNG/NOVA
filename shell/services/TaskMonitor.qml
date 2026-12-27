@@ -7,10 +7,9 @@ import Quickshell.Io
 import "../config"
 import "."
 
-// Persistent ultra-light Task Manager telemetry singleton backed by native C nova-sysmon:
-// - When Tasks tab is closed: sends QUICK every 2s (< 0.5ms, ~0.007% CPU) so sparklines are ALWAYS full on open.
+// On-demand ultra-light Task Manager telemetry singleton backed by native C nova-sysmon:
 // - When Tasks tab is open: sends SAMPLE (alternating SAMPLE_NOGPU on 0.5s mode for ultra-low overhead).
-// - When fullscreen is active: cleanly stops nova-sysmon (0% CPU / 0 KB RAM during games).
+// - When Tasks tab is closed or fullscreen is active: cleanly stops nova-sysmon (0% CPU / 0 KB RAM).
 // - Hosts lazy extra helpers (Services / Connections / Startup) with dedicated fetch & action processes.
 Singleton {
     id: root
@@ -18,7 +17,6 @@ Singleton {
     readonly property string sysmonBin: Config.scriptPath("nova-sysmon")
     readonly property string extraScript: Config.scriptPath("nova-sysmon-extra.py")
     readonly property bool activeOpen: IslandState.open && IslandState.activeTab === "apps"
-    readonly property bool systemOpen: IslandState.open && IslandState.activeTab === "system"
 
     // Controls
     property bool paused: false
@@ -122,15 +120,10 @@ Singleton {
         if (!DesktopService.fullscreenActive && !sysmonProc.running) {
             sysmonProc.running = true;
         }
-        if (!root.activeOpen && !root.systemOpen) idleStopTimer.restart();
+        if (!root.activeOpen) idleStopTimer.restart();
     }
 
     property bool _procReady: false
-
-    function sendQuick() {
-        if (!sysmonProc.running || !root._procReady || DesktopService.fullscreenActive) return;
-        sysmonProc.write("QUICK\n");
-    }
 
     function requestFullSample(forceGpu) {
         if (DesktopService.fullscreenActive) return;
@@ -323,10 +316,8 @@ Singleton {
             }
             if (root.activeOpen) {
                 root.requestFullSample(true);
-            } else {
-                root.sendQuick();
+                warmupTimer.restart();
             }
-            warmupTimer.restart();
         }
 
         onExited: {
@@ -345,38 +336,19 @@ Singleton {
         onTriggered: {
             if (DesktopService.fullscreenActive || !sysmonProc.running) return;
             if (root.activeOpen && !root.paused) root.requestFullSample(true);
-            else root.sendQuick();
         }
     }
 
-    // Scalar ticker only while System tab is visible (0% idle background CPU when Island is closed)
-    Timer {
-        id: quickTimer
-        interval: 3000
-        repeat: true
-        running: root.systemOpen && !root.activeOpen && !DesktopService.fullscreenActive && sysmonProc.running
-        onTriggered: root.sendQuick()
-    }
-
-    // Stop nova-sysmon shortly after Tasks/System closes (0 background CPU/RAM)
+    // Stop nova-sysmon shortly after Tasks closes (0 background CPU/RAM)
     Timer {
         id: idleStopTimer
         interval: 4000
         repeat: false
         onTriggered: {
-            if (!root.activeOpen && !root.systemOpen && sysmonProc.running) {
+            if (!root.activeOpen && sysmonProc.running) {
                 sysmonProc.write("QUIT\n");
                 sysmonProc.running = false;
             }
-        }
-    }
-
-    onSystemOpenChanged: {
-        if (root.systemOpen) {
-            idleStopTimer.stop();
-            root.ensureRunning();
-        } else if (!root.activeOpen) {
-            idleStopTimer.restart();
         }
     }
 

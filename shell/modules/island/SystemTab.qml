@@ -29,7 +29,6 @@ Item {
         AudioService.refreshAudioSinks();
         PowerDisplayService.refreshDisplays();
         CalendarService.refreshCalendar();
-        TaskMonitor.ensureRunning();
         calendarCard.refresh();
     }
 

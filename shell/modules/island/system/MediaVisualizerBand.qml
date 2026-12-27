@@ -17,7 +17,7 @@ Item {
             delegate: Item {
                 id: barSlot
                 required property int index
-                readonly property real norm: Math.max(0.0, Math.min(1.0, (Number(MediaViz.bars[index] || 0) / 1000.0) * MediaViz.meltScale))
+                readonly property real norm: vizBand.visible ? Math.max(0.0, Math.min(1.0, (Number(MediaViz.bars[index] || 0) / 1000.0) * MediaViz.meltScale)) : 0.0
                 readonly property color barCol: MediaViz.colorFor(index)
                 readonly property real barH: Math.max(4, 4 + (height - 4) * barSlot.norm)
 

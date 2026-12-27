@@ -156,11 +156,14 @@ Singleton {
                 const parts = raw.split(",");
                 if (parts.length < root.barCount) return;
                 const next = [];
+                let changed = !root.bars || root.bars.length !== root.barCount;
                 for (let i = 0; i < root.barCount; i++) {
                     const v = parseInt(parts[i], 10);
-                    next.push(isNaN(v) ? 0 : Math.max(0, Math.min(1000, v)));
+                    const clamped = isNaN(v) ? 0 : Math.max(0, Math.min(1000, v));
+                    next.push(clamped);
+                    if (!changed && root.bars[i] !== clamped) changed = true;
                 }
-                root.bars = next;
+                if (changed) root.bars = next;
                 if (root.meltScale !== 1.0) root.meltScale = 1.0;
             }
         }
