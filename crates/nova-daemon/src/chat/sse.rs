@@ -37,12 +37,31 @@ impl SseLineBuffer {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum SseParsedEvent {
     Delta(String),
     Reasoning(String),
+    ToolCallStart {
+        index: usize,
+        id: String,
+        name: String,
+        initial_args: Option<Value>,
+    },
+    ToolCallArgsDelta {
+        index: usize,
+        delta: String,
+    },
+    ThoughtSignature(String),
     Done,
     Error(String),
+}
+
+#[derive(Debug, Default)]
+pub(super) struct SseTurnResult {
+    pub content: String,
+    pub reasoning: String,
+    pub thought_signatures: Vec<String>,
+    pub tool_calls: Vec<crate::chat::voice::live_tools::LiveFunctionCall>,
 }
 
 pub fn parse_openai_sse_data(data: &str) -> Vec<SseParsedEvent> {
@@ -82,6 +101,44 @@ pub fn parse_openai_sse_data(data: &str) -> Vec<SseParsedEvent> {
                         out.push(SseParsedEvent::Delta(c.to_string()));
                     }
                 }
+                if let Some(tcs) = delta.get("tool_calls").and_then(Value::as_array) {
+                    for (pos, tc) in tcs.iter().enumerate() {
+                        let idx = tc
+                            .get("index")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(pos as u64) as usize;
+                        let id = tc
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let fn_obj = tc.get("function");
+                        let name = fn_obj
+                            .and_then(|f| f.get("name"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        if !id.is_empty() || !name.is_empty() {
+                            out.push(SseParsedEvent::ToolCallStart {
+                                index: idx,
+                                id,
+                                name,
+                                initial_args: None,
+                            });
+                        }
+                        if let Some(arg_chunk) = fn_obj
+                            .and_then(|f| f.get("arguments"))
+                            .and_then(Value::as_str)
+                        {
+                            if !arg_chunk.is_empty() {
+                                out.push(SseParsedEvent::ToolCallArgsDelta {
+                                    index: idx,
+                                    delta: arg_chunk.to_string(),
+                                });
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -119,7 +176,37 @@ pub fn parse_gemini_sse_data(event_name: &str, data: &str) -> Vec<SseParsedEvent
         return vec![SseParsedEvent::Done];
     }
 
+    if kind == "step.start" {
+        let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+        if let Some(step) = val.get("step") {
+            if step.get("type").and_then(Value::as_str) == Some("function_call") {
+                let id = step
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let name = step
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let initial_args = step
+                    .get("arguments")
+                    .filter(|v| v.as_object().map(|m| !m.is_empty()).unwrap_or(false))
+                    .cloned();
+                return vec![SseParsedEvent::ToolCallStart {
+                    index: idx,
+                    id,
+                    name,
+                    initial_args,
+                }];
+            }
+        }
+        return Vec::new();
+    }
+
     if kind == "step.delta" || kind == "content.delta" {
+        let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
         if let Some(delta) = val.get("delta") {
             let delta_type = delta.get("type").and_then(Value::as_str).unwrap_or("");
             if delta_type == "text" {
@@ -138,6 +225,21 @@ pub fn parse_gemini_sse_data(event_name: &str, data: &str) -> Vec<SseParsedEvent
                 {
                     if !t.is_empty() {
                         return vec![SseParsedEvent::Reasoning(t.to_string())];
+                    }
+                }
+            } else if delta_type == "arguments_delta" {
+                if let Some(arg_s) = delta.get("arguments").and_then(Value::as_str) {
+                    if !arg_s.is_empty() {
+                        return vec![SseParsedEvent::ToolCallArgsDelta {
+                            index: idx,
+                            delta: arg_s.to_string(),
+                        }];
+                    }
+                }
+            } else if delta_type == "thought_signature" {
+                if let Some(sig) = delta.get("signature").and_then(Value::as_str) {
+                    if !sig.is_empty() {
+                        return vec![SseParsedEvent::ThoughtSignature(sig.to_string())];
                     }
                 }
             }
@@ -187,7 +289,36 @@ pub fn parse_anthropic_sse_data(event_name: &str, data: &str) -> Vec<SseParsedEv
         val.get("type").and_then(Value::as_str).unwrap_or("")
     };
     match kind {
+        "content_block_start" => {
+            let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+            if let Some(cb) = val.get("content_block") {
+                if cb.get("type").and_then(Value::as_str) == Some("tool_use") {
+                    let id = cb
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let name = cb
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let initial_args = cb
+                        .get("input")
+                        .filter(|v| v.as_object().map(|m| !m.is_empty()).unwrap_or(false))
+                        .cloned();
+                    return vec![SseParsedEvent::ToolCallStart {
+                        index: idx,
+                        id,
+                        name,
+                        initial_args,
+                    }];
+                }
+            }
+            Vec::new()
+        }
         "content_block_delta" => {
+            let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
             let delta = val.get("delta");
             let delta_type = delta
                 .and_then(|d| d.get("type"))
@@ -200,6 +331,18 @@ pub fn parse_anthropic_sse_data(event_name: &str, data: &str) -> Vec<SseParsedEv
                 {
                     if !t.is_empty() {
                         return vec![SseParsedEvent::Reasoning(t.to_string())];
+                    }
+                }
+            } else if delta_type == "input_json_delta" {
+                if let Some(pj) = delta
+                    .and_then(|d| d.get("partial_json"))
+                    .and_then(Value::as_str)
+                {
+                    if !pj.is_empty() {
+                        return vec![SseParsedEvent::ToolCallArgsDelta {
+                            index: idx,
+                            delta: pj.to_string(),
+                        }];
                     }
                 }
             } else if let Some(t) = delta.and_then(|d| d.get("text")).and_then(Value::as_str) {
@@ -222,14 +365,53 @@ pub fn parse_anthropic_sse_data(event_name: &str, data: &str) -> Vec<SseParsedEv
     }
 }
 
-pub(super) async fn stream_sse_response<F>(
+#[derive(Default)]
+struct ToolCallAcc {
+    id: String,
+    name: String,
+    initial_args: Option<Value>,
+    args_buf: String,
+}
+
+fn finalize_tool_calls(
+    acc_map: BTreeMap<usize, ToolCallAcc>,
+) -> Vec<crate::chat::voice::live_tools::LiveFunctionCall> {
+    acc_map
+        .into_iter()
+        .filter_map(|(idx, tc)| {
+            if tc.name.trim().is_empty() {
+                return None;
+            }
+            let args = if !tc.args_buf.trim().is_empty() {
+                serde_json::from_str::<Value>(&tc.args_buf)
+                    .ok()
+                    .or(tc.initial_args)
+                    .unwrap_or_else(|| json!({}))
+            } else {
+                tc.initial_args.unwrap_or_else(|| json!({}))
+            };
+            let id = if tc.id.trim().is_empty() {
+                format!("call_{idx}")
+            } else {
+                tc.id
+            };
+            Some(crate::chat::voice::live_tools::LiveFunctionCall {
+                id,
+                name: tc.name,
+                args,
+            })
+        })
+        .collect()
+}
+
+pub(super) async fn stream_sse_turn<F>(
     resp: reqwest::Response,
     core: &AppCore,
     run_id: &str,
     thread_id: &str,
     message_id: &str,
     parser: F,
-) -> Result<(String, Option<String>), String>
+) -> Result<SseTurnResult, String>
 where
     F: Fn(&str, &str) -> Vec<SseParsedEvent>,
 {
@@ -239,11 +421,15 @@ where
     let mut data_lines: Vec<String> = Vec::new();
     let mut acc_content = String::new();
     let mut acc_reasoning = String::new();
+    let mut thought_sigs: Vec<String> = Vec::new();
+    let mut tool_acc: BTreeMap<usize, ToolCallAcc> = BTreeMap::new();
 
     let flush_event = |ev_name: &mut String,
                        d_lines: &mut Vec<String>,
                        acc_c: &mut String,
-                       acc_r: &mut String|
+                       acc_r: &mut String,
+                       sigs: &mut Vec<String>,
+                       t_acc: &mut BTreeMap<usize, ToolCallAcc>|
      -> Result<bool, String> {
         if d_lines.is_empty() {
             ev_name.clear();
@@ -284,6 +470,31 @@ where
                         }),
                     );
                 }
+                SseParsedEvent::ToolCallStart {
+                    index,
+                    id,
+                    name,
+                    initial_args,
+                } => {
+                    let entry = t_acc.entry(index).or_default();
+                    if !id.is_empty() {
+                        entry.id = id;
+                    }
+                    if !name.is_empty() {
+                        entry.name = name;
+                    }
+                    if initial_args.is_some() {
+                        entry.initial_args = initial_args;
+                    }
+                }
+                SseParsedEvent::ToolCallArgsDelta { index, delta } => {
+                    t_acc.entry(index).or_default().args_buf.push_str(&delta);
+                }
+                SseParsedEvent::ThoughtSignature(sig) => {
+                    if !sig.is_empty() {
+                        sigs.push(sig);
+                    }
+                }
                 SseParsedEvent::Done => return Ok(true),
                 SseParsedEvent::Error(err) => return Err(err),
             }
@@ -300,11 +511,15 @@ where
                     &mut data_lines,
                     &mut acc_content,
                     &mut acc_reasoning,
+                    &mut thought_sigs,
+                    &mut tool_acc,
                 )? {
-                    return Ok((
-                        acc_content,
-                        (!acc_reasoning.trim().is_empty()).then_some(acc_reasoning),
-                    ));
+                    return Ok(SseTurnResult {
+                        content: acc_content,
+                        reasoning: acc_reasoning,
+                        thought_signatures: thought_sigs,
+                        tool_calls: finalize_tool_calls(tool_acc),
+                    });
                 }
             } else if let Some(ev) = line.strip_prefix("event:") {
                 current_event = ev.trim().to_string();
@@ -324,12 +539,16 @@ where
         &mut data_lines,
         &mut acc_content,
         &mut acc_reasoning,
+        &mut thought_sigs,
+        &mut tool_acc,
     )?;
 
-    Ok((
-        acc_content,
-        (!acc_reasoning.trim().is_empty()).then_some(acc_reasoning),
-    ))
+    Ok(SseTurnResult {
+        content: acc_content,
+        reasoning: acc_reasoning,
+        thought_signatures: thought_sigs,
+        tool_calls: finalize_tool_calls(tool_acc),
+    })
 }
 
 pub(super) fn extract_api_error_message(provider: &str, status: u16, body: &str) -> String {
@@ -350,5 +569,52 @@ pub(super) fn extract_api_error_message(provider: &str, status: u16, body: &str)
         format!("{provider} returned HTTP {status}")
     } else {
         format!("{provider} ({status}): {snippet}")
+    }
+}
+
+#[cfg(test)]
+mod tool_sse_tests {
+    use super::*;
+
+    #[test]
+    fn parses_gemini_openai_and_anthropic_tool_call_events() {
+        let g_start = parse_gemini_sse_data(
+            "step.start",
+            r#"{"index":2,"step":{"id":"fc1","type":"function_call","name":"notch_focus","arguments":{}}}"#,
+        );
+        assert!(matches!(
+            g_start.first(),
+            Some(SseParsedEvent::ToolCallStart { index: 2, id, name, .. }) if id == "fc1" && name == "notch_focus"
+        ));
+        let g_delta = parse_gemini_sse_data(
+            "step.delta",
+            r#"{"index":2,"delta":{"type":"arguments_delta","arguments":"{\"action\":\"status\"}"}}"#,
+        );
+        assert!(matches!(
+            g_delta.first(),
+            Some(SseParsedEvent::ToolCallArgsDelta { index: 2, delta }) if delta.contains("status")
+        ));
+
+        let o_tc = parse_openai_sse_data(
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_9","function":{"name":"nova_knowledge","arguments":"{\"topic\":"}}]}}]}"#,
+        );
+        assert_eq!(o_tc.len(), 2);
+
+        let a_start = parse_anthropic_sse_data(
+            "content_block_start",
+            r#"{"index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"notch_monitor","input":{}}}"#,
+        );
+        assert!(matches!(
+            a_start.first(),
+            Some(SseParsedEvent::ToolCallStart { index: 1, id, name, .. }) if id == "toolu_1" && name == "notch_monitor"
+        ));
+        let a_delta = parse_anthropic_sse_data(
+            "content_block_delta",
+            r#"{"index":1,"delta":{"type":"input_json_delta","partial_json":"{\"action\":\"summary\"}"}}"#,
+        );
+        assert!(matches!(
+            a_delta.first(),
+            Some(SseParsedEvent::ToolCallArgsDelta { index: 1, delta }) if delta.contains("summary")
+        ));
     }
 }
