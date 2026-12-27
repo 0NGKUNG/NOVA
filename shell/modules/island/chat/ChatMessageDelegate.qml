@@ -8,6 +8,10 @@ Item {
     id: msgBlock
 
     property var msgObj: null
+    property string msgRole: ""
+    property string msgContent: ""
+    property string msgReasoning: ""
+    property string msgTranscript: ""
     property bool sameAsPrev: false
     property int maxUserW: 480
     property int maxAssistW: 720
@@ -15,14 +19,20 @@ Item {
     signal copyRequested(string text, string toastMsg)
     signal toastRequested(string msg)
 
-    readonly property bool isUser: !!(msgBlock.msgObj && msgBlock.msgObj.role === "user")
-    readonly property string bodyText: msgBlock.msgObj ? String(msgBlock.msgObj.content || "") : ""
-    readonly property string reasoningText: (msgBlock.msgObj && msgBlock.msgObj.reasoning)
-        ? String(msgBlock.msgObj.reasoning).trim()
-        : ""
-    readonly property string rawTranscript: (msgBlock.msgObj && msgBlock.msgObj.transcript && String(msgBlock.msgObj.transcript).trim().length > 0)
-        ? String(msgBlock.msgObj.transcript)
-        : ""
+    readonly property bool isUser: msgBlock.msgObj
+        ? (msgBlock.msgObj.role === "user")
+        : (msgBlock.msgRole === "user")
+    readonly property string bodyText: msgBlock.msgObj
+        ? String(msgBlock.msgObj.content || "")
+        : String(msgBlock.msgContent || "")
+    readonly property string reasoningText: msgBlock.msgObj
+        ? (msgBlock.msgObj.reasoning ? String(msgBlock.msgObj.reasoning).trim() : "")
+        : String(msgBlock.msgReasoning || "").trim()
+    readonly property string rawTranscript: msgBlock.msgObj
+        ? ((msgBlock.msgObj.transcript && String(msgBlock.msgObj.transcript).trim().length > 0)
+            ? String(msgBlock.msgObj.transcript)
+            : "")
+        : (String(msgBlock.msgTranscript || "").trim().length > 0 ? String(msgBlock.msgTranscript) : "")
     readonly property bool hasTranscript: !msgBlock.isUser && msgBlock.rawTranscript.length > 0
     readonly property bool isRich: {
         const s = msgBlock.bodyText;
@@ -73,7 +83,7 @@ Item {
         id: userBubble
         visible: msgBlock.isUser
         anchors.right: parent.right
-        width: Math.min(msgBlock.maxUserW, Math.max(52, Math.ceil(userTxt.implicitWidth) + 28))
+        width: Math.min(msgBlock.maxUserW, Math.max(52, Math.ceil(lineMeasure.advanceWidth) + 32))
         height: userTxt.implicitHeight + 18
         radius: 12
         color: Theme.surfaceUserBubble

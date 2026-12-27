@@ -741,6 +741,7 @@ QtObject {
             if (viewArg === "agenda" || viewArg === "timeline" || viewArg === "week") viewArg = "today";
             if (viewArg === "manage" || viewArg === "special") viewArg = "repeat";
             if (viewArg && viewArg !== "today" && viewArg !== "month" && viewArg !== "repeat") viewArg = "";
+            if (!viewArg && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) viewArg = "today";
 
             const validSteps = ["today", "prev_day", "next_day", "prev_week", "next_week", "prev_month", "next_month"];
             if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) && validSteps.indexOf(step) === -1) {

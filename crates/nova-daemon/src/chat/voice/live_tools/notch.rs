@@ -85,7 +85,9 @@ pub fn normalize_notch_page(raw: &str, allow_all: bool) -> Result<String, String
         "calendar" | "agenda" | "schedule" => "calendar",
         "notifs" | "notif" | "notifications" | "notification" => "notifs",
         "power" => "power",
-        "apps" | "tasks" | "task" | "processes" | "monitor" => "apps",
+        "apps" | "tasks" | "task" | "processes" | "monitor" | "มอนิเตอร์" => {
+            "apps"
+        }
         "focus" | "timer" | "pomodoro" | "todo" => "focus",
         "clip" | "clipboard" | "shelf" => "clip",
         "all" if allow_all => "all",

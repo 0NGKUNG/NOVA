@@ -678,6 +678,7 @@ Rectangle {
                 }
 
                 ColumnLayout {
+                    id: todayCol
                     readonly property bool shown: card.viewMode === "today"
                     anchors.top: monthGrid.bottom
                     anchors.topMargin: Theme.spaceSm
@@ -689,7 +690,7 @@ Rectangle {
                     enabled: shown
                     spacing: 8
                     clip: true
-                    Behavior on opacity { NumberAnimation { duration: shown ? 180 : 100; easing.type: Easing.OutCubic } }
+                    Behavior on opacity { NumberAnimation { duration: todayCol.shown ? 180 : 100; easing.type: Easing.OutCubic } }
 
                     CalendarDayTimeline {
                         id: timeline

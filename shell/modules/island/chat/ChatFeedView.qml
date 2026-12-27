@@ -20,6 +20,7 @@ Item {
 
     property string _syncedThreadId: ""
     property bool _pendingBottomSnap: true
+    property int _snapAttempts: 0
 
     signal copyRequested(string text, string toastMsg)
     signal toastRequested(string msg)
@@ -52,19 +53,30 @@ Item {
         for (let i = 0; i < common; i++) {
             const m = list[i];
             const key = String((m && m.id) || (tid + "-m-" + i));
+            const role = m ? String(m.role || "") : "";
+            const content = m ? String(m.content || "") : "";
+            const reasoning = (m && m.reasoning) ? String(m.reasoning) : "";
+            const transcript = (m && m.transcript) ? String(m.transcript) : "";
+            const samePrev = feed.sameRoleAsPrev(i);
             const row = msgModel.get(i);
-            if (row.msgKey !== key) {
-                msgModel.setProperty(i, "msgKey", key);
-            }
-            if (row.msgIdx !== i) {
-                msgModel.setProperty(i, "msgIdx", i);
-            }
+            if (row.msgKey !== key) msgModel.setProperty(i, "msgKey", key);
+            if (row.msgIdx !== i) msgModel.setProperty(i, "msgIdx", i);
+            if (row.msgRole !== role) msgModel.setProperty(i, "msgRole", role);
+            if (row.msgContent !== content) msgModel.setProperty(i, "msgContent", content);
+            if (row.msgReasoning !== reasoning) msgModel.setProperty(i, "msgReasoning", reasoning);
+            if (row.msgTranscript !== transcript) msgModel.setProperty(i, "msgTranscript", transcript);
+            if (row.sameAsPrev !== samePrev) msgModel.setProperty(i, "sameAsPrev", samePrev);
         }
         for (let i = msgModel.count; i < list.length; i++) {
             const m = list[i];
             msgModel.append({
                 msgKey: String((m && m.id) || (tid + "-m-" + i)),
-                msgIdx: i
+                msgIdx: i,
+                msgRole: m ? String(m.role || "") : "",
+                msgContent: m ? String(m.content || "") : "",
+                msgReasoning: (m && m.reasoning) ? String(m.reasoning) : "",
+                msgTranscript: (m && m.transcript) ? String(m.transcript) : "",
+                sameAsPrev: feed.sameRoleAsPrev(i)
             });
         }
         while (msgModel.count > list.length) {
@@ -92,6 +104,7 @@ Item {
 
     function scrollToBottom() {
         feed._pendingBottomSnap = true;
+        feed._snapAttempts = 0;
         sticky.jumpToBottom();
         scrollTimer.restart();
         snapWindowTimer.restart();
@@ -150,7 +163,13 @@ Item {
         id: scrollTimer
         interval: 16
         onTriggered: {
-            if (feed._pendingBottomSnap) sticky.jumpToBottom();
+            if (!feed._pendingBottomSnap) return;
+            if (feed._snapAttempts >= 4) {
+                feed._pendingBottomSnap = false;
+                return;
+            }
+            feed._snapAttempts += 1;
+            sticky.jumpToBottom();
         }
     }
 
@@ -174,13 +193,13 @@ Item {
         rightMargin: 14
         spacing: 12
         clip: true
-        cacheBuffer: 420
+        cacheBuffer: 240
         boundsBehavior: Flickable.StopAtBounds
         model: msgModel
 
-        onContentHeightChanged: if (feed._pendingBottomSnap && !scrollTimer.running) scrollTimer.restart()
-        onHeightChanged: if (feed._pendingBottomSnap && !scrollTimer.running) scrollTimer.restart()
-        onWidthChanged: if (feed._pendingBottomSnap && !scrollTimer.running) scrollTimer.restart()
+        onContentHeightChanged: if (feed._pendingBottomSnap && feed._snapAttempts < 4 && !scrollTimer.running) scrollTimer.restart()
+        onHeightChanged: if (feed._pendingBottomSnap && feed._snapAttempts < 4 && !scrollTimer.running) scrollTimer.restart()
+        onWidthChanged: if (feed._pendingBottomSnap && feed._snapAttempts < 4 && !scrollTimer.running) scrollTimer.restart()
         onMovementStarted: {
             feed._pendingBottomSnap = false;
             snapWindowTimer.stop();
@@ -193,19 +212,26 @@ Item {
             id: rowWrap
             required property string msgKey
             required property int msgIdx
-            readonly property bool compactTop: feed.sameRoleAsPrev(rowWrap.msgIdx)
+            required property string msgRole
+            required property string msgContent
+            required property string msgReasoning
+            required property string msgTranscript
+            required property bool sameAsPrev
 
             width: msgList.width - msgList.leftMargin - msgList.rightMargin
-            implicitHeight: msgItem.implicitHeight + (rowWrap.compactTop ? -8 : 0)
+            implicitHeight: msgItem.implicitHeight + (rowWrap.sameAsPrev ? -8 : 0)
             height: Math.max(16, implicitHeight)
 
             ChatMessageDelegate {
                 id: msgItem
                 anchors.left: parent.left
                 anchors.right: parent.right
-                y: rowWrap.compactTop ? -8 : 0
-                msgObj: feed.msgByIndex(rowWrap.msgIdx)
-                sameAsPrev: rowWrap.compactTop
+                y: rowWrap.sameAsPrev ? -8 : 0
+                msgRole: rowWrap.msgRole
+                msgContent: rowWrap.msgContent
+                msgReasoning: rowWrap.msgReasoning
+                msgTranscript: rowWrap.msgTranscript
+                sameAsPrev: rowWrap.sameAsPrev
                 maxUserW: feed.maxUserW
                 maxAssistW: feed.maxAssistW
                 onCopyRequested: (text, toastMsg) => feed.copyRequested(text, toastMsg)

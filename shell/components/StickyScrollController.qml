@@ -29,14 +29,9 @@ QtObject {
         ctrl._jumping = true;
         try {
             ctrl.pinnedToBottom = true;
-            if (typeof ctrl.flickable.positionViewAtEnd === "function" && Number(ctrl.flickable.count || 0) > 0) {
-                ctrl.flickable.positionViewAtEnd();
-                const maxY = ctrl.maxContentY();
-                if (ctrl.flickable.contentY < maxY) {
-                    ctrl.flickable.contentY = maxY;
-                }
-            } else {
-                ctrl.flickable.contentY = ctrl.maxContentY();
+            const maxY = ctrl.maxContentY();
+            if (Math.abs(ctrl.flickable.contentY - maxY) > 1) {
+                ctrl.flickable.contentY = maxY;
             }
         } finally {
             ctrl._jumping = false;
