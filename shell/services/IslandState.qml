@@ -145,7 +145,7 @@ Singleton {
         if (idx < 0) idx = 0;
         const len = tabOrder.length;
         const nextIdx = ((idx + delta) % len + len) % len;
-        _applyResolved({ tab: tabOrder[nextIdx], systemSubTab: "controls", query: "", highlightPower: false, navZone: "main" });
+        switchTab(tabOrder[nextIdx]);
     }
 
     function openMode(target) {

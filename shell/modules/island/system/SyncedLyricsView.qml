@@ -46,7 +46,7 @@ Item {
         id: lyricsFadeMask
         anchors.fill: lyricsList
         visible: false
-        layer.enabled: true
+        layer.enabled: stage.visible
         layer.smooth: true
 
         Rectangle {

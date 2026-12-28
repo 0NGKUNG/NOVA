@@ -511,33 +511,6 @@ Rectangle {
 
             Item { Layout.fillWidth: true }
 
-            // Compact clickable EN/TH layout pill
-            Rectangle {
-                implicitWidth: kbChipTxt.implicitWidth + 10
-                implicitHeight: 22
-                radius: Theme.radiusSm
-                color: kbChipMouse.containsMouse ? Theme.alpha(Theme.textPrimary, 0.16) : Theme.alpha(Theme.textPrimary, 0.09)
-                Behavior on color { ColorAnimation { duration: 120 } }
-
-                Text {
-                    id: kbChipTxt
-                    anchors.centerIn: parent
-                    text: DesktopService.keyboardLayout
-                    color: DesktopService.keyboardLayout === "TH" ? Theme.accent : Theme.textSecondary
-                    font.family: Theme.fontUI
-                    font.pixelSize: 9
-                    font.weight: Font.Bold
-                }
-
-                MouseArea {
-                    id: kbChipMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: DesktopService.switchKeyboardLayout()
-                }
-            }
-
             Rectangle {
                 visible: card.viewMode !== "repeat"
                 width: 22

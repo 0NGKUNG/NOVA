@@ -27,7 +27,7 @@ Rectangle {
         if (panel.inOverlay) return 130;
         if (panel.totalAlertCount === 0) return 306;
         const innerH = notifLoader.item ? Math.ceil(notifLoader.item.contentHeight) : 0;
-        const needed = Math.max(114, Math.min(260, innerH + 53));
+        const needed = Math.min(260, innerH + 53);
         return Math.max(82, 342 - needed);
     }
 
@@ -210,7 +210,13 @@ Rectangle {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: NotifService.clearAll()
+                    onClicked: {
+                        if (notifLoader.item && typeof notifLoader.item.clearAllAnimated === "function") {
+                            notifLoader.item.clearAllAnimated();
+                        } else {
+                            NotifService.clearAll();
+                        }
+                    }
                 }
             }
         }

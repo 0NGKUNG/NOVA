@@ -105,18 +105,6 @@ RowLayout {
 
             Behavior on color { ColorAnimation { duration: 120 } }
 
-            Rectangle {
-                visible: card.isFocused
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: 2
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: 28
-                height: 2
-                radius: 1
-                z: 5
-                color: card.col
-            }
-
             Canvas {
                 id: sparkCanvas
                 anchors.left: parent.left

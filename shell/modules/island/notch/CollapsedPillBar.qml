@@ -6,8 +6,8 @@ import "../../bar"
 import ".."
 
 // All collapsed 26px stages of NOVA Island:
-// idle clock/agent/focus, visualizer, live voice, recording pulse, audio status,
-// workspace switcher, volume/brightness meters, and EN/TH layout pill.
+// idle clock/agent/focus (with compact mute/mic/low-battery icons), visualizer,
+// live voice, recording pulse, workspace switcher, volume/brightness meters, and EN/TH layout pill.
 Item {
     id: bar
 
@@ -21,7 +21,6 @@ Item {
     property bool showingVisualizer: false
     property bool showingLiveVoice: false
     property bool showingRecordingVoice: false
-    property bool showingAudioStatus: false
     property bool showingWorkspace: false
     property bool showingVolume: false
     property bool showingBrightness: false
@@ -35,28 +34,44 @@ Item {
     TextMetrics { id: refDateM; font.family: Theme.fontUI; font.pixelSize: Theme.fontSizeBar; font.weight: Font.Medium;   text: DesktopService.dateText }
     TextMetrics { id: refTimeM; font.family: Theme.fontUI; font.pixelSize: Theme.fontSizeBar; font.weight: Font.DemiBold; text: DesktopService.timeText }
 
-    readonly property int restContentWidth: Math.round(refDateM.advanceWidth + clockRow.spacing + refTimeM.advanceWidth)
+    readonly property int restContentWidth: Math.round(refDateM.advanceWidth + 8 + refTimeM.advanceWidth)
+    readonly property int barContentWidth: Math.round(Math.max(bar.restContentWidth, clockRow.targetContentW))
     readonly property int wsCount: wsMorphInner.wsCount
     readonly property real wsMorphImplicitWidth: wsMorphInner.implicitWidth
     readonly property int foldedWidth: Math.round(
         (bar.showingRecordingVoice
-            ? Math.max(bar.restContentWidth, 136)
-            : ((bar.showingLiveVoice || bar.showingVisualizer || bar.showingAudioStatus || bar.showingVolume || bar.showingBrightness || bar.showingWorkspace || bar.showingLayout)
-                ? bar.restContentWidth
-                : clockRow.implicitWidth))
+            ? Math.max(bar.barContentWidth, 136)
+            : ((bar.showingLiveVoice || bar.showingVisualizer || bar.showingVolume || bar.showingBrightness || bar.showingWorkspace || bar.showingLayout)
+                ? bar.barContentWidth
+                : clockRow.targetContentW))
         + (idleMouse.containsMouse ? 30 : 26)
     )
 
     height: bar.foldedHeight
 
-    // 1a. Folded idle pill (clock / agent summary / focus countdown)
-    RowLayout {
+    // 1a. Folded idle pill (clock / agent summary / focus countdown + compact status icons)
+    Item {
         id: clockRow
         anchors.top: parent.top
-        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.left: parent.left
+        anchors.right: parent.right
         height: bar.foldedHeight
-        spacing: 8
         visible: opacity > 0.01
+
+        readonly property int spacing: 8
+        readonly property bool lowBatOn: !Config.enableTopBar && PowerDisplayService.hasBattery && !PowerDisplayService.batteryCharging && PowerDisplayService.batteryPercent <= 25
+        readonly property bool micMutedOn: AudioService.micMuted
+        readonly property bool notifOn: NotifService.count > 0
+        readonly property string notifLabel: NotifService.count > 9 ? "9+" : String(NotifService.count)
+        readonly property real notifW: notifOn ? (12 + 3 + notifMetrics.advanceWidth) : 0
+        readonly property int smallIconsCount: (AudioService.audioMuted ? 1 : 0) + (micMutedOn ? 1 : 0) + (lowBatOn ? 1 : 0)
+        readonly property int iconsCount: smallIconsCount + (notifOn ? 1 : 0)
+        readonly property real iconsTotalW: {
+            let w = smallIconsCount * 16 + (notifOn ? notifW : 0);
+            if (iconsCount > 1) w += (iconsCount - 1) * 3;
+            return w;
+        }
+        readonly property real targetContentW: dateTimeRow.implicitWidth + (iconsCount > 0 ? (6 + iconsTotalW) : 0)
 
         Component.onCompleted: clockRow.opacity = bar.showingIdle ? 1.0 : 0.0
 
@@ -83,44 +98,237 @@ Item {
             }
         }
 
-        Text {
-            Layout.alignment: Qt.AlignVCenter
-            Layout.fillHeight: true
-            verticalAlignment: Text.AlignVCenter
-            text: {
-                if (bar.showAgentSummary) return MissionControlService.statusSummary;
-                if (bar.showFocusBadge) return "󱎫 " + FocusService.focusTimeText;
-                return DesktopService.dateText;
-            }
-            color: {
-                if (bar.hasUrgentAgent) return Theme.yellow;
-                if (bar.hasActiveAgent) return Theme.accent;
-                if (bar.showFocusBadge) return Theme.green;
-                return Theme.textSecondary;
-            }
-            font.family: bar.showFocusBadge ? Theme.fontIcon : Theme.fontUI
-            font.pixelSize: Theme.fontSizeBar
-            font.weight: (bar.showAgentSummary || bar.showFocusBadge) ? Font.DemiBold : Font.Medium
-        }
-
-        Text {
-            Layout.alignment: Qt.AlignVCenter
-            Layout.fillHeight: true
-            verticalAlignment: Text.AlignVCenter
-            text: DesktopService.timeText
-            color: Theme.textPrimary
+        TextMetrics {
+            id: notifMetrics
             font.family: Theme.fontUI
-            font.pixelSize: Theme.fontSizeBar
+            font.pixelSize: 11
             font.weight: Font.DemiBold
+            text: clockRow.notifLabel
         }
 
-        Text {
-            visible: !Config.enableTopBar && PowerDisplayService.hasBattery && !PowerDisplayService.batteryCharging && PowerDisplayService.batteryPercent <= 25
-            Layout.alignment: Qt.AlignVCenter
-            text: PowerDisplayService.batteryIcon + " " + PowerDisplayService.batteryPercent + "%"
-            color: PowerDisplayService.batteryCritical ? Theme.red : Theme.yellow
-            font.family: Theme.fontIcon
-            font.pixelSize: 12
+        // Centered independently of NovaIsland.width so expand/collapse never restarts or bounces it
+        Item {
+            id: contentGroup
+            anchors.centerIn: parent
+            height: parent.height
+            width: clockRow.targetContentW
+
+            Behavior on width {
+                enabled: clockRow.opacity > 0.01 && !bar.expanded && !bar.keepContentAlive
+                NumberAnimation { duration: 190; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.20, 0.92, 0.26, 1.0, 1.0, 1.0] }
+            }
+
+            Row {
+                id: dateTimeRow
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 8
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    verticalAlignment: Text.AlignVCenter
+                    text: {
+                        if (bar.showAgentSummary) return MissionControlService.statusSummary;
+                        if (bar.showFocusBadge) return "󱎫 " + FocusService.focusTimeText;
+                        return DesktopService.dateText;
+                    }
+                    color: {
+                        if (bar.hasUrgentAgent) return Theme.yellow;
+                        if (bar.hasActiveAgent) return Theme.accent;
+                        if (bar.showFocusBadge) return Theme.green;
+                        return Theme.textSecondary;
+                    }
+                    font.family: bar.showFocusBadge ? Theme.fontIcon : Theme.fontUI
+                    font.pixelSize: Theme.fontSizeBar
+                    font.weight: (bar.showAgentSummary || bar.showFocusBadge) ? Font.DemiBold : Font.Medium
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    verticalAlignment: Text.AlignVCenter
+                    text: DesktopService.timeText
+                    color: Theme.textPrimary
+                    font.family: Theme.fontUI
+                    font.pixelSize: Theme.fontSizeBar
+                    font.weight: Font.DemiBold
+                }
+            }
+
+            // Compact status icons locked to the right edge of dateTimeRow (in-place fade/scale)
+            Row {
+                id: statusIconsRow
+                anchors.left: dateTimeRow.right
+                anchors.leftMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                visible: clockRow.iconsCount > 0 || muteSlot.opacity > 0.01 || micSlot.opacity > 0.01 || batSlot.opacity > 0.01 || notifSlot.opacity > 0.01
+                spacing: 3
+
+            Item {
+                id: muteSlot
+                readonly property bool on: AudioService.audioMuted
+                anchors.verticalCenter: parent.verticalCenter
+                width: on ? 16 : 0
+                height: 16
+                opacity: 0.0
+                scale: 0.78
+                visible: on || opacity > 0.01
+
+                Component.onCompleted: { opacity = on ? 1.0 : 0.0; scale = on ? 1.0 : 0.78; }
+                onOnChanged: {
+                    muteFadeIn.stop(); muteFadeOut.stop();
+                    if (on) muteFadeIn.start(); else muteFadeOut.start();
+                }
+                SequentialAnimation {
+                    id: muteFadeIn
+                    PauseAnimation { duration: 40 }
+                    ParallelAnimation {
+                        NumberAnimation { target: muteSlot; property: "opacity"; to: 1.0; duration: 110; easing.type: Easing.OutCubic }
+                        NumberAnimation { target: muteSlot; property: "scale";   to: 1.0; duration: 110; easing.type: Easing.OutCubic }
+                    }
+                }
+                ParallelAnimation {
+                    id: muteFadeOut
+                    NumberAnimation { target: muteSlot; property: "opacity"; to: 0.0; duration: 70; easing.type: Easing.OutQuad }
+                    NumberAnimation { target: muteSlot; property: "scale";   to: 0.78; duration: 70; easing.type: Easing.OutQuad }
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "󰖁"
+                    color: Theme.yellow
+                    font.family: Theme.fontIcon
+                    font.pixelSize: 12
+                }
+            }
+
+            Item {
+                id: micSlot
+                readonly property bool on: clockRow.micMutedOn
+                anchors.verticalCenter: parent.verticalCenter
+                width: on ? 16 : 0
+                height: 16
+                opacity: 0.0
+                scale: 0.78
+                visible: on || opacity > 0.01
+
+                Component.onCompleted: { opacity = on ? 1.0 : 0.0; scale = on ? 1.0 : 0.78; }
+                onOnChanged: {
+                    micFadeIn.stop(); micFadeOut.stop();
+                    if (on) micFadeIn.start(); else micFadeOut.start();
+                }
+                SequentialAnimation {
+                    id: micFadeIn
+                    PauseAnimation { duration: 40 }
+                    ParallelAnimation {
+                        NumberAnimation { target: micSlot; property: "opacity"; to: 1.0; duration: 110; easing.type: Easing.OutCubic }
+                        NumberAnimation { target: micSlot; property: "scale";   to: 1.0; duration: 110; easing.type: Easing.OutCubic }
+                    }
+                }
+                ParallelAnimation {
+                    id: micFadeOut
+                    NumberAnimation { target: micSlot; property: "opacity"; to: 0.0; duration: 70; easing.type: Easing.OutQuad }
+                    NumberAnimation { target: micSlot; property: "scale";   to: 0.78; duration: 70; easing.type: Easing.OutQuad }
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "󰍭"
+                    color: Theme.red
+                    font.family: Theme.fontIcon
+                    font.pixelSize: 12
+                }
+            }
+
+            Item {
+                id: batSlot
+                readonly property bool on: clockRow.lowBatOn
+                anchors.verticalCenter: parent.verticalCenter
+                width: on ? 16 : 0
+                height: 16
+                opacity: 0.0
+                scale: 0.78
+                visible: on || opacity > 0.01
+
+                Component.onCompleted: { opacity = on ? 1.0 : 0.0; scale = on ? 1.0 : 0.78; }
+                onOnChanged: {
+                    batFadeIn.stop(); batFadeOut.stop();
+                    if (on) batFadeIn.start(); else batFadeOut.start();
+                }
+                SequentialAnimation {
+                    id: batFadeIn
+                    PauseAnimation { duration: 40 }
+                    ParallelAnimation {
+                        NumberAnimation { target: batSlot; property: "opacity"; to: 1.0; duration: 110; easing.type: Easing.OutCubic }
+                        NumberAnimation { target: batSlot; property: "scale";   to: 1.0; duration: 110; easing.type: Easing.OutCubic }
+                    }
+                }
+                ParallelAnimation {
+                    id: batFadeOut
+                    NumberAnimation { target: batSlot; property: "opacity"; to: 0.0; duration: 70; easing.type: Easing.OutQuad }
+                    NumberAnimation { target: batSlot; property: "scale";   to: 0.78; duration: 70; easing.type: Easing.OutQuad }
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: PowerDisplayService.batteryIcon
+                    color: PowerDisplayService.batteryCritical ? Theme.red : Theme.yellow
+                    font.family: Theme.fontIcon
+                    font.pixelSize: 12
+                }
+            }
+
+            Item {
+                id: notifSlot
+                readonly property bool on: clockRow.notifOn
+                anchors.verticalCenter: parent.verticalCenter
+                width: on ? Math.ceil(clockRow.notifW) : 0
+                height: 16
+                opacity: 0.0
+                scale: 0.78
+                visible: on || opacity > 0.01
+
+                Component.onCompleted: { opacity = on ? 1.0 : 0.0; scale = on ? 1.0 : 0.78; }
+                onOnChanged: {
+                    notifFadeIn.stop(); notifFadeOut.stop();
+                    if (on) notifFadeIn.start(); else notifFadeOut.start();
+                }
+                SequentialAnimation {
+                    id: notifFadeIn
+                    PauseAnimation { duration: 40 }
+                    ParallelAnimation {
+                        NumberAnimation { target: notifSlot; property: "opacity"; to: 1.0; duration: 110; easing.type: Easing.OutCubic }
+                        NumberAnimation { target: notifSlot; property: "scale";   to: 1.0; duration: 110; easing.type: Easing.OutCubic }
+                    }
+                }
+                ParallelAnimation {
+                    id: notifFadeOut
+                    NumberAnimation { target: notifSlot; property: "opacity"; to: 0.0; duration: 70; easing.type: Easing.OutQuad }
+                    NumberAnimation { target: notifSlot; property: "scale";   to: 0.78; duration: 70; easing.type: Easing.OutQuad }
+                }
+
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 3
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "󰂚"
+                        color: Theme.accent
+                        font.family: Theme.fontIcon
+                        font.pixelSize: 12
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: clockRow.notifLabel
+                        color: Theme.accent
+                        font.family: Theme.fontUI
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                    }
+                }
+            }
+        }
         }
     }
 
@@ -129,7 +337,7 @@ Item {
         id: vizWrap
         anchors.top: parent.top
         anchors.horizontalCenter: parent.horizontalCenter
-        width: bar.restContentWidth
+        width: bar.barContentWidth
         height: bar.foldedHeight
         visible: opacity > 0.01
 
@@ -160,7 +368,7 @@ Item {
 
         NotchBars {
             anchors.centerIn: parent
-            width: bar.restContentWidth
+            width: bar.barContentWidth
         }
     }
 
@@ -169,7 +377,7 @@ Item {
         id: liveVoiceWrap
         anchors.top: parent.top
         anchors.horizontalCenter: parent.horizontalCenter
-        width: bar.restContentWidth
+        width: bar.barContentWidth
         height: bar.foldedHeight
         visible: opacity > 0.01
 
@@ -188,7 +396,7 @@ Item {
 
         LiveVoiceBars {
             anchors.centerIn: parent
-            width: bar.restContentWidth
+            width: bar.barContentWidth
         }
     }
 
@@ -264,107 +472,18 @@ Item {
         }
     }
 
-    // 1b2. Folded persistent audio mute / mic active status
-    Item {
-        id: audioStatusWrap
-        anchors.top: parent.top
-        anchors.horizontalCenter: parent.horizontalCenter
-        width: bar.restContentWidth
-        height: bar.foldedHeight
-        visible: opacity > 0.01
-
-        property bool _latchedMute: false
-        property bool _latchedMic: false
-        readonly property bool showBoth: _latchedMute && _latchedMic
-
-        function syncLatched() {
-            if (AudioService.audioMuted || AudioService.micActive) {
-                _latchedMute = AudioService.audioMuted;
-                _latchedMic = AudioService.micActive;
-            }
-        }
-
-        Component.onCompleted: {
-            syncLatched();
-            audioStatusWrap.opacity = bar.showingAudioStatus ? 1.0 : 0.0;
-        }
-
-        Connections {
-            target: AudioService
-            function onAudioMutedChanged() { audioStatusWrap.syncLatched(); }
-            function onMicActiveChanged() { audioStatusWrap.syncLatched(); }
-        }
-
-        SequentialAnimation {
-            id: audioFadeInDelayed
-            PauseAnimation { duration: Math.round(90 * bar.animSlowMo) }
-            NumberAnimation { target: audioStatusWrap; property: "opacity"; to: 1.0; duration: Math.round(210 * bar.animSlowMo); easing.type: Easing.InOutSine }
-        }
-        NumberAnimation { id: audioFadeInFast; target: audioStatusWrap; property: "opacity"; to: 1.0; duration: 280; easing.type: Easing.InOutSine }
-        NumberAnimation { id: audioFadeOut; target: audioStatusWrap; property: "opacity"; to: 0.0; duration: 190; easing.type: Easing.InOutSine }
-        NumberAnimation { id: audioTuckOut; target: audioStatusWrap; property: "opacity"; to: 0.0; duration: Math.round(45 * bar.animSlowMo); easing.type: Easing.OutQuad }
-
-        Connections {
-            target: bar
-            function onShowingAudioStatusChanged() {
-                audioFadeInDelayed.stop(); audioFadeInFast.stop(); audioFadeOut.stop(); audioTuckOut.stop();
-                if (bar.showingAudioStatus) {
-                    audioStatusWrap.syncLatched();
-                    if (bar.keepContentAlive) audioFadeInDelayed.start();
-                    else audioFadeInFast.start();
-                } else {
-                    if (bar.expanded) audioTuckOut.start();
-                    else audioFadeOut.start();
-                }
-            }
-        }
-
-        Row {
-            anchors.centerIn: parent
-            spacing: audioStatusWrap.showBoth ? 5 : 6
-
-            Row {
-                visible: audioStatusWrap._latchedMute
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: audioStatusWrap.showBoth ? 4 : 6
-
-                Text { anchors.verticalCenter: parent.verticalCenter; text: "󰖁"; color: Theme.yellow; font.family: Theme.fontIcon; font.pixelSize: 13 }
-                Text { anchors.verticalCenter: parent.verticalCenter; text: audioStatusWrap.showBoth ? "Mute" : "Muted"; color: Theme.yellow; font.family: Theme.fontUI; font.pixelSize: audioStatusWrap.showBoth ? 11 : 12; font.weight: Font.DemiBold }
-            }
-
-            Text {
-                visible: audioStatusWrap.showBoth
-                anchors.verticalCenter: parent.verticalCenter
-                text: "·"
-                color: Theme.textMuted
-                font.family: Theme.fontUI
-                font.pixelSize: 11
-                font.weight: Font.Bold
-            }
-
-            Row {
-                visible: audioStatusWrap._latchedMic
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: audioStatusWrap.showBoth ? 4 : 6
-
-                Text { anchors.verticalCenter: parent.verticalCenter; text: "󰍬"; color: Theme.red; font.family: Theme.fontIcon; font.pixelSize: 13 }
-                Text { anchors.verticalCenter: parent.verticalCenter; text: audioStatusWrap.showBoth ? "Mic" : "Mic On"; color: Theme.red; font.family: Theme.fontUI; font.pixelSize: audioStatusWrap.showBoth ? 11 : 12; font.weight: Font.DemiBold }
-            }
-        }
-    }
-
     // Click folded pill to expand; wheel to step workspaces
     MouseArea {
         id: idleMouse
         anchors.fill: parent
-        enabled: bar.showingIdle || bar.showingLiveVoice || bar.showingVisualizer || bar.showingAudioStatus
+        enabled: bar.showingIdle || bar.showingLiveVoice || bar.showingVisualizer
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         onClicked: {
             if (bar.showingLiveVoice) IslandState.openMode("chat");
             else if (bar.hasUrgentAgent || bar.hasActiveAgent) IslandState.openMode("agents");
             else if (bar.showFocusBadge) IslandState.openMode("focus");
-            else if (bar.showingVisualizer || bar.showingAudioStatus) IslandState.openMode("system");
+            else if (bar.showingVisualizer) IslandState.openMode("system");
             else IslandState.openMode("search");
         }
         onWheel: wheel => {
@@ -378,7 +497,7 @@ Item {
         id: wsMorphWrap
         anchors.top: parent.top
         anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.max(bar.restContentWidth, wsMorphInner.implicitWidth) + 26
+        width: Math.max(bar.barContentWidth, wsMorphInner.implicitWidth) + 26
         height: bar.transientHeight
         visible: opacity > 0.01
 
@@ -410,7 +529,8 @@ Item {
             id: wsMorphInner
             anchors.centerIn: parent
             compact: false
-            targetWidth: bar.restContentWidth
+            minSlots: Config.persistentWorkspaces + clockRow.iconsCount
+            targetWidth: bar.barContentWidth
         }
     }
 
@@ -419,7 +539,7 @@ Item {
         id: volumeMorphRow
         anchors.top: parent.top
         anchors.horizontalCenter: parent.horizontalCenter
-        width: bar.restContentWidth
+        width: bar.barContentWidth
         height: bar.transientHeight
         spacing: 8
         opacity: bar.showingVolume ? 1.0 : 0.0
@@ -469,7 +589,7 @@ Item {
         id: brightnessMorphRow
         anchors.top: parent.top
         anchors.horizontalCenter: parent.horizontalCenter
-        width: bar.restContentWidth
+        width: bar.barContentWidth
         height: bar.transientHeight
         spacing: 8
         opacity: bar.showingBrightness ? 1.0 : 0.0

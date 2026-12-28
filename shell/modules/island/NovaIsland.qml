@@ -143,6 +143,7 @@ Rectangle {
 
     function evictIdleTabs() {
         if (root.expanded) return;
+        let evicted = false;
         for (let i = 0; i < root.tabMeta.length; i++) {
             const loader = tabSlots.itemAt(i);
             if (!loader || !loader.active) continue;
@@ -151,7 +152,9 @@ Rectangle {
             if (id === "chat" && ChatService.chatStreaming) continue;
             root.recordTabSize(id, loader.item);
             loader.active = false;
+            evicted = true;
         }
+        if (evicted && typeof gc === "function") gc();
     }
 
     function focusNavHost() {
@@ -228,14 +231,12 @@ Rectangle {
     readonly property bool showingVolume: !root.expanded && !showingApproval && !showingQuestion && !showingToast && IslandState.transientKind === "volume"
     readonly property bool showingBrightness: !root.expanded && !showingApproval && !showingQuestion && !showingToast && IslandState.transientKind === "brightness"
     readonly property bool showingLayout: !root.expanded && !showingApproval && !showingQuestion && !showingToast && IslandState.transientKind === "layout"
-    readonly property bool audioStatusActive: AudioService.audioMuted || AudioService.micActive
     readonly property bool liveVoiceActive: VoiceService.voiceState === "live_talk" || VoiceService.voiceState === "live_translate"
     readonly property bool recordingVoiceActive: VoiceService.voiceState === "recording" || VoiceService.voiceState === "transcribing"
     readonly property bool showingLiveVoice: !root.expanded && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && liveVoiceActive
     readonly property bool showingRecordingVoice: !root.expanded && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && !showingLiveVoice && recordingVoiceActive
-    readonly property bool showingAudioStatus: !root.expanded && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && !showingLiveVoice && !showingRecordingVoice && audioStatusActive
-    readonly property bool showingVisualizer: !root.expanded && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && !showingLiveVoice && !showingRecordingVoice && !showingAudioStatus && MediaViz.active
-    readonly property bool showingIdle: !root.expanded && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && !showingLiveVoice && !showingRecordingVoice && !showingAudioStatus && !showingVisualizer
+    readonly property bool showingVisualizer: !root.expanded && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && !showingLiveVoice && !showingRecordingVoice && MediaViz.active && !AudioService.audioMuted
+    readonly property bool showingIdle: !root.expanded && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && !showingLiveVoice && !showingRecordingVoice && !showingVisualizer
 
     readonly property bool hasUrgentAgent: MissionControlService.waitingCount > 0
     readonly property bool hasActiveAgent: MissionControlService.activeSessionCount > 0
@@ -243,7 +244,7 @@ Rectangle {
     readonly property bool showFocusBadge: !showAgentSummary && FocusService.focusRunning
 
     // ---- Liquid sizing math ----
-    readonly property int headerHeight: 46
+    readonly property int headerHeight: 30
     readonly property int foldedHeight: 26
     readonly property int transientHeight: 26
     readonly property int foldedWidth: collapsedBar.foldedWidth
@@ -487,7 +488,6 @@ Rectangle {
         showingVisualizer: root.showingVisualizer
         showingLiveVoice: root.showingLiveVoice
         showingRecordingVoice: root.showingRecordingVoice
-        showingAudioStatus: root.showingAudioStatus
         showingWorkspace: root.showingWorkspace
         showingVolume: root.showingVolume
         showingBrightness: root.showingBrightness

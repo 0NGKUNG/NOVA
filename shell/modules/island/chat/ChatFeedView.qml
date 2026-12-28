@@ -175,7 +175,22 @@ Item {
     onStreamBufferChanged: feed.followIfPinned()
     onStreamReasoningChanged: feed.followIfPinned()
     onStreamingForThisThreadChanged: feed.scrollToBottom()
-    onMemoryNoticeChanged: if (feed.memoryNotice.length > 0) feed.scrollToBottom()
+    function scrollToMemoryTop() {
+        feed._pendingBottomSnap = false;
+        snapWindowTimer.stop();
+        scrollTimer.stop();
+        Qt.callLater(() => {
+            if (msgModel.count === 0) {
+                sticky.scrollToTop();
+                return;
+            }
+            const fy = msgList.footerItem ? msgList.footerItem.y : 0;
+            const maxY = Math.max(0, msgList.contentHeight - msgList.height);
+            msgList.contentY = Math.max(0, Math.min(maxY, fy - msgList.topMargin));
+        });
+    }
+
+    onMemoryNoticeChanged: if (feed.memoryNotice.length > 0) feed.scrollToMemoryTop()
     onErrorTextChanged: if (feed.errorText.length > 0) feed.scrollToBottom()
 
     Component.onCompleted: {

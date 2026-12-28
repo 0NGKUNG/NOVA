@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `main` (`2026-12-28`, **193 commits**).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.4.0` (`2026-12-28`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -31,7 +31,14 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `main` (`2026-12-28`, *
 - **Tag `v0.3.0` (`11a705d`)** — Version bump and tag.
 - **Fixes After `v0.3.0` (`68ebb63`..`d684f46`)** — Live WS fixes and auto-resume, ChatTab memory leak/freeze fixes, peak focus and process menu actions, mic pre-roll buffering, `0..1000` screen grid + voice confirm, and Calendar "Now" focus fix.
 
-## `v0.3.1` — In Development (`Dec 28, 2026`)
+## `v0.3.1` — Closed-Loop Computer Use & UI Alignment (`Dec 28, 2026`)
 
 - **`2088b2e`** — Closed-loop Computer Use (`verify`, `settle_ms`, `grid`, stale-capture guard), doc/version sync (`0.3.1`), Chat hugs content until started, Chat/Agent layout alignment (6-row slash drawers, `+` button position, margins), and updated `agy login` error messages.
-- **`1b7e8ab` (HEAD)** — `rustfmt` and clippy `dead_code` fixes for green CI.
+- **`1b7e8ab`..`b2cfedf`** — `rustfmt` and clippy `dead_code` fixes for green CI, historical tags (`v0.0.0`–`v0.3.0`), and this changelog.
+
+## `v0.4.0` — UI Polish, Header & Idle Pill (`Dec 28, 2026`)
+
+- **Idle Pill & Visualizer** — Replaced full-pill mute/mic overrides with compact inline indicators (`󰖁` mute, `󰍭` mic muted, low-battery icon only, readable `󰂚` notification count), zero-bounce synced width animation, flexible workspace dots (`+1` per active icon), visualizer pauses when muted, and gamma-boosted user mic bars.
+- **Expanded Header & Navigation** — Minimal static icon-only header with status icons and live clock (`30px` height, balanced `13px`/`13px` spacing), `Ctrl+W` tab closing on Chat, `Alt+Left/Right` auto-focus, and Memory opening at the top.
+- **Notifications, System & Monitor** — Borderless notification cards with `32×32` icons, site-specific web icons, bare Discord glyph, hugging panel height, and staggered swipe-right Clear animation; removed `EN`/`TH` pill from Calendar; fixed `5px` Monitor column alignment and removed the bottom sparkline bar.
+- **Performance & Voice** — Added `gc()` on idle tab eviction and gated `layer.enabled` on visibility; lowered Live Voice barge-in threshold (`0.068 → 0.032` RMS, `5 → 3` frames) for reliable mid-speech steering.

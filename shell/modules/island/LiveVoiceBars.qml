@@ -58,8 +58,11 @@ Item {
                     const srcIdx = (lv.barCount === arr.length)
                         ? index
                         : Math.min(arr.length - 1, Math.round(index * (arr.length - 1) / Math.max(1, lv.barCount - 1)));
-                    const v = Math.max(0.0, Math.min(1.0, Number(arr[srcIdx] || 0) / 1000.0));
-                    return v;
+                    const raw = Math.max(0.0, Math.min(1.0, Number(arr[srcIdx] || 0) / 1000.0));
+                    // Mic input is naturally quieter than NOVA's TTS output; lift user/recording bands smoothly
+                    return lv.isNovaSpeaking
+                        ? raw
+                        : (raw > 0.02 ? Math.min(1.0, Math.pow(raw, 0.62) * 1.45) : raw);
                 }
 
                 readonly property color barCol: lv.colorFor(index)

@@ -9,6 +9,7 @@ Item {
 
     property bool compact: false
     property real targetWidth: 0
+    property int minSlots: Config.persistentWorkspaces
     property var monitor: null
 
     readonly property int slotW: compact ? 14 : 16
@@ -46,7 +47,7 @@ Item {
 
     readonly property var workspaceIds: {
         const set = ({});
-        for (let i = 1; i <= Config.persistentWorkspaces; i++) set[i] = true;
+        for (let i = 1; i <= root.minSlots; i++) set[i] = true;
         const keys = Object.keys(root.workspaceMap);
         for (let i = 0; i < keys.length; i++) set[keys[i]] = true;
         return Object.keys(set).map(Number).sort((a, b) => a - b);

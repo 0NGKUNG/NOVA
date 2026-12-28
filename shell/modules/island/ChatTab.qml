@@ -265,7 +265,7 @@ Item {
             VoiceService.cancelVoiceActive();
         } else if (cmdId === "memory") {
             ChatService.showMemory();
-            Qt.callLater(() => feedView.scrollToBottom());
+            Qt.callLater(() => feedView.scrollToMemoryTop());
         } else if (cmdId === "remember") {
             ChatService.rememberFact(cleanArg);
             root.showToast("Saved memory");
@@ -344,6 +344,14 @@ Item {
                 return;
             }
             if (event.key === Qt.Key_N) { root.startNewChatThread(); event.accepted = true; return; }
+            if (event.key === Qt.Key_W) {
+                if (root.activeThreadId) {
+                    ChatService.closeChatTab(root.activeThreadId);
+                    root.showToast("Closed tab · saved in History");
+                }
+                event.accepted = true;
+                return;
+            }
             if (event.key === Qt.Key_Left) { root.stepThreadRelative(-1); event.accepted = true; return; }
             if (event.key === Qt.Key_Right) { root.stepThreadRelative(1); event.accepted = true; return; }
             if (event.key === Qt.Key_Up) { feedView.scrollBy(-96); event.accepted = true; return; }
@@ -618,7 +626,7 @@ Item {
                     ChatService.memoryNotice = "";
                 } else {
                     ChatService.showMemory();
-                    Qt.callLater(() => feedView.scrollToBottom());
+                    Qt.callLater(() => feedView.scrollToMemoryTop());
                 }
                 composerDock.focusInput("");
             }

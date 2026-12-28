@@ -161,7 +161,7 @@ ClippingRectangle {
         blurMax: 32
         saturation: 0.48
         brightness: 0.06
-        layer.enabled: true
+        layer.enabled: visible
         layer.smooth: true
         opacity: (mediaCard.hasArt && !mediaCard.isMonochromeArt && mediaCard._loadedBgUrl.length > 0 && mediaBgImg.status === Image.Ready) ? 0.60 : 0.0
         Behavior on opacity { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }

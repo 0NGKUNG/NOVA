@@ -270,6 +270,7 @@ Item {
                             Layout.fillHeight: true
                             ColumnLayout {
                                 anchors.right: parent.right
+                                anchors.rightMargin: 5
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: 0
                                 Text { Layout.alignment: Qt.AlignRight; text: Math.round(view.tm.cpuPct) + "%"; color: Theme.textPrimary; font.family: Theme.fontUI; font.pixelSize: 10; font.weight: Font.DemiBold }
@@ -285,6 +286,7 @@ Item {
                             Layout.fillHeight: true
                             ColumnLayout {
                                 anchors.right: parent.right
+                                anchors.rightMargin: 5
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: 0
                                 Text { Layout.alignment: Qt.AlignRight; text: Math.round(view.tm.ramPct) + "%"; color: Theme.textPrimary; font.family: Theme.fontUI; font.pixelSize: 10; font.weight: Font.DemiBold }
@@ -300,6 +302,7 @@ Item {
                             Layout.fillHeight: true
                             ColumnLayout {
                                 anchors.right: parent.right
+                                anchors.rightMargin: 5
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: 0
                                 Text { Layout.alignment: Qt.AlignRight; text: view.tm.formatRateShort(view.tm.diskReadBps + view.tm.diskWriteBps); color: Theme.textPrimary; font.family: Theme.fontUI; font.pixelSize: 10; font.weight: Font.DemiBold }
@@ -315,6 +318,7 @@ Item {
                             Layout.fillHeight: true
                             ColumnLayout {
                                 anchors.right: parent.right
+                                anchors.rightMargin: 5
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: 0
                                 Text { Layout.alignment: Qt.AlignRight; text: view.tm.formatRateShort(view.tm.netRxBps + view.tm.netTxBps); color: Theme.textPrimary; font.family: Theme.fontUI; font.pixelSize: 10; font.weight: Font.DemiBold }
@@ -330,6 +334,7 @@ Item {
                             Layout.fillHeight: true
                             ColumnLayout {
                                 anchors.right: parent.right
+                                anchors.rightMargin: 5
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: 0
                                 Text { Layout.alignment: Qt.AlignRight; text: Math.round(view.tm.gpuPct) + "%"; color: Theme.textPrimary; font.family: Theme.fontUI; font.pixelSize: 10; font.weight: Font.DemiBold }
