@@ -324,7 +324,10 @@ Singleton {
         root.wifiSignalPct = Math.round(numOr(obj.wifiSignalPct, 0));
 
         if (obj.gpuPct !== undefined) root.gpuPct = numOr(obj.gpuPct, root.gpuPct);
-        if (obj.gpuCurMhz !== undefined) root.gpuCurMhz = Math.round(numOr(obj.gpuCurMhz, root.gpuCurMhz));
+        if (obj.gpuCurMhz !== undefined) {
+            const nextMhz = Math.round(numOr(obj.gpuCurMhz, root.gpuCurMhz));
+            if (nextMhz > 0 || !isQuick) root.gpuCurMhz = nextMhz;
+        }
         if (obj.gpuMaxMhz !== undefined) root.gpuMaxMhz = Math.round(numOr(obj.gpuMaxMhz, root.gpuMaxMhz));
         if (!isQuick && obj.gpuVramKb !== undefined) {
             root.gpuVramKb = numOr(obj.gpuVramKb, root.gpuVramKb);
