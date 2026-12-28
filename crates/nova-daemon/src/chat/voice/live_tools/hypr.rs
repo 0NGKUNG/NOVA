@@ -243,7 +243,17 @@ pub(super) fn client_matches_app(cls: &str, title: &str, raw_query: &str) -> boo
         "files" | "file manager" | "explorer" | "จัดการไฟล์" => {
             &["nautilus", "dolphin", "thunar"]
         }
-        "browser" | "web" | "เว็บ" => &["zen", "firefox", "chromium", "chrome"],
+        "browser" | "web" | "เว็บ" => &[
+            "zen",
+            "chromium",
+            "brave",
+            "chrome",
+            "firefox",
+            "vivaldi",
+            "edge",
+            "opera",
+            "librewolf",
+        ],
         "terminal" | "term" => &["kitty", "alacritty", "foot", "wezterm"],
         "editor" | "vscode" | "vs code" => &["code"],
         _ => &[],

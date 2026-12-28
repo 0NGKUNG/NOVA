@@ -41,8 +41,10 @@ pub fn resolve_safe_app_binary(raw: &str) -> Option<&'static str> {
     let key = raw.trim().to_ascii_lowercase();
     let candidates: &[&str] = match key.as_str() {
         "zen" | "zen-browser" | "zen browser" => &["zen-browser", "zen", "firefox"],
-        "firefox" | "browser" => &["firefox", "zen-browser", "chromium"],
-        "chromium" | "chrome" => &["chromium", "firefox"],
+        "firefox" | "browser" => &["zen-browser", "chromium", "brave", "firefox"],
+        "chromium" | "chrome" => &["chromium", "google-chrome-stable", "brave", "firefox"],
+        "brave" => &["brave", "chromium", "firefox"],
+        "vivaldi" => &["vivaldi", "chromium", "firefox"],
         "kitty" | "terminal" | "term" => &["kitty"],
         "code" | "vscode" | "vs code" | "editor" => &["code"],
         "files" | "file manager" | "explorer" | "nautilus" => &["nautilus", "dolphin", "thunar"],

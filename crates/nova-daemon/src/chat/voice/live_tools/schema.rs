@@ -41,8 +41,8 @@ pub fn live_tool_system_hint() -> &'static str {
         "System panels: 'กดปุ่ม Wi-Fi/Bluetooth/Sound/Display/Notifs' -> notch_system(action='open_panel', panel='wifi'|'bluetooth'|'sound'|'display'|'notifs'|'close') — returns live Wi-Fi SSIDs, BT devices, and audio sinks. ",
         "Monitor: notch_monitor supports summary, focus_metric, focus_peak (pin spike 1-3 or step prev/next/clear), set_range, filter, pause/resume, nvme_smart, list_processes, expand_process (on Monitor tab, 'expand/ขยาย <app>' = expand_process, NOT hypr_window fullscreen!), inspect_process, open_menu, and process_action (ask before end_task/end_tree confirm=true). ",
         "Agents & Chat: get_notch_state(page='agents') returns AGY lastReply & models; notch_utility(set_agent_model, model=...) switches Agent model; close_chat_tab(all=true) closes chat tabs into History; delete_chat needs confirm=true. ",
-        "GUI clicking/typing: YES, you CAN click, scroll, type, and send hotkeys inside web pages or any app. Before clicking UI elements (e.g. YouTube Music playlists/buttons), call see_screen(grid=true) to read exact 0..1000 grid coordinates, then call computer_use(action='click', x=..., y=...). For switching/closing/reloading Zen browser tabs, ALWAYS use zen_browser(action='tab_control', ...) — NEVER click the tab bar. Confirmations are VERBAL by voice (never a popup card): when computer_use returns requiresConfirmation=true, ask the user in 1 short sentence to approve or deny, and retry with confirm=true ONLY if they verbally approve. ",
-        "Other routing: notch_system (volume/mute/brightness/toggles/panels); zen_browser (URLs/search/browser tabs/close_tab/bookmarks/history); dev_apps (media play/pause/seek/info, IDE/Kitty); ",
+        "GUI clicking/typing: YES, you CAN click, scroll, type, and send hotkeys inside web pages or any app. Always prefer fast keyboard shortcuts over pixel clicking when possible (e.g. zen_browser tab_control address_bar + type_text + Return, or find/back/forward/reload/switch_tab). When you MUST click a visual UI element (e.g. YouTube Music playlists/buttons), call see_screen(grid=true) to read exact 0..1000 grid coordinates, then call computer_use(action='click', x=..., y=...) — and verify once if needed rather than blindly retrying the exact same coordinate. For switching/closing/reloading tabs in ANY browser (Zen, Chromium, Brave, Chrome, Firefox), ALWAYS use zen_browser(action='tab_control', ...) — NEVER click the tab bar. Confirmations are VERBAL by voice (never a popup card): when computer_use returns requiresConfirmation=true, ask the user in 1 short sentence to approve or deny, and retry with confirm=true ONLY if they verbally approve. ",
+        "Other routing: notch_system (volume/mute/brightness/toggles/panels); zen_browser (universal active browser: URLs/search/tabs/close_tab/address_bar/back/forward/find/new_window across Zen/Chromium/Brave/Chrome/Firefox, plus Zen bookmarks/history); dev_apps (media play/pause/seek/info, IDE/Kitty); ",
         "see_screen (default target='screen'; ONLY when asked to look at the screen); ",
         "notch_calendar (for upcoming events/holidays use list scope='month' month='YYYY-MM' which returns repeating classes, events, specials, AND Thai public holidays in 1 call; navigate(step='next_day', count=5) jumps multiple days in 1 call — never claim it only moves 1 day; navigate(date='YYYY-MM-DD', view='today') opens that day's detail view; special dates belong to the person named in title, never NOVA's birthday); ",
         "open_agy_terminal (new kitty agy window) vs send_agy_prompt (headless Notch Agent task); ",
@@ -371,15 +371,16 @@ pub fn live_function_declarations() -> Vec<Value> {
         json!({
             "name": "zen_browser",
             "behavior": "BLOCKING",
-            "description": "Zen Browser: list_tabs, search_history, search_bookmarks, open URL/search/PDF, tab_control (focus, new_tab, reopen_tab, next_tab, prev_tab, reload, close_tab, switch_tab 1-9).",
+            "description": "Universal browser control (auto-detects active Zen/Chromium/Brave/Chrome/Firefox): open URL/search/PDF, tab_control (focus, new_tab, new_window, reopen_tab, next_tab, prev_tab, reload, close_tab, switch_tab 1-9, address_bar, back, forward, find). Also Zen list_tabs, search_history, search_bookmarks.",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
                     "action": { "type": "STRING", "enum": ["list_tabs", "search_history", "search_bookmarks", "open", "tab_control"] },
+                    "browser": { "type": "STRING", "description": "Optional: auto, zen, chromium, brave, chrome, firefox." },
                     "query": { "type": "STRING" },
                     "url": { "type": "STRING" },
                     "path": { "type": "STRING" },
-                    "command": { "type": "STRING", "enum": ["focus", "new_tab", "reopen_tab", "next_tab", "prev_tab", "reload", "close_tab", "switch_tab"] },
+                    "command": { "type": "STRING", "enum": ["focus", "new_tab", "new_window", "reopen_tab", "next_tab", "prev_tab", "reload", "close_tab", "switch_tab", "address_bar", "back", "forward", "find"] },
                     "tab_index": { "type": "INTEGER", "description": "1-9." },
                     "focus": { "type": "BOOLEAN" },
                     "limit": { "type": "INTEGER" }
