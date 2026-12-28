@@ -540,8 +540,6 @@ Rectangle {
         height: root.expandedHeight
         opacity: 0.0
         visible: root.expanded || opacity > 0.01
-        layer.enabled: opacity > 0.01 && opacity < 0.999
-        layer.smooth: true
 
         NumberAnimation { id: expandedEnterAnim; target: expandedBody; property: "opacity"; from: 0.0; to: 1.0; duration: Math.round(195 * root.animSlowMo); easing.type: Easing.BezierSpline; easing.bezierCurve: [0.38, 0.0, 0.22, 1.0, 1.0, 1.0] }
         NumberAnimation { id: expandedExitAnim; target: expandedBody; property: "opacity"; to: 0.0; duration: Math.round(80 * root.animSlowMo); easing.type: Easing.OutCubic }
