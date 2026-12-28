@@ -1,6 +1,9 @@
 use super::hypr::{find_target_window, is_safe_hypr_address, run_hypr_dispatch, run_hypr_json};
 use super::schema::{LiveFunctionCall, LiveToolOutcome};
-use super::screen::{last_capture_region, monitor_logical_region, CaptureRegion};
+use super::screen::{
+    capture_verification_image, last_capture_context, last_capture_region, monitor_logical_region,
+    validate_capture_freshness, CaptureContext, CaptureRegion,
+};
 use crate::fs_utils::nova_data_dir;
 use crate::state::AppCore;
 use chrono::Utc;
@@ -15,7 +18,51 @@ use std::time::{Duration, Instant};
 
 const MAX_ACTIONS_PER_MINUTE: usize = 25;
 const MAX_TYPE_TEXT_CHARS: usize = 500;
+const DEFAULT_VERIFY_SETTLE_MS: u64 = 200;
+const MAX_VERIFY_SETTLE_MS: u64 = 2000;
 const AUDIT_FILE_NAME: &str = "computer_use_audit.jsonl";
+
+pub fn clamp_settle_ms(raw: Option<i64>) -> u64 {
+    match raw {
+        Some(ms) if ms <= 0 => 0,
+        Some(ms) => (ms as u64).min(MAX_VERIFY_SETTLE_MS),
+        None => DEFAULT_VERIFY_SETTLE_MS,
+    }
+}
+
+fn current_region_for_context(ctx: &CaptureContext) -> Option<CaptureRegion> {
+    match ctx.target_kind.as_str() {
+        "screen" => {
+            let mons_val = run_hypr_json(&["monitors", "-j"]).ok()?;
+            let mons = mons_val.as_array()?;
+            let target = if let Some(ref name) = ctx.monitor_name {
+                mons.iter()
+                    .find(|m| m.get("name").and_then(Value::as_str) == Some(name.as_str()))
+            } else {
+                mons.iter()
+                    .find(|m| m.get("focused").and_then(Value::as_bool).unwrap_or(false))
+            }?;
+            monitor_logical_region(target)
+        }
+        "window" | "active_window" => {
+            let addr = ctx.window_address.as_deref()?;
+            let clients_val = run_hypr_json(&["clients", "-j"]).ok()?;
+            let win = clients_val
+                .as_array()?
+                .iter()
+                .find(|c| c.get("address").and_then(Value::as_str) == Some(addr))?;
+            let at = win.get("at")?.as_array()?;
+            let sz = win.get("size")?.as_array()?;
+            Some(CaptureRegion {
+                origin_x: at.first()?.as_i64()?,
+                origin_y: at.get(1)?.as_i64()?,
+                width: sz.first()?.as_i64()?,
+                height: sz.get(1)?.as_i64()?,
+            })
+        }
+        _ => None,
+    }
+}
 
 struct ComputerUseGuard {
     armed: bool,
@@ -384,9 +431,9 @@ pub fn resolve_pointer_coords(
     match mode.as_str() {
         "pixels" => Ok((x, y, "pixels")),
         "normalized" => {
-            let region = last_region
-                .or(fallback_monitor)
-                .ok_or_else(|| "No capture region or monitor available for normalized coordinates.".to_string())?;
+            let region = last_region.or(fallback_monitor).ok_or_else(|| {
+                "No capture region or monitor available for normalized coordinates.".to_string()
+            })?;
             let (lx, ly) = map_normalized_coords(x, y, region)?;
             Ok((lx, ly, "normalized"))
         }
@@ -716,11 +763,25 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
     let mods_arg = call.args.get("mods").and_then(Value::as_str);
     let key_arg = call.args.get("key").and_then(Value::as_str);
     let coord_space_arg = call.args.get("coord_space").and_then(Value::as_str);
+    let verify = call
+        .args
+        .get("verify")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let verify_grid = call
+        .args
+        .get("grid")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let settle_ms = clamp_settle_ms(call.args.get("settle_ms").and_then(Value::as_i64));
     let confirmed = call
         .args
         .get("confirm")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+
+    // Capture context used both for stale-region guard and post-action verification.
+    let capture_ctx = last_capture_context();
 
     // Resolve optional pointer coordinates against the last see_screen capture region.
     let raw_xy = match (
@@ -735,16 +796,44 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
             action.as_str(),
             "move_cursor" | "click" | "double_click" | "right_click" | "middle_click" | "scroll"
         ) {
-            let last_reg = last_capture_region();
+            let last_reg = capture_ctx
+                .as_ref()
+                .map(|c| c.region)
+                .or_else(last_capture_region);
             let fallback_mon = if last_reg.is_none() {
                 focused_monitor_logical_region()
             } else {
                 None
             };
-            match resolve_pointer_coords(rx, ry, coord_space_arg, last_reg, fallback_mon) {
-                Ok(res) => Some(res),
-                Err(e) => return err_outcome(e.clone(), e),
+            let (lx, ly, space) =
+                match resolve_pointer_coords(rx, ry, coord_space_arg, last_reg, fallback_mon) {
+                    Ok(res) => res,
+                    Err(e) => return err_outcome(e.clone(), e),
+                };
+            if space == "normalized" {
+                if let Some(ref ctx) = capture_ctx {
+                    let cur_reg = current_region_for_context(ctx);
+                    let cur_addr = run_hypr_json(&["activewindow", "-j"])
+                        .ok()
+                        .and_then(|w| w.get("address").and_then(Value::as_str).map(str::to_string));
+                    if let Err(stale_msg) =
+                        validate_capture_freshness(ctx, cur_addr.as_deref(), cur_reg)
+                    {
+                        append_audit_entry(&action, &target_class, false, false, "stale-capture");
+                        return LiveToolOutcome {
+                            response: json!({
+                                "ok": false,
+                                "staleCapture": true,
+                                "error": stale_msg,
+                            }),
+                            post_action: None,
+                            summary: "Stale capture — re-run see_screen".to_string(),
+                            inline_image: None,
+                        };
+                    }
+                }
             }
+            Some((lx, ly, space))
         } else {
             None
         }
@@ -822,7 +911,13 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
         classify_computer_use_risk(&action, mods_arg, key_arg, &target_class);
     let approved = !needs_approval || confirmed;
     if needs_approval && !confirmed {
-        append_audit_entry(&action, &target_class, false, false, "awaiting-voice-confirm");
+        append_audit_entry(
+            &action,
+            &target_class,
+            false,
+            false,
+            "awaiting-voice-confirm",
+        );
         return LiveToolOutcome {
             response: json!({
                 "ok": false,
@@ -949,15 +1044,43 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
     };
 
     match exec_res {
-        Ok((resp, summary)) => {
+        Ok((mut resp, mut summary)) => {
             // Never log raw typed text into audit log
             let audit_summary = if action == "type_text" {
                 summary.clone()
             } else {
                 approval_cmd_label
             };
+            let mut inline_image = None;
+            if verify {
+                if settle_ms > 0 {
+                    std::thread::sleep(Duration::from_millis(settle_ms));
+                }
+                match capture_verification_image(capture_ctx.as_ref(), verify_grid) {
+                    Ok((img, _reg, grid_applied)) => {
+                        if let Some(obj) = resp.as_object_mut() {
+                            obj.insert("verified".to_string(), json!(true));
+                            obj.insert("settleMs".to_string(), json!(settle_ms));
+                            obj.insert("gridOverlay".to_string(), json!(grid_applied));
+                        }
+                        summary = format!("{summary} + verified");
+                        inline_image = Some(img);
+                    }
+                    Err(ve) => {
+                        if let Some(obj) = resp.as_object_mut() {
+                            obj.insert("verified".to_string(), json!(false));
+                            obj.insert("verifyError".to_string(), json!(ve));
+                        }
+                    }
+                }
+            }
             append_audit_entry(&action, &target_class, approved, true, &audit_summary);
-            ok_outcome(resp, summary)
+            LiveToolOutcome {
+                response: resp,
+                post_action: None,
+                summary,
+                inline_image,
+            }
         }
         Err(e) => {
             append_audit_entry(&action, &target_class, approved, false, &e);

@@ -1158,3 +1158,63 @@ fn parses_session_resumption_update_frames() {
         }]
     );
 }
+
+#[test]
+fn closed_loop_computer_use_settle_clamp_and_stale_capture_guard() {
+    use live_tools::{clamp_settle_ms, validate_capture_freshness, CaptureContext};
+
+    // settle_ms clamping
+    assert_eq!(clamp_settle_ms(None), 200);
+    assert_eq!(clamp_settle_ms(Some(-50)), 0);
+    assert_eq!(clamp_settle_ms(Some(0)), 0);
+    assert_eq!(clamp_settle_ms(Some(350)), 350);
+    assert_eq!(clamp_settle_ms(Some(9999)), 2000);
+
+    let win_region = CaptureRegion {
+        origin_x: 100,
+        origin_y: 80,
+        width: 800,
+        height: 600,
+    };
+    let win_ctx = CaptureContext {
+        region: win_region,
+        target_kind: "active_window".to_string(),
+        monitor_name: None,
+        window_address: Some("0xabc123".to_string()),
+    };
+
+    // Same window & region -> fresh
+    assert!(validate_capture_freshness(&win_ctx, Some("0xabc123"), Some(win_region)).is_ok());
+
+    // Different active window -> stale
+    let err_win = validate_capture_freshness(&win_ctx, Some("0xdef456"), Some(win_region))
+        .expect_err("window change should be stale");
+    assert!(err_win.contains("window changed"));
+
+    // Moved/resized region -> stale
+    let moved_region = CaptureRegion {
+        origin_x: 120,
+        origin_y: 80,
+        width: 800,
+        height: 600,
+    };
+    let err_reg = validate_capture_freshness(&win_ctx, Some("0xabc123"), Some(moved_region))
+        .expect_err("region change should be stale");
+    assert!(err_reg.contains("region changed"));
+
+    // Screen capture ignores active-window focus switches as long as monitor region matches
+    let scr_region = CaptureRegion {
+        origin_x: 0,
+        origin_y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    let scr_ctx = CaptureContext {
+        region: scr_region,
+        target_kind: "screen".to_string(),
+        monitor_name: Some("eDP-1".to_string()),
+        window_address: None,
+    };
+    assert!(validate_capture_freshness(&scr_ctx, Some("0xother"), Some(scr_region)).is_ok());
+    assert!(validate_capture_freshness(&scr_ctx, Some("0xother"), Some(moved_region)).is_err());
+}

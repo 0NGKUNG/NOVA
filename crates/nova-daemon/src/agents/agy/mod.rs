@@ -534,7 +534,7 @@ impl AgentAdapter for AgyAdapter {
             }
             if is_agy_auth_paused() {
                 return Err(
-                    "Antigravity sign-in required — sign in under Settings → Agents → Antigravity."
+                    "Antigravity sign-in required — sign in via `agy login`."
                         .to_string(),
                 );
             }
@@ -553,7 +553,7 @@ impl AgentAdapter for AgyAdapter {
                     .await
                     .map_err(|_| {
                         mark_agy_auth_required();
-                        "AGY usage refresh timed out — sign in under Settings → Agents → Antigravity if your session expired.".to_string()
+                        "AGY usage refresh timed out — run `agy login` if your session expired.".to_string()
                     })?
                     .map_err(|error| format!("Could not query AGY usage: {error}"))?;
             let stdout_str = String::from_utf8_lossy(&output.stdout);
@@ -561,7 +561,7 @@ impl AgentAdapter for AgyAdapter {
             if looks_like_agy_auth_prompt(&stdout_str) || looks_like_agy_auth_prompt(&stderr_str) {
                 mark_agy_auth_required();
                 return Err(
-                    "Antigravity sign-in required — sign in under Settings → Agents → Antigravity."
+                    "Antigravity sign-in required — sign in via `agy login`."
                         .to_string(),
                 );
             }

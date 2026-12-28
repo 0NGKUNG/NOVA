@@ -16,19 +16,189 @@ pub struct CaptureRegion {
     pub height: i64,
 }
 
-fn last_capture_store() -> &'static Mutex<Option<CaptureRegion>> {
-    static STORE: OnceLock<Mutex<Option<CaptureRegion>>> = OnceLock::new();
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureContext {
+    pub region: CaptureRegion,
+    pub target_kind: String,
+    pub monitor_name: Option<String>,
+    pub window_address: Option<String>,
+}
+
+fn last_capture_store() -> &'static Mutex<Option<CaptureContext>> {
+    static STORE: OnceLock<Mutex<Option<CaptureContext>>> = OnceLock::new();
     STORE.get_or_init(|| Mutex::new(None))
 }
 
-pub fn record_capture_region(region: CaptureRegion) {
+pub fn record_capture_context(ctx: CaptureContext) {
     if let Ok(mut g) = last_capture_store().lock() {
-        *g = Some(region);
+        *g = Some(ctx);
     }
 }
 
+pub fn record_capture_region(region: CaptureRegion) {
+    record_capture_context(CaptureContext {
+        region,
+        target_kind: "screen".to_string(),
+        monitor_name: None,
+        window_address: None,
+    });
+}
+
+pub fn last_capture_context() -> Option<CaptureContext> {
+    last_capture_store().lock().ok().and_then(|g| g.clone())
+}
+
 pub fn last_capture_region() -> Option<CaptureRegion> {
-    last_capture_store().lock().ok().and_then(|g| *g)
+    last_capture_context().map(|c| c.region)
+}
+
+pub fn validate_capture_freshness(
+    last: &CaptureContext,
+    current_window_address: Option<&str>,
+    current_region: Option<CaptureRegion>,
+) -> Result<(), String> {
+    if matches!(last.target_kind.as_str(), "window" | "active_window") {
+        if let (Some(expected_addr), Some(actual_addr)) =
+            (last.window_address.as_deref(), current_window_address)
+        {
+            if !expected_addr.is_empty() && expected_addr != actual_addr {
+                return Err(format!(
+                    "Stale capture: target window changed ({expected_addr} -> {actual_addr}). Call see_screen(grid=true) again before clicking."
+                ));
+            }
+        }
+    }
+    if let Some(cur) = current_region {
+        if cur != last.region {
+            return Err(format!(
+                "Stale capture: region changed ({}x{} at {},{} -> {}x{} at {},{}). Call see_screen(grid=true) again before clicking.",
+                last.region.width,
+                last.region.height,
+                last.region.origin_x,
+                last.region.origin_y,
+                cur.width,
+                cur.height,
+                cur.origin_x,
+                cur.origin_y,
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn capture_verification_image(
+    ctx: Option<&CaptureContext>,
+    grid: bool,
+) -> Result<(ToolInlineImage, Option<CaptureRegion>, bool), String> {
+    let (target, label, updated_region) = if let Some(c) = ctx {
+        match c.target_kind.as_str() {
+            "screen" => {
+                if let Some(ref mon) = c.monitor_name {
+                    if is_safe_monitor_name(mon) {
+                        (
+                            GrimTarget::Output(mon.clone()),
+                            format!("verify screen ({mon})"),
+                            Some(c.region),
+                        )
+                    } else {
+                        let geom = build_grim_geometry(
+                            c.region.origin_x,
+                            c.region.origin_y,
+                            c.region.width,
+                            c.region.height,
+                        )?;
+                        (
+                            GrimTarget::Geometry(geom),
+                            "verify region".to_string(),
+                            Some(c.region),
+                        )
+                    }
+                } else {
+                    let geom = build_grim_geometry(
+                        c.region.origin_x,
+                        c.region.origin_y,
+                        c.region.width,
+                        c.region.height,
+                    )?;
+                    (
+                        GrimTarget::Geometry(geom),
+                        "verify region".to_string(),
+                        Some(c.region),
+                    )
+                }
+            }
+            "all" => (
+                GrimTarget::All,
+                "verify all monitors".to_string(),
+                Some(c.region),
+            ),
+            _ => {
+                let geom = build_grim_geometry(
+                    c.region.origin_x,
+                    c.region.origin_y,
+                    c.region.width,
+                    c.region.height,
+                )?;
+                (
+                    GrimTarget::Geometry(geom),
+                    "verify window".to_string(),
+                    Some(c.region),
+                )
+            }
+        }
+    } else {
+        let monitors_val = run_hypr_json(&["monitors", "-j"])?;
+        let monitors = monitors_val.as_array().cloned().unwrap_or_default();
+        let mon_obj = monitors
+            .iter()
+            .find(|m| m.get("focused").and_then(Value::as_bool).unwrap_or(false))
+            .or_else(|| monitors.first());
+        let mon_name = mon_obj
+            .and_then(|m| m.get("name"))
+            .and_then(Value::as_str)
+            .filter(|n| is_safe_monitor_name(n))
+            .ok_or_else(|| "Could not determine active monitor for verification.".to_string())?;
+        let reg = mon_obj.and_then(monitor_logical_region);
+        (
+            GrimTarget::Output(mon_name.to_string()),
+            format!("verify screen ({mon_name})"),
+            reg,
+        )
+    };
+
+    let (scale, quality) = if grid { ("1.0", "80") } else { ("0.75", "74") };
+    let mut jpeg = run_grim_jpeg(&target, scale, quality)?;
+    if jpeg.len() > MAX_INLINE_IMAGE_BYTES {
+        if let Ok(smaller) = run_grim_jpeg(&target, "0.75", "65") {
+            jpeg = smaller;
+        }
+    }
+    let mut grid_applied = false;
+    if grid {
+        if let Ok(gridded) = overlay_coordinate_grid_jpeg(&jpeg) {
+            if gridded.len() <= MAX_INLINE_IMAGE_BYTES {
+                jpeg = gridded;
+                grid_applied = true;
+            }
+        }
+    }
+    if let (Some(c), Some(reg)) = (ctx, updated_region) {
+        let mut next = c.clone();
+        next.region = reg;
+        record_capture_context(next);
+    } else if let Some(reg) = updated_region {
+        record_capture_region(reg);
+    }
+    let base64_data = base64::engine::general_purpose::STANDARD.encode(&jpeg);
+    Ok((
+        ToolInlineImage {
+            mime_type: "image/jpeg".to_string(),
+            base64_data,
+            label,
+        },
+        updated_region,
+        grid_applied,
+    ))
 }
 
 pub fn monitor_logical_region(mon: &Value) -> Option<CaptureRegion> {
@@ -122,7 +292,7 @@ pub fn parse_jpeg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
         if seg_len < 2 || i + seg_len > data.len() {
             break;
         }
-        if matches!(marker, 0xC0 | 0xC1 | 0xC2) && i + 6 < data.len() {
+        if matches!(marker, 0xC0..=0xC2) && i + 6 < data.len() {
             let h = u16::from_be_bytes([data[i + 3], data[i + 4]]) as u32;
             let w = u16::from_be_bytes([data[i + 5], data[i + 6]]) as u32;
             if w > 0 && h > 0 {
@@ -167,14 +337,7 @@ pub fn overlay_coordinate_grid_jpeg(jpeg: &[u8]) -> Result<Vec<u8>, String> {
     }
 
     let mut child = Command::new("magick")
-        .args([
-            "jpeg:-",
-            "-draw",
-            &draw_cmds,
-            "-quality",
-            "82",
-            "jpeg:-",
-        ])
+        .args(["jpeg:-", "-draw", &draw_cmds, "-quality", "82", "jpeg:-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -705,7 +868,9 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
                 grid_applied = true;
             }
             Ok(_) => {
-                eprintln!("[nova-live] see_screen grid image exceeded inline limit; using plain capture");
+                eprintln!(
+                    "[nova-live] see_screen grid image exceeded inline limit; using plain capture"
+                );
             }
             Err(e) => {
                 eprintln!("[nova-live] see_screen grid overlay skipped: {e}");
@@ -714,7 +879,29 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
     }
 
     if let Some(region) = capture_region {
-        record_capture_region(region);
+        let win_addr = match target_kind.as_str() {
+            "active_window" => active_win
+                .as_ref()
+                .and_then(|w| w.get("address"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            "window" => run_hypr_json(&["clients", "-j"]).ok().and_then(|cv| {
+                cv.as_array().and_then(|arr| {
+                    arr.iter()
+                        .find(|w| extract_window_region(w).ok() == Some(region))
+                        .and_then(|w| w.get("address"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+            }),
+            _ => None,
+        };
+        record_capture_context(CaptureContext {
+            region,
+            target_kind: target_kind.clone(),
+            monitor_name: monitor_name.clone(),
+            window_address: win_addr,
+        });
     }
 
     let (img_w, img_h) = parse_jpeg_dimensions(&jpeg).unwrap_or((0, 0));

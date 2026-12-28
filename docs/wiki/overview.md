@@ -1,12 +1,12 @@
 # NOVA Overview
 
-NOVA (`v0.3.0`) is a lightweight Linux desktop companion, Dynamic Island, and voice/agent assistant built for **Arch Linux + Hyprland**.
+NOVA (`v0.3.1`) is a lightweight Linux desktop companion, Dynamic Island, and voice/agent assistant built for **Arch Linux + Hyprland**.
 
 ## Core Mission
 
 - Give the user one fast, keyboard-first surface (the Dynamic Island / notch) for search, coding agents, chat, system controls, hardware monitoring, focus timing, and clipboard history.
 - Keep desktop overhead tiny: pure-Rust daemon (`nova-daemon`), hardened C telemetry (`nova-sysmon`), lazy-loaded QML UI, and zero heavy webview/Electron/Tauri runtime.
-- Evolve cleanly into a real self-aware assistant: **Phase 1** (self-wiki + live git digest, done) -> **Phase 2** (full Notch control bus + 5 grouped voice tools, done) -> **Phase 3** (unified Voice + Chat tool engine, done) -> **Phase 4** (app adapters & computer use).
+- Evolve cleanly into a real self-aware assistant: **Phase 1** (self-wiki + live git digest, done) -> **Phase 2** (full Notch control bus + 5 grouped voice tools, done) -> **Phase 3** (unified Voice + Chat tool engine, done) -> **Phase 4** (app adapters & closed-loop computer use, done in `v0.3.0`–`v0.3.1`).
 
 ## Tech Stack
 

@@ -466,6 +466,9 @@ pub fn live_function_declarations() -> Vec<Value> {
                     "text": { "type": "STRING" },
                     "app": { "type": "STRING" },
                     "address": { "type": "STRING", "description": "0x..." },
+                    "verify": { "type": "BOOLEAN", "description": "Capture a post-action screenshot to verify the result." },
+                    "settle_ms": { "type": "INTEGER", "description": "Delay before verify screenshot (0..2000ms, default 200)." },
+                    "grid": { "type": "BOOLEAN", "description": "Overlay 0..1000 grid on verify screenshot." },
                     "confirm": { "type": "BOOLEAN", "description": "Set true ONLY after the user verbally approves." }
                 },
                 "required": ["action"]

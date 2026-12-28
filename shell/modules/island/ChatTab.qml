@@ -88,18 +88,15 @@ Item {
 
     readonly property bool anyDrawerOpen: root.historyOpen || root.slashMenuOpen
 
+    readonly property int maxHeight: 460
+    readonly property bool chatStarted: root.threadMessages.length > 0 || root.streamingForActiveThread
     readonly property int preferredWidth: 920
     readonly property int preferredHeight: {
         const chrome = topBar.height + composerDock.implicitHeight
             + (root.anyDrawerOpen ? inlineDrawer.implicitHeight : 0);
-        if (!root.hasMessagesOrState) return Math.min(460, chrome);
-        const estFeed = Math.max(
-            140,
-            root.threadMessages.length * 76
-                + (root.streamingForActiveThread ? 120 : 0)
-                + (ChatService.chatError.length > 0 || ChatService.memoryNotice.length > 0 ? 56 : 0)
-        );
-        return Math.min(460, chrome + estFeed);
+        if (root.chatStarted) return root.maxHeight;
+        if (!root.hasMessagesOrState) return Math.min(root.maxHeight, chrome);
+        return Math.min(root.maxHeight, chrome + feedView.estimatedContentHeight);
     }
 
     implicitWidth: root.preferredWidth
@@ -572,8 +569,9 @@ Item {
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.topMargin: 6
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
+                anchors.bottomMargin: 6
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
                 allThreads: root.allThreadsList
                 activeThreadId: root.activeThreadId
                 onThreadSelected: id => root.selectChatThread(id)
@@ -591,11 +589,12 @@ Item {
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.topMargin: 6
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
+                anchors.bottomMargin: 6
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
                 controller: root
                 title: "Commands"
-                maxListHeight: 188
+                maxListHeight: 178
                 items: root.filteredSlashItems
                 selectedIndex: root.slashSelectedIndex
             }

@@ -31,7 +31,12 @@ Item {
     readonly property int colWidth: Math.max(240, msgList.width - 28)
     readonly property int maxUserW: Math.round(feed.colWidth * 0.72)
     readonly property int maxAssistW: Math.max(220, feed.colWidth - 32)
-    readonly property int estimatedContentHeight: Math.max(68, msgList.contentHeight + 24)
+    readonly property int estimatedContentHeight: {
+        const ch = Math.ceil(msgList.contentHeight);
+        if (ch > 0) return ch + msgList.topMargin + msgList.bottomMargin;
+        const fh = msgList.footerItem ? Math.ceil(msgList.footerItem.implicitHeight) : 0;
+        return fh > 0 ? fh + msgList.topMargin + msgList.bottomMargin : 0;
+    }
 
     ListModel {
         id: msgModel

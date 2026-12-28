@@ -41,12 +41,12 @@ Item {
         TextEdit {
             id: editor
             width: flick.width
-            y: 5
+            y: 4
             color: Theme.textPrimary
             selectionColor: Theme.selectionBg
             selectedTextColor: Theme.textPrimary
             font.family: Theme.fontUI
-            font.pixelSize: 12
+            font.pixelSize: 13
             wrapMode: TextEdit.Wrap
             selectByMouse: true
 
@@ -68,9 +68,9 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.topMargin: 5
+            anchors.topMargin: 4
             text: frame.placeholder
-            color: Theme.textDim
+            color: Theme.textMuted
             font.family: Theme.fontUI
             font.pixelSize: 12
             elide: Text.ElideRight

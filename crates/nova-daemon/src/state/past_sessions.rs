@@ -40,7 +40,7 @@ impl AppCore {
             }
             if agy::is_agy_auth_paused() {
                 return Err(
-                    "Antigravity sign-in required — sign in under Settings → Agents → Antigravity."
+                    "Antigravity sign-in required — sign in via `agy login`."
                         .to_string(),
                 );
             }
@@ -101,7 +101,7 @@ impl AppCore {
                     {
                         agy::mark_agy_auth_required();
                         return Err(
-                            "Antigravity sign-in required — sign in under Settings → Agents → Antigravity."
+                            "Antigravity sign-in required — sign in via `agy login`."
                                 .to_string(),
                         );
                     }
@@ -124,7 +124,7 @@ impl AppCore {
                 if agy::looks_like_agy_auth_prompt(&err) {
                     agy::mark_agy_auth_required();
                     return Err(
-                        "Antigravity sign-in required — sign in under Settings → Agents → Antigravity."
+                        "Antigravity sign-in required — sign in via `agy login`."
                             .to_string(),
                     );
                 }
@@ -420,7 +420,7 @@ impl AppCore {
             }
             if agy::is_agy_auth_paused() {
                 return Err(
-                    "Antigravity sign-in required — sign in under Settings → Agents → Antigravity."
+                    "Antigravity sign-in required — sign in via `agy login`."
                         .to_string(),
                 );
             }
@@ -507,7 +507,7 @@ impl AppCore {
                     {
                         agy::mark_agy_auth_required();
                         return Err(
-                            "Antigravity sign-in required — sign in under Settings → Agents → Antigravity."
+                            "Antigravity sign-in required — sign in via `agy login`."
                                 .to_string(),
                         );
                     }
@@ -529,7 +529,7 @@ impl AppCore {
                 if agy::looks_like_agy_auth_prompt(&err) {
                     agy::mark_agy_auth_required();
                     return Err(
-                        "Antigravity sign-in required — sign in under Settings → Agents → Antigravity."
+                        "Antigravity sign-in required — sign in via `agy login`."
                             .to_string(),
                     );
                 }

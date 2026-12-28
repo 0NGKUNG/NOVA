@@ -9,7 +9,7 @@ ColumnLayout {
 
     required property var controller
     property string title: "Commands & Skills"
-    property int maxListHeight: 220
+    property int maxListHeight: 178
     property var items: []
     property int selectedIndex: 0
 

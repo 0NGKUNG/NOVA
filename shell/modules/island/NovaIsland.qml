@@ -194,17 +194,12 @@ Rectangle {
             const tid = (th && th.id) ? String(th.id) : "";
             const streamingThis = ChatService.chatStreaming
                 && (ChatService.streamingThreadId === "" || ChatService.streamingThreadId === tid);
+            if (msgs.length > 0 || streamingThis) return 460;
             const hasNotice = ChatService.chatError.length > 0 || ChatService.memoryNotice.length > 0;
             const hasVoice = VoiceService.voiceState === "recording" || VoiceService.voiceState === "transcribing";
             const chrome = hasVoice ? 142 : 118;
-            if (msgs.length === 0 && !streamingThis && !hasNotice && !hasVoice) return chrome;
-            const estFeed = Math.max(
-                140,
-                msgs.length * 76
-                    + (streamingThis ? 120 : 0)
-                    + (hasNotice ? 56 : 0)
-            );
-            return Math.min(460, chrome + estFeed);
+            if (!hasNotice && !hasVoice) return chrome;
+            return Math.min(460, chrome + (hasNotice ? 78 : 0));
         }
         const cached = root.lastTabSize[tab];
         if (cached && cached.h > 0) return cached.h;

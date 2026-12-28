@@ -266,6 +266,46 @@ Rectangle {
                             }
                         }
                     }
+
+                    // Pinned right after tabs (matches AgentContextBar)
+                    Rectangle {
+                        id: newChatBtn
+                        readonly property bool kbFocused: bar.barFocused && bar.barFocusIndex === bar.slotNew
+                        width: 24
+                        height: 24
+                        radius: 6
+                        color: newChatBtn.kbFocused
+                            ? Theme.surfacePanelHover
+                            : (newChatMouse.containsMouse ? Theme.glassPillHover : "transparent")
+
+                        Rectangle {
+                            visible: newChatBtn.kbFocused
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 1
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: 12
+                            height: 2
+                            radius: 1
+                            color: Theme.accent
+                        }
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "+"
+                            color: (newChatBtn.kbFocused || newChatMouse.containsMouse) ? Theme.accent : Theme.textSubtext0
+                            font.family: Theme.fontUI
+                            font.pixelSize: 14
+                            font.weight: Font.Medium
+                        }
+
+                        MouseArea {
+                            id: newChatMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: bar.newClicked()
+                        }
+                    }
                 }
             }
 
@@ -295,47 +335,6 @@ Rectangle {
                     GradientStop { position: 0.0; color: Theme.alpha(Theme.glassPanel, 0.0) }
                     GradientStop { position: 1.0; color: Theme.glassPanel }
                 }
-            }
-        }
-
-        // Pinned + New Chat button
-        Rectangle {
-            id: newChatBtn
-            readonly property bool kbFocused: bar.barFocused && bar.barFocusIndex === bar.slotNew
-            Layout.alignment: Qt.AlignVCenter
-            width: 26
-            height: 26
-            radius: 7
-            color: newChatBtn.kbFocused
-                ? Theme.surfacePanelHover
-                : (newChatMouse.containsMouse ? Theme.glassPillHover : "transparent")
-
-            Rectangle {
-                visible: newChatBtn.kbFocused
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: 1
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: 12
-                height: 2
-                radius: 1
-                color: Theme.accent
-            }
-
-            Text {
-                anchors.centerIn: parent
-                text: "+"
-                color: (newChatBtn.kbFocused || newChatMouse.containsMouse) ? Theme.accent : Theme.textSubtext0
-                font.family: Theme.fontUI
-                font.pixelSize: 15
-                font.weight: Font.Medium
-            }
-
-            MouseArea {
-                id: newChatMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: bar.newClicked()
             }
         }
 
