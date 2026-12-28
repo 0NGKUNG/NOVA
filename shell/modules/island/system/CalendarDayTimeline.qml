@@ -17,6 +17,14 @@ Item {
     property var selectedHoliday: null
     property var selectedSpecials: []
     property bool _pendingSmartScroll: false
+    property bool _smartScrollSettling: false
+
+    Timer {
+        id: smartScrollSettleTimer
+        interval: 350
+        repeat: false
+        onTriggered: tlRoot._smartScrollSettling = false
+    }
 
     readonly property int timelineStartHour: 0
     readonly property int timelineEndHour: 24
@@ -46,13 +54,17 @@ Item {
         return ((clamped - startMin) / 60.0) * tlRoot.hourHeight;
     }
 
-    function scrollTimelineSmart() {
+    function scrollTimelineSmart(fromSettle) {
         const viewH = calTimelineFlick.height;
         if (viewH <= 10 || calTimelineFlick.contentHeight <= 0) {
             tlRoot._pendingSmartScroll = true;
             return;
         }
         tlRoot._pendingSmartScroll = false;
+        if (!fromSettle) {
+            tlRoot._smartScrollSettling = true;
+            smartScrollSettleTimer.restart();
+        }
         const maxY = Math.max(0, calTimelineFlick.contentHeight - viewH);
         let targetMin = -1;
         if (tlRoot.selectedDateKey === tlRoot.todayKey) {
@@ -68,17 +80,21 @@ Item {
     }
 
     onVisibleChanged: {
-        if (visible && tlRoot._pendingSmartScroll && calTimelineFlick.height > 10) {
-            Qt.callLater(tlRoot.scrollTimelineSmart);
+        if (visible && (tlRoot._pendingSmartScroll || tlRoot._smartScrollSettling) && calTimelineFlick.height > 10) {
+            Qt.callLater(() => tlRoot.scrollTimelineSmart(true));
         }
     }
 
     function scrollByDelta(deltaPx) {
+        tlRoot._smartScrollSettling = false;
+        smartScrollSettleTimer.stop();
         const maxY = Math.max(0, calTimelineFlick.contentHeight - calTimelineFlick.height);
         calTimelineFlick.contentY = Math.max(0, Math.min(maxY, calTimelineFlick.contentY + Number(deltaPx || 0)));
     }
 
     function scrollToHour(hourNum) {
+        tlRoot._smartScrollSettling = false;
+        smartScrollSettleTimer.stop();
         const maxY = Math.max(0, calTimelineFlick.contentHeight - calTimelineFlick.height);
         const h = Math.max(0, Math.min(23, Number(hourNum || 0)));
         const y = tlRoot.topPad + tlRoot.timelineY(h * 60);
@@ -88,9 +104,17 @@ Item {
     function scrollToPosition(pos) {
         const p = String(pos || "now").trim().toLowerCase();
         const maxY = Math.max(0, calTimelineFlick.contentHeight - calTimelineFlick.height);
-        if (p === "top") calTimelineFlick.contentY = 0;
-        else if (p === "bottom") calTimelineFlick.contentY = maxY;
-        else tlRoot.scrollTimelineSmart();
+        if (p === "top") {
+            tlRoot._smartScrollSettling = false;
+            smartScrollSettleTimer.stop();
+            calTimelineFlick.contentY = 0;
+        } else if (p === "bottom") {
+            tlRoot._smartScrollSettling = false;
+            smartScrollSettleTimer.stop();
+            calTimelineFlick.contentY = maxY;
+        } else {
+            tlRoot.scrollTimelineSmart();
+        }
     }
 
     ColumnLayout {
@@ -300,7 +324,20 @@ Item {
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 Component.onCompleted: Qt.callLater(tlRoot.scrollTimelineSmart)
-                onHeightChanged: if (tlRoot._pendingSmartScroll && height > 10) Qt.callLater(tlRoot.scrollTimelineSmart)
+                onMovementStarted: {
+                    tlRoot._smartScrollSettling = false;
+                    smartScrollSettleTimer.stop();
+                }
+                onHeightChanged: {
+                    if ((tlRoot._pendingSmartScroll || tlRoot._smartScrollSettling) && height > 10 && contentHeight > 0) {
+                        Qt.callLater(() => tlRoot.scrollTimelineSmart(true));
+                    }
+                }
+                onContentHeightChanged: {
+                    if ((tlRoot._pendingSmartScroll || tlRoot._smartScrollSettling) && height > 10 && contentHeight > 0) {
+                        Qt.callLater(() => tlRoot.scrollTimelineSmart(true));
+                    }
+                }
 
                 Item {
                     id: calTimelineCanvas
