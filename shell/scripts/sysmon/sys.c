@@ -701,9 +701,9 @@ void sample_sys_scalars(SysScalars *out, double dt_sec, bool compute_quick_gpu) 
         int64_t busy_val = -1;
         if (g_gpu_busy_path[0] && read_i64_file(g_gpu_busy_path, &busy_val) && busy_val >= 0) {
             out->quick_gpu_pct = (double)busy_val;
-        } else if (out->gpu_cur_mhz > 0 && out->gpu_max_mhz > 0) {
-            out->quick_gpu_pct = ((double)out->gpu_cur_mhz * 100.0) / (double)out->gpu_max_mhz;
-            if (out->quick_gpu_pct > 100.0) out->quick_gpu_pct = 100.0;
+        } else {
+            /* No sysfs gpu_busy_percent (e.g. Intel xe): reuse last real drm-cycles% instead of clock ratio */
+            out->quick_gpu_pct = g_last_gpu_pct;
         }
     }
 }
