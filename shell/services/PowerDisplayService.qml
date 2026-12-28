@@ -45,6 +45,7 @@ Singleton {
     // ---- Brightness (brightnessctl) ----
     property int brightnessPercent: 50
     property bool _pendingBrightnessOsd: false
+    property int _queuedBrightness: -1
 
     Process {
         id: brightProc
@@ -65,8 +66,25 @@ Singleton {
         }
     }
 
+    Process {
+        id: brightSetProc
+        running: false
+        onExited: {
+            if (root._queuedBrightness >= 0) {
+                const next = root._queuedBrightness;
+                root._queuedBrightness = -1;
+                brightSetProc.command = ["brightnessctl", "set", next + "%"];
+                brightSetProc.running = true;
+            } else {
+                root.refreshBrightness();
+            }
+        }
+    }
+
     function refreshBrightness() {
-        if (!brightProc.running) brightProc.running = true;
+        if (!brightProc.running && !brightSetProc.running && root._queuedBrightness < 0) {
+            brightProc.running = true;
+        }
     }
 
     function triggerBrightnessOsd() {
@@ -81,8 +99,13 @@ Singleton {
     function setBrightnessPercent(pct) {
         const clamped = Math.max(5, Math.min(100, Math.round(pct)));
         root.brightnessPercent = clamped;
-        Quickshell.execDetached(["brightnessctl", "set", clamped + "%"]);
         root.brightnessOsdRequested();
+        if (brightSetProc.running) {
+            root._queuedBrightness = clamped;
+        } else {
+            brightSetProc.command = ["brightnessctl", "set", clamped + "%"];
+            brightSetProc.running = true;
+        }
     }
 
     // ---- Uni Power Saver preset ($XDG_CONFIG_HOME/hypr/scripts/power-saver.sh) ----
@@ -248,7 +271,7 @@ Singleton {
 
     Process {
         id: stayAwakeProc
-        running: root.stayAwakeEnabled
+        running: root.stayAwakeEnabled || VoiceService.voiceState === "live_talk"
         command: ["systemd-inhibit", "--what=idle", "--who=NOVA", "--why=Stay Awake", "sleep", "infinity"]
     }
 

@@ -426,6 +426,23 @@ fn find_browser_window_for_shortcut() -> Result<(String, String), String> {
     }
 }
 
+fn check_zen_only_browser_guard(args: &Value, feature: &str) -> Result<(), String> {
+    let browser_hint = args
+        .get("browser")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+        .map(str::to_string)
+        .or_else(|| find_browser_window_for_shortcut().ok().map(|(_, c)| c))
+        .unwrap_or_default();
+    if is_chromium_family(&browser_hint) {
+        return Err(format!(
+            "{feature} only supports Zen Browser; active browser '{browser_hint}' does not expose live tabs/history/bookmarks on disk. Use see_screen or the active window title instead."
+        ));
+    }
+    Ok(())
+}
+
 fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
     let action = args
         .get("action")
@@ -436,6 +453,9 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
 
     match action.as_str() {
         "list_tabs" => {
+            if let Err(e) = check_zen_only_browser_guard(args, "list_tabs") {
+                return err_outcome(e.clone(), e);
+            }
             let profile = match find_zen_profile_dir() {
                 Ok(p) => p,
                 Err(e) => return err_outcome(e.clone(), e),
@@ -469,11 +489,27 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
                 .and_then(Value::as_u64)
                 .unwrap_or(30)
                 .clamp(1, 50) as usize;
-            let res = extract_zen_tabs_from_session(&parsed, query, limit);
+            let mut res = extract_zen_tabs_from_session(&parsed, query, limit);
+            let zen_open = find_target_window(Some("zen"), None)
+                .map(|o| o.is_some())
+                .unwrap_or(false);
+            if let Some(obj) = res.as_object_mut() {
+                obj.insert("browser".to_string(), json!("zen"));
+                obj.insert("zenOpen".to_string(), json!(zen_open));
+                if !zen_open {
+                    obj.insert(
+                        "warning".to_string(),
+                        json!("Zen Browser is not currently open; these tabs are from Zen's last saved session."),
+                    );
+                }
+            }
             let count = res["count"].as_u64().unwrap_or(0);
             ok_outcome(res, format!("Listed {count} Zen tab(s)"))
         }
         "search_history" => {
+            if let Err(e) = check_zen_only_browser_guard(args, "search_history") {
+                return err_outcome(e.clone(), e);
+            }
             let profile = match find_zen_profile_dir() {
                 Ok(p) => p,
                 Err(e) => return err_outcome(e.clone(), e),
@@ -526,6 +562,9 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
             )
         }
         "search_bookmarks" => {
+            if let Err(e) = check_zen_only_browser_guard(args, "search_bookmarks") {
+                return err_outcome(e.clone(), e);
+            }
             let profile = match find_zen_profile_dir() {
                 Ok(p) => p,
                 Err(e) => return err_outcome(e.clone(), e),
@@ -713,6 +752,29 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
                     ),
                     Err(e) => err_outcome(e.clone(), "Browser switch_tab failed".to_string()),
                 };
+            }
+            if cmd.eq_ignore_ascii_case("close_tab") {
+                if let Some(idx) = args.get("tab_index").and_then(Value::as_i64) {
+                    let focus_expr = format!("hl.dsp.focus({{ window = \"address:{addr}\" }})");
+                    if let Err(e) = run_hypr_dispatch(&focus_expr) {
+                        return err_outcome(e.clone(), "Browser focus failed".to_string());
+                    }
+                    if let Err(e) = build_browser_switch_tab_lua(idx, &addr, &label)
+                        .and_then(|expr| run_hypr_dispatch(&expr))
+                    {
+                        return err_outcome(e.clone(), "Browser switch_tab failed".to_string());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(60));
+                    return match build_zen_shortcut_lua("close_tab", &addr)
+                        .and_then(|expr| run_hypr_dispatch(&expr))
+                    {
+                        Ok(()) => ok_outcome(
+                            json!({ "ok": true, "command": "close_tab", "tabIndex": idx, "window": label }),
+                            format!("{label}: closed tab {idx}"),
+                        ),
+                        Err(e) => err_outcome(e.clone(), "Browser close_tab failed".to_string()),
+                    };
+                }
             }
             if args.get("focus").and_then(Value::as_bool).unwrap_or(false)
                 && !cmd.eq_ignore_ascii_case("focus")
@@ -1040,36 +1102,62 @@ fn exec_dev_apps(args: &Value) -> LiveToolOutcome {
                     return err_outcome(msg.clone(), msg);
                 }
             };
-            let mut cmd = Command::new("playerctl");
-            if let Some(p) = args
+            let player_arg = args
                 .get("player")
                 .and_then(Value::as_str)
                 .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
+                .filter(|s| !s.is_empty());
+            if let Some(p) = player_arg {
                 if !is_safe_player_name(p) {
                     let msg = format!("Invalid player name '{p}'.");
                     return err_outcome(msg.clone(), msg);
                 }
-                cmd.args(["-p", p]);
             }
-            cmd.arg(pctl_cmd)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            match cmd.status() {
-                Ok(s) if s.success() => ok_outcome(
-                    json!({ "ok": true, "command": pctl_cmd }),
-                    format!("Media: {pctl_cmd}"),
-                ),
-                Ok(_) => err_outcome(
-                    "playerctl command failed or no active player.".to_string(),
-                    "Media command failed".to_string(),
-                ),
-                Err(e) => err_outcome(
-                    format!("Failed running playerctl: {e}"),
-                    "Media command failed".to_string(),
-                ),
+            let repeat_count = if matches!(pctl_cmd, "next" | "previous") {
+                args.get("count")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(1)
+                    .clamp(1, 10)
+            } else {
+                1
+            };
+            for i in 0..repeat_count {
+                let mut cmd = Command::new("playerctl");
+                if let Some(p) = player_arg {
+                    cmd.args(["-p", p]);
+                }
+                cmd.arg(pctl_cmd)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                match cmd.status() {
+                    Ok(s) if s.success() => {
+                        if i + 1 < repeat_count {
+                            std::thread::sleep(std::time::Duration::from_millis(220));
+                        }
+                    }
+                    Ok(_) => {
+                        return err_outcome(
+                            "playerctl command failed or no active player.".to_string(),
+                            "Media command failed".to_string(),
+                        );
+                    }
+                    Err(e) => {
+                        return err_outcome(
+                            format!("Failed running playerctl: {e}"),
+                            "Media command failed".to_string(),
+                        );
+                    }
+                }
             }
+            let summary = if repeat_count > 1 {
+                format!("Media: {pctl_cmd} x{repeat_count}")
+            } else {
+                format!("Media: {pctl_cmd}")
+            };
+            ok_outcome(
+                json!({ "ok": true, "command": pctl_cmd, "count": repeat_count }),
+                summary,
+            )
         }
         other => {
             let msg = format!(

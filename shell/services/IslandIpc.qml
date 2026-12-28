@@ -473,7 +473,6 @@ QtObject {
             }
             target = Math.max(5, Math.min(100, Math.round(target)));
             PowerDisplayService.setBrightnessPercent(target);
-            PowerDisplayService.triggerBrightnessOsd();
             return root._ok("system", action, "Brightness " + target + "%", { brightnessPercent: target });
         }
         if (action === "volume") {

@@ -9,7 +9,7 @@ mod screen;
 mod system;
 
 #[cfg(test)]
-pub use apps::build_zen_switch_tab_lua;
+pub use apps::{build_browser_switch_tab_lua, build_zen_switch_tab_lua};
 #[allow(unused_imports)]
 pub use apps::{
     build_playerctl_seek_args, build_zen_shortcut_lua, decompress_mozlz4,
