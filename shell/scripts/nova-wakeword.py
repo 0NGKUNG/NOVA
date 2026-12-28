@@ -90,6 +90,7 @@ def main() -> int:
 
     cmd = [
         "pw-record",
+        "--raw",
         "--format",
         "s16",
         "--rate",
