@@ -295,16 +295,72 @@ fn percent_encode_query(s: &str) -> String {
     out
 }
 
-pub fn build_zen_switch_tab_lua(tab_index: i64, addr: &str) -> Result<String, String> {
+fn is_chromium_family(cls: &str) -> bool {
+    let low = cls.to_ascii_lowercase();
+    low.contains("chromium")
+        || low.contains("chrome")
+        || low.contains("brave")
+        || low.contains("vivaldi")
+        || low.contains("edge")
+        || low.contains("opera")
+}
+
+fn is_browser_class(cls: &str) -> bool {
+    let low = cls.to_ascii_lowercase();
+    low.contains("zen")
+        || low.contains("firefox")
+        || low.contains("librewolf")
+        || is_chromium_family(&low)
+}
+
+fn browser_launch_binary(preferred: Option<&str>, active_cls: Option<&str>) -> &'static str {
+    let pick = preferred
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+        .or(active_cls)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if pick.contains("chromium") {
+        "chromium"
+    } else if pick.contains("brave") {
+        "brave"
+    } else if pick.contains("chrome") {
+        "google-chrome-stable"
+    } else if pick.contains("vivaldi") {
+        "vivaldi"
+    } else if pick.contains("firefox") {
+        "firefox"
+    } else if pick.contains("librewolf") {
+        "librewolf"
+    } else {
+        "zen-browser"
+    }
+}
+
+pub fn build_browser_switch_tab_lua(
+    tab_index: i64,
+    addr: &str,
+    browser_class: &str,
+) -> Result<String, String> {
     if !is_safe_hypr_address(addr) {
         return Err("Invalid Hyprland window address.".to_string());
     }
     if !(1..=9).contains(&tab_index) {
         return Err("tab_index must be between 1 and 9.".to_string());
     }
+    let mods = if is_chromium_family(browser_class) {
+        "CTRL"
+    } else {
+        "ALT"
+    };
     Ok(format!(
-        "hl.dsp.send_shortcut({{ mods = \"ALT\", key = \"{tab_index}\", window = \"address:{addr}\" }})"
+        "hl.dsp.send_shortcut({{ mods = \"{mods}\", key = \"{tab_index}\", window = \"address:{addr}\" }})"
     ))
+}
+
+#[cfg(test)]
+pub fn build_zen_switch_tab_lua(tab_index: i64, addr: &str) -> Result<String, String> {
+    build_browser_switch_tab_lua(tab_index, addr, "zen")
 }
 
 pub fn build_zen_shortcut_lua(command: &str, addr: &str) -> Result<String, String> {
@@ -315,6 +371,9 @@ pub fn build_zen_shortcut_lua(command: &str, addr: &str) -> Result<String, Strin
         "focus" => Ok(format!("hl.dsp.focus({{ window = \"address:{addr}\" }})")),
         "new_tab" => Ok(format!(
             "hl.dsp.send_shortcut({{ mods = \"CTRL\", key = \"t\", window = \"address:{addr}\" }})"
+        )),
+        "new_window" => Ok(format!(
+            "hl.dsp.send_shortcut({{ mods = \"CTRL\", key = \"n\", window = \"address:{addr}\" }})"
         )),
         "reopen_tab" => Ok(format!(
             "hl.dsp.send_shortcut({{ mods = \"CTRL SHIFT\", key = \"t\", window = \"address:{addr}\" }})"
@@ -331,8 +390,20 @@ pub fn build_zen_shortcut_lua(command: &str, addr: &str) -> Result<String, Strin
         "close_tab" => Ok(format!(
             "hl.dsp.send_shortcut({{ mods = \"CTRL\", key = \"w\", window = \"address:{addr}\" }})"
         )),
+        "address_bar" => Ok(format!(
+            "hl.dsp.send_shortcut({{ mods = \"CTRL\", key = \"l\", window = \"address:{addr}\" }})"
+        )),
+        "back" => Ok(format!(
+            "hl.dsp.send_shortcut({{ mods = \"ALT\", key = \"Left\", window = \"address:{addr}\" }})"
+        )),
+        "forward" => Ok(format!(
+            "hl.dsp.send_shortcut({{ mods = \"ALT\", key = \"Right\", window = \"address:{addr}\" }})"
+        )),
+        "find" => Ok(format!(
+            "hl.dsp.send_shortcut({{ mods = \"CTRL\", key = \"f\", window = \"address:{addr}\" }})"
+        )),
         other => Err(format!(
-            "Unknown tab command '{other}'. Use focus, new_tab, reopen_tab, next_tab, prev_tab, reload, or close_tab."
+            "Unknown tab command '{other}'. Use focus, new_tab, new_window, reopen_tab, next_tab, prev_tab, reload, close_tab, address_bar, back, forward, or find."
         )),
     }
 }
@@ -345,14 +416,31 @@ fn find_browser_window_for_shortcut() -> Result<(String, String), String> {
             .unwrap_or("")
             .to_ascii_lowercase();
         let addr = active.get("address").and_then(Value::as_str).unwrap_or("");
-        if (cls.contains("zen") || cls.contains("firefox")) && is_safe_hypr_address(addr) {
+        if is_browser_class(&cls) && is_safe_hypr_address(addr) {
             return Ok((addr.to_string(), cls));
         }
     }
     match find_target_window(Some("browser"), None)? {
         Some(pair) => Ok(pair),
-        None => Err("No open Zen Browser window found.".to_string()),
+        None => Err("No open browser window found.".to_string()),
     }
+}
+
+fn check_zen_only_browser_guard(args: &Value, feature: &str) -> Result<(), String> {
+    let browser_hint = args
+        .get("browser")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+        .map(str::to_string)
+        .or_else(|| find_browser_window_for_shortcut().ok().map(|(_, c)| c))
+        .unwrap_or_default();
+    if is_chromium_family(&browser_hint) {
+        return Err(format!(
+            "{feature} only supports Zen Browser; active browser '{browser_hint}' does not expose live tabs/history/bookmarks on disk. Use see_screen or the active window title instead."
+        ));
+    }
+    Ok(())
 }
 
 fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
@@ -365,6 +453,9 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
 
     match action.as_str() {
         "list_tabs" => {
+            if let Err(e) = check_zen_only_browser_guard(args, "list_tabs") {
+                return err_outcome(e.clone(), e);
+            }
             let profile = match find_zen_profile_dir() {
                 Ok(p) => p,
                 Err(e) => return err_outcome(e.clone(), e),
@@ -398,11 +489,27 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
                 .and_then(Value::as_u64)
                 .unwrap_or(30)
                 .clamp(1, 50) as usize;
-            let res = extract_zen_tabs_from_session(&parsed, query, limit);
+            let mut res = extract_zen_tabs_from_session(&parsed, query, limit);
+            let zen_open = find_target_window(Some("zen"), None)
+                .map(|o| o.is_some())
+                .unwrap_or(false);
+            if let Some(obj) = res.as_object_mut() {
+                obj.insert("browser".to_string(), json!("zen"));
+                obj.insert("zenOpen".to_string(), json!(zen_open));
+                if !zen_open {
+                    obj.insert(
+                        "warning".to_string(),
+                        json!("Zen Browser is not currently open; these tabs are from Zen's last saved session."),
+                    );
+                }
+            }
             let count = res["count"].as_u64().unwrap_or(0);
             ok_outcome(res, format!("Listed {count} Zen tab(s)"))
         }
         "search_history" => {
+            if let Err(e) = check_zen_only_browser_guard(args, "search_history") {
+                return err_outcome(e.clone(), e);
+            }
             let profile = match find_zen_profile_dir() {
                 Ok(p) => p,
                 Err(e) => return err_outcome(e.clone(), e),
@@ -455,6 +562,9 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
             )
         }
         "search_bookmarks" => {
+            if let Err(e) = check_zen_only_browser_guard(args, "search_bookmarks") {
+                return err_outcome(e.clone(), e);
+            }
             let profile = match find_zen_profile_dir() {
                 Ok(p) => p,
                 Err(e) => return err_outcome(e.clone(), e),
@@ -564,11 +674,16 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
                 let msg = "Provide url, query, or path to open in Zen.".to_string();
                 return err_outcome(msg.clone(), msg);
             };
+            let active_browser = find_browser_window_for_shortcut().ok().map(|(_, c)| c);
+            let bin = browser_launch_binary(
+                args.get("browser").and_then(Value::as_str),
+                active_browser.as_deref(),
+            );
             let mut cmd = Command::new("setsid");
             super::apply_session_env(&mut cmd);
             match cmd
                 .arg("-f")
-                .arg("zen-browser")
+                .arg(bin)
                 .arg(&target)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -576,12 +691,12 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
                 .spawn()
             {
                 Ok(_) => ok_outcome(
-                    json!({ "ok": true, "opened": target }),
-                    "Opened in Zen Browser".to_string(),
+                    json!({ "ok": true, "opened": target, "browser": bin }),
+                    format!("Opened in {bin}"),
                 ),
                 Err(e) => err_outcome(
-                    format!("Failed launching zen-browser: {e}"),
-                    "Zen open failed".to_string(),
+                    format!("Failed launching {bin}: {e}"),
+                    "Browser open failed".to_string(),
                 ),
             }
         }
@@ -595,23 +710,27 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
                 Ok(pair) => pair,
                 Err(e) => {
                     if cmd.eq_ignore_ascii_case("focus") {
+                        let bin = browser_launch_binary(
+                            args.get("browser").and_then(Value::as_str),
+                            None,
+                        );
                         let mut launch = Command::new("setsid");
                         super::apply_session_env(&mut launch);
                         return match launch
                             .arg("-f")
-                            .arg("zen-browser")
+                            .arg(bin)
                             .stdin(Stdio::null())
                             .stdout(Stdio::null())
                             .stderr(Stdio::null())
                             .spawn()
                         {
                             Ok(_) => ok_outcome(
-                                json!({ "ok": true, "command": "focus", "launched": true }),
-                                "Launched Zen Browser".to_string(),
+                                json!({ "ok": true, "command": "focus", "launched": true, "browser": bin }),
+                                format!("Launched {bin}"),
                             ),
                             Err(le) => err_outcome(
-                                format!("Failed launching zen-browser: {le}"),
-                                "Zen launch failed".to_string(),
+                                format!("Failed launching {bin}: {le}"),
+                                "Browser launch failed".to_string(),
                             ),
                         };
                     }
@@ -622,17 +741,40 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
                 let idx = args.get("tab_index").and_then(Value::as_i64).unwrap_or(0);
                 let focus_expr = format!("hl.dsp.focus({{ window = \"address:{addr}\" }})");
                 if let Err(e) = run_hypr_dispatch(&focus_expr) {
-                    return err_outcome(e.clone(), "Zen focus failed".to_string());
+                    return err_outcome(e.clone(), "Browser focus failed".to_string());
                 }
-                return match build_zen_switch_tab_lua(idx, &addr)
+                return match build_browser_switch_tab_lua(idx, &addr, &label)
                     .and_then(|expr| run_hypr_dispatch(&expr))
                 {
                     Ok(()) => ok_outcome(
                         json!({ "ok": true, "command": "switch_tab", "tabIndex": idx, "window": label }),
-                        format!("Zen: switched to tab {idx}"),
+                        format!("{label}: switched to tab {idx}"),
                     ),
-                    Err(e) => err_outcome(e.clone(), "Zen switch_tab failed".to_string()),
+                    Err(e) => err_outcome(e.clone(), "Browser switch_tab failed".to_string()),
                 };
+            }
+            if cmd.eq_ignore_ascii_case("close_tab") {
+                if let Some(idx) = args.get("tab_index").and_then(Value::as_i64) {
+                    let focus_expr = format!("hl.dsp.focus({{ window = \"address:{addr}\" }})");
+                    if let Err(e) = run_hypr_dispatch(&focus_expr) {
+                        return err_outcome(e.clone(), "Browser focus failed".to_string());
+                    }
+                    if let Err(e) = build_browser_switch_tab_lua(idx, &addr, &label)
+                        .and_then(|expr| run_hypr_dispatch(&expr))
+                    {
+                        return err_outcome(e.clone(), "Browser switch_tab failed".to_string());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(60));
+                    return match build_zen_shortcut_lua("close_tab", &addr)
+                        .and_then(|expr| run_hypr_dispatch(&expr))
+                    {
+                        Ok(()) => ok_outcome(
+                            json!({ "ok": true, "command": "close_tab", "tabIndex": idx, "window": label }),
+                            format!("{label}: closed tab {idx}"),
+                        ),
+                        Err(e) => err_outcome(e.clone(), "Browser close_tab failed".to_string()),
+                    };
+                }
             }
             if args.get("focus").and_then(Value::as_bool).unwrap_or(false)
                 && !cmd.eq_ignore_ascii_case("focus")
@@ -643,9 +785,9 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
             match build_zen_shortcut_lua(cmd, &addr).and_then(|expr| run_hypr_dispatch(&expr)) {
                 Ok(()) => ok_outcome(
                     json!({ "ok": true, "command": cmd, "window": label }),
-                    format!("Zen: {cmd}"),
+                    format!("{label}: {cmd}"),
                 ),
-                Err(e) => err_outcome(e.clone(), "Zen tab control failed".to_string()),
+                Err(e) => err_outcome(e.clone(), "Browser tab control failed".to_string()),
             }
         }
         other => {
@@ -960,36 +1102,62 @@ fn exec_dev_apps(args: &Value) -> LiveToolOutcome {
                     return err_outcome(msg.clone(), msg);
                 }
             };
-            let mut cmd = Command::new("playerctl");
-            if let Some(p) = args
+            let player_arg = args
                 .get("player")
                 .and_then(Value::as_str)
                 .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
+                .filter(|s| !s.is_empty());
+            if let Some(p) = player_arg {
                 if !is_safe_player_name(p) {
                     let msg = format!("Invalid player name '{p}'.");
                     return err_outcome(msg.clone(), msg);
                 }
-                cmd.args(["-p", p]);
             }
-            cmd.arg(pctl_cmd)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            match cmd.status() {
-                Ok(s) if s.success() => ok_outcome(
-                    json!({ "ok": true, "command": pctl_cmd }),
-                    format!("Media: {pctl_cmd}"),
-                ),
-                Ok(_) => err_outcome(
-                    "playerctl command failed or no active player.".to_string(),
-                    "Media command failed".to_string(),
-                ),
-                Err(e) => err_outcome(
-                    format!("Failed running playerctl: {e}"),
-                    "Media command failed".to_string(),
-                ),
+            let repeat_count = if matches!(pctl_cmd, "next" | "previous") {
+                args.get("count")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(1)
+                    .clamp(1, 10)
+            } else {
+                1
+            };
+            for i in 0..repeat_count {
+                let mut cmd = Command::new("playerctl");
+                if let Some(p) = player_arg {
+                    cmd.args(["-p", p]);
+                }
+                cmd.arg(pctl_cmd)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                match cmd.status() {
+                    Ok(s) if s.success() => {
+                        if i + 1 < repeat_count {
+                            std::thread::sleep(std::time::Duration::from_millis(220));
+                        }
+                    }
+                    Ok(_) => {
+                        return err_outcome(
+                            "playerctl command failed or no active player.".to_string(),
+                            "Media command failed".to_string(),
+                        );
+                    }
+                    Err(e) => {
+                        return err_outcome(
+                            format!("Failed running playerctl: {e}"),
+                            "Media command failed".to_string(),
+                        );
+                    }
+                }
             }
+            let summary = if repeat_count > 1 {
+                format!("Media: {pctl_cmd} x{repeat_count}")
+            } else {
+                format!("Media: {pctl_cmd}")
+            };
+            ok_outcome(
+                json!({ "ok": true, "command": pctl_cmd, "count": repeat_count }),
+                summary,
+            )
         }
         other => {
             let msg = format!(

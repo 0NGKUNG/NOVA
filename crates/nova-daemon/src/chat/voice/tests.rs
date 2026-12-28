@@ -753,6 +753,46 @@ fn app_integrations_phase2_helpers_and_safety() {
     );
     assert!(build_zen_switch_tab_lua(0, "0xabc").is_err());
     assert!(build_zen_switch_tab_lua(10, "0xabc").is_err());
+    assert_eq!(
+        build_browser_switch_tab_lua(2, "0xabc", "Chromium").unwrap(),
+        "hl.dsp.send_shortcut({ mods = \"CTRL\", key = \"2\", window = \"address:0xabc\" })"
+    );
+    assert_eq!(
+        build_browser_switch_tab_lua(3, "0xabc", "brave-browser").unwrap(),
+        "hl.dsp.send_shortcut({ mods = \"CTRL\", key = \"3\", window = \"address:0xabc\" })"
+    );
+    assert_eq!(
+        build_browser_switch_tab_lua(4, "0xabc", "google-chrome").unwrap(),
+        "hl.dsp.send_shortcut({ mods = \"CTRL\", key = \"4\", window = \"address:0xabc\" })"
+    );
+    assert_eq!(
+        build_browser_switch_tab_lua(1, "0xabc", "zen").unwrap(),
+        "hl.dsp.send_shortcut({ mods = \"ALT\", key = \"1\", window = \"address:0xabc\" })"
+    );
+    assert_eq!(
+        build_browser_switch_tab_lua(5, "0xabc", "firefox").unwrap(),
+        "hl.dsp.send_shortcut({ mods = \"ALT\", key = \"5\", window = \"address:0xabc\" })"
+    );
+    assert_eq!(
+        build_zen_shortcut_lua("address_bar", "0xabc").unwrap(),
+        "hl.dsp.send_shortcut({ mods = \"CTRL\", key = \"l\", window = \"address:0xabc\" })"
+    );
+    assert_eq!(
+        build_zen_shortcut_lua("back", "0xabc").unwrap(),
+        "hl.dsp.send_shortcut({ mods = \"ALT\", key = \"Left\", window = \"address:0xabc\" })"
+    );
+    assert_eq!(
+        build_zen_shortcut_lua("forward", "0xabc").unwrap(),
+        "hl.dsp.send_shortcut({ mods = \"ALT\", key = \"Right\", window = \"address:0xabc\" })"
+    );
+    assert_eq!(
+        build_zen_shortcut_lua("find", "0xabc").unwrap(),
+        "hl.dsp.send_shortcut({ mods = \"CTRL\", key = \"f\", window = \"address:0xabc\" })"
+    );
+    assert_eq!(
+        build_zen_shortcut_lua("new_window", "0xabc").unwrap(),
+        "hl.dsp.send_shortcut({ mods = \"CTRL\", key = \"n\", window = \"address:0xabc\" })"
+    );
 
     // Path & secret safety + voice note filename safety
     assert!(is_sensitive_path(std::path::Path::new(

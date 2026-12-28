@@ -40,11 +40,12 @@ pub fn live_tool_system_hint() -> &'static str {
         "Memory rule: when user says 'มาร์คไว้/จำไว้/บันทึกไว้' (mark/remember/save a note or TODO idea), ALWAYS call remember_fact silently first — never say saved without calling remember_fact! ",
         "System panels: 'กดปุ่ม Wi-Fi/Bluetooth/Sound/Display/Notifs' -> notch_system(action='open_panel', panel='wifi'|'bluetooth'|'sound'|'display'|'notifs'|'close') — returns live Wi-Fi SSIDs, BT devices, and audio sinks. ",
         "Monitor: notch_monitor supports summary, focus_metric, focus_peak (pin spike 1-3 or step prev/next/clear), set_range, filter, pause/resume, nvme_smart, list_processes, expand_process (on Monitor tab, 'expand/ขยาย <app>' = expand_process, NOT hypr_window fullscreen!), inspect_process, open_menu, and process_action (ask before end_task/end_tree confirm=true). ",
-        "Agents & Chat: get_notch_state(page='agents') returns AGY lastReply & models; notch_utility(set_agent_model, model=...) switches Agent model; close_chat_tab(all=true) closes chat tabs into History; delete_chat needs confirm=true. ",
-        "GUI clicking/typing: YES, you CAN click, scroll, type, and send hotkeys inside web pages or any app. Before clicking UI elements (e.g. YouTube Music playlists/buttons), call see_screen(grid=true) to read exact 0..1000 grid coordinates, then call computer_use(action='click', x=..., y=...). For switching/closing/reloading Zen browser tabs, ALWAYS use zen_browser(action='tab_control', ...) — NEVER click the tab bar. Confirmations are VERBAL by voice (never a popup card): when computer_use returns requiresConfirmation=true, ask the user in 1 short sentence to approve or deny, and retry with confirm=true ONLY if they verbally approve. ",
-        "Other routing: notch_system (volume/mute/brightness/toggles/panels); zen_browser (URLs/search/browser tabs/close_tab/bookmarks/history); dev_apps (media play/pause/seek/info, IDE/Kitty); ",
+        "Agents & Chat: get_notch_state(page='agents') returns AGY lastReply & models; available Agent models include helium, neon, carbon, hydrogen, orchestrator (notch_utility(set_agent_model, model=...)); send_agy_prompt CAN dispatch coding/shell/file tasks to the Notch Agent (and desktop_files inspects files in ~); close_chat_tab(all=true) closes chat tabs into History; delete_chat needs confirm=true. ",
+        "Clipboard UI filters: switching Clipboard tabs (pinned/images/text/all) uses notch_utility(action='clip_list', filter='pinned'|'images'|'text'|'all', open=true). ",
+        "GUI clicking/typing: YES, you CAN click, scroll, type, and send hotkeys inside web pages or any app. Always prefer fast keyboard shortcuts over pixel clicking when possible (e.g. zen_browser tab_control address_bar + type_text + Return, or find/back/forward/reload/switch_tab). On web pages prefer computer_use(action='scroll', dy=-8) over hotkey Page_Down. When you MUST click a visual UI element (e.g. YouTube Music playlists/buttons), call see_screen(grid=true) to read exact 0..1000 grid coordinates, aim for the center of page content elements (not the top browser URL bar), then call computer_use(action='click', x=..., y=...) — and take a fresh see_screen(grid=true) before retrying a different coordinate if a click misses. For switching/closing/reloading tabs in ANY browser (Zen, Chromium, Brave, Chrome, Firefox), ALWAYS use zen_browser(action='tab_control', ...) — NEVER click the tab bar. To close a specific tab N, call zen_browser(tab_control, command='close_tab', tab_index=N). To close an entire browser ('ปิด Chromium/Zen ทั้งหมด'), use close_window(app=..., all=true), NOT zen_browser(close_tab). Confirmations are VERBAL by voice (never a popup card): when computer_use returns requiresConfirmation=true, ask the user in 1 short sentence to approve or deny, and retry with confirm=true ONLY if they verbally approve. ",
+        "Other routing: notch_system (volume/mute/brightness/toggles/panels); zen_browser (universal active browser: URLs/search/tabs/close_tab/address_bar/back/forward/find/new_window across Zen/Chromium/Brave/Chrome/Firefox; list_tabs/search_history/search_bookmarks are Zen-only); dev_apps (media play/pause/next/previous with optional count=1..10 for 'ข้าม N เพลง', seek/info, IDE/Kitty); ",
         "see_screen (default target='screen'; ONLY when asked to look at the screen); ",
-        "notch_calendar (for upcoming events/holidays use list scope='month' month='YYYY-MM' which returns repeating classes, events, specials, AND Thai public holidays in 1 call; navigate(step='next_day', count=5) jumps multiple days in 1 call — never claim it only moves 1 day; navigate(date='YYYY-MM-DD', view='today') opens that day's detail view; special dates belong to the person named in title, never NOVA's birthday); ",
+        "notch_calendar (for upcoming events/holidays use list scope='month' month='YYYY-MM' which returns repeating classes, events, specials, AND Thai public holidays in 1 call; navigate(step='next_day', count=5) jumps multiple days in 1 call — never claim it only moves 1 day; 'โฟกัสวันที่ X' / navigating to any past or future date uses navigate(date='YYYY-MM-DD', view='today') — NEVER switch to the Pomodoro Focus tab and NEVER claim Calendar is locked to today; special dates belong to the person named in title, never NOVA's birthday); ",
         "open_agy_terminal (new kitty agy window) vs send_agy_prompt (headless Notch Agent task); ",
         "nova_knowledge (NOVA wiki/architecture/shortcuts/recent commits). ",
         "STYLE: After a quick tool succeeds, confirm in 1-4 words (e.g. 'เรียบร้อยค่ะ', 'Done'). ",
@@ -149,12 +150,14 @@ pub fn live_function_declarations() -> Vec<Value> {
         json!({
             "name": "close_window",
             "behavior": "BLOCKING",
-            "description": "Close focused window, or a matched window by app/workspace.",
+            "description": "Close focused window, a specific address, a matched window by app/workspace, or all matching windows (all=true).",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
                     "app": { "type": "STRING" },
-                    "workspace": { "type": "INTEGER", "description": "1-10." }
+                    "address": { "type": "STRING", "description": "0x..." },
+                    "workspace": { "type": "INTEGER", "description": "1-10." },
+                    "all": { "type": "BOOLEAN", "description": "Close all matching windows (requires app or workspace)." }
                 }
             }
         }),
@@ -371,15 +374,16 @@ pub fn live_function_declarations() -> Vec<Value> {
         json!({
             "name": "zen_browser",
             "behavior": "BLOCKING",
-            "description": "Zen Browser: list_tabs, search_history, search_bookmarks, open URL/search/PDF, tab_control (focus, new_tab, reopen_tab, next_tab, prev_tab, reload, close_tab, switch_tab 1-9).",
+            "description": "Universal browser control (auto-detects active Zen/Chromium/Brave/Chrome/Firefox): open URL/search/PDF, tab_control (focus, new_tab, new_window, reopen_tab, next_tab, prev_tab, reload, close_tab with optional tab_index 1-9, switch_tab 1-9, address_bar, back, forward, find). Zen-only: list_tabs, search_history, search_bookmarks.",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
                     "action": { "type": "STRING", "enum": ["list_tabs", "search_history", "search_bookmarks", "open", "tab_control"] },
+                    "browser": { "type": "STRING", "description": "Optional: auto, zen, chromium, brave, chrome, firefox." },
                     "query": { "type": "STRING" },
                     "url": { "type": "STRING" },
                     "path": { "type": "STRING" },
-                    "command": { "type": "STRING", "enum": ["focus", "new_tab", "reopen_tab", "next_tab", "prev_tab", "reload", "close_tab", "switch_tab"] },
+                    "command": { "type": "STRING", "enum": ["focus", "new_tab", "new_window", "reopen_tab", "next_tab", "prev_tab", "reload", "close_tab", "switch_tab", "address_bar", "back", "forward", "find"] },
                     "tab_index": { "type": "INTEGER", "description": "1-9." },
                     "focus": { "type": "BOOLEAN" },
                     "limit": { "type": "INTEGER" }
@@ -440,7 +444,8 @@ pub fn live_function_declarations() -> Vec<Value> {
                     "player": { "type": "STRING" },
                     "delta_seconds": { "type": "INTEGER" },
                     "position_seconds": { "type": "INTEGER" },
-                    "command": { "type": "STRING", "enum": ["play_pause", "play", "pause", "next", "previous"] }
+                    "command": { "type": "STRING", "enum": ["play_pause", "play", "pause", "next", "previous"] },
+                    "count": { "type": "INTEGER", "description": "1-10 repeat count for next/previous." }
                 },
                 "required": ["action"]
             }

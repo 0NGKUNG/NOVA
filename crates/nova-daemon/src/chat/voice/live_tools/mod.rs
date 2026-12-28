@@ -8,9 +8,11 @@ mod schema;
 mod screen;
 mod system;
 
+#[cfg(test)]
+pub use apps::{build_browser_switch_tab_lua, build_zen_switch_tab_lua};
 #[allow(unused_imports)]
 pub use apps::{
-    build_playerctl_seek_args, build_zen_shortcut_lua, build_zen_switch_tab_lua, decompress_mozlz4,
+    build_playerctl_seek_args, build_zen_shortcut_lua, decompress_mozlz4,
     extract_zen_tabs_from_session, parse_playerctl_metadata,
 };
 #[allow(unused_imports)]

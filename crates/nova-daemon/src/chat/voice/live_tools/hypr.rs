@@ -243,7 +243,17 @@ pub(super) fn client_matches_app(cls: &str, title: &str, raw_query: &str) -> boo
         "files" | "file manager" | "explorer" | "จัดการไฟล์" => {
             &["nautilus", "dolphin", "thunar"]
         }
-        "browser" | "web" | "เว็บ" => &["zen", "firefox", "chromium", "chrome"],
+        "browser" | "web" | "เว็บ" => &[
+            "zen",
+            "chromium",
+            "brave",
+            "chrome",
+            "firefox",
+            "vivaldi",
+            "edge",
+            "opera",
+            "librewolf",
+        ],
         "terminal" | "term" => &["kitty", "alacritty", "foot", "wezterm"],
         "editor" | "vscode" | "vs code" => &["code"],
         _ => &[],
@@ -254,13 +264,13 @@ pub(super) fn client_matches_app(cls: &str, title: &str, raw_query: &str) -> boo
     cls_l.contains(&q) || title_l.contains(&q)
 }
 
-pub(super) fn find_target_window(
+pub(super) fn find_matching_windows(
     app: Option<&str>,
     workspace: Option<i64>,
-) -> Result<Option<(String, String)>, String> {
+) -> Result<Vec<(String, String)>, String> {
     let app_clean = app.map(str::trim).filter(|s| !s.is_empty());
     if app_clean.is_none() && workspace.is_none() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     if let Some(ws) = workspace {
         if !(1..=10).contains(&ws) {
@@ -312,7 +322,18 @@ pub(super) fn find_target_window(
         );
         matches.push((addr.to_string(), label));
     }
+    Ok(matches)
+}
 
+pub(super) fn find_target_window(
+    app: Option<&str>,
+    workspace: Option<i64>,
+) -> Result<Option<(String, String)>, String> {
+    let app_clean = app.map(str::trim).filter(|s| !s.is_empty());
+    if app_clean.is_none() && workspace.is_none() {
+        return Ok(None);
+    }
+    let mut matches = find_matching_windows(app, workspace)?;
     match matches.len() {
         0 => Err("No matching open window found.".to_string()),
         1 => Ok(Some(matches.remove(0))),
@@ -323,7 +344,7 @@ pub(super) fn find_target_window(
                 .collect::<Vec<_>>()
                 .join(", ");
             Err(format!(
-                "Multiple windows matched ({names}). Ask the user which workspace or app to target."
+                "Multiple windows matched ({names}). Pass address or all=true, or ask the user which workspace or app to target."
             ))
         }
     }
@@ -984,6 +1005,66 @@ pub(super) fn exec_hypr_tool(
         "close_window" => {
             let app = call.args.get("app").and_then(Value::as_str);
             let workspace = call.args.get("workspace").and_then(Value::as_i64);
+            let addr_arg = call
+                .args
+                .get("address")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let close_all = call
+                .args
+                .get("all")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+
+            if let Some(addr) = addr_arg {
+                if !is_safe_hypr_address(addr) {
+                    let e = "Invalid Hyprland window address.".to_string();
+                    return err_outcome(e.clone(), e);
+                }
+                return match build_hypr_close_lua(Some(addr))
+                    .and_then(|expr| run_hypr_dispatch(&expr))
+                {
+                    Ok(()) => ok_outcome(
+                        json!({ "ok": true, "closed": addr }),
+                        format!("Closed {addr}"),
+                    ),
+                    Err(e) => err_outcome(e, "Close window failed".to_string()),
+                };
+            }
+
+            if close_all {
+                if app.map(str::trim).filter(|s| !s.is_empty()).is_none() && workspace.is_none() {
+                    let e = "Provide app or workspace when using all=true.".to_string();
+                    return err_outcome(e.clone(), e);
+                }
+                return match find_matching_windows(app, workspace) {
+                    Ok(matches) => {
+                        if matches.is_empty() {
+                            let e = "No matching open window found.".to_string();
+                            return err_outcome(e.clone(), e);
+                        }
+                        let mut closed = Vec::new();
+                        for (addr, label) in matches.into_iter().take(12) {
+                            match build_hypr_close_lua(Some(&addr))
+                                .and_then(|expr| run_hypr_dispatch(&expr))
+                            {
+                                Ok(()) => closed.push(label),
+                                Err(e) => {
+                                    return err_outcome(e, "Close window failed".to_string());
+                                }
+                            }
+                        }
+                        let count = closed.len();
+                        ok_outcome(
+                            json!({ "ok": true, "closedCount": count, "closed": closed }),
+                            format!("Closed {count} window(s)"),
+                        )
+                    }
+                    Err(e) => err_outcome(e.clone(), e),
+                };
+            }
+
             match find_target_window(app, workspace) {
                 Ok(target) => {
                     let addr = target.as_ref().map(|(a, _)| a.as_str());

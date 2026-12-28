@@ -561,7 +561,7 @@ fn run_type_text(
     target_class: &str,
     addr: Option<&str>,
 ) -> Result<&'static str, String> {
-    if command_exists("wtype") {
+    if text.is_ascii() && command_exists("wtype") {
         let mut cmd = Command::new("wtype");
         super::apply_session_env(&mut cmd);
         let out = cmd
@@ -573,7 +573,7 @@ fn run_type_text(
             return Ok("wtype");
         }
     }
-    // Fallback: wl-copy + paste shortcut
+    // Fallback (and primary path for Thai / non-ASCII): wl-copy + paste shortcut
     let mut copy_cmd = Command::new("wl-copy");
     super::apply_session_env(&mut copy_cmd);
     let mut copy_child = copy_cmd
@@ -591,6 +591,7 @@ fn run_type_text(
     if !status.success() {
         return Err("wl-copy failed while pasting text.".to_string());
     }
+    std::thread::sleep(Duration::from_millis(25));
     let mods = if is_terminal_window(target_class) {
         "CTRL SHIFT"
     } else {
@@ -864,8 +865,18 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
             }
         }
         "scroll" => {
-            let dx = call.args.get("dx").and_then(Value::as_i64).unwrap_or(0);
-            let dy = call.args.get("dy").and_then(Value::as_i64).unwrap_or(0);
+            let dx = call
+                .args
+                .get("dx")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .clamp(-30, 30);
+            let dy = call
+                .args
+                .get("dy")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .clamp(-30, 30);
             if let Err(e) = build_ydotool_scroll_args(dx, dy) {
                 return err_outcome(e.clone(), e);
             }
@@ -1002,8 +1013,18 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
                 })
         }
         "scroll" => {
-            let dx = call.args.get("dx").and_then(Value::as_i64).unwrap_or(0);
-            let dy = call.args.get("dy").and_then(Value::as_i64).unwrap_or(0);
+            let dx = call
+                .args
+                .get("dx")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .clamp(-30, 30);
+            let dy = call
+                .args
+                .get("dy")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .clamp(-30, 30);
             let maybe_move = if let Some((lx, ly, _)) = resolved_xy {
                 move_cursor_and_settle(lx, ly, false)
             } else {
