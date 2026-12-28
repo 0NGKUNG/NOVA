@@ -537,12 +537,12 @@ pub fn spawn_live_session(
         let started_at = std::time::Instant::now();
 
         const ECHO_TAIL_MS: u64 = 350;
-        const BARGE_IN_RMS: f64 = 0.032;
+        const BARGE_IN_RMS: f64 = 0.048;
         const SPEECH_SEND_RMS: f64 = 0.012;
         const SILENCE_HANGOVER_MS: u64 = 650;
         const SILENCE_PREROLL_CHUNKS: usize = 3; // 300 ms pre-roll so word starts aren't clipped
         const STARTUP_MAX_CHUNKS: usize = 50; // max 5 s buffered during WS handshake
-        const BARGE_IN_FRAMES_NEEDED: u8 = 3; // ~60 ms sustained human speech over WebRTC AEC
+        const BARGE_IN_FRAMES_NEEDED: u8 = 4; // ~80 ms sustained human speech over WebRTC AEC
         const BARGE_PREROLL_MAX_FRAMES: usize = 10; // ~200 ms pre-roll so first syllable isn't clipped
         const POST_START_GUARD_MS: u64 = 260;
         const USER_VIS_BYTES: usize = 1056; // 33 ms at 16 kHz s16 mono
