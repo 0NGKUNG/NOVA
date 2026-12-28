@@ -180,12 +180,12 @@ ColumnLayout {
             onClicked: PowerDisplayService.togglePowerSaver()
         }
 
-        // Row 2: Rotate · DND · Mic · Mute
+        // Row 2: Wake Word · DND · Mic · Mute
         QuickToggleTile {
-            icon: PowerDisplayService.autoRotateEnabled ? "󰑵" : "󰑷"
-            active: PowerDisplayService.autoRotateEnabled
+            icon: VoiceService.wakeWordEnabled ? "󱚣" : "󱚤"
+            active: VoiceService.wakeWordEnabled
             accentColor: Theme.cyan
-            onClicked: PowerDisplayService.toggleAutoRotate()
+            onClicked: VoiceService.toggleWakeWord()
         }
 
         QuickToggleTile {

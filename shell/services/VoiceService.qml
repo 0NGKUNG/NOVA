@@ -2,6 +2,8 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
+import "../config"
 import "."
 
 // Voice dictation & live voice state (dead legacy Jarvis/PTT/TTS commands removed).
@@ -212,5 +214,98 @@ Singleton {
             activeTab: String(activeTab || "search"),
             systemSubTab: String(systemSubTab || "controls")
         }, null, null);
+    }
+
+    // ---- Offline Wake Word ("Hey NOVA") ----
+    property bool wakeWordEnabled: false
+    property bool wakeWordReady: false
+    property string wakeWordModel: ""
+    property string wakeWordError: ""
+
+    readonly property bool _wakeWordShouldRun: root.wakeWordEnabled
+        && root.voiceState === "idle"
+        && !AudioService.micMuted
+    readonly property string _wakeScriptPath: Config.scriptPath("nova-wakeword.py")
+
+    FileView {
+        id: wakeWordStateFile
+        path: Config.dataDir + "/wakeword-state.json"
+        preload: true
+        atomicWrites: true
+        printErrors: false
+        onLoaded: {
+            try {
+                const parsed = JSON.parse(wakeWordStateFile.text());
+                if (parsed && typeof parsed.enabled === "boolean") {
+                    root.wakeWordEnabled = parsed.enabled;
+                }
+            } catch (e) {
+                // Ignore invalid JSON
+            }
+        }
+    }
+
+    function _saveWakeWordState() {
+        wakeWordStateFile.setText(JSON.stringify({ enabled: !!root.wakeWordEnabled }));
+    }
+
+    function toggleWakeWord() {
+        root.wakeWordError = "";
+        root.wakeWordEnabled = !root.wakeWordEnabled;
+        root._saveWakeWordState();
+    }
+
+    function _triggerLiveFromWake() {
+        DaemonClient.apiRequest("POST", "/api/chat/live/toggle", { modeId: "live" }, res => {
+            if (res && res.status) root.applyVoiceStatus(res.status);
+        }, err => root.voiceError(err || "Could not start Live Voice from wake word"));
+    }
+
+    Process {
+        id: wakeWordProc
+        running: root._wakeWordShouldRun
+        command: [
+            "bash", "-c",
+            "VENV=\"${XDG_DATA_HOME:-$HOME/.local/share}/nova/wakeword-venv/bin/python3\"; "
+            + "if [ -x \"$VENV\" ]; then exec \"$VENV\" \"$1\"; else exec python3 \"$1\"; fi",
+            "_",
+            root._wakeScriptPath
+        ]
+
+        stdout: SplitParser {
+            onRead: line => {
+                const s = String(line || "").trim();
+                if (!s) return;
+                try {
+                    const ev = JSON.parse(s);
+                    if (ev.event === "ready") {
+                        root.wakeWordReady = true;
+                        root.wakeWordModel = String(ev.model || "");
+                        root.wakeWordError = "";
+                    } else if (ev.event === "wake") {
+                        if (root.voiceState === "idle" && root.wakeWordEnabled) {
+                            root._triggerLiveFromWake();
+                        }
+                    } else if (ev.event === "error") {
+                        root.wakeWordReady = false;
+                        root.wakeWordError = String(ev.message || "Wake word error");
+                        root.wakeWordEnabled = false;
+                        root.voiceError(root.wakeWordError);
+                    }
+                } catch (e) {
+                    // Ignore non-JSON output from underlying audio libs
+                }
+            }
+        }
+
+        onExited: (code) => {
+            root.wakeWordReady = false;
+            if (code !== 0 && root.wakeWordEnabled && root._wakeWordShouldRun) {
+                root.wakeWordEnabled = false;
+                if (!root.wakeWordError) {
+                    root.wakeWordError = "Wake word listener stopped (exit " + code + ")";
+                }
+            }
+        }
     }
 }
