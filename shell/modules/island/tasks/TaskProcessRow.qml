@@ -125,11 +125,11 @@ Item {
 
         Item { Layout.minimumWidth: rowItem.colPidW; Layout.preferredWidth: rowItem.colPidW; Layout.maximumWidth: rowItem.colPidW; height: 1 }
 
-        Text { Layout.minimumWidth: rowItem.colCpuW; Layout.preferredWidth: rowItem.colCpuW; Layout.maximumWidth: rowItem.colCpuW; rightPadding: 5; horizontalAlignment: Text.AlignRight; text: rowItem.tm.formatCpu(rowItem.cpu); color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.Medium }
-        Text { Layout.minimumWidth: rowItem.colRamW; Layout.preferredWidth: rowItem.colRamW; Layout.maximumWidth: rowItem.colRamW; rightPadding: 5; horizontalAlignment: Text.AlignRight; text: rowItem.tm.formatRam(rowItem.rssKb); color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.Medium }
-        Text { Layout.minimumWidth: rowItem.colDiskW; Layout.preferredWidth: rowItem.colDiskW; Layout.maximumWidth: rowItem.colDiskW; rightPadding: 5; horizontalAlignment: Text.AlignRight; text: rowItem.tm.formatRateOrZero(rowItem.diskBps); color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.Medium }
-        Text { Layout.minimumWidth: rowItem.colNetW; Layout.preferredWidth: rowItem.colNetW; Layout.maximumWidth: rowItem.colNetW; rightPadding: 5; horizontalAlignment: Text.AlignRight; text: rowItem.tm.formatRateOrZero(rowItem.netBps); color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.Medium }
-        Text { Layout.minimumWidth: rowItem.colGpuW; Layout.preferredWidth: rowItem.colGpuW; Layout.maximumWidth: rowItem.colGpuW; rightPadding: 5; horizontalAlignment: Text.AlignRight; text: rowItem.gpu >= 0.1 ? (rowItem.gpu.toFixed(1) + "%") : "0%"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.Medium }
+        Text { Layout.minimumWidth: rowItem.colCpuW; Layout.preferredWidth: rowItem.colCpuW; Layout.maximumWidth: rowItem.colCpuW; rightPadding: 5; horizontalAlignment: Text.AlignRight; text: rowItem.tm.formatCpu(rowItem.cpu); color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.Medium; font.features: ({ "tnum": 1 }) }
+        Text { Layout.minimumWidth: rowItem.colRamW; Layout.preferredWidth: rowItem.colRamW; Layout.maximumWidth: rowItem.colRamW; rightPadding: 5; horizontalAlignment: Text.AlignRight; text: rowItem.tm.formatRam(rowItem.rssKb); color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.Medium; font.features: ({ "tnum": 1 }) }
+        Text { Layout.minimumWidth: rowItem.colDiskW; Layout.preferredWidth: rowItem.colDiskW; Layout.maximumWidth: rowItem.colDiskW; rightPadding: 5; horizontalAlignment: Text.AlignRight; text: rowItem.tm.formatRateOrZero(rowItem.diskBps); color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.Medium; font.features: ({ "tnum": 1 }) }
+        Text { Layout.minimumWidth: rowItem.colNetW; Layout.preferredWidth: rowItem.colNetW; Layout.maximumWidth: rowItem.colNetW; rightPadding: 5; horizontalAlignment: Text.AlignRight; text: rowItem.tm.formatRateOrZero(rowItem.netBps); color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.Medium; font.features: ({ "tnum": 1 }) }
+        Text { Layout.minimumWidth: rowItem.colGpuW; Layout.preferredWidth: rowItem.colGpuW; Layout.maximumWidth: rowItem.colGpuW; rightPadding: 5; horizontalAlignment: Text.AlignRight; text: rowItem.gpu >= 0.1 ? (rowItem.gpu.toFixed(1) + "%") : "0%"; color: Theme.textMuted; font.family: Theme.fontUI; font.pixelSize: 9; font.weight: Font.Medium; font.features: ({ "tnum": 1 }) }
     }
 
     // Data row (app / child / proc)
@@ -368,6 +368,7 @@ Item {
                 color: rowItem.cpu >= 0 ? rowItem.tm.cpuColor(rowItem.cpu) : Theme.textDim
                 font.family: Theme.fontUI
                 font.pixelSize: 10
+                font.features: ({ "tnum": 1 })
                 font.weight: rowItem.cpu >= 10 ? Font.DemiBold : Font.Normal
             }
         }
@@ -388,6 +389,7 @@ Item {
                 color: rowItem.rssKb >= 1048576 ? Theme.textPrimary : (rowItem.rssKb > 0 ? Theme.textSecondary : Theme.textDim)
                 font.family: Theme.fontUI
                 font.pixelSize: 10
+                font.features: ({ "tnum": 1 })
                 font.weight: rowItem.rssKb >= 1048576 ? Font.DemiBold : Font.Normal
             }
         }
@@ -408,6 +410,7 @@ Item {
                 color: rowItem.diskBps >= 524288 ? Theme.yellow : (rowItem.diskBps > 0 ? Theme.textSecondary : Theme.textDim)
                 font.family: Theme.fontUI
                 font.pixelSize: 10
+                font.features: ({ "tnum": 1 })
             }
         }
 
@@ -427,6 +430,7 @@ Item {
                 color: rowItem.netBps >= 1024 ? Theme.green : Theme.textDim
                 font.family: Theme.fontUI
                 font.pixelSize: 10
+                font.features: ({ "tnum": 1 })
                 font.weight: rowItem.netBps >= 102400 ? Font.DemiBold : Font.Normal
             }
         }
@@ -447,6 +451,7 @@ Item {
                 color: rowItem.gpu >= 0.1 ? rowItem.tm.gpuColor(rowItem.gpu) : Theme.textDim
                 font.family: Theme.fontUI
                 font.pixelSize: 10
+                font.features: ({ "tnum": 1 })
                 font.weight: rowItem.gpu >= 5 ? Font.DemiBold : Font.Normal
             }
         }

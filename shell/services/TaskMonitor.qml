@@ -324,7 +324,10 @@ Singleton {
         root.wifiSignalPct = Math.round(numOr(obj.wifiSignalPct, 0));
 
         if (obj.gpuPct !== undefined) root.gpuPct = numOr(obj.gpuPct, root.gpuPct);
-        if (obj.gpuCurMhz !== undefined) root.gpuCurMhz = Math.round(numOr(obj.gpuCurMhz, root.gpuCurMhz));
+        if (obj.gpuCurMhz !== undefined) {
+            const nextMhz = Math.round(numOr(obj.gpuCurMhz, root.gpuCurMhz));
+            if (nextMhz > 0 || !isQuick) root.gpuCurMhz = nextMhz;
+        }
         if (obj.gpuMaxMhz !== undefined) root.gpuMaxMhz = Math.round(numOr(obj.gpuMaxMhz, root.gpuMaxMhz));
         if (!isQuick && obj.gpuVramKb !== undefined) {
             root.gpuVramKb = numOr(obj.gpuVramKb, root.gpuVramKb);
@@ -378,9 +381,7 @@ Singleton {
         if (isQuick && !root.activeOpen && sysmonProc.running && root._procReady && !DesktopService.fullscreenActive) {
             root._bgTickCount += 1;
             const spike = History.isSpikeSample(entry);
-            const periodic = (root._bgTickCount % 6 === 1);
-            const minGap = spike ? 6000 : 18000;
-            if ((spike || periodic) && !root._pendingBgSnap && (tsMs - root._lastBgSnapMs >= minGap)) {
+            if (spike && !root._pendingBgSnap && (tsMs - root._lastBgSnapMs >= 6000)) {
                 root._pendingBgSnap = true;
                 root._lastBgSnapMs = tsMs;
                 sysmonProc.write("SAMPLE\n");
