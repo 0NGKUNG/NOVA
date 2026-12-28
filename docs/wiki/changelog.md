@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.4.0` (`2026-12-28`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.4.1` (`2026-12-28`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -42,3 +42,10 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.4.0` (`2026-12-28`)
 - **Expanded Header & Navigation** — Minimal static icon-only header with status icons and live clock (`30px` height, balanced `13px`/`13px` spacing), `Ctrl+W` tab closing on Chat, `Alt+Left/Right` auto-focus, and Memory opening at the top.
 - **Notifications, System & Monitor** — Borderless notification cards with `32×32` icons, site-specific web icons, bare Discord glyph, hugging panel height, and staggered swipe-right Clear animation; removed `EN`/`TH` pill from Calendar; fixed `5px` Monitor column alignment and removed the bottom sparkline bar.
 - **Performance & Voice** — Added `gc()` on idle tab eviction and gated `layer.enabled` on visibility; lowered Live Voice barge-in threshold (`0.068 → 0.032` RMS, `5 → 3` frames) for reliable mid-speech steering.
+
+## `v0.4.1` — Monitor Polish (`Dec 28, 2026`)
+
+- **`deb6780`** — Preserve last non-zero GPU clock on `QUICK` background ticks (fixes `0 MHz` flash).
+- **`bb816b7`** — Trigger background `SAMPLE` snapshots only on real spikes (fewer idle wakeups).
+- **`5e69b48`** — Use tabular digits (`tnum`) in Monitor sparkline cards and process table rows.
+- **`dbb336a`** — Hide idle `kitten` helper children under expanded apps when unfiltered.
