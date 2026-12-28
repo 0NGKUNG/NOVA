@@ -34,19 +34,25 @@ def emit(payload: dict) -> None:
     print(json.dumps(payload), flush=True)
 
 
-def pick_model() -> tuple[str, list[str]]:
+def pick_model(openwakeword_mod: object) -> tuple[str, str]:
     env_model = os.environ.get("NOVA_WAKEWORD_MODEL", "").strip()
     if env_model:
-        return env_model, [env_model]
+        return env_model, env_model
     custom = Path.home() / ".local" / "share" / "nova" / "wakeword" / "hey_nova.onnx"
     if custom.is_file():
-        return str(custom), [str(custom)]
-    return "hey_jarvis", ["hey_jarvis"]
+        return str(custom), str(custom)
+    pkg_file = getattr(openwakeword_mod, "__file__", None)
+    if pkg_file:
+        bundled = Path(pkg_file).parent / "resources" / "models" / "hey_jarvis_v0.1.onnx"
+        if bundled.is_file():
+            return "hey_jarvis", str(bundled)
+    return "hey_jarvis", "hey_jarvis"
 
 
 def main() -> int:
     try:
         import numpy as np
+        import openwakeword
         from openwakeword.model import Model
     except ImportError as exc:
         emit(
@@ -60,9 +66,12 @@ def main() -> int:
         )
         return 2
 
-    model_label, model_list = pick_model()
+    model_label, model_path = pick_model(openwakeword)
     try:
-        oww = Model(wakeword_models=model_list, inference_framework="onnx")
+        try:
+            oww = Model(wakeword_model_paths=[model_path])
+        except TypeError:
+            oww = Model(wakeword_models=[model_path], inference_framework="onnx")
     except Exception as exc:  # noqa: BLE001
         emit({"event": "error", "message": f"Failed to load model '{model_label}': {exc}"})
         return 3
