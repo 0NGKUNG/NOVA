@@ -26,7 +26,7 @@ from pathlib import Path
 SAMPLE_RATE = 16000
 CHUNK_SAMPLES = 1280  # 80 ms frame (native openWakeWord window)
 CHUNK_BYTES = CHUNK_SAMPLES * 2  # s16le mono
-THRESHOLD = float(os.environ.get("NOVA_WAKEWORD_THRESHOLD", "0.55"))
+THRESHOLD = float(os.environ.get("NOVA_WAKEWORD_THRESHOLD", "0.40"))
 COOLDOWN_SEC = float(os.environ.get("NOVA_WAKEWORD_COOLDOWN", "2.5"))
 
 
@@ -124,6 +124,8 @@ def main() -> int:
                 continue
             best_name, best_score = max(scores.items(), key=lambda kv: float(kv[1]))
             score = float(best_score)
+            if "--debug" in sys.argv and score >= 0.05:
+                emit({"event": "score", "model": best_name, "score": round(score, 3)})
             now = time.monotonic()
             if score >= THRESHOLD and (now - last_wake) >= COOLDOWN_SEC:
                 last_wake = now
