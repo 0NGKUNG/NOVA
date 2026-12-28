@@ -165,7 +165,11 @@ function buildUnifiedRows(opts) {
 
         var pids = (ts && Array.isArray(ts.pids)) ? ts.pids : (pid > 0 ? [pid] : []);
         for (var p = 0; p < pids.length; p++) ownedPids[String(pids[p])] = true;
-        var kids = (ts && Array.isArray(ts.children)) ? ts.children : [];
+        var rawKids = (ts && Array.isArray(ts.children)) ? ts.children : [];
+        var kids = q ? rawKids : rawKids.filter(function(ch) {
+            var cm = String((ch && ch.comm) || "").toLowerCase();
+            return cm !== "kitten";
+        });
         var badge = wsId > 0 ? ("WS " + wsId) : "";
 
         if (q) {
