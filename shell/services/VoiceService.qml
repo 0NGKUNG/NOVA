@@ -227,9 +227,32 @@ Singleton {
         && !AudioService.micMuted
     readonly property string _wakeScriptPath: Config.scriptPath("nova-wakeword.py")
 
+    FileView {
+        id: wakeWordStateFile
+        path: Config.dataDir + "/wakeword-state.json"
+        preload: true
+        atomicWrites: true
+        printErrors: false
+        onLoaded: {
+            try {
+                const parsed = JSON.parse(wakeWordStateFile.text());
+                if (parsed && typeof parsed.enabled === "boolean") {
+                    root.wakeWordEnabled = parsed.enabled;
+                }
+            } catch (e) {
+                // Ignore invalid JSON
+            }
+        }
+    }
+
+    function _saveWakeWordState() {
+        wakeWordStateFile.setText(JSON.stringify({ enabled: !!root.wakeWordEnabled }));
+    }
+
     function toggleWakeWord() {
         root.wakeWordError = "";
         root.wakeWordEnabled = !root.wakeWordEnabled;
+        root._saveWakeWordState();
     }
 
     function _triggerLiveFromWake() {
