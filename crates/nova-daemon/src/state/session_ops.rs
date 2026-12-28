@@ -940,6 +940,7 @@ impl AppCore {
     }
 
     /// Shows a passive approval card inside NOVA's notch and blocks until the user responds or times out.
+    #[allow(dead_code)]
     pub fn request_local_approval(
         &self,
         tool_name: &str,

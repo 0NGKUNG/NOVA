@@ -533,10 +533,7 @@ impl AgentAdapter for AgyAdapter {
                 );
             }
             if is_agy_auth_paused() {
-                return Err(
-                    "Antigravity sign-in required — sign in via `agy login`."
-                        .to_string(),
-                );
+                return Err("Antigravity sign-in required — sign in via `agy login`.".to_string());
             }
             let cli = resolve_cli_path().ok_or_else(|| "AGY CLI was not found.".to_string())?;
             let mut command = silent_tokio_command(cli);
@@ -548,22 +545,19 @@ impl AgentAdapter for AgyAdapter {
                 .stderr(Stdio::piped())
                 .kill_on_drop(true);
 
-            let output =
-                tokio::time::timeout(std::time::Duration::from_secs(18), command.output())
-                    .await
-                    .map_err(|_| {
-                        mark_agy_auth_required();
-                        "AGY usage refresh timed out — run `agy login` if your session expired.".to_string()
-                    })?
-                    .map_err(|error| format!("Could not query AGY usage: {error}"))?;
+            let output = tokio::time::timeout(std::time::Duration::from_secs(18), command.output())
+                .await
+                .map_err(|_| {
+                    mark_agy_auth_required();
+                    "AGY usage refresh timed out — run `agy login` if your session expired."
+                        .to_string()
+                })?
+                .map_err(|error| format!("Could not query AGY usage: {error}"))?;
             let stdout_str = String::from_utf8_lossy(&output.stdout);
             let stderr_str = String::from_utf8_lossy(&output.stderr);
             if looks_like_agy_auth_prompt(&stdout_str) || looks_like_agy_auth_prompt(&stderr_str) {
                 mark_agy_auth_required();
-                return Err(
-                    "Antigravity sign-in required — sign in via `agy login`."
-                        .to_string(),
-                );
+                return Err("Antigravity sign-in required — sign in via `agy login`.".to_string());
             }
             match parse_agy_usage_json(&output.stdout) {
                 Ok(snapshot) => {

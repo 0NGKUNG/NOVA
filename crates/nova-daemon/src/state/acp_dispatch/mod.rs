@@ -42,6 +42,7 @@ pub enum ApprovalWaiter {
         rpc_id: Value,
         options: Vec<AcpPermissionOption>,
     },
+    #[allow(dead_code)]
     LocalConfirm(std::sync::mpsc::SyncSender<bool>),
 }
 

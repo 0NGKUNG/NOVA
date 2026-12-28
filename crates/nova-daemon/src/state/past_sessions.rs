@@ -39,10 +39,7 @@ impl AppCore {
                 );
             }
             if agy::is_agy_auth_paused() {
-                return Err(
-                    "Antigravity sign-in required — sign in via `agy login`."
-                        .to_string(),
-                );
+                return Err("Antigravity sign-in required — sign in via `agy login`.".to_string());
             }
             let cli_path = agy::resolve_cli_path().ok_or_else(|| {
                 "Antigravity CLI (agy.exe) not found in %LOCALAPPDATA%\\agy\\bin".to_string()
@@ -101,8 +98,7 @@ impl AppCore {
                     {
                         agy::mark_agy_auth_required();
                         return Err(
-                            "Antigravity sign-in required — sign in via `agy login`."
-                                .to_string(),
+                            "Antigravity sign-in required — sign in via `agy login`.".to_string()
                         );
                     }
                     return Err(format!("Could not authenticate Antigravity CLI: {err}"));
@@ -124,8 +120,7 @@ impl AppCore {
                 if agy::looks_like_agy_auth_prompt(&err) {
                     agy::mark_agy_auth_required();
                     return Err(
-                        "Antigravity sign-in required — sign in via `agy login`."
-                            .to_string(),
+                        "Antigravity sign-in required — sign in via `agy login`.".to_string()
                     );
                 }
                 return Err(err);
@@ -419,10 +414,7 @@ impl AppCore {
                 );
             }
             if agy::is_agy_auth_paused() {
-                return Err(
-                    "Antigravity sign-in required — sign in via `agy login`."
-                        .to_string(),
-                );
+                return Err("Antigravity sign-in required — sign in via `agy login`.".to_string());
             }
             let cli_path = agy::resolve_cli_path().ok_or_else(|| {
                 "Antigravity CLI (agy.exe) not found in %LOCALAPPDATA%\\agy\\bin".to_string()
@@ -507,8 +499,7 @@ impl AppCore {
                     {
                         agy::mark_agy_auth_required();
                         return Err(
-                            "Antigravity sign-in required — sign in via `agy login`."
-                                .to_string(),
+                            "Antigravity sign-in required — sign in via `agy login`.".to_string()
                         );
                     }
                     return Err(format!("Could not authenticate Antigravity CLI: {err}"));
@@ -529,8 +520,7 @@ impl AppCore {
                 if agy::looks_like_agy_auth_prompt(&err) {
                     agy::mark_agy_auth_required();
                     return Err(
-                        "Antigravity sign-in required — sign in via `agy login`."
-                            .to_string(),
+                        "Antigravity sign-in required — sign in via `agy login`.".to_string()
                     );
                 }
                 return Err(err);
