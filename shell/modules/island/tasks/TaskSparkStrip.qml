@@ -180,6 +180,7 @@ RowLayout {
                         font.family: Theme.fontUI
                         font.pixelSize: 19
                         font.weight: Font.DemiBold
+                        font.features: ({ "tnum": 1 })
                     }
 
                     Text {
