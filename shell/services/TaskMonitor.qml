@@ -381,9 +381,7 @@ Singleton {
         if (isQuick && !root.activeOpen && sysmonProc.running && root._procReady && !DesktopService.fullscreenActive) {
             root._bgTickCount += 1;
             const spike = History.isSpikeSample(entry);
-            const periodic = (root._bgTickCount % 6 === 1);
-            const minGap = spike ? 6000 : 18000;
-            if ((spike || periodic) && !root._pendingBgSnap && (tsMs - root._lastBgSnapMs >= minGap)) {
+            if (spike && !root._pendingBgSnap && (tsMs - root._lastBgSnapMs >= 6000)) {
                 root._pendingBgSnap = true;
                 root._lastBgSnapMs = tsMs;
                 sysmonProc.write("SAMPLE\n");
