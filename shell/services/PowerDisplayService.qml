@@ -13,6 +13,7 @@ Singleton {
     id: root
 
     signal brightnessOsdRequested()
+    signal monitorLayoutSaved(bool ok, string message)
 
     Component.onCompleted: {
         refreshBrightness();
@@ -20,7 +21,9 @@ Singleton {
         refreshPowerSaver();
         refreshChargeLimit();
         refreshAutoRotate();
+        refreshHypridle();
         refreshDisplays();
+        refreshMonitorsFileStatus();
     }
 
     // ---- Battery (Native UPower) ----
@@ -218,6 +221,12 @@ Singleton {
         if (root.nightLightEnabled) setNightLight(true);
     }
 
+    function setNightLightTemp(kelvin) {
+        const next = Math.max(2500, Math.min(6000, Math.round(Number(kelvin || 4000) / 250) * 250));
+        root.nightLightTemp = next;
+        if (root.nightLightEnabled) setNightLight(true);
+    }
+
     // ---- 80% Battery Charge Limit (hp-charge-limit-rs) ----
     property bool chargeLimitEnabled: true
     property bool chargeLimitAvailable: false
@@ -283,6 +292,44 @@ Singleton {
         setStayAwake(!root.stayAwakeEnabled);
     }
 
+    // ---- Idle Daemon (hypridle) ----
+    property bool hypridleActive: false
+
+    Process {
+        id: hypridleCheckProc
+        command: ["sh", "-c", "pgrep -x hypridle >/dev/null 2>&1 && echo ON || echo OFF"]
+        running: false
+        stdout: SplitParser {
+            onRead: data => {
+                const s = String(data || "").trim();
+                if (s === "ON") root.hypridleActive = true;
+                else if (s === "OFF") root.hypridleActive = false;
+            }
+        }
+    }
+
+    Timer {
+        id: hypridleVerifyTimer
+        interval: 350
+        repeat: false
+        onTriggered: root.refreshHypridle()
+    }
+
+    function refreshHypridle() {
+        if (!hypridleCheckProc.running) hypridleCheckProc.running = true;
+    }
+
+    function toggleHypridle() {
+        const want = !root.hypridleActive;
+        root.hypridleActive = want;
+        if (want) {
+            Quickshell.execDetached(["sh", "-c", "pgrep -x hypridle >/dev/null 2>&1 || hypridle >/dev/null 2>&1 &"]);
+        } else {
+            Quickshell.execDetached(["sh", "-c", "pkill -x hypridle >/dev/null 2>&1 || true"]);
+        }
+        hypridleVerifyTimer.restart();
+    }
+
     // ---- Auto-Rotate (auto-rotate.service) ----
     property bool autoRotateEnabled: false
 
@@ -315,13 +362,16 @@ Singleton {
         autoRotateSetProc.running = true;
     }
 
-    // ---- Display Cast Mode Switcher (via HyprlandService.dispatchMonitorLua) ----
+    // ---- Display Cast Mode & Live Monitor Config (via HyprlandService.dispatchMonitorLua) ----
     property var displays: []
     property string internalMonitorName: Config.defaultInternalMonitor
     property string externalMonitorName: ""
     property bool hasExternalMonitor: false
     property string displayCastMode: "laptop"
     property string _displaysBuf: ""
+    readonly property string monitorsLuaPath: Config.configDir + "/hypr/monitors.lua"
+    property bool savedMonitorLayoutExists: false
+    property bool _monitorsWriteRemoving: false
 
     readonly property string displayCastLabel: {
         if (!hasExternalMonitor) return "Laptop";
@@ -329,6 +379,45 @@ Singleton {
         if (displayCastMode === "mirror") return "Mirror";
         if (displayCastMode === "external") return "External";
         return "Laptop";
+    }
+
+    function _parseAvailableModes(rawModes, fallbackW, fallbackH, fallbackHz) {
+        const seen = ({});
+        const out = [];
+        if (Array.isArray(rawModes)) {
+            for (let i = 0; i < rawModes.length; i++) {
+                const rawStr = String(rawModes[i] || "").trim();
+                const cleaned = rawStr.replace(/Hz$/i, "").trim();
+                const m = cleaned.match(/^(\d+)x(\d+)@(\d+(?:\.\d+)?)$/);
+                if (!m) continue;
+                const w = m[1];
+                const h = m[2];
+                const hzNum = Number(m[3]);
+                const hzRound = Math.round(hzNum);
+                const key = w + "x" + h + "@" + hzRound;
+                if (seen[key]) continue;
+                seen[key] = true;
+                out.push({
+                    mode: w + "x" + h + "@" + Number(m[3]).toFixed(2),
+                    label: w + "×" + h + " @ " + hzRound + " Hz",
+                    w: Number(w),
+                    h: Number(h),
+                    hz: hzRound
+                });
+                if (out.length >= 12) break;
+            }
+        }
+        if (out.length === 0 && fallbackW > 0 && fallbackH > 0) {
+            const hz = Math.round(Number(fallbackHz || 60));
+            out.push({
+                mode: fallbackW + "x" + fallbackH + "@" + hz,
+                label: fallbackW + "×" + fallbackH + " @ " + hz + " Hz",
+                w: fallbackW,
+                h: fallbackH,
+                hz: hz
+            });
+        }
+        return out;
     }
 
     Process {
@@ -350,13 +439,22 @@ Singleton {
                     const m = raw[i];
                     if (!m || !m.name) continue;
                     const name = String(m.name);
+                    const w = Number(m.width || 0);
+                    const h = Number(m.height || 0);
+                    const hz = Math.round(Number(m.refreshRate || 0));
                     list.push({
                         name: name,
-                        width: Number(m.width || 0),
-                        height: Number(m.height || 0),
-                        refreshRate: Math.round(Number(m.refreshRate || 0)),
+                        description: String(m.description || ""),
+                        width: w,
+                        height: h,
+                        refreshRate: hz,
+                        x: Math.round(Number(m.x || 0)),
+                        y: Math.round(Number(m.y || 0)),
+                        scale: Math.round(Number(m.scale || 1) * 100) / 100,
+                        transform: Math.round(Number(m.transform || 0)),
                         disabled: !!m.disabled,
-                        mirrorOf: String(m.mirrorOf || "none")
+                        mirrorOf: String(m.mirrorOf || "none"),
+                        availableModes: root._parseAvailableModes(m.availableModes, w, h, m.refreshRate)
                     });
                     if (name === Config.defaultInternalMonitor || name.indexOf("eDP") === 0 || name.indexOf("LVDS") === 0) internalMon = m;
                     else if (!externalMon) externalMon = m;
@@ -382,6 +480,106 @@ Singleton {
             }
             root._displaysBuf = "";
         }
+    }
+
+    Process {
+        id: monitorsFileCheckProc
+        command: ["test", "-s", root.monitorsLuaPath]
+        running: false
+        onExited: code => {
+            root.savedMonitorLayoutExists = (code === 0);
+        }
+    }
+
+    Process {
+        id: monitorsWriteProc
+        running: false
+        onExited: code => {
+            const wasRemoving = root._monitorsWriteRemoving;
+            root._monitorsWriteRemoving = false;
+            root.refreshMonitorsFileStatus();
+            if (code === 0) {
+                root.monitorLayoutSaved(true, wasRemoving ? "Removed saved monitors.lua" : "Saved layout to monitors.lua");
+            } else {
+                root.monitorLayoutSaved(false, wasRemoving ? "Failed removing monitors.lua" : "Failed saving monitors.lua");
+            }
+        }
+    }
+
+    function refreshMonitorsFileStatus() {
+        if (!monitorsFileCheckProc.running) monitorsFileCheckProc.running = true;
+    }
+
+    function _sanitizeMonitorMode(rawMode) {
+        const clean = String(rawMode || "preferred").replace(/Hz$/i, "").trim();
+        return /^(preferred|\d+x\d+(@\d+(\.\d+)?)?)$/.test(clean) ? clean : "preferred";
+    }
+
+    function _sanitizeMonitorPosition(rawPos) {
+        const clean = String(rawPos || "auto").trim();
+        return /^(auto|auto-right|auto-left|auto-up|auto-down|-?\d+x-?\d+)$/.test(clean) ? clean : "auto";
+    }
+
+    function applyMonitorConfig(name, mode, position, scale, transform, disabled) {
+        const cleanName = String(name || "").trim();
+        if (!/^[A-Za-z0-9._-]+$/.test(cleanName)) return;
+        let lua = "";
+        if (disabled) {
+            lua = "hl.monitor({ output = \"" + cleanName + "\", disabled = true })";
+        } else {
+            const cleanMode = root._sanitizeMonitorMode(mode);
+            const cleanPos = root._sanitizeMonitorPosition(position);
+            const cleanScale = Math.max(0.5, Math.min(3.0, Math.round(Number(scale || 1) * 100) / 100));
+            const cleanTf = Math.max(0, Math.min(3, Math.round(Number(transform || 0))));
+            lua = "hl.monitor({ output = \"" + cleanName + "\", mode = \"" + cleanMode
+                + "\", position = \"" + cleanPos + "\", scale = " + cleanScale
+                + ", transform = " + cleanTf + " })";
+        }
+        HyprlandService.dispatchMonitorLua(lua);
+        displaysRefreshTimer.restart();
+    }
+
+    function saveMonitorLayout() {
+        if (monitorsWriteProc.running) return;
+        const lines = ["-- Generated by NOVA Settings (safe to remove; hyprland.lua stays untouched)."];
+        for (let i = 0; i < root.displays.length; i++) {
+            const m = root.displays[i];
+            if (!m || !/^[A-Za-z0-9._-]+$/.test(String(m.name || ""))) continue;
+            if (m.disabled) {
+                lines.push("hl.monitor({ output = \"" + m.name + "\", disabled = true })");
+            } else {
+                const mode = root._sanitizeMonitorMode(m.width + "x" + m.height + "@" + m.refreshRate);
+                const pos = (i === 0 && m.x === 0 && m.y === 0) ? "0x0" : (m.x + "x" + m.y);
+                const cleanScale = Math.max(0.5, Math.min(3.0, Math.round(Number(m.scale || 1) * 100) / 100));
+                const cleanTf = Math.max(0, Math.min(3, Math.round(Number(m.transform || 0))));
+                let entry = "hl.monitor({ output = \"" + m.name + "\", mode = \"" + mode
+                    + "\", position = \"" + root._sanitizeMonitorPosition(pos)
+                    + "\", scale = " + cleanScale + ", transform = " + cleanTf;
+                if (m.mirrorOf && m.mirrorOf !== "none" && /^[A-Za-z0-9._-]+$/.test(String(m.mirrorOf))) {
+                    entry += ", mirror = \"" + m.mirrorOf + "\"";
+                }
+                entry += " })";
+                lines.push(entry);
+            }
+        }
+        root._monitorsWriteRemoving = false;
+        monitorsWriteProc.environment = ({
+            "NOVA_MON_PATH": root.monitorsLuaPath,
+            "NOVA_MON_CONTENT": lines.join("\n") + "\n"
+        });
+        monitorsWriteProc.command = [
+            "python3", "-c",
+            "import os, pathlib; p = pathlib.Path(os.environ['NOVA_MON_PATH']); p.parent.mkdir(parents=True, exist_ok=True); p.write_text(os.environ['NOVA_MON_CONTENT'], encoding='utf-8')"
+        ];
+        monitorsWriteProc.running = true;
+    }
+
+    function resetMonitorLayout() {
+        if (monitorsWriteProc.running) return;
+        root._monitorsWriteRemoving = true;
+        monitorsWriteProc.environment = ({});
+        monitorsWriteProc.command = ["rm", "-f", root.monitorsLuaPath];
+        monitorsWriteProc.running = true;
     }
 
     Timer {

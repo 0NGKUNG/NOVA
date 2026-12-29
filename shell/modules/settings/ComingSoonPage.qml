@@ -29,11 +29,6 @@ Flickable {
     }
 
     readonly property var plannedItems: {
-        if (root.pageId === "system") return [
-            { title: "Displays & Monitors", detail: "Resolution, refresh rate, scale, layout, and projector presets." },
-            { title: "Sound & Audio",       detail: "Default speaker/mic picker and echo-cancel routing." },
-            { title: "Network & Power",     detail: "Wi-Fi networks, Bluetooth pairing, and idle controls." }
-        ];
         if (root.pageId === "agents") return [
             { title: "Models & Policies",   detail: "Default model, effort level, and permission presets." },
             { title: "Accounts & Quotas",   detail: "AGY, Codex, and Claude accounts with usage monitoring." },

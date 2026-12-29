@@ -479,6 +479,7 @@ FloatingWindow {
                     sourceComponent: {
                         if (IslandState.settingsPage === "api") return apiPageComp;
                         if (IslandState.settingsPage === "voice") return voicePageComp;
+                        if (IslandState.settingsPage === "system") return systemPageComp;
                         return comingSoonComp;
                     }
                 }
@@ -494,6 +495,11 @@ FloatingWindow {
     Component {
         id: voicePageComp
         VoiceVisionPage {}
+    }
+
+    Component {
+        id: systemPageComp
+        SystemHardwarePage {}
     }
 
     Component {
