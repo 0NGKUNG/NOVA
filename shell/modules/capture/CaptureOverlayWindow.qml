@@ -154,22 +154,20 @@ PanelWindow {
                 border.width: 1
                 border.color: win.frameColor
 
-                // Even integer rounded corner handles with dark outer rim for bright backgrounds
-                Rectangle { width: 8; height: 8; radius: 4; x: -4; y: -4; color: win.handleColor; border.width: 1; border.color: Theme.alpha(Theme.glassPanel, 0.72) }
-                Rectangle { width: 8; height: 8; radius: 4; x: parent.width - 4; y: -4; color: win.handleColor; border.width: 1; border.color: Theme.alpha(Theme.glassPanel, 0.72) }
-                Rectangle { width: 8; height: 8; radius: 4; x: -4; y: parent.height - 4; color: win.handleColor; border.width: 1; border.color: Theme.alpha(Theme.glassPanel, 0.72) }
-                Rectangle { width: 8; height: 8; radius: 4; x: parent.width - 4; y: parent.height - 4; color: win.handleColor; border.width: 1; border.color: Theme.alpha(Theme.glassPanel, 0.72) }
+                // Even integer rounded corner handles (pure borderless dots)
+                Rectangle { width: 8; height: 8; radius: 4; x: -4; y: -4; color: Theme.alpha(Theme.textPrimary, 0.92) }
+                Rectangle { width: 8; height: 8; radius: 4; x: parent.width - 4; y: -4; color: Theme.alpha(Theme.textPrimary, 0.92) }
+                Rectangle { width: 8; height: 8; radius: 4; x: -4; y: parent.height - 4; color: Theme.alpha(Theme.textPrimary, 0.92) }
+                Rectangle { width: 8; height: 8; radius: 4; x: parent.width - 4; y: parent.height - 4; color: Theme.alpha(Theme.textPrimary, 0.92) }
 
-                // Dimension badge (flipped inside if selection touches top edge)
+                // Dimension badge (borderless tonal pill, flipped inside if selection touches top edge)
                 Rectangle {
                     x: 0
-                    y: parent.y >= 28 ? -24 : 6
-                    height: 20
-                    width: dimTxt.implicitWidth + 12
+                    y: parent.y >= 28 ? -26 : 6
+                    height: 22
+                    width: dimTxt.implicitWidth + 14
                     radius: Theme.radiusSm
-                    color: Theme.alpha(Theme.glassPanel, 0.88)
-                    border.width: 1
-                    border.color: Theme.alpha(Theme.textPrimary, 0.12)
+                    color: Theme.alpha(Theme.glassPanel, 0.90)
 
                     Text {
                         id: dimTxt
@@ -186,6 +184,7 @@ PanelWindow {
 
         // ---- Window Mode: soft rounded hover highlight + click to capture window ----
         Item {
+            id: winModeLayer
             anchors.fill: parent
             opacity: CaptureService.target === "window" ? 1.0 : 0.0
             visible: opacity > 0.01
@@ -195,7 +194,7 @@ PanelWindow {
             Connections {
                 target: CaptureService
                 function onHoveredWindowChanged() {
-                    if (!CaptureService.hoveredWindow) parent._hadHover = false;
+                    if (!CaptureService.hoveredWindow) winModeLayer._hadHover = false;
                 }
             }
 
@@ -219,32 +218,30 @@ PanelWindow {
                 border.color: win.frameColor
 
                 onHwChanged: {
-                    if (hw && !parent._hadHover) {
-                        parent._hadHover = true;
+                    if (hw && !winModeLayer._hadHover) {
+                        winModeLayer._hadHover = true;
                     }
                 }
 
                 Behavior on opacity { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
-                Behavior on x { enabled: winHighlight.opacity > 0.5 && winHighlight.parent._hadHover; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
-                Behavior on y { enabled: winHighlight.opacity > 0.5 && winHighlight.parent._hadHover; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
-                Behavior on width { enabled: winHighlight.opacity > 0.5 && winHighlight.parent._hadHover; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
-                Behavior on height { enabled: winHighlight.opacity > 0.5 && winHighlight.parent._hadHover; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                Behavior on x { enabled: winHighlight.opacity > 0.5 && winModeLayer._hadHover; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                Behavior on y { enabled: winHighlight.opacity > 0.5 && winModeLayer._hadHover; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                Behavior on width { enabled: winHighlight.opacity > 0.5 && winModeLayer._hadHover; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                Behavior on height { enabled: winHighlight.opacity > 0.5 && winModeLayer._hadHover; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
                 Rectangle {
                     anchors.left: parent.left
                     anchors.top: parent.top
                     anchors.margins: 10
-                    height: 22
-                    width: Math.min(parent.width - 20, winBadgeTxt.implicitWidth + 14)
+                    height: 24
+                    width: Math.min(parent.width - 20, winBadgeTxt.implicitWidth + 16)
                     radius: Theme.radiusSm
-                    color: Theme.alpha(Theme.glassPanel, 0.88)
-                    border.width: 1
-                    border.color: Theme.alpha(Theme.textPrimary, 0.12)
+                    color: Theme.alpha(Theme.glassPanel, 0.90)
 
                     Text {
                         id: winBadgeTxt
                         anchors.centerIn: parent
-                        text: parent.parent.hw ? String(parent.parent.hw.title || parent.parent.hw.appClass || "Window") : ""
+                        text: winHighlight.hw ? String(winHighlight.hw.title || winHighlight.hw.appClass || "Window") : ""
                         color: Theme.textPrimary
                         font.family: Theme.fontUI
                         font.pixelSize: 11
@@ -272,31 +269,90 @@ PanelWindow {
             }
         }
 
-        // Subtle bottom-edge hint pill (keeps center of screen completely unobstructed)
+        // Context-aware borderless bottom keycap dock (fades out while actively dragging)
         Rectangle {
-            readonly property bool shown: (CaptureService.target === "region" && !win.hasSel) || CaptureService.target === "screen"
+            id: overlayDock
+            readonly property bool shown: win.dragMode === ""
+            readonly property var dockItems: {
+                const actionVerb = CaptureService.mode === "record" ? "Record" : "Capture";
+                if (CaptureService.target === "screen") {
+                    return [
+                        { key: "Click", label: actionVerb + " " + (CaptureService.monName || "screen") },
+                        { key: "1–3", label: "Mode" },
+                        { key: "Esc", label: "Cancel" }
+                    ];
+                }
+                if (CaptureService.target === "window") {
+                    return [
+                        { key: "Click", label: actionVerb + " window" },
+                        { key: "1–3", label: "Mode" },
+                        { key: "Esc", label: "Cancel" }
+                    ];
+                }
+                if (win.hasSel) {
+                    return [
+                        { key: "Enter", label: actionVerb },
+                        { key: "Double-click", label: "Confirm" },
+                        { key: "Esc", label: "Cancel" }
+                    ];
+                }
+                return [
+                    { key: "Drag", label: "Select" },
+                    { key: "Enter", label: "Screen" },
+                    { key: "Esc", label: "Cancel" }
+                ];
+            }
+
             opacity: shown ? 1.0 : 0.0
             visible: opacity > 0.01
             Behavior on opacity { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 22
-            height: 24
-            width: bottomHintTxt.implicitWidth + 20
-            radius: Theme.radiusPill
-            color: Theme.alpha(Theme.glassPanel, 0.82)
-            border.width: 1
-            border.color: Theme.alpha(Theme.textPrimary, 0.08)
+            height: 30
+            width: overlayDockRow.implicitWidth + 20
+            radius: Theme.radiusMd
+            color: Theme.alpha(Theme.glassPanel, 0.90)
 
-            Text {
-                id: bottomHintTxt
+            Row {
+                id: overlayDockRow
                 anchors.centerIn: parent
-                text: CaptureService.target === "screen"
-                    ? ("Click anywhere to " + (CaptureService.mode === "record" ? "record " : "capture ") + (CaptureService.monName || "screen") + "  ·  Esc to cancel")
-                    : "Drag to select  ·  Enter for screen  ·  Esc"
-                color: Theme.textSubtle
-                font.family: Theme.fontUI
-                font.pixelSize: 11
+                spacing: 12
+
+                Repeater {
+                    model: overlayDock.dockItems
+                    delegate: Row {
+                        id: dockEntry
+                        required property var modelData
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 5
+
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: 18
+                            width: ovKeyTxt.implicitWidth + 10
+                            radius: Theme.radiusXs
+                            color: Theme.surfaceCard
+
+                            Text {
+                                id: ovKeyTxt
+                                anchors.centerIn: parent
+                                text: dockEntry.modelData.key
+                                color: Theme.textSecondary
+                                font.family: Theme.fontMono
+                                font.pixelSize: 10
+                            }
+                        }
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: dockEntry.modelData.label
+                            color: Theme.textSubtle
+                            font.family: Theme.fontUI
+                            font.pixelSize: 10
+                        }
+                    }
+                }
             }
         }
 

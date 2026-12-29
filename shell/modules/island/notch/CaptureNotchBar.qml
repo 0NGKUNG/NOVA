@@ -124,8 +124,6 @@ Item {
                     height: 24
                     radius: Theme.radiusSm
                     color: Theme.islandPillHover
-                    border.width: 1
-                    border.color: Theme.alpha(Theme.textPrimary, 0.08)
                     x: 3 + modeContainer.activeBtn.x
                     width: modeContainer.activeBtn.width
                     visible: width > 0
@@ -240,8 +238,6 @@ Item {
                     height: 24
                     radius: Theme.radiusSm
                     color: Theme.islandPillHover
-                    border.width: 1
-                    border.color: Theme.alpha(Theme.textPrimary, 0.08)
                     x: 3 + (tgtContainer.activeTargetItem ? tgtContainer.activeTargetItem.x : 0)
                     width: tgtContainer.activeTargetItem ? tgtContainer.activeTargetItem.width : 0
                     visible: width > 0
@@ -368,8 +364,6 @@ Item {
                                 color: CaptureService.recordAudioOut
                                     ? Theme.islandPillHover
                                     : (sysAudMa.containsMouse ? Theme.glassPillHover : "transparent")
-                                border.width: CaptureService.recordAudioOut ? 1 : 0
-                                border.color: Theme.alpha(Theme.textPrimary, 0.08)
                                 scale: sysAudMa.pressed ? 0.94 : 1.0
                                 Behavior on color { ColorAnimation { duration: 110 } }
                                 Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
@@ -396,8 +390,6 @@ Item {
                                 color: CaptureService.recordAudioMic
                                     ? Theme.islandPillHover
                                     : (micAudMa.containsMouse ? Theme.glassPillHover : "transparent")
-                                border.width: CaptureService.recordAudioMic ? 1 : 0
-                                border.color: Theme.alpha(Theme.textPrimary, 0.08)
                                 scale: micAudMa.pressed ? 0.94 : 1.0
                                 Behavior on color { ColorAnimation { duration: 110 } }
                                 Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
@@ -491,10 +483,7 @@ Item {
                     color: cap.isRecord
                         ? (goMa.containsMouse ? Theme.dangerTintHover : Theme.dangerTint)
                         : (goMa.containsMouse ? Theme.textPrimary : Theme.alpha(Theme.textPrimary, 0.90))
-                    border.width: cap.isRecord ? 1 : 0
-                    border.color: Theme.alpha(Theme.red, 0.42)
                     Behavior on color { ColorAnimation { duration: 110 } }
-                    Behavior on border.color { ColorAnimation { duration: 110 } }
                     Behavior on opacity { NumberAnimation { duration: 100 } }
                     Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
 
@@ -689,8 +678,6 @@ Item {
                 Layout.preferredHeight: 42
                 radius: Theme.radiusSm
                 color: Theme.surfaceCard
-                border.width: 1
-                border.color: Theme.alpha(Theme.textPrimary, 0.14)
                 clip: true
 
                 Image {
@@ -760,8 +747,6 @@ Item {
                 Layout.preferredWidth: annRow.implicitWidth + 16
                 radius: Theme.radiusSm
                 color: annMa.containsMouse ? Theme.islandPill : Theme.surfaceCard
-                border.width: 1
-                border.color: Theme.hairline
                 scale: annMa.pressed ? 0.96 : 1.0
                 Behavior on color { ColorAnimation { duration: 110 } }
                 Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
@@ -802,8 +787,6 @@ Item {
                 Layout.preferredHeight: 28
                 radius: Theme.radiusSm
                 color: dirMa.containsMouse ? Theme.islandPill : Theme.surfaceCard
-                border.width: 1
-                border.color: Theme.hairline
                 scale: dirMa.pressed ? 0.96 : 1.0
                 Behavior on color { ColorAnimation { duration: 110 } }
                 Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }

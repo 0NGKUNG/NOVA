@@ -269,8 +269,6 @@ PanelWindow {
             width: Math.min(parent.width - 32, toolBarRow.implicitWidth + 20)
             radius: Theme.radiusLg
             color: Theme.alpha(Theme.glassPanel, 0.94)
-            border.width: 1
-            border.color: Theme.alpha(Theme.textPrimary, 0.10)
 
             Row {
                 id: toolBarRow
@@ -297,8 +295,6 @@ PanelWindow {
                         height: 24
                         radius: Theme.radiusSm
                         color: Theme.islandPillHover
-                        border.width: 1
-                        border.color: Theme.alpha(Theme.textPrimary, 0.08)
                         x: 3 + (toolGroup.activeItem ? toolGroup.activeItem.x : 0)
                         width: toolGroup.activeItem ? toolGroup.activeItem.width : 0
                         visible: width > 0
@@ -438,8 +434,6 @@ PanelWindow {
                         height: 24
                         radius: Theme.radiusSm
                         color: Theme.islandPillHover
-                        border.width: 1
-                        border.color: Theme.alpha(Theme.textPrimary, 0.08)
                         x: 3 + (sizeGroup.activeItem ? sizeGroup.activeItem.x : 0)
                         width: sizeGroup.activeItem ? sizeGroup.activeItem.width : 0
                         visible: width > 0
@@ -604,8 +598,6 @@ PanelWindow {
                         width: askBtnRow.implicitWidth + 18
                         radius: Theme.radiusMd
                         color: askBtnMa.containsMouse ? Theme.islandPill : Theme.surfaceCard
-                        border.width: 1
-                        border.color: Theme.hairline
                         scale: askBtnMa.pressed ? 0.96 : 1.0
                         Behavior on color { ColorAnimation { duration: 110 } }
                         Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
@@ -655,8 +647,6 @@ PanelWindow {
             width: tipTxt.implicitWidth + 16
             radius: Theme.radiusPill
             color: Theme.alpha(Theme.glassPanel, 0.88)
-            border.width: 1
-            border.color: Theme.alpha(Theme.textPrimary, 0.10)
             opacity: win.hoveredTip.length > 0 ? 1.0 : 0.0
             visible: opacity > 0.01
             Behavior on opacity { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
@@ -672,26 +662,15 @@ PanelWindow {
             }
         }
 
-        // Decorative outer matte + crisp 1px rim strictly OUTSIDE captureStage so exported PNG stays borderless
+        // Decorative borderless tonal matte strictly OUTSIDE captureStage so exported PNG stays clean
         Rectangle {
             id: stageMatte
-            x: captureStage.x - 5
-            y: captureStage.y - 5
-            width: captureStage.width + 10
-            height: captureStage.height + 10
+            x: captureStage.x - 6
+            y: captureStage.y - 6
+            width: captureStage.width + 12
+            height: captureStage.height + 12
             radius: Theme.radiusMd
-            color: Theme.alpha(Theme.glassPanel, 0.45)
-        }
-        Rectangle {
-            id: stageFrame
-            x: captureStage.x - 1
-            y: captureStage.y - 1
-            width: captureStage.width + 2
-            height: captureStage.height + 2
-            radius: Theme.radiusSm
-            color: "transparent"
-            border.width: 1
-            border.color: Theme.alpha(Theme.textPrimary, 0.14)
+            color: Theme.alpha(Theme.textPrimary, 0.05)
         }
 
         // ---- Centered Screenshot Canvas Stage ----
@@ -856,22 +835,30 @@ PanelWindow {
                 }
             }
 
-            // Inline Text Tool input
+            // Inline Text Tool input (borderless tonal box with left accent bar)
             Rectangle {
                 visible: win.typingText && !win.exporting
                 x: Math.max(4, Math.min(captureStage.width - width - 4, win.textNormX * captureStage.width - 4))
                 y: Math.max(4, Math.min(captureStage.height - height - 4, win.textNormY * captureStage.height - 4))
-                width: Math.max(120, Math.min(captureStage.width - 16, textEditor.contentWidth + 24))
+                width: Math.max(120, Math.min(captureStage.width - 16, textEditor.contentWidth + 28))
                 height: 30
                 radius: Theme.radiusSm
-                color: Theme.alpha(Theme.glassPanel, 0.84)
-                border.width: 1
-                border.color: Theme.alpha(win.activeColor, 0.75)
+                color: Theme.alpha(Theme.glassPanel, 0.92)
+
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 2
+                    height: 18
+                    radius: 1
+                    color: win.activeColor
+                }
 
                 TextInput {
                     id: textEditor
                     anchors.fill: parent
-                    anchors.leftMargin: 8
+                    anchors.leftMargin: 13
                     anchors.rightMargin: 8
                     verticalAlignment: TextInput.AlignVCenter
                     color: win.activeColor
@@ -959,47 +946,106 @@ PanelWindow {
             }
         }
 
-        // Subtle bottom-edge status pill (active tool, dimensions, shortcuts)
+        // Borderless floating bottom keycap dock (active tool + dims + shortcut keycaps)
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 16
-            height: 24
-            width: annHintRow.implicitWidth + 20
-            radius: Theme.radiusPill
-            color: Theme.alpha(Theme.glassPanel, 0.78)
-            border.width: 1
-            border.color: Theme.alpha(Theme.textPrimary, 0.08)
+            height: 30
+            width: annDockRow.implicitWidth + 22
+            radius: Theme.radiusMd
+            color: Theme.alpha(Theme.glassPanel, 0.90)
 
             Row {
-                id: annHintRow
+                id: annDockRow
                 anchors.centerIn: parent
-                spacing: 8
+                spacing: 10
 
+                // Active tool cluster
+                Row {
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 6
+
+                    Rectangle {
+                        visible: win.tool !== "blur"
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 6
+                        height: 6
+                        radius: 3
+                        color: win.activeColor
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: win.toolLabel(win.tool)
+                        color: Theme.textPrimary
+                        font.family: Theme.fontUI
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Math.round(win.srcW) + "×" + Math.round(win.srcH)
+                        color: Theme.textSubtle
+                        font.family: Theme.fontMono
+                        font.pixelSize: 10
+                    }
+                }
+
+                // Hairline separator
                 Rectangle {
-                    visible: win.tool !== "blur"
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 6
-                    height: 6
-                    radius: 3
-                    color: win.activeColor
+                    width: 1
+                    height: 12
+                    color: Theme.alpha(Theme.textPrimary, 0.12)
                 }
 
-                Text {
+                // Shortcut keycap pairs
+                Row {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: win.toolLabel(win.tool)
-                    color: Theme.textPrimary
-                    font.family: Theme.fontUI
-                    font.pixelSize: 10
-                    font.weight: Font.DemiBold
-                }
+                    spacing: 10
 
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "·  " + Math.round(win.srcW) + "×" + Math.round(win.srcH) + "  ·  1–6 tools · [ ] size · Ctrl+Z · Ctrl+S · Esc"
-                    color: Theme.textSubtle
-                    font.family: Theme.fontUI
-                    font.pixelSize: 10
+                    Repeater {
+                        model: [
+                            { key: "1–6",    label: "Tools" },
+                            { key: "[ ]",    label: "Size" },
+                            { key: "Ctrl+Z", label: "Undo" },
+                            { key: "Ctrl+S", label: "Save" },
+                            { key: "Esc",    label: "Close" }
+                        ]
+                        delegate: Row {
+                            id: annKeyEntry
+                            required property var modelData
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 5
+
+                            Rectangle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                height: 18
+                                width: annKeyTxt.implicitWidth + 10
+                                radius: Theme.radiusXs
+                                color: Theme.surfaceCard
+
+                                Text {
+                                    id: annKeyTxt
+                                    anchors.centerIn: parent
+                                    text: annKeyEntry.modelData.key
+                                    color: Theme.textSecondary
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 10
+                                }
+                            }
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: annKeyEntry.modelData.label
+                                color: Theme.textSubtle
+                                font.family: Theme.fontUI
+                                font.pixelSize: 10
+                            }
+                        }
+                    }
                 }
             }
         }
