@@ -3,12 +3,12 @@ import QtQuick.Layouts
 import "../../config"
 import "../../services"
 
-// API & Providers page: Ordered multi-key Gemini failover pool + other provider keys.
+// API & Providers page: summary strip, multi-key Gemini failover pool, and other chat providers.
 Flickable {
     id: page
 
     contentWidth: width
-    contentHeight: col.implicitHeight + 36
+    contentHeight: col.implicitHeight + 48
     clip: true
     boundsBehavior: Flickable.StopAtBounds
 
@@ -22,6 +22,15 @@ Flickable {
     property string toastText: ""
     property bool toastError: false
     property bool loading: false
+
+    readonly property int readyCount: {
+        let n = 0;
+        for (let i = 0; i < page.poolKeys.length; i++) {
+            const k = page.poolKeys[i];
+            if (k && k.enabled && Number(k.cooldownRemainingSec || 0) <= 0) n += 1;
+        }
+        return n;
+    }
 
     readonly property var otherProviders: [
         { id: "openai",     label: "OpenAI" },
@@ -79,15 +88,15 @@ Flickable {
         DaemonClient.apiRequest("POST", "/api/settings/gemini-pool", { action: "test", id: id }, res => {
             const upd = Object.assign({}, page.testResults);
             if (res && res.ok) {
-                upd[id] = { testing: false, ok: true, text: "OK · " + (res.latencyMs || 0) + " ms" };
+                upd[id] = { testing: false, ok: true, text: "✓ " + (res.latencyMs || 0) + " ms" };
             } else {
-                upd[id] = { testing: false, ok: false, text: (res && res.error) ? String(res.error).slice(0, 42) : "Failed" };
+                upd[id] = { testing: false, ok: false, text: "✗ " + ((res && res.error) ? String(res.error).slice(0, 40) : "Failed") };
                 page.refreshPool();
             }
             page.testResults = upd;
         }, err => {
             const upd = Object.assign({}, page.testResults);
-            upd[id] = { testing: false, ok: false, text: String(err || "Error").slice(0, 42) };
+            upd[id] = { testing: false, ok: false, text: "✗ " + String(err || "Error").slice(0, 40) };
             page.testResults = upd;
         });
     }
@@ -104,516 +113,485 @@ Flickable {
     function fmtCooldown(sec) {
         const s = Number(sec || 0);
         if (s <= 0) return "";
-        const m = Math.ceil(s / 60);
-        return "Cooldown " + m + "m";
+        return "Cooldown " + Math.ceil(s / 60) + "m";
     }
 
     Component.onCompleted: page.refreshPool()
 
     ColumnLayout {
         id: col
-        x: 24
-        y: 18
-        width: page.width - 48
-        spacing: 16
+        width: Math.min(page.width - 56, 720)
+        x: Math.round((page.width - width) / 2)
+        y: 24
+        spacing: 18
 
         // Toast banner
         Rectangle {
             visible: page.toastText.length > 0
             Layout.fillWidth: true
-            Layout.preferredHeight: 32
-            radius: Theme.radiusSm
+            Layout.preferredHeight: 36
+            radius: 10
             color: page.toastError ? Theme.surfaceErrorBg : Theme.surfaceNoticeBg
             border.width: 1
             border.color: page.toastError ? Theme.alpha(Theme.red, 0.35) : Theme.alpha(Theme.accent, 0.35)
 
             Text {
                 anchors.left: parent.left
-                anchors.leftMargin: 12
+                anchors.leftMargin: 14
                 anchors.verticalCenter: parent.verticalCenter
                 text: page.toastText
                 color: page.toastError ? Theme.red : Theme.accent
                 font.family: Theme.fontUI
-                font.pixelSize: 11
+                font.pixelSize: 12
                 font.weight: Font.Medium
             }
         }
 
-        // Card 1: Gemini Failover Pool
-        Rectangle {
+        // Top 3-pill Summary Strip
+        RowLayout {
             Layout.fillWidth: true
-            implicitHeight: poolCol.implicitHeight + 32
-            radius: Theme.radiusMd
-            color: Theme.surfaceCard
-            border.width: 1
-            border.color: Theme.surfaceBorderSubtle
+            spacing: 10
 
-            ColumnLayout {
-                id: poolCol
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: 16
-                spacing: 12
+            Repeater {
+                model: [
+                    { dot: Theme.green, label: "Ready Keys",     value: page.readyCount + " / " + page.poolKeys.length },
+                    { dot: Theme.cyan,  label: "Failover Policy", value: "Priority Order" },
+                    { dot: Theme.peach, label: "Quota Cooldown",  value: "15 min auto-skip" }
+                ]
 
-                RowLayout {
+                delegate: Rectangle {
+                    required property var modelData
                     Layout.fillWidth: true
-                    spacing: 8
+                    implicitHeight: 54
+                    radius: 12
+                    color: Theme.surfaceCard
+                    border.width: 1
+                    border.color: Theme.alpha(Theme.textPrimary, 0.06)
 
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 2
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 14
+                        anchors.rightMargin: 14
+                        spacing: 10
 
-                        Text {
-                            text: "Gemini API Failover Pool"
-                            color: Theme.textPrimary
-                            font.family: Theme.fontUI
-                            font.pixelSize: 14
-                            font.weight: Font.DemiBold
+                        Rectangle {
+                            width: 8
+                            height: 8
+                            radius: 4
+                            color: modelData.dot
                         }
-                        Text {
-                            text: "Ordered priority across Live Voice, Chat, Memory & Transcribe. 429 quota hits auto-cooldown for 15m."
-                            color: Theme.textMuted
-                            font.family: Theme.fontUI
-                            font.pixelSize: 11
-                            wrapMode: Text.Wrap
+
+                        ColumnLayout {
+                            spacing: 1
+                            Text {
+                                text: modelData.label
+                                color: Theme.textMuted
+                                font.family: Theme.fontUI
+                                font.pixelSize: 10
+                                font.weight: Font.Medium
+                            }
+                            Text {
+                                text: modelData.value
+                                color: Theme.textPrimary
+                                font.family: Theme.fontUI
+                                font.pixelSize: 12
+                                font.weight: Font.DemiBold
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+                    }
+                }
+            }
+        }
+
+        // Card 1: Gemini Failover Pool
+        SettingsCard {
+            title: "Gemini API Failover Pool"
+            subtitle: "Tried in priority order across Live Voice, Chat, Memory & Transcribe. Keys hitting 429 quota cool down automatically."
+
+            headerRight: [
+                SettingsButton {
+                    text: "Reset Cooldowns"
+                    compact: true
+                    onClicked: page.mutatePool({ action: "reset_cooldowns" }, "Cooldowns reset")
+                },
+                SettingsButton {
+                    icon: "󰑓"
+                    compact: true
+                    onClicked: page.refreshPool()
+                }
+            ]
+
+            // Empty state
+            Text {
+                visible: page.poolKeys.length === 0 && !page.loading
+                Layout.topMargin: 4
+                Layout.bottomMargin: 4
+                text: "No Gemini API keys in pool yet. Add a Free or Paid key below."
+                color: Theme.textMuted
+                font.family: Theme.fontUI
+                font.pixelSize: 12
+            }
+
+            // Key rows
+            Repeater {
+                model: page.poolKeys
+
+                delegate: Rectangle {
+                    id: keyRow
+                    required property var modelData
+                    required property int index
+                    readonly property var tr: page.testResults[modelData.id] || null
+                    readonly property bool cooled: Number(modelData.cooldownRemainingSec || 0) > 0
+
+                    Layout.fillWidth: true
+                    implicitHeight: 62
+                    radius: 11
+                    color: rowHover.hovered ? Theme.surfaceSubtleCard : Theme.surfaceRecessed
+                    border.width: 1
+                    border.color: Theme.alpha(Theme.textPrimary, rowHover.hovered ? 0.10 : 0.05)
+                    opacity: modelData.enabled ? 1.0 : 0.58
+                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                    HoverHandler { id: rowHover }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        spacing: 10
+
+                        // Circular priority badge
+                        Rectangle {
+                            width: 24
+                            height: 24
+                            radius: 12
+                            color: keyRow.modelData.enabled
+                                ? Theme.alpha(Theme.accent, 0.16)
+                                : Theme.surfaceChip
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: String(keyRow.index + 1)
+                                color: keyRow.modelData.enabled ? Theme.accent : Theme.textMuted
+                                font.family: Theme.fontMono
+                                font.pixelSize: 11
+                                font.weight: Font.Bold
+                            }
+                        }
+
+                        // 2-line info stack
+                        ColumnLayout {
                             Layout.fillWidth: true
-                        }
-                    }
+                            spacing: 3
 
-                    Rectangle {
-                        implicitWidth: resetTxt.implicitWidth + 18
-                        implicitHeight: 28
-                        radius: Theme.radiusSm
-                        color: resetMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceChip
-
-                        Text {
-                            id: resetTxt
-                            anchors.centerIn: parent
-                            text: "Reset Cooldowns"
-                            color: Theme.textSecondary
-                            font.family: Theme.fontUI
-                            font.pixelSize: 11
-                            font.weight: Font.Medium
-                        }
-
-                        MouseArea {
-                            id: resetMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: page.mutatePool({ action: "reset_cooldowns" }, "Cooldowns reset")
-                        }
-                    }
-
-                    Rectangle {
-                        width: 28
-                        height: 28
-                        radius: Theme.radiusSm
-                        color: refMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceChip
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: "󰑓"
-                            color: Theme.textSecondary
-                            font.family: Theme.fontIcon
-                            font.pixelSize: 13
-                        }
-
-                        MouseArea {
-                            id: refMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: page.refreshPool()
-                        }
-                    }
-                }
-
-                // Empty state
-                Text {
-                    visible: page.poolKeys.length === 0 && !page.loading
-                    text: "No Gemini API keys in pool yet. Add a Free or Paid key below."
-                    color: Theme.textMuted
-                    font.family: Theme.fontUI
-                    font.pixelSize: 12
-                }
-
-                // Key rows
-                Repeater {
-                    model: page.poolKeys
-
-                    delegate: Rectangle {
-                        id: keyRow
-                        required property var modelData
-                        required property int index
-                        readonly property var tr: page.testResults[modelData.id] || null
-                        readonly property bool cooled: Number(modelData.cooldownRemainingSec || 0) > 0
-
-                        Layout.fillWidth: true
-                        implicitHeight: 48
-                        radius: Theme.radiusSm
-                        color: Theme.surfaceRecessed
-                        border.width: 1
-                        border.color: Theme.surfaceBorderSubtle
-                        opacity: modelData.enabled ? 1.0 : 0.55
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 10
-                            spacing: 8
-
-                            // Priority badge
-                            Rectangle {
-                                width: 24
-                                height: 22
-                                radius: Theme.radiusXs
-                                color: Theme.surfaceChip
+                            RowLayout {
+                                spacing: 6
 
                                 Text {
-                                    anchors.centerIn: parent
-                                    text: "#" + (keyRow.index + 1)
-                                    color: Theme.textSecondary
-                                    font.family: Theme.fontMono
-                                    font.pixelSize: 10
-                                    font.weight: Font.Bold
+                                    text: keyRow.modelData.label
+                                    color: Theme.textPrimary
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
                                 }
-                            }
 
-                            // Label + masked key
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 1
+                                Rectangle {
+                                    implicitWidth: tierLbl.implicitWidth + 10
+                                    implicitHeight: 16
+                                    radius: 8
+                                    color: keyRow.modelData.tier === "paid"
+                                        ? Theme.alpha(Theme.yellow, 0.18)
+                                        : Theme.alpha(Theme.cyan, 0.18)
 
-                                RowLayout {
-                                    spacing: 6
                                     Text {
-                                        text: keyRow.modelData.label
-                                        color: Theme.textPrimary
+                                        id: tierLbl
+                                        anchors.centerIn: parent
+                                        text: keyRow.modelData.tier === "paid" ? "Paid" : "Free"
+                                        color: keyRow.modelData.tier === "paid" ? Theme.yellow : Theme.cyan
                                         font.family: Theme.fontUI
-                                        font.pixelSize: 12
-                                        font.weight: Font.DemiBold
+                                        font.pixelSize: 9
+                                        font.weight: Font.Bold
                                     }
-                                    Rectangle {
-                                        implicitWidth: tierLbl.implicitWidth + 10
-                                        implicitHeight: 16
-                                        radius: 4
-                                        color: keyRow.modelData.tier === "paid"
-                                            ? Theme.alpha(Theme.yellow, 0.20)
-                                            : Theme.alpha(Theme.cyan, 0.20)
+                                }
+
+                                // Status dot pill
+                                Rectangle {
+                                    implicitWidth: stRow.implicitWidth + 12
+                                    implicitHeight: 16
+                                    radius: 8
+                                    color: !keyRow.modelData.enabled
+                                        ? Theme.surfaceChip
+                                        : (keyRow.cooled ? Theme.alpha(Theme.peach, 0.20) : Theme.alpha(Theme.green, 0.16))
+
+                                    Row {
+                                        id: stRow
+                                        anchors.centerIn: parent
+                                        spacing: 4
+
+                                        Rectangle {
+                                            width: 5
+                                            height: 5
+                                            radius: 2.5
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            color: !keyRow.modelData.enabled
+                                                ? Theme.textMuted
+                                                : (keyRow.cooled ? Theme.peach : Theme.green)
+                                        }
 
                                         Text {
-                                            id: tierLbl
-                                            anchors.centerIn: parent
-                                            text: keyRow.modelData.tier === "paid" ? "Paid" : "Free"
-                                            color: keyRow.modelData.tier === "paid" ? Theme.yellow : Theme.cyan
+                                            text: !keyRow.modelData.enabled
+                                                ? "Disabled"
+                                                : (keyRow.cooled ? page.fmtCooldown(keyRow.modelData.cooldownRemainingSec) : "Ready")
+                                            color: !keyRow.modelData.enabled
+                                                ? Theme.textMuted
+                                                : (keyRow.cooled ? Theme.peach : Theme.green)
                                             font.family: Theme.fontUI
                                             font.pixelSize: 9
-                                            font.weight: Font.Bold
+                                            font.weight: Font.DemiBold
                                         }
                                     }
                                 }
-
-                                RowLayout {
-                                    spacing: 8
-                                    Text {
-                                        text: keyRow.modelData.masked
-                                        color: Theme.textMuted
-                                        font.family: Theme.fontMono
-                                        font.pixelSize: 10
-                                    }
-                                    Text {
-                                        visible: keyRow.tr !== null
-                                        text: keyRow.tr ? keyRow.tr.text : ""
-                                        color: (keyRow.tr && keyRow.tr.ok) ? Theme.green : ((keyRow.tr && keyRow.tr.testing) ? Theme.textMuted : Theme.red)
-                                        font.family: Theme.fontUI
-                                        font.pixelSize: 10
-                                        font.weight: Font.Medium
-                                    }
-                                }
                             }
 
-                            // Status pill
-                            Rectangle {
-                                implicitWidth: stTxt.implicitWidth + 12
-                                implicitHeight: 20
-                                radius: 10
-                                color: !keyRow.modelData.enabled
-                                    ? Theme.surfaceChip
-                                    : (keyRow.cooled ? Theme.alpha(Theme.peach, 0.22) : Theme.alpha(Theme.green, 0.18))
-
+                            RowLayout {
+                                spacing: 10
                                 Text {
-                                    id: stTxt
-                                    anchors.centerIn: parent
-                                    text: !keyRow.modelData.enabled
-                                        ? "Disabled"
-                                        : (keyRow.cooled ? page.fmtCooldown(keyRow.modelData.cooldownRemainingSec) : "Ready")
-                                    color: !keyRow.modelData.enabled
-                                        ? Theme.textMuted
-                                        : (keyRow.cooled ? Theme.peach : Theme.green)
-                                    font.family: Theme.fontUI
+                                    text: keyRow.modelData.masked
+                                    color: Theme.textMuted
+                                    font.family: Theme.fontMono
                                     font.pixelSize: 10
-                                    font.weight: Font.DemiBold
                                 }
-                            }
-
-                            // Test
-                            Rectangle {
-                                implicitWidth: testTxt.implicitWidth + 14
-                                height: 24
-                                radius: Theme.radiusXs
-                                color: testMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceChip
-
                                 Text {
-                                    id: testTxt
-                                    anchors.centerIn: parent
-                                    text: "Test"
-                                    color: Theme.textPrimary
-                                    font.family: Theme.fontUI
+                                    visible: keyRow.tr !== null
+                                    text: keyRow.tr ? keyRow.tr.text : ""
+                                    color: (keyRow.tr && keyRow.tr.ok)
+                                        ? Theme.green
+                                        : ((keyRow.tr && keyRow.tr.testing) ? Theme.textMuted : Theme.red)
+                                    font.family: Theme.fontMono
                                     font.pixelSize: 10
                                     font.weight: Font.Medium
                                 }
-
-                                MouseArea {
-                                    id: testMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: page.testKey(keyRow.modelData.id)
-                                }
                             }
+                        }
 
-                            // Reorder up/down
-                            Rectangle {
-                                width: 22
-                                height: 24
-                                radius: Theme.radiusXs
-                                color: upMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceChip
-                                opacity: keyRow.index > 0 ? 1.0 : 0.35
+                        // Actions
+                        SettingsButton {
+                            text: "Test"
+                            compact: true
+                            onClicked: page.testKey(keyRow.modelData.id)
+                        }
 
-                                Text { anchors.centerIn: parent; text: "↑"; color: Theme.textSecondary; font.pixelSize: 11 }
-                                MouseArea {
-                                    id: upMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    enabled: keyRow.index > 0
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: page.mutatePool({ action: "move", id: keyRow.modelData.id, delta: -1 }, "")
-                                }
+                        Row {
+                            spacing: 3
+                            SettingsButton {
+                                text: "↑"
+                                compact: true
+                                enabled: keyRow.index > 0
+                                onClicked: page.mutatePool({ action: "move", id: keyRow.modelData.id, delta: -1 }, "")
                             }
-
-                            Rectangle {
-                                width: 22
-                                height: 24
-                                radius: Theme.radiusXs
-                                color: dnMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceChip
-                                opacity: keyRow.index + 1 < page.poolKeys.length ? 1.0 : 0.35
-
-                                Text { anchors.centerIn: parent; text: "↓"; color: Theme.textSecondary; font.pixelSize: 11 }
-                                MouseArea {
-                                    id: dnMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    enabled: keyRow.index + 1 < page.poolKeys.length
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: page.mutatePool({ action: "move", id: keyRow.modelData.id, delta: 1 }, "")
-                                }
+                            SettingsButton {
+                                text: "↓"
+                                compact: true
+                                enabled: keyRow.index + 1 < page.poolKeys.length
+                                onClicked: page.mutatePool({ action: "move", id: keyRow.modelData.id, delta: 1 }, "")
                             }
+                        }
 
-                            // Enable/disable toggle
-                            Rectangle {
-                                implicitWidth: enTxt.implicitWidth + 12
-                                height: 24
-                                radius: Theme.radiusXs
-                                color: enMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceChip
+                        SettingsToggle {
+                            checked: !!keyRow.modelData.enabled
+                            accentColor: Theme.accent
+                            onToggled: page.mutatePool({
+                                action: "update",
+                                id: keyRow.modelData.id,
+                                enabled: !keyRow.modelData.enabled
+                            }, "")
+                        }
 
-                                Text {
-                                    id: enTxt
-                                    anchors.centerIn: parent
-                                    text: keyRow.modelData.enabled ? "On" : "Off"
-                                    color: keyRow.modelData.enabled ? Theme.accent : Theme.textMuted
-                                    font.family: Theme.fontUI
-                                    font.pixelSize: 10
-                                    font.weight: Font.DemiBold
-                                }
-
-                                MouseArea {
-                                    id: enMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: page.mutatePool({
-                                        action: "update",
-                                        id: keyRow.modelData.id,
-                                        enabled: !keyRow.modelData.enabled
-                                    }, "")
-                                }
-                            }
-
-                            // Delete
-                            Rectangle {
-                                width: 24
-                                height: 24
-                                radius: Theme.radiusXs
-                                color: delMouse.containsMouse ? Theme.alpha(Theme.red, 0.25) : Theme.surfaceChip
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "×"
-                                    color: delMouse.containsMouse ? Theme.red : Theme.textMuted
-                                    font.pixelSize: 14
-                                }
-
-                                MouseArea {
-                                    id: delMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: page.mutatePool({ action: "delete", id: keyRow.modelData.id }, "Removed key")
-                                }
-                            }
+                        SettingsButton {
+                            text: "×"
+                            variant: "danger"
+                            compact: true
+                            onClicked: page.mutatePool({ action: "delete", id: keyRow.modelData.id }, "Removed key")
                         }
                     }
                 }
+            }
 
-                // Divider
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 1
-                    color: Theme.surfaceDivider
-                }
+            // Clean 2-row "Add Gemini Key" sub-card
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.topMargin: 2
+                implicitHeight: addCol.implicitHeight + 28
+                radius: 11
+                color: Theme.surfaceInset
+                border.width: 1
+                border.color: Theme.alpha(Theme.textPrimary, 0.06)
 
-                // Add key form
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
+                ColumnLayout {
+                    id: addCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 14
+                    spacing: 10
 
-                    Rectangle {
-                        Layout.preferredWidth: 140
-                        Layout.preferredHeight: 32
-                        radius: Theme.radiusSm
-                        color: Theme.surfaceInset
-                        border.width: 1
-                        border.color: lblIn.activeFocus ? Theme.alpha(Theme.accent, 0.55) : Theme.surfaceBorderSubtle
-
-                        TextInput {
-                            id: lblIn
-                            anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 8
-                            verticalAlignment: TextInput.AlignVCenter
-                            color: Theme.textPrimary
-                            font.family: Theme.fontUI
-                            font.pixelSize: 11
-                            clip: true
-                            text: page.newLabel
-                            onTextChanged: page.newLabel = text
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                visible: lblIn.text.length === 0
-                                text: "Label (e.g. Free #2)"
-                                color: Theme.textDim
-                                font.family: Theme.fontUI
-                                font.pixelSize: 11
-                            }
-                        }
+                    Text {
+                        text: "Add Gemini Key"
+                        color: Theme.textSecondary
+                        font.family: Theme.fontUI
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
                     }
 
-                    // Tier pill
-                    Rectangle {
-                        implicitWidth: 66
-                        Layout.preferredHeight: 32
-                        radius: Theme.radiusSm
-                        color: page.newTier === "paid"
-                            ? Theme.alpha(Theme.yellow, 0.20)
-                            : Theme.alpha(Theme.cyan, 0.20)
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: page.newTier === "paid" ? "Paid ▾" : "Free ▾"
-                            color: page.newTier === "paid" ? Theme.yellow : Theme.cyan
-                            font.family: Theme.fontUI
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: page.newTier = (page.newTier === "free" ? "paid" : "free")
-                        }
-                    }
-
-                    // Key input
-                    Rectangle {
+                    // Row 1: Label + Segmented Free/Paid selector
+                    RowLayout {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 32
-                        radius: Theme.radiusSm
-                        color: Theme.surfaceInset
-                        border.width: 1
-                        border.color: keyIn.activeFocus ? Theme.alpha(Theme.accent, 0.55) : Theme.surfaceBorderSubtle
+                        spacing: 10
 
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 8
-                            spacing: 6
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 34
+                            radius: 9
+                            color: Theme.surfaceRecessed
+                            border.width: 1
+                            border.color: lblIn.activeFocus
+                                ? Theme.alpha(Theme.accent, 0.55)
+                                : Theme.alpha(Theme.textPrimary, 0.06)
 
                             TextInput {
-                                id: keyIn
-                                Layout.fillWidth: true
+                                id: lblIn
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 10
+                                verticalAlignment: TextInput.AlignVCenter
                                 color: Theme.textPrimary
-                                font.family: Theme.fontMono
-                                font.pixelSize: 11
-                                echoMode: page.showNewKey ? TextInput.Normal : TextInput.Password
+                                font.family: Theme.fontUI
+                                font.pixelSize: 12
                                 clip: true
-                                text: page.newKey
-                                onTextChanged: page.newKey = text
+                                text: page.newLabel
+                                onTextChanged: page.newLabel = text
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    visible: keyIn.text.length === 0
-                                    text: "Paste AIza… Gemini API key"
+                                    visible: lblIn.text.length === 0
+                                    text: "Label (e.g. Personal Free #2)"
                                     color: Theme.textDim
                                     font.family: Theme.fontUI
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                 }
                             }
+                        }
 
-                            Text {
-                                text: page.showNewKey ? "󰈉" : "󰈈"
-                                color: Theme.textMuted
-                                font.family: Theme.fontIcon
-                                font.pixelSize: 13
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: page.showNewKey = !page.showNewKey
+                        // Segmented Free / Paid pills
+                        Rectangle {
+                            implicitWidth: 132
+                            Layout.preferredHeight: 34
+                            radius: 9
+                            color: Theme.surfaceRecessed
+                            border.width: 1
+                            border.color: Theme.alpha(Theme.textPrimary, 0.06)
+
+                            Row {
+                                anchors.fill: parent
+                                anchors.margins: 3
+                                spacing: 2
+
+                                Repeater {
+                                    model: [
+                                        { id: "free", label: "Free", col: Theme.cyan },
+                                        { id: "paid", label: "Paid", col: Theme.yellow }
+                                    ]
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        readonly property bool sel: page.newTier === modelData.id
+                                        width: 62
+                                        height: 28
+                                        radius: 7
+                                        color: sel ? Theme.alpha(modelData.col, 0.22) : "transparent"
+                                        Behavior on color { ColorAnimation { duration: 120 } }
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: modelData.label
+                                            color: parent.sel ? modelData.col : Theme.textMuted
+                                            font.family: Theme.fontUI
+                                            font.pixelSize: 11
+                                            font.weight: parent.sel ? Font.Bold : Font.Medium
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: page.newTier = modelData.id
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // Add button
-                    Rectangle {
-                        implicitWidth: 82
-                        Layout.preferredHeight: 32
-                        radius: Theme.radiusSm
-                        color: page.newKey.trim().length >= 8 ? Theme.accent : Theme.surfaceChip
+                    // Row 2: Masked API key input + Primary Add Key button
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
 
-                        Text {
-                            anchors.centerIn: parent
-                            text: "Add Key"
-                            color: page.newKey.trim().length >= 8 ? Theme.textOnAccent : Theme.textMuted
-                            font.family: Theme.fontUI
-                            font.pixelSize: 11
-                            font.weight: Font.Bold
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 34
+                            radius: 9
+                            color: Theme.surfaceRecessed
+                            border.width: 1
+                            border.color: keyIn.activeFocus
+                                ? Theme.alpha(Theme.accent, 0.55)
+                                : Theme.alpha(Theme.textPrimary, 0.06)
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 10
+                                spacing: 8
+
+                                TextInput {
+                                    id: keyIn
+                                    Layout.fillWidth: true
+                                    color: Theme.textPrimary
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 11
+                                    echoMode: page.showNewKey ? TextInput.Normal : TextInput.Password
+                                    clip: true
+                                    text: page.newKey
+                                    onTextChanged: page.newKey = text
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        visible: keyIn.text.length === 0
+                                        text: "Paste AIza… or AQ.… Gemini API key"
+                                        color: Theme.textDim
+                                        font.family: Theme.fontUI
+                                        font.pixelSize: 11
+                                    }
+                                }
+
+                                Text {
+                                    text: page.showNewKey ? "󰈉" : "󰈈"
+                                    color: eyeMouse.containsMouse ? Theme.textPrimary : Theme.textMuted
+                                    font.family: Theme.fontIcon
+                                    font.pixelSize: 14
+                                    MouseArea {
+                                        id: eyeMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: page.showNewKey = !page.showNewKey
+                                    }
+                                }
+                            }
                         }
 
-                        MouseArea {
-                            anchors.fill: parent
+                        SettingsButton {
+                            text: "+ Add Key"
+                            variant: "primary"
                             enabled: page.newKey.trim().length >= 8
-                            cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 page.mutatePool({
                                     action: "add",
@@ -631,73 +609,80 @@ Flickable {
         }
 
         // Card 2: Other Chat Providers
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: otherCol.implicitHeight + 32
-            radius: Theme.radiusMd
-            color: Theme.surfaceCard
-            border.width: 1
-            border.color: Theme.surfaceBorderSubtle
+        SettingsCard {
+            title: "Other Chat Providers"
+            subtitle: "Optional keys for Chat tab switching (keys stay masked and are never logged)."
 
-            ColumnLayout {
-                id: otherCol
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: 16
-                spacing: 10
+            Repeater {
+                model: page.otherProviders
 
-                Text {
-                    text: "Other Chat Providers"
-                    color: Theme.textPrimary
-                    font.family: Theme.fontUI
-                    font.pixelSize: 14
-                    font.weight: Font.DemiBold
-                }
+                delegate: ColumnLayout {
+                    id: provWrap
+                    required property var modelData
+                    required property int index
+                    readonly property bool isSet: !!(page.providersStatus.configured && page.providersStatus.configured[modelData.id])
+                    readonly property string maskedVal: (page.providersStatus.masked && page.providersStatus.masked[modelData.id])
+                        ? String(page.providersStatus.masked[modelData.id])
+                        : "Not set"
 
-                Repeater {
-                    model: page.otherProviders
+                    Layout.fillWidth: true
+                    spacing: 0
 
-                    delegate: RowLayout {
-                        id: provRow
-                        required property var modelData
-                        readonly property bool isSet: !!(page.providersStatus.configured && page.providersStatus.configured[modelData.id])
-                        readonly property string maskedVal: (page.providersStatus.masked && page.providersStatus.masked[modelData.id])
-                            ? String(page.providersStatus.masked[modelData.id])
-                            : "Not set"
-
+                    Rectangle {
+                        visible: provWrap.index > 0
                         Layout.fillWidth: true
-                        spacing: 10
+                        Layout.preferredHeight: 1
+                        color: Theme.hairline
+                    }
 
-                        Text {
-                            Layout.preferredWidth: 96
-                            text: provRow.modelData.label
-                            color: Theme.textPrimary
-                            font.family: Theme.fontUI
-                            font.pixelSize: 12
-                            font.weight: Font.Medium
-                        }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 48
+                        spacing: 12
 
-                        Text {
-                            Layout.preferredWidth: 110
-                            text: provRow.isSet ? provRow.maskedVal : "Not set"
-                            color: provRow.isSet ? Theme.green : Theme.textDim
-                            font.family: Theme.fontMono
-                            font.pixelSize: 10
+                        ColumnLayout {
+                            Layout.preferredWidth: 148
+                            spacing: 2
+
+                            Text {
+                                text: provWrap.modelData.label
+                                color: Theme.textPrimary
+                                font.family: Theme.fontUI
+                                font.pixelSize: 12
+                                font.weight: Font.DemiBold
+                            }
+
+                            RowLayout {
+                                spacing: 5
+                                Rectangle {
+                                    width: 6
+                                    height: 6
+                                    radius: 3
+                                    color: provWrap.isSet ? Theme.green : Theme.textDim
+                                }
+                                Text {
+                                    text: provWrap.isSet ? provWrap.maskedVal : "Not configured"
+                                    color: provWrap.isSet ? Theme.green : Theme.textDim
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 10
+                                }
+                            }
                         }
 
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 30
-                            radius: Theme.radiusSm
+                            Layout.preferredHeight: 32
+                            radius: 8
                             color: Theme.surfaceInset
                             border.width: 1
-                            border.color: provInput.activeFocus ? Theme.alpha(Theme.accent, 0.55) : Theme.surfaceBorderSubtle
+                            border.color: provInput.activeFocus
+                                ? Theme.alpha(Theme.accent, 0.55)
+                                : Theme.alpha(Theme.textPrimary, 0.06)
 
                             TextInput {
                                 id: provInput
                                 anchors.fill: parent
-                                anchors.leftMargin: 10
+                                anchors.leftMargin: 11
                                 anchors.rightMargin: 8
                                 verticalAlignment: TextInput.AlignVCenter
                                 echoMode: TextInput.Password
@@ -717,54 +702,23 @@ Flickable {
                             }
                         }
 
-                        Rectangle {
-                            implicitWidth: 56
-                            Layout.preferredHeight: 30
-                            radius: Theme.radiusSm
-                            color: provInput.text.trim().length > 0 ? Theme.accent : Theme.surfaceChip
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: "Save"
-                                color: provInput.text.trim().length > 0 ? Theme.textOnAccent : Theme.textMuted
-                                font.family: Theme.fontUI
-                                font.pixelSize: 11
-                                font.weight: Font.Bold
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                enabled: provInput.text.trim().length > 0
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    page.saveOtherSecret(provRow.modelData.id, provInput.text.trim());
-                                    provInput.text = "";
-                                }
+                        SettingsButton {
+                            text: "Save"
+                            variant: "primary"
+                            compact: true
+                            enabled: provInput.text.trim().length > 0
+                            onClicked: {
+                                page.saveOtherSecret(provWrap.modelData.id, provInput.text.trim());
+                                provInput.text = "";
                             }
                         }
 
-                        Rectangle {
-                            visible: provRow.isSet
-                            implicitWidth: 52
-                            Layout.preferredHeight: 30
-                            radius: Theme.radiusSm
-                            color: clrMouse.containsMouse ? Theme.alpha(Theme.red, 0.22) : Theme.surfaceChip
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: "Clear"
-                                color: clrMouse.containsMouse ? Theme.red : Theme.textSecondary
-                                font.family: Theme.fontUI
-                                font.pixelSize: 11
-                            }
-
-                            MouseArea {
-                                id: clrMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: page.saveOtherSecret(provRow.modelData.id, "")
-                            }
+                        SettingsButton {
+                            visible: provWrap.isSet
+                            text: "Clear"
+                            variant: "danger"
+                            compact: true
+                            onClicked: page.saveOtherSecret(provWrap.modelData.id, "")
                         }
                     }
                 }

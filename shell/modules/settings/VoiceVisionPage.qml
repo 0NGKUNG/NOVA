@@ -3,12 +3,12 @@ import QtQuick.Layouts
 import "../../config"
 import "../../services"
 
-// Voice & Vision page: Wake Word tuning, Live Voice barge-in RMS/frames, Computer Use & AT-SPI.
+// Voice & Vision page: Wake Word tuning, Live Voice barge-in sliders, Computer Use & AT-SPI.
 Flickable {
     id: page
 
     contentWidth: width
-    contentHeight: col.implicitHeight + 36
+    contentHeight: col.implicitHeight + 48
     clip: true
     boundsBehavior: Flickable.StopAtBounds
 
@@ -25,6 +25,8 @@ Flickable {
     property var cuAudit: []
     property string toastText: ""
     property bool toastError: false
+
+    readonly property real cuRatio: page.cuMax > 0 ? Math.max(0, Math.min(1, page.cuRemaining / page.cuMax)) : 0
 
     Timer {
         id: toastTimer
@@ -90,576 +92,442 @@ Flickable {
 
     ColumnLayout {
         id: col
-        x: 24
-        y: 18
-        width: page.width - 48
-        spacing: 16
+        width: Math.min(page.width - 56, 720)
+        x: Math.round((page.width - width) / 2)
+        y: 24
+        spacing: 18
 
-        // Toast
+        // Toast banner
         Rectangle {
             visible: page.toastText.length > 0
             Layout.fillWidth: true
-            Layout.preferredHeight: 32
-            radius: Theme.radiusSm
+            Layout.preferredHeight: 36
+            radius: 10
             color: page.toastError ? Theme.surfaceErrorBg : Theme.surfaceNoticeBg
             border.width: 1
             border.color: page.toastError ? Theme.alpha(Theme.red, 0.35) : Theme.alpha(Theme.accent, 0.35)
 
             Text {
                 anchors.left: parent.left
-                anchors.leftMargin: 12
+                anchors.leftMargin: 14
                 anchors.verticalCenter: parent.verticalCenter
                 text: page.toastText
                 color: page.toastError ? Theme.red : Theme.accent
                 font.family: Theme.fontUI
-                font.pixelSize: 11
+                font.pixelSize: 12
                 font.weight: Font.Medium
             }
         }
 
-        // Card 1: Wake Word
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: wwCol.implicitHeight + 32
-            radius: Theme.radiusMd
-            color: Theme.surfaceCard
-            border.width: 1
-            border.color: Theme.surfaceBorderSubtle
+        // Card 1: Offline Wake Word
+        SettingsCard {
+            title: "Offline Wake Word"
+            subtitle: VoiceService.wakeWordError.length > 0
+                ? VoiceService.wakeWordError
+                : (VoiceService.wakeWordEnabled
+                    ? (VoiceService.wakeWordReady ? ("Listening locally · " + (VoiceService.wakeWordModel || "auto")) : "Starting PipeWire listener…")
+                    : "Off — zero mic usage and zero API calls while disabled.")
 
-            ColumnLayout {
-                id: wwCol
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: 16
-                spacing: 12
+            headerRight: [
+                Rectangle {
+                    implicitWidth: wwStRow.implicitWidth + 14
+                    implicitHeight: 22
+                    radius: 11
+                    color: VoiceService.wakeWordError.length > 0
+                        ? Theme.alpha(Theme.red, 0.18)
+                        : (VoiceService.wakeWordEnabled ? Theme.alpha(Theme.green, 0.18) : Theme.surfaceChip)
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 2
-                        Text {
-                            text: "Offline Wake Word"
-                            color: Theme.textPrimary
-                            font.family: Theme.fontUI
-                            font.pixelSize: 14
-                            font.weight: Font.DemiBold
+                    Row {
+                        id: wwStRow
+                        anchors.centerIn: parent
+                        spacing: 5
+                        Rectangle {
+                            width: 6
+                            height: 6
+                            radius: 3
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: VoiceService.wakeWordError.length > 0
+                                ? Theme.red
+                                : (VoiceService.wakeWordEnabled ? Theme.green : Theme.textMuted)
                         }
                         Text {
-                            text: VoiceService.wakeWordError.length > 0
-                                ? VoiceService.wakeWordError
-                                : (VoiceService.wakeWordEnabled
-                                    ? (VoiceService.wakeWordReady ? ("Listening · " + (VoiceService.wakeWordModel || "auto")) : "Starting listener…")
-                                    : "Off — zero mic usage while disabled")
+                            text: VoiceService.wakeWordEnabled ? "Listening" : "Off"
                             color: VoiceService.wakeWordError.length > 0
                                 ? Theme.red
                                 : (VoiceService.wakeWordEnabled ? Theme.green : Theme.textMuted)
                             font.family: Theme.fontUI
-                            font.pixelSize: 11
+                            font.pixelSize: 10
+                            font.weight: Font.DemiBold
                         }
                     }
+                },
+                SettingsToggle {
+                    checked: VoiceService.wakeWordEnabled
+                    accentColor: Theme.cyan
+                    onToggled: VoiceService.toggleWakeWord()
+                }
+            ]
 
-                    Rectangle {
-                        implicitWidth: 68
-                        height: 28
-                        radius: 14
-                        color: VoiceService.wakeWordEnabled ? Theme.alpha(Theme.cyan, 0.25) : Theme.surfaceChip
+            SettingsSlider {
+                label: "Detection Threshold"
+                hint: "Lower triggers more easily; higher avoids false wakes."
+                from: 0.20
+                to: 0.80
+                stepSize: 0.05
+                value: page.wakeThreshold
+                valueText: page.wakeThreshold.toFixed(2)
+                accentColor: Theme.cyan
+                onValueEdited: v => page.wakeThreshold = v
+            }
 
-                        Text {
-                            anchors.centerIn: parent
-                            text: VoiceService.wakeWordEnabled ? "ON" : "OFF"
-                            color: VoiceService.wakeWordEnabled ? Theme.cyan : Theme.textMuted
-                            font.family: Theme.fontUI
-                            font.pixelSize: 11
-                            font.weight: Font.Bold
-                        }
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.hairline }
 
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: VoiceService.toggleWakeWord()
-                        }
-                    }
+            SettingsSlider {
+                label: "Trigger Cooldown"
+                hint: "Minimum pause before the wake word can fire again."
+                from: 1.0
+                to: 5.0
+                stepSize: 0.5
+                value: page.wakeCooldown
+                valueText: page.wakeCooldown.toFixed(1) + " s"
+                accentColor: Theme.cyan
+                onValueEdited: v => page.wakeCooldown = v
+            }
+
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.hairline }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                Text {
+                    Layout.preferredWidth: 145
+                    text: "Custom .onnx model"
+                    color: Theme.textPrimary
+                    font.family: Theme.fontUI
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
                 }
 
-                // Threshold control
-                RowLayout {
+                Rectangle {
                     Layout.fillWidth: true
-                    spacing: 12
-                    Text {
-                        Layout.preferredWidth: 145
-                        text: "Threshold"
-                        color: Theme.textSecondary
-                        font.family: Theme.fontUI
-                        font.pixelSize: 12
-                    }
-                    Rectangle {
-                        width: 28; height: 24; radius: Theme.radiusXs; color: Theme.surfaceChip
-                        Text { anchors.centerIn: parent; text: "−"; color: Theme.textPrimary; font.pixelSize: 14 }
-                        MouseArea {
-                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                            onClicked: page.wakeThreshold = Math.max(0.20, Math.round((page.wakeThreshold - 0.05) * 100) / 100)
-                        }
-                    }
-                    Rectangle {
-                        Layout.fillWidth: true; height: 6; radius: 3; color: Theme.trackBg
-                        Rectangle {
-                            width: parent.width * Math.max(0, Math.min(1, (page.wakeThreshold - 0.20) / 0.60))
-                            height: parent.height; radius: 3; color: Theme.cyan
-                        }
-                    }
-                    Rectangle {
-                        width: 28; height: 24; radius: Theme.radiusXs; color: Theme.surfaceChip
-                        Text { anchors.centerIn: parent; text: "+"; color: Theme.textPrimary; font.pixelSize: 14 }
-                        MouseArea {
-                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                            onClicked: page.wakeThreshold = Math.min(0.80, Math.round((page.wakeThreshold + 0.05) * 100) / 100)
-                        }
-                    }
-                    Text {
-                        Layout.preferredWidth: 44
-                        horizontalAlignment: Text.AlignRight
-                        text: page.wakeThreshold.toFixed(2)
+                    Layout.preferredHeight: 34
+                    radius: 9
+                    color: Theme.surfaceInset
+                    border.width: 1
+                    border.color: mdlIn.activeFocus
+                        ? Theme.alpha(Theme.cyan, 0.55)
+                        : Theme.alpha(Theme.textPrimary, 0.06)
+
+                    TextInput {
+                        id: mdlIn
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 10
+                        verticalAlignment: TextInput.AlignVCenter
                         color: Theme.textPrimary
                         font.family: Theme.fontMono
                         font.pixelSize: 11
-                    }
-                }
+                        clip: true
+                        text: page.wakeModel
+                        onTextChanged: page.wakeModel = text
 
-                // Cooldown control
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 12
-                    Text {
-                        Layout.preferredWidth: 145
-                        text: "Cooldown (sec)"
-                        color: Theme.textSecondary
-                        font.family: Theme.fontUI
-                        font.pixelSize: 12
-                    }
-                    Rectangle {
-                        width: 28; height: 24; radius: Theme.radiusXs; color: Theme.surfaceChip
-                        Text { anchors.centerIn: parent; text: "−"; color: Theme.textPrimary; font.pixelSize: 14 }
-                        MouseArea {
-                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                            onClicked: page.wakeCooldown = Math.max(1.0, Math.round((page.wakeCooldown - 0.5) * 10) / 10)
-                        }
-                    }
-                    Rectangle {
-                        Layout.fillWidth: true; height: 6; radius: 3; color: Theme.trackBg
-                        Rectangle {
-                            width: parent.width * Math.max(0, Math.min(1, (page.wakeCooldown - 1.0) / 4.0))
-                            height: parent.height; radius: 3; color: Theme.cyan
-                        }
-                    }
-                    Rectangle {
-                        width: 28; height: 24; radius: Theme.radiusXs; color: Theme.surfaceChip
-                        Text { anchors.centerIn: parent; text: "+"; color: Theme.textPrimary; font.pixelSize: 14 }
-                        MouseArea {
-                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                            onClicked: page.wakeCooldown = Math.min(5.0, Math.round((page.wakeCooldown + 0.5) * 10) / 10)
-                        }
-                    }
-                    Text {
-                        Layout.preferredWidth: 44
-                        horizontalAlignment: Text.AlignRight
-                        text: page.wakeCooldown.toFixed(1) + "s"
-                        color: Theme.textPrimary
-                        font.family: Theme.fontMono
-                        font.pixelSize: 11
-                    }
-                }
-
-                // Custom model path
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-                    Text {
-                        Layout.preferredWidth: 145
-                        text: "Custom .onnx path"
-                        color: Theme.textSecondary
-                        font.family: Theme.fontUI
-                        font.pixelSize: 12
-                    }
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 30
-                        radius: Theme.radiusSm
-                        color: Theme.surfaceInset
-                        border.width: 1
-                        border.color: mdlIn.activeFocus ? Theme.alpha(Theme.accent, 0.55) : Theme.surfaceBorderSubtle
-                        TextInput {
-                            id: mdlIn
-                            anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 8
-                            verticalAlignment: TextInput.AlignVCenter
-                            color: Theme.textPrimary
-                            font.family: Theme.fontMono
-                            font.pixelSize: 11
-                            clip: true
-                            text: page.wakeModel
-                            onTextChanged: page.wakeModel = text
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                visible: mdlIn.text.length === 0
-                                text: "Auto (hey_nova.onnx → hey_jarvis)"
-                                color: Theme.textDim
-                                font.family: Theme.fontUI
-                                font.pixelSize: 11
-                            }
-                        }
-                    }
-                    Rectangle {
-                        implicitWidth: 72
-                        Layout.preferredHeight: 30
-                        radius: Theme.radiusSm
-                        color: Theme.accent
                         Text {
-                            anchors.centerIn: parent
-                            text: "Apply"
-                            color: Theme.textOnAccent
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: mdlIn.text.length === 0
+                            text: "Auto (hey_nova.onnx → hey_jarvis)"
+                            color: Theme.textDim
                             font.family: Theme.fontUI
                             font.pixelSize: 11
-                            font.weight: Font.Bold
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: page.saveConfig(true)
                         }
                     }
+                }
+
+                SettingsButton {
+                    text: "Apply & Restart"
+                    variant: "primary"
+                    onClicked: page.saveConfig(true)
                 }
             }
         }
 
         // Card 2: Live Voice Barge-In
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: biCol.implicitHeight + 32
-            radius: Theme.radiusMd
-            color: Theme.surfaceCard
-            border.width: 1
-            border.color: Theme.surfaceBorderSubtle
+        SettingsCard {
+            title: "Live Voice Barge-In"
+            subtitle: "Controls how loudly you must speak to interrupt NOVA mid-sentence (saved to voice_config.json)."
 
-            ColumnLayout {
-                id: biCol
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: 16
-                spacing: 12
+            headerRight: [
+                Rectangle {
+                    implicitWidth: presetRow.implicitWidth + 6
+                    implicitHeight: 28
+                    radius: 8
+                    color: Theme.surfaceInset
+                    border.width: 1
+                    border.color: Theme.alpha(Theme.textPrimary, 0.06)
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    ColumnLayout {
-                        Layout.fillWidth: true
+                    Row {
+                        id: presetRow
+                        anchors.centerIn: parent
                         spacing: 2
-                        Text {
-                            text: "Live Voice Barge-In"
-                            color: Theme.textPrimary
-                            font.family: Theme.fontUI
-                            font.pixelSize: 14
-                            font.weight: Font.DemiBold
-                        }
-                        Text {
-                            text: "Controls how loudly you must speak to interrupt NOVA mid-sentence (saved to voice_config.json)."
-                            color: Theme.textMuted
-                            font.family: Theme.fontUI
-                            font.pixelSize: 11
-                        }
-                    }
 
-                    // Presets
-                    Repeater {
-                        model: [
-                            { label: "Quiet", rms: 0.032, frames: 3 },
-                            { label: "Balanced", rms: 0.048, frames: 4 },
-                            { label: "Fan/Noisy", rms: 0.062, frames: 5 }
-                        ]
-                        delegate: Rectangle {
-                            required property var modelData
-                            readonly property bool active: Math.abs(page.bargeInRms - modelData.rms) < 0.002 && page.bargeInFrames === modelData.frames
-                            implicitWidth: prTxt.implicitWidth + 14
-                            height: 24
-                            radius: Theme.radiusXs
-                            color: active ? Theme.alpha(Theme.accent, 0.24) : Theme.surfaceChip
-                            Text {
-                                id: prTxt
-                                anchors.centerIn: parent
-                                text: modelData.label
-                                color: parent.active ? Theme.accent : Theme.textSecondary
-                                font.family: Theme.fontUI
-                                font.pixelSize: 10
-                                font.weight: Font.Medium
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    page.bargeInRms = modelData.rms;
-                                    page.bargeInFrames = modelData.frames;
-                                    page.saveConfig(false);
+                        Repeater {
+                            model: [
+                                { label: "Quiet",       rms: 0.032, frames: 3 },
+                                { label: "Balanced",    rms: 0.048, frames: 4 },
+                                { label: "Fan / Noisy", rms: 0.062, frames: 5 }
+                            ]
+
+                            delegate: Rectangle {
+                                required property var modelData
+                                readonly property bool active: Math.abs(page.bargeInRms - modelData.rms) < 0.002 && page.bargeInFrames === modelData.frames
+                                implicitWidth: prTxt.implicitWidth + 14
+                                height: 22
+                                radius: 6
+                                color: active ? Theme.alpha(Theme.accent, 0.22) : "transparent"
+                                Behavior on color { ColorAnimation { duration: 120 } }
+
+                                Text {
+                                    id: prTxt
+                                    anchors.centerIn: parent
+                                    text: modelData.label
+                                    color: parent.active ? Theme.accent : Theme.textMuted
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 10
+                                    font.weight: parent.active ? Font.DemiBold : Font.Medium
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        page.bargeInRms = modelData.rms;
+                                        page.bargeInFrames = modelData.frames;
+                                        page.saveConfig(false);
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            ]
 
-                // RMS
-                RowLayout {
+            SettingsSlider {
+                label: "Speech Threshold (RMS)"
+                hint: "Raise this if a fan or keyboard interrupts NOVA."
+                from: 0.020
+                to: 0.080
+                stepSize: 0.002
+                value: page.bargeInRms
+                valueText: page.bargeInRms.toFixed(3)
+                accentColor: Theme.accent
+                onValueEdited: v => page.bargeInRms = v
+            }
+
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.hairline }
+
+            SettingsSlider {
+                label: "Sustained Speech"
+                hint: "How long voice must stay above threshold before interrupting."
+                from: 2
+                to: 7
+                stepSize: 1
+                value: page.bargeInFrames
+                valueText: (page.bargeInFrames * 20) + " ms (" + page.bargeInFrames + "f)"
+                accentColor: Theme.accent
+                onValueEdited: v => page.bargeInFrames = Math.round(v)
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 2
+
+                Text {
                     Layout.fillWidth: true
-                    spacing: 12
-                    Text {
-                        Layout.preferredWidth: 145
-                        text: "Barge-in RMS"
-                        color: Theme.textSecondary
-                        font.family: Theme.fontUI
-                        font.pixelSize: 12
-                    }
-                    Rectangle {
-                        width: 28; height: 24; radius: Theme.radiusXs; color: Theme.surfaceChip
-                        Text { anchors.centerIn: parent; text: "−"; color: Theme.textPrimary; font.pixelSize: 14 }
-                        MouseArea {
-                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                            onClicked: page.bargeInRms = Math.max(0.020, Math.round((page.bargeInRms - 0.004) * 1000) / 1000)
-                        }
-                    }
-                    Rectangle {
-                        Layout.fillWidth: true; height: 6; radius: 3; color: Theme.trackBg
-                        Rectangle {
-                            width: parent.width * Math.max(0, Math.min(1, (page.bargeInRms - 0.020) / 0.060))
-                            height: parent.height; radius: 3; color: Theme.accent
-                        }
-                    }
-                    Rectangle {
-                        width: 28; height: 24; radius: Theme.radiusXs; color: Theme.surfaceChip
-                        Text { anchors.centerIn: parent; text: "+"; color: Theme.textPrimary; font.pixelSize: 14 }
-                        MouseArea {
-                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                            onClicked: page.bargeInRms = Math.min(0.080, Math.round((page.bargeInRms + 0.004) * 1000) / 1000)
-                        }
-                    }
-                    Text {
-                        Layout.preferredWidth: 48
-                        horizontalAlignment: Text.AlignRight
-                        text: page.bargeInRms.toFixed(3)
-                        color: Theme.textPrimary
-                        font.family: Theme.fontMono
-                        font.pixelSize: 11
-                    }
+                    text: "Applies automatically on your next Live Voice session."
+                    color: Theme.textDim
+                    font.family: Theme.fontUI
+                    font.pixelSize: 10
                 }
 
-                // Sustained frames
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 12
-                    Text {
-                        Layout.preferredWidth: 145
-                        text: "Sustained frames"
-                        color: Theme.textSecondary
-                        font.family: Theme.fontUI
-                        font.pixelSize: 12
-                    }
-                    Rectangle {
-                        width: 28; height: 24; radius: Theme.radiusXs; color: Theme.surfaceChip
-                        Text { anchors.centerIn: parent; text: "−"; color: Theme.textPrimary; font.pixelSize: 14 }
-                        MouseArea {
-                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                            onClicked: page.bargeInFrames = Math.max(2, page.bargeInFrames - 1)
-                        }
-                    }
-                    Rectangle {
-                        Layout.fillWidth: true; height: 6; radius: 3; color: Theme.trackBg
-                        Rectangle {
-                            width: parent.width * Math.max(0, Math.min(1, (page.bargeInFrames - 2) / 5.0))
-                            height: parent.height; radius: 3; color: Theme.accent
-                        }
-                    }
-                    Rectangle {
-                        width: 28; height: 24; radius: Theme.radiusXs; color: Theme.surfaceChip
-                        Text { anchors.centerIn: parent; text: "+"; color: Theme.textPrimary; font.pixelSize: 14 }
-                        MouseArea {
-                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                            onClicked: page.bargeInFrames = Math.min(7, page.bargeInFrames + 1)
-                        }
-                    }
-                    Text {
-                        Layout.preferredWidth: 48
-                        horizontalAlignment: Text.AlignRight
-                        text: page.bargeInFrames + " (" + (page.bargeInFrames * 20) + "ms)"
-                        color: Theme.textPrimary
-                        font.family: Theme.fontMono
-                        font.pixelSize: 10
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    Item { Layout.fillWidth: true }
-                    Rectangle {
-                        implicitWidth: 88
-                        height: 30
-                        radius: Theme.radiusSm
-                        color: Theme.accent
-                        Text {
-                            anchors.centerIn: parent
-                            text: "Save Voice"
-                            color: Theme.textOnAccent
-                            font.family: Theme.fontUI
-                            font.pixelSize: 11
-                            font.weight: Font.Bold
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: page.saveConfig(false)
-                        }
-                    }
+                SettingsButton {
+                    text: "Save Voice"
+                    variant: "primary"
+                    onClicked: page.saveConfig(false)
                 }
             }
         }
 
         // Card 3: Computer Use & Vision
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: cuCol.implicitHeight + 32
-            radius: Theme.radiusMd
-            color: Theme.surfaceCard
-            border.width: 1
-            border.color: Theme.surfaceBorderSubtle
+        SettingsCard {
+            title: "Computer Use & Vision"
+            subtitle: "Guardrails, rate budget, and Set-of-Mark accessibility preference."
 
-            ColumnLayout {
-                id: cuCol
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: 16
-                spacing: 10
+            headerRight: [
+                Rectangle {
+                    implicitWidth: cuStRow.implicitWidth + 14
+                    implicitHeight: 22
+                    radius: 11
+                    color: page.cuArmed ? Theme.alpha(Theme.green, 0.18) : Theme.alpha(Theme.red, 0.18)
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 2
-                        Text {
-                            text: "Computer Use & Vision"
-                            color: Theme.textPrimary
-                            font.family: Theme.fontUI
-                            font.pixelSize: 14
-                            font.weight: Font.DemiBold
+                    Row {
+                        id: cuStRow
+                        anchors.centerIn: parent
+                        spacing: 5
+                        Rectangle {
+                            width: 6
+                            height: 6
+                            radius: 3
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: page.cuArmed ? Theme.green : Theme.red
                         }
                         Text {
-                            text: "Rate budget: " + page.cuRemaining + " / " + page.cuMax + " actions left this minute"
-                            color: Theme.textMuted
-                            font.family: Theme.fontUI
-                            font.pixelSize: 11
-                        }
-                    }
-
-                    Rectangle {
-                        implicitWidth: 84
-                        height: 28
-                        radius: 14
-                        color: page.cuArmed ? Theme.alpha(Theme.green, 0.22) : Theme.alpha(Theme.red, 0.22)
-                        Text {
-                            anchors.centerIn: parent
-                            text: page.cuArmed ? "ARMED" : "PAUSED"
+                            text: page.cuArmed ? "Armed" : "Paused"
                             color: page.cuArmed ? Theme.green : Theme.red
                             font.family: Theme.fontUI
-                            font.pixelSize: 11
-                            font.weight: Font.Bold
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: page.toggleComputerUse()
+                            font.pixelSize: 10
+                            font.weight: Font.DemiBold
                         }
                     }
+                },
+                SettingsToggle {
+                    checked: page.cuArmed
+                    accentColor: Theme.green
+                    onToggled: page.toggleComputerUse()
                 }
+            ]
 
-                // AT-SPI preference toggle
+            // Rate budget slim bar
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 10
                     Text {
                         Layout.fillWidth: true
-                        text: "Prefer AT-SPI Set-of-Mark element IDs (requires toolkit-accessibility)"
+                        text: "Action Rate Budget"
                         color: Theme.textSecondary
                         font.family: Theme.fontUI
-                        font.pixelSize: 12
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
                     }
-                    Rectangle {
-                        implicitWidth: 62
-                        height: 24
-                        radius: 12
-                        color: page.preferAtspi ? Theme.alpha(Theme.accent, 0.24) : Theme.surfaceChip
-                        Text {
-                            anchors.centerIn: parent
-                            text: page.preferAtspi ? "ON" : "OFF"
-                            color: page.preferAtspi ? Theme.accent : Theme.textMuted
-                            font.family: Theme.fontUI
-                            font.pixelSize: 10
-                            font.weight: Font.Bold
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                page.preferAtspi = !page.preferAtspi;
-                                page.saveConfig(false);
-                            }
-                        }
+                    Text {
+                        text: page.cuRemaining + " / " + page.cuMax + " remaining"
+                        color: Theme.textMuted
+                        font.family: Theme.fontMono
+                        font.pixelSize: 10
                     }
                 }
 
-                // Recent audit
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 1
-                    color: Theme.surfaceDivider
-                }
+                    Layout.preferredHeight: 6
+                    radius: 3
+                    color: Theme.trackBg
 
-                Text {
-                    text: "Recent Audit"
-                    color: Theme.textMuted
-                    font.family: Theme.fontUI
-                    font.pixelSize: 10
-                    font.weight: Font.DemiBold
+                    Rectangle {
+                        height: parent.height
+                        radius: 3
+                        width: parent.width * page.cuRatio
+                        color: page.cuRatio > 0.3 ? Theme.green : Theme.peach
+                        Behavior on width { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                    }
                 }
+            }
 
-                Text {
-                    visible: page.cuAudit.length === 0
-                    text: "No recent computer-use actions."
-                    color: Theme.textDim
-                    font.family: Theme.fontUI
-                    font.pixelSize: 11
-                }
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.hairline }
 
-                Repeater {
-                    model: page.cuAudit
-                    delegate: RowLayout {
-                        required property var modelData
+            // AT-SPI Set-of-Mark toggle
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text {
+                        text: "Prefer AT-SPI Set-of-Mark element IDs"
+                        color: Theme.textPrimary
+                        font.family: Theme.fontUI
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                    }
+                    Text {
+                        text: "Uses numbered UI tags when toolkit-accessibility is enabled; falls back to zoom + fine grid."
+                        color: Theme.textMuted
+                        font.family: Theme.fontUI
+                        font.pixelSize: 10
+                        wrapMode: Text.Wrap
                         Layout.fillWidth: true
-                        spacing: 8
-                        Text {
-                            text: modelData.ok ? "✓" : "·"
-                            color: modelData.ok ? Theme.green : Theme.textMuted
-                            font.family: Theme.fontMono
-                            font.pixelSize: 11
-                        }
-                        Text {
+                    }
+                }
+
+                SettingsToggle {
+                    checked: page.preferAtspi
+                    accentColor: Theme.accent
+                    onToggled: {
+                        page.preferAtspi = !page.preferAtspi;
+                        page.saveConfig(false);
+                    }
+                }
+            }
+
+            // Recessed Recent Audit box
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: auditCol.implicitHeight + 24
+                radius: 10
+                color: Theme.surfaceInset
+                border.width: 1
+                border.color: Theme.alpha(Theme.textPrimary, 0.05)
+
+                ColumnLayout {
+                    id: auditCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 12
+                    spacing: 6
+
+                    Text {
+                        text: "RECENT AUDIT"
+                        color: Theme.textDim
+                        font.family: Theme.fontUI
+                        font.pixelSize: 9
+                        font.weight: Font.Bold
+                        font.letterSpacing: 0.7
+                    }
+
+                    Text {
+                        visible: page.cuAudit.length === 0
+                        text: "No recent computer-use actions."
+                        color: Theme.textDim
+                        font.family: Theme.fontUI
+                        font.pixelSize: 11
+                    }
+
+                    Repeater {
+                        model: page.cuAudit
+                        delegate: RowLayout {
+                            required property var modelData
                             Layout.fillWidth: true
-                            text: String(modelData.summary || modelData.action || "")
-                            color: Theme.textSecondary
-                            font.family: Theme.fontMono
-                            font.pixelSize: 10
-                            elide: Text.ElideRight
+                            spacing: 8
+
+                            Rectangle {
+                                width: 6
+                                height: 6
+                                radius: 3
+                                color: modelData.ok ? Theme.green : Theme.textMuted
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: String(modelData.summary || modelData.action || "")
+                                color: Theme.textSecondary
+                                font.family: Theme.fontMono
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                            }
                         }
                     }
                 }

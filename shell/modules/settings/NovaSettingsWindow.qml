@@ -11,9 +11,9 @@ FloatingWindow {
 
     signal closeRequested()
 
-    implicitWidth: 980
-    implicitHeight: 640
-    minimumSize: Qt.size(780, 520)
+    implicitWidth: 1020
+    implicitHeight: 660
+    minimumSize: Qt.size(820, 540)
     title: "NOVA Settings"
     color: "transparent"
     visible: true
@@ -21,22 +21,23 @@ FloatingWindow {
     property string searchQuery: ""
 
     readonly property var navItems: [
-        { id: "api",         icon: "󰌆", label: "API & Providers",    subtitle: "Gemini failover pool & provider keys", phase: "A" },
-        { id: "voice",       icon: "󰍬", label: "Voice & Vision",     subtitle: "Wake word, barge-in RMS & Computer Use", phase: "A" },
-        { id: "system",      icon: "󰒓", label: "System & Hardware",  subtitle: "Monitors, audio, network & power", phase: "B" },
-        { id: "agents",      icon: "󰚩", label: "Agents & Sessions",  subtitle: "Models, effort, accounts, skills & MCP", phase: "C" },
-        { id: "memory",      icon: "󰋚", label: "Memory & Privacy",   subtitle: "Shared memory, history & audit log", phase: "C" },
-        { id: "shortcuts",   icon: "󰌌", label: "Shortcuts",          subtitle: "Searchable Hyprland & NOVA keybinds", phase: "C" },
-        { id: "diagnostics", icon: "󰨇", label: "Diagnostics",        subtitle: "RAM, PipeWire xruns, logs & restarts", phase: "C" }
+        { id: "api",         group: "NOVA",   icon: "󰌆", label: "API & Providers",   subtitle: "Gemini failover pool & provider keys", phase: "A" },
+        { id: "voice",       group: "NOVA",   icon: "󰍬", label: "Voice & Vision",    subtitle: "Wake word, barge-in RMS & Computer Use", phase: "A" },
+        { id: "agents",      group: "NOVA",   icon: "󰚩", label: "Agents & Sessions", subtitle: "Models, effort, accounts, skills & MCP", phase: "C" },
+        { id: "memory",      group: "NOVA",   icon: "󰋚", label: "Memory & Privacy",  subtitle: "Shared memory, history & audit log", phase: "C" },
+        { id: "system",      group: "SYSTEM", icon: "󰒓", label: "System & Hardware", subtitle: "Monitors, audio, network & power", phase: "B" },
+        { id: "shortcuts",   group: "SYSTEM", icon: "󰌌", label: "Shortcuts",         subtitle: "Searchable Hyprland & NOVA keybinds", phase: "C" },
+        { id: "diagnostics", group: "SYSTEM", icon: "󰨇", label: "Diagnostics",       subtitle: "RAM, PipeWire xruns, logs & restarts", phase: "C" }
     ]
 
-    readonly property var filteredNav: {
+    function filteredForGroup(grp) {
         const q = String(win.searchQuery || "").trim().toLowerCase();
-        if (!q) return win.navItems;
         const out = [];
         for (let i = 0; i < win.navItems.length; i++) {
             const it = win.navItems[i];
-            if (it.label.toLowerCase().indexOf(q) !== -1
+            if (it.group !== grp) continue;
+            if (!q
+                || it.label.toLowerCase().indexOf(q) !== -1
                 || it.subtitle.toLowerCase().indexOf(q) !== -1
                 || it.id.indexOf(q) !== -1) {
                 out.push(it);
@@ -44,6 +45,9 @@ FloatingWindow {
         }
         return out;
     }
+
+    readonly property var novaGroupItems: win.filteredForGroup("NOVA")
+    readonly property var systemGroupItems: win.filteredForGroup("SYSTEM")
 
     readonly property var activeItem: {
         for (let i = 0; i < win.navItems.length; i++) {
@@ -63,88 +67,178 @@ FloatingWindow {
         onActivated: win.closeRequested()
     }
 
+    component NavRow: Rectangle {
+        id: navRow
+        property var itemData: ({ id: "", icon: "", label: "" })
+        readonly property bool selected: IslandState.settingsPage === itemData.id
+
+        Layout.fillWidth: true
+        implicitHeight: 36
+        radius: 9
+        color: navRow.selected
+            ? Theme.alpha(Theme.accent, 0.14)
+            : (navMouse.containsMouse ? Theme.glassPillHover : "transparent")
+        Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+
+        // Left rounded accent pill on active item
+        Rectangle {
+            visible: navRow.selected
+            width: 3
+            height: 18
+            radius: 1.5
+            color: Theme.accent
+            anchors.left: parent.left
+            anchors.leftMargin: 4
+            anchors.verticalCenter: parent.verticalCenter
+        }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 13
+            anchors.rightMargin: 10
+            spacing: 10
+
+            Text {
+                text: navRow.itemData.icon
+                color: navRow.selected
+                    ? Theme.accent
+                    : (navMouse.containsMouse ? Theme.textPrimary : Theme.textSecondary)
+                font.family: Theme.fontIcon
+                font.pixelSize: 14
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: navRow.itemData.label
+                color: navRow.selected ? Theme.textPrimary : Theme.textSecondary
+                font.family: Theme.fontUI
+                font.pixelSize: 12
+                font.weight: navRow.selected ? Font.DemiBold : Font.Normal
+                elide: Text.ElideRight
+            }
+
+            // Live cyan wake-word indicator dot on Voice & Vision
+            Rectangle {
+                visible: navRow.itemData.id === "voice" && VoiceService.wakeWordEnabled
+                width: 6
+                height: 6
+                radius: 3
+                color: Theme.cyan
+            }
+        }
+
+        MouseArea {
+            id: navMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: IslandState.settingsPage = navRow.itemData.id
+        }
+    }
+
     Rectangle {
         id: shellFrame
         anchors.fill: parent
-        radius: Theme.radiusLg
+        radius: 16
         color: Theme.glassPanel
         border.width: 1
-        border.color: Theme.surfaceBorderSubtle
+        border.color: Theme.alpha(Theme.textPrimary, 0.08)
         clip: true
 
         RowLayout {
             anchors.fill: parent
             spacing: 0
 
-            // Left Sidebar (228px)
+            // Left Sidebar (244px)
             Rectangle {
-                Layout.preferredWidth: 228
+                Layout.preferredWidth: 244
                 Layout.fillHeight: true
                 color: Theme.surfaceRecessed
 
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.margins: 14
-                    spacing: 12
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
+                    anchors.topMargin: 18
+                    anchors.bottomMargin: 14
+                    spacing: 14
 
-                    // App title
+                    // App Brand Header
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 8
+                        Layout.leftMargin: 2
+                        spacing: 10
 
                         Rectangle {
-                            width: 26
-                            height: 26
-                            radius: Theme.radiusSm
-                            color: Theme.alpha(Theme.accent, 0.20)
+                            width: 30
+                            height: 30
+                            radius: 9
+                            color: Theme.alpha(Theme.accent, 0.18)
+                            border.width: 1
+                            border.color: Theme.alpha(Theme.accent, 0.30)
 
                             Text {
                                 anchors.centerIn: parent
                                 text: "󰒓"
                                 color: Theme.accent
                                 font.family: Theme.fontIcon
-                                font.pixelSize: 13
+                                font.pixelSize: 15
                             }
                         }
 
                         ColumnLayout {
-                            spacing: 0
+                            Layout.fillWidth: true
+                            spacing: 1
+
                             Text {
                                 text: "NOVA Settings"
                                 color: Theme.textPrimary
                                 font.family: Theme.fontUI
-                                font.pixelSize: 13
+                                font.pixelSize: 14
                                 font.weight: Font.Bold
                             }
-                            Text {
-                                text: "v0.5.1 · Desktop Hub"
-                                color: Theme.textMuted
-                                font.family: Theme.fontUI
-                                font.pixelSize: 10
+
+                            RowLayout {
+                                spacing: 5
+                                Rectangle {
+                                    width: 6
+                                    height: 6
+                                    radius: 3
+                                    color: DaemonClient.connected ? Theme.green : Theme.yellow
+                                }
+                                Text {
+                                    text: DaemonClient.connected ? "Connected" : "Local"
+                                    color: Theme.textMuted
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 10
+                                }
                             }
                         }
                     }
 
-                    // Sidebar search input
+                    // Pill Search Box
                     Rectangle {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 32
-                        radius: Theme.radiusSm
+                        Layout.preferredHeight: 34
+                        radius: 10
                         color: Theme.surfaceInset
                         border.width: 1
-                        border.color: searchInput.activeFocus ? Theme.alpha(Theme.accent, 0.55) : Theme.surfaceBorderSubtle
+                        border.color: searchInput.activeFocus
+                            ? Theme.alpha(Theme.accent, 0.55)
+                            : Theme.alpha(Theme.textPrimary, 0.06)
+                        Behavior on border.color { ColorAnimation { duration: 120 } }
 
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 10
+                            anchors.leftMargin: 11
                             anchors.rightMargin: 8
-                            spacing: 6
+                            spacing: 7
 
                             Text {
                                 text: "󰍉"
-                                color: Theme.textMuted
+                                color: searchInput.activeFocus ? Theme.accent : Theme.textMuted
                                 font.family: Theme.fontIcon
-                                font.pixelSize: 12
+                                font.pixelSize: 13
                             }
 
                             TextInput {
@@ -164,82 +258,124 @@ FloatingWindow {
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
                                     visible: searchInput.text.length === 0
-                                    text: "Find setting…"
+                                    text: "Search settings…"
                                     color: Theme.textDim
                                     font.family: Theme.fontUI
                                     font.pixelSize: 12
+                                }
+                            }
+
+                            Rectangle {
+                                visible: searchInput.text.length > 0
+                                width: 18
+                                height: 18
+                                radius: 9
+                                color: clearSearchMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceChip
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "×"
+                                    color: Theme.textSecondary
+                                    font.pixelSize: 12
+                                }
+
+                                MouseArea {
+                                    id: clearSearchMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: searchInput.text = ""
                                 }
                             }
                         }
                     }
 
-                    // Nav items
-                    ListView {
+                    // Grouped Navigation
+                    Flickable {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
+                        contentWidth: width
+                        contentHeight: navCol.implicitHeight
                         clip: true
-                        spacing: 3
-                        model: win.filteredNav
+                        boundsBehavior: Flickable.StopAtBounds
 
-                        delegate: Rectangle {
-                            id: navRow
-                            required property var modelData
-                            readonly property bool selected: IslandState.settingsPage === modelData.id
+                        ColumnLayout {
+                            id: navCol
+                            width: parent.width
+                            spacing: 4
 
-                            width: ListView.view.width
-                            height: 36
-                            radius: Theme.radiusSm
-                            color: navRow.selected
-                                ? Theme.alpha(Theme.accent, 0.18)
-                                : (navMouse.containsMouse ? Theme.glassPillHover : "transparent")
-                            Behavior on color { ColorAnimation { duration: 120 } }
+                            Text {
+                                visible: win.novaGroupItems.length > 0
+                                Layout.leftMargin: 10
+                                Layout.topMargin: 2
+                                Layout.bottomMargin: 2
+                                text: "NOVA"
+                                color: Theme.textDim
+                                font.family: Theme.fontUI
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                                font.letterSpacing: 0.8
+                            }
 
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 10
-                                anchors.rightMargin: 10
-                                spacing: 10
-
-                                Text {
-                                    text: navRow.modelData.icon
-                                    color: navRow.selected ? Theme.accent : Theme.textSecondary
-                                    font.family: Theme.fontIcon
-                                    font.pixelSize: 14
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: navRow.modelData.label
-                                    color: navRow.selected ? Theme.textPrimary : Theme.textSecondary
-                                    font.family: Theme.fontUI
-                                    font.pixelSize: 12
-                                    font.weight: navRow.selected ? Font.DemiBold : Font.Normal
-                                    elide: Text.ElideRight
-                                }
-
-                                Text {
-                                    visible: navRow.modelData.phase !== "A"
-                                    text: navRow.modelData.phase
-                                    color: Theme.textDim
-                                    font.family: Theme.fontUI
-                                    font.pixelSize: 9
-                                    font.weight: Font.DemiBold
+                            Repeater {
+                                model: win.novaGroupItems
+                                delegate: NavRow {
+                                    required property var modelData
+                                    itemData: modelData
                                 }
                             }
 
-                            MouseArea {
-                                id: navMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: IslandState.settingsPage = navRow.modelData.id
+                            Text {
+                                visible: win.systemGroupItems.length > 0
+                                Layout.leftMargin: 10
+                                Layout.topMargin: 14
+                                Layout.bottomMargin: 2
+                                text: "SYSTEM"
+                                color: Theme.textDim
+                                font.family: Theme.fontUI
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                                font.letterSpacing: 0.8
+                            }
+
+                            Repeater {
+                                model: win.systemGroupItems
+                                delegate: NavRow {
+                                    required property var modelData
+                                    itemData: modelData
+                                }
+                            }
+
+                            Text {
+                                visible: win.novaGroupItems.length === 0 && win.systemGroupItems.length === 0
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.topMargin: 24
+                                text: "No matching settings"
+                                color: Theme.textDim
+                                font.family: Theme.fontUI
+                                font.pixelSize: 11
                             }
                         }
+                    }
+
+                    // Sidebar Footer
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 1
+                        color: Theme.hairline
+                    }
+
+                    Text {
+                        Layout.leftMargin: 6
+                        text: "NOVA v0.5.1 · Hyprland"
+                        color: Theme.textDim
+                        font.family: Theme.fontUI
+                        font.pixelSize: 10
                     }
                 }
             }
 
-            // Hairline divider
+            // Hairline vertical divider
             Rectangle {
                 Layout.preferredWidth: 1
                 Layout.fillHeight: true
@@ -252,27 +388,44 @@ FloatingWindow {
                 Layout.fillHeight: true
                 spacing: 0
 
-                // Top bar
+                // Open 68px Page Header
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 54
+                    Layout.preferredHeight: 68
                     color: "transparent"
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 24
-                        anchors.rightMargin: 18
-                        spacing: 12
+                        anchors.leftMargin: 28
+                        anchors.rightMargin: 22
+                        spacing: 14
+
+                        Rectangle {
+                            width: 34
+                            height: 34
+                            radius: 10
+                            color: Theme.surfaceCard
+                            border.width: 1
+                            border.color: Theme.alpha(Theme.textPrimary, 0.06)
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: win.activeItem.icon
+                                color: Theme.accent
+                                font.family: Theme.fontIcon
+                                font.pixelSize: 16
+                            }
+                        }
 
                         ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: 1
+                            spacing: 2
 
                             Text {
                                 text: win.activeItem.label
                                 color: Theme.textPrimary
                                 font.family: Theme.fontUI
-                                font.pixelSize: 16
+                                font.pixelSize: 18
                                 font.weight: Font.Bold
                             }
                             Text {
@@ -284,17 +437,20 @@ FloatingWindow {
                         }
 
                         Rectangle {
-                            width: 28
-                            height: 28
-                            radius: Theme.radiusSm
-                            color: closeMouse.containsMouse ? Theme.alpha(Theme.red, 0.22) : Theme.surfaceCard
+                            width: 30
+                            height: 30
+                            radius: 15
+                            color: closeMouse.containsMouse ? Theme.alpha(Theme.red, 0.22) : Theme.surfaceChip
+                            border.width: 1
+                            border.color: closeMouse.containsMouse ? Theme.alpha(Theme.red, 0.35) : Theme.alpha(Theme.textPrimary, 0.06)
+                            Behavior on color { ColorAnimation { duration: 120 } }
 
                             Text {
                                 anchors.centerIn: parent
                                 text: "×"
                                 color: closeMouse.containsMouse ? Theme.red : Theme.textSecondary
                                 font.family: Theme.fontUI
-                                font.pixelSize: 16
+                                font.pixelSize: 17
                                 font.weight: Font.Medium
                             }
 
@@ -313,11 +469,11 @@ FloatingWindow {
                         anchors.left: parent.left
                         anchors.right: parent.right
                         height: 1
-                        color: Theme.surfaceDivider
+                        color: Theme.hairline
                     }
                 }
 
-                // Active page Loader
+                // Active Page Loader
                 Loader {
                     id: pageLoader
                     Layout.fillWidth: true
@@ -346,6 +502,7 @@ FloatingWindow {
         id: comingSoonComp
         ComingSoonPage {
             pageId: win.activeItem.id
+            pageIcon: win.activeItem.icon
             pageLabel: win.activeItem.label
             pageSubtitle: win.activeItem.subtitle
             pagePhase: win.activeItem.phase
