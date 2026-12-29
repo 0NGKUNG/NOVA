@@ -567,6 +567,14 @@ Singleton {
         if (!p || root.previewKind !== "image") return;
         DaemonClient.apiRequest("POST", "/api/capture/file-attachment", { path: p }, res => {
             if (res && res.ok && res.attachment) {
+                const cur = ChatService.activeThread;
+                const hasMsgs = !!(cur && Array.isArray(cur.messages) && cur.messages.length > 0);
+                const isStreamingCur = ChatService.chatStreaming
+                    && (!cur || !cur.id || ChatService.streamingThreadId === "" || ChatService.streamingThreadId === cur.id);
+                if (hasMsgs || isStreamingCur) {
+                    ChatService.createNewThread();
+                }
+                ChatService.clearPendingAttachments();
                 ChatService.addPendingAttachment(res.attachment);
                 root.dismissPreview();
                 IslandState.openMode("chat");
