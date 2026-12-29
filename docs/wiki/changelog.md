@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.15.0` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.16.0` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -205,3 +205,9 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.15.0` (`2026-12-30`
 - **Native Imaging (`nova-platform/src/imaging.rs`)** — Pure-Rust album-art border detection/cropping (`crop_album_art_border` with `$XDG_CACHE_HOME/nova-art-crops` cache and pruning) plus JPEG coordinate grid / Set-of-Marks / crosshair rendering (`overlay_annotated_jpeg` using `image` with `jpeg`/`png`/`webp`/`gif`/`bmp`).
 - **Native Hyprland Bind Parser (`nova-platform/src/hypr_binds.rs`)** — Parses and edits both `hyprland.lua` and `hyprland.conf` keybinds with a pure-Rust Lua lexical/block syntax validator (`validate_lua_syntax`), `.nova.bak` backup, atomic replace, and native `.socket.sock` reload.
 - **Native Daemon Tools & APIs (`nova-daemon`, `shell`)** — Replaced `sqlite3` (`rusqlite` bundled read-only immutable URI), `fd`/`rg` (`ignore` + `regex`), `pdftotext` (`pdf-extract` wrapped in `catch_unwind`), `magick`, `luac`, `nova-hypr-binds.py`, and `crop-art-border.py`; exposed `/api/system/shortcuts*` and `/api/system/media/crop-art`; migrated `SettingsDiagService.qml` and `MediaArtService.qml`.
+
+## `v0.16.0` — Native Wallpaper Engine & Dynamic Palette (`Dec 30, 2026`)
+
+- **Wallpaper Scanner & k-means Palette (`nova-platform/src/wallpaper.rs`)** — Scans `~/Pictures/wallpapers` / `~/Wallpapers`, validates home-contained image files, bootstraps once from legacy `hyprpaper.conf` if present, and extracts dark-UI-readable Catppuccin-style accent swatches via pure-Rust 6-cluster k-means (cached in memory).
+- **Daemon State & APIs (`nova-daemon`)** — Persisted `WallpaperPrefs` (`path`, `fitMode`, `accentMode`, `accentPreset`, `dynamicAccent`, `swatches`, `folders`) in `state.json`, exposed `GET /api/system/wallpaper`, `POST /api/system/wallpaper/set`, and `POST /api/system/wallpaper/rescan`, and pushed `wallpaper_changed` over `/api/events`.
+- **Native Shell Renderer, Picker & Dynamic Theme (`shell`)** — Added `WallpaperService.qml` (0 `Process {}` objects), `WlrLayer.Background` multi-monitor `WallpaperLayer.qml` (320 ms crossfade, inactive texture release), lazy borderless `WallpaperPickerWindow.qml` (`HyprlandFocusController`, fit mode pills, 3-column thumbnail grid, `Auto from Wallpaper` + 10 Catppuccin presets), `AppearanceSubPage.qml` in Settings, `wallpaper` IPC command, and retired `hyprpaper`/`swww`/`awww` probes from `HyprlandService.qml`.
