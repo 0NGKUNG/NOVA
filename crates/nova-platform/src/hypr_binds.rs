@@ -260,13 +260,21 @@ fn friendly_meta(expr: &str, key_label: &str, term: &str, fm: &str) -> (String, 
         return tup("NOVA", "Toggle Clipboard", "Open clipboard history");
     }
     if low.contains("island toggle search") {
-        return tup("NOVA", "Toggle Search / Launcher", "Search apps, files & settings");
+        return tup(
+            "NOVA",
+            "Toggle Search / Launcher",
+            "Search apps, files & settings",
+        );
     }
     if low.contains("island toggle windows") {
         return tup("NOVA", "Window Switcher", "Switch open windows");
     }
     if low.contains("island overview") {
-        return tup("NOVA", "Workspace Overview", "Open visual workspace & window overview");
+        return tup(
+            "NOVA",
+            "Workspace Overview",
+            "Open visual workspace & window overview",
+        );
     }
     if low.contains("island toggle focus") {
         return tup("NOVA", "Toggle Focus Tab", "Timer and tasks");
@@ -278,25 +286,41 @@ fn friendly_meta(expr: &str, key_label: &str, term: &str, fm: &str) -> (String, 
         return tup("NOVA", "Toggle System Panel", "Quick controls & calendar");
     }
     if low.contains("island toggle power") {
-        return tup("NOVA", "Toggle Power Menu", "Lock, sleep, reboot or shutdown");
+        return tup(
+            "NOVA",
+            "Toggle Power Menu",
+            "Lock, sleep, reboot or shutdown",
+        );
     }
     if low.contains("island close") {
         return tup("NOVA", "Close NOVA Notch", "Dismiss open island panel");
     }
     if low.contains("island capture screen") {
-        return tup("NOVA", "Capture Full Screen", "Open NOVA Capture in screen mode");
+        return tup(
+            "NOVA",
+            "Capture Full Screen",
+            "Open NOVA Capture in screen mode",
+        );
     }
     if low.contains("island capture record") {
         return tup("NOVA", "Screen Record", "Open NOVA Capture in record mode");
     }
     if low.contains("island capture") {
-        return tup("NOVA", "Capture / Record HUD", "Open NOVA notch capture & record picker");
+        return tup(
+            "NOVA",
+            "Capture / Record HUD",
+            "Open NOVA notch capture & record picker",
+        );
     }
     if low.contains("nova-voice live") {
         return tup("NOVA", "Live Voice Toggle", "Start or stop Live Voice");
     }
     if low.contains("prompt accept") {
-        return tup("NOVA", "Accept Pending Prompt", "Approve urgent card action");
+        return tup(
+            "NOVA",
+            "Accept Pending Prompt",
+            "Approve urgent card action",
+        );
     }
     if low.contains("prompt reject") {
         return tup("NOVA", "Reject Pending Prompt", "Deny urgent card action");
@@ -314,10 +338,18 @@ fn friendly_meta(expr: &str, key_label: &str, term: &str, fm: &str) -> (String, 
         return tup("Windows", "Toggle Fullscreen", "Fullscreen focused window");
     }
     if low.contains("window.pseudo") {
-        return tup("Windows", "Toggle Pseudo Tile", "Keep window size in dwindle");
+        return tup(
+            "Windows",
+            "Toggle Pseudo Tile",
+            "Keep window size in dwindle",
+        );
     }
     if low.contains("togglesplit") {
-        return tup("Windows", "Toggle Split Direction", "Horizontal / vertical split");
+        return tup(
+            "Windows",
+            "Toggle Split Direction",
+            "Horizontal / vertical split",
+        );
     }
     if low.contains("focus({ direction") {
         return (
@@ -385,7 +417,11 @@ fn friendly_meta(expr: &str, key_label: &str, term: &str, fm: &str) -> (String, 
         return tup("System", "Capture Region", "Copy screenshot region");
     }
     if low.contains("grim") {
-        return tup("System", "Capture Full Screen", "Copy full display screenshot");
+        return tup(
+            "System",
+            "Capture Full Screen",
+            "Copy full display screenshot",
+        );
     }
     if expr.contains("exec_cmd(terminal)") {
         return tup("System", "Open Terminal", term);
@@ -408,22 +444,59 @@ fn friendly_conf_meta(
     let d = dispatcher.trim().to_ascii_lowercase();
     let p = params.trim();
     match d.as_str() {
-        "killactive" => ("Windows".into(), "Close Active Window".into(), "Close focused window".into()),
-        "togglefloating" => ("Windows".into(), "Toggle Floating".into(), "Switch tiled / floating".into()),
-        "fullscreen" => ("Windows".into(), "Toggle Fullscreen".into(), "Fullscreen focused window".into()),
-        "pseudo" => ("Windows".into(), "Toggle Pseudo Tile".into(), "Keep window size in dwindle".into()),
-        "togglesplit" => ("Windows".into(), "Toggle Split Direction".into(), "Horizontal / vertical split".into()),
-        "movefocus" => ("Windows".into(), format!("Focus {}", title_case(p)), "Move keyboard focus".into()),
-        "swapwindow" => ("Windows".into(), format!("Swap {}", title_case(p)), "Swap window position".into()),
+        "killactive" => (
+            "Windows".into(),
+            "Close Active Window".into(),
+            "Close focused window".into(),
+        ),
+        "togglefloating" => (
+            "Windows".into(),
+            "Toggle Floating".into(),
+            "Switch tiled / floating".into(),
+        ),
+        "fullscreen" => (
+            "Windows".into(),
+            "Toggle Fullscreen".into(),
+            "Fullscreen focused window".into(),
+        ),
+        "pseudo" => (
+            "Windows".into(),
+            "Toggle Pseudo Tile".into(),
+            "Keep window size in dwindle".into(),
+        ),
+        "togglesplit" => (
+            "Windows".into(),
+            "Toggle Split Direction".into(),
+            "Horizontal / vertical split".into(),
+        ),
+        "movefocus" => (
+            "Windows".into(),
+            format!("Focus {}", title_case(p)),
+            "Move keyboard focus".into(),
+        ),
+        "swapwindow" => (
+            "Windows".into(),
+            format!("Swap {}", title_case(p)),
+            "Swap window position".into(),
+        ),
         "workspace" if p == "e+1" || p == "e-1" => (
             "Workspaces".into(),
-            if p == "e+1" { "Next Workspace" } else { "Previous Workspace" }.into(),
+            if p == "e+1" {
+                "Next Workspace"
+            } else {
+                "Previous Workspace"
+            }
+            .into(),
             "Switch workspace".into(),
         ),
         "exec" if p == "$terminal" => ("System".into(), "Open Terminal".into(), term.into()),
         "exec" if p == "$fileManager" => ("System".into(), "Open File Manager".into(), fm.into()),
         "exec" => friendly_meta(p, key_label, term, fm),
-        "exit" => ("System".into(), "Exit Hyprland".into(), "Log out of session".into()),
+        "exit" => (
+            "System".into(),
+            "Exit Hyprland".into(),
+            "Log out of session".into(),
+        ),
         _ => friendly_meta(&format!("{dispatcher} {params}"), key_label, term, fm),
     }
 }
@@ -515,7 +588,13 @@ fn format_lua_key_expr(mods: &[String], key: &str, main_mod: &str, use_var: bool
 fn format_conf_key_parts(mods: &[String], key: &str, main_mod: &str, use_var: bool) -> String {
     let out_mods: Vec<&str> = mods
         .iter()
-        .map(|m| if use_var && m == main_mod { "$mainMod" } else { m.as_str() })
+        .map(|m| {
+            if use_var && m == main_mod {
+                "$mainMod"
+            } else {
+                m.as_str()
+            }
+        })
         .collect();
     format!("{}, {key}", out_mods.join(" "))
 }
@@ -666,16 +745,13 @@ pub fn validate_lua_syntax(src: &str) -> Result<(), String> {
                         "function" | "if" | "do" => blocks.push("end"),
                         "repeat" => blocks.push("until"),
                         // `for`/`while` are always paired with `do ... end`; only `do` pushes `"end"`.
-                        "end" => {
-                            if blocks.pop() != Some("end") {
-                                return Err("Unexpected Lua 'end' keyword.".to_string());
-                            }
+                        "end" if blocks.pop() != Some("end") => {
+                            return Err("Unexpected Lua 'end' keyword.".to_string());
                         }
-                        "until" => {
-                            if blocks.pop() != Some("until") {
-                                return Err("Unexpected Lua 'until' keyword.".to_string());
-                            }
+                        "until" if blocks.pop() != Some("until") => {
+                            return Err("Unexpected Lua 'until' keyword.".to_string());
                         }
+                        "end" | "until" => {}
                         _ => {}
                     }
                 }
@@ -732,11 +808,13 @@ pub fn list_binds(cfg_path: &Path) -> Vec<HyprBindItem> {
         let txt = fs::read_to_string(cfg_path).unwrap_or_default();
         main_mod = extract_conf_var(&txt, "mainMod").unwrap_or_else(|| "SUPER".to_string());
         let term = extract_conf_var(&txt, "terminal").unwrap_or_else(|| "terminal".to_string());
-        let fm = extract_conf_var(&txt, "fileManager").unwrap_or_else(|| "file manager".to_string());
+        let fm =
+            extract_conf_var(&txt, "fileManager").unwrap_or_else(|| "file manager".to_string());
         let lines: Vec<&str> = txt.lines().collect();
         for (idx, line) in lines.iter().enumerate() {
             let line_no = idx + 1;
-            let Some((_kw, mods_raw, key_raw, dispatcher, params)) = parse_conf_bind_line(line) else {
+            let Some((_kw, mods_raw, key_raw, dispatcher, params)) = parse_conf_bind_line(line)
+            else {
                 continue;
             };
             let tokens = eval_conf_key_tokens(&mods_raw, &key_raw, &main_mod);
@@ -761,7 +839,11 @@ pub fn list_binds(cfg_path: &Path) -> Vec<HyprBindItem> {
                 };
                 (
                     c.to_string(),
-                    if lbl.is_empty() { k_label.clone() } else { lbl.to_string() },
+                    if lbl.is_empty() {
+                        k_label.clone()
+                    } else {
+                        lbl.to_string()
+                    },
                     desc,
                 )
             } else {
@@ -784,12 +866,17 @@ pub fn list_binds(cfg_path: &Path) -> Vec<HyprBindItem> {
         let txt = fs::read_to_string(cfg_path).unwrap_or_default();
         main_mod = extract_quoted_local(&txt, "mainMod").unwrap_or_else(|| "SUPER".to_string());
         let term = extract_quoted_local(&txt, "terminal").unwrap_or_else(|| "terminal".to_string());
-        let fm = extract_quoted_local(&txt, "fileManager").unwrap_or_else(|| "file manager".to_string());
+        let fm =
+            extract_quoted_local(&txt, "fileManager").unwrap_or_else(|| "file manager".to_string());
         let lines: Vec<&str> = txt.lines().collect();
         for (idx, line) in lines.iter().enumerate() {
             let line_no = idx + 1;
             let st = line.trim();
-            if st.is_empty() || st.starts_with("--") || !st.contains("hl.bind(") || st.contains(".. key") {
+            if st.is_empty()
+                || st.starts_with("--")
+                || !st.contains("hl.bind(")
+                || st.contains(".. key")
+            {
                 continue;
             }
             let Some((_start, _end, raw_key, rhs)) = split_bind_args(line) else {
@@ -812,7 +899,11 @@ pub fn list_binds(cfg_path: &Path) -> Vec<HyprBindItem> {
                 };
                 (
                     c.to_string(),
-                    if lbl.is_empty() { k_label.clone() } else { lbl.to_string() },
+                    if lbl.is_empty() {
+                        k_label.clone()
+                    } else {
+                        lbl.to_string()
+                    },
                     preview,
                 )
             } else {
@@ -859,9 +950,24 @@ pub fn list_binds(cfg_path: &Path) -> Vec<HyprBindItem> {
     }
 
     for (title, desc, keys, raw) in [
-        ("Toggle Settings Sidebar", "Expand / collapse NOVA Settings sidebar", vec!["Ctrl", "B"], "NOVA Settings: Ctrl + B"),
-        ("Search Settings", "Focus NOVA Settings search field", vec!["Ctrl", "K"], "NOVA Settings: Ctrl + K"),
-        ("Back / Close Settings", "Step back to hub or close window", vec!["Escape"], "NOVA Settings: Escape"),
+        (
+            "Toggle Settings Sidebar",
+            "Expand / collapse NOVA Settings sidebar",
+            vec!["Ctrl", "B"],
+            "NOVA Settings: Ctrl + B",
+        ),
+        (
+            "Search Settings",
+            "Focus NOVA Settings search field",
+            vec!["Ctrl", "K"],
+            "NOVA Settings: Ctrl + K",
+        ),
+        (
+            "Back / Close Settings",
+            "Step back to hub or close window",
+            vec!["Escape"],
+            "NOVA Settings: Escape",
+        ),
     ] {
         items.push(HyprBindItem {
             category: "NOVA".into(),
@@ -903,7 +1009,11 @@ pub fn rebind(
             return Err("Keybind changed on disk — click Refresh and try again.".to_string());
         }
         let new_parts = format_conf_key_parts(&mods, &key, &main_mod, use_var);
-        let tail = if params.is_empty() { String::new() } else { format!(", {params}") };
+        let tail = if params.is_empty() {
+            String::new()
+        } else {
+            format!(", {params}")
+        };
         let eol = if orig.ends_with('\n') { "\n" } else { "" };
         lines[line_no - 1] = format!("{kw} = {new_parts}, {dispatcher}{tail}{eol}");
     } else {
@@ -920,7 +1030,10 @@ pub fn rebind(
     safe_write_and_reload(cfg_path, &lines.concat())?;
     let mut pretty = mods;
     pretty.push(key);
-    Ok(format!("Rebound to {} & reloaded Hyprland", pretty.join(" + ")))
+    Ok(format!(
+        "Rebound to {} & reloaded Hyprland",
+        pretty.join(" + ")
+    ))
 }
 
 pub fn add_bind(cfg_path: &Path, label: &str, combo: &str, cmd: &str) -> Result<String, String> {
@@ -959,7 +1072,10 @@ pub fn add_bind(cfg_path: &Path, label: &str, combo: &str, cmd: &str) -> Result<
     safe_write_and_reload(cfg_path, &format!("{txt}{block}"))?;
     let mut pretty = mods;
     pretty.push(key);
-    Ok(format!("Added '{clean_label}' ({}) & reloaded", pretty.join(" + ")))
+    Ok(format!(
+        "Added '{clean_label}' ({}) & reloaded",
+        pretty.join(" + ")
+    ))
 }
 
 pub fn delete_bind(cfg_path: &Path, line_no: usize, old_raw_key: &str) -> Result<String, String> {
@@ -1043,7 +1159,9 @@ until x == 1
         assert_eq!(term_bind.keys, vec!["SUPER", "Q"]);
 
         rebind(&path, 3, &term_bind.raw_key, "SUPER+Return").unwrap();
-        assert!(fs::read_to_string(&path).unwrap().contains("mainMod .. \" + Return\""));
+        assert!(fs::read_to_string(&path)
+            .unwrap()
+            .contains("mainMod .. \" + Return\""));
         assert!(dir.join("hyprland.lua.nova.bak").is_file());
 
         add_bind(&path, "Quick Calc", "SUPER+ALT+C", "kitty -e python3").unwrap();
@@ -1068,10 +1186,15 @@ until x == 1
         .unwrap();
 
         let binds = list_binds(&path);
-        let close = binds.iter().find(|b| b.title == "Close Active Window").unwrap();
+        let close = binds
+            .iter()
+            .find(|b| b.title == "Close Active Window")
+            .unwrap();
         assert_eq!(close.keys, vec!["SUPER", "Q"]);
         rebind(&path, close.line_no, &close.raw_key, "SUPER+SHIFT+Q").unwrap();
-        assert!(fs::read_to_string(&path).unwrap().contains("bind = $mainMod SHIFT, Q, killactive"));
+        assert!(fs::read_to_string(&path)
+            .unwrap()
+            .contains("bind = $mainMod SHIFT, Q, killactive"));
         let _ = fs::remove_dir_all(&dir);
     }
 }
