@@ -12,7 +12,7 @@ SYSMON_TMP  := $(SHELL_DIR)/scripts/nova-sysmon.new
 QS_LINK    := $(HOME)/.config/quickshell/nova
 BIN_DIR    := $(HOME)/.local/share/nova/bin
 
-.PHONY: all build-sysmon build-daemon check-daemon test-daemon test-sysmon test-js check-binary dev-link install-bins impact lint smoke
+.PHONY: all build-sysmon build-daemon check-daemon test-daemon test-sysmon test-js test-qml test-e2e check-binary dev-link install-bins impact lint smoke
 
 all: build-sysmon build-daemon
 
@@ -52,6 +52,14 @@ test-js:
 		echo "ERROR: neither qml6 nor node is installed"; exit 1; \
 	fi
 
+test-qml:
+	@command -v qml6 >/dev/null 2>&1 || (echo "ERROR: qml6 is required for test-qml"; exit 1)
+	@QT_QPA_PLATFORM=offscreen qml6 tests/qml/test_island_expand.qml
+	@QT_QPA_PLATFORM=offscreen qml6 tests/qml/test_wallpaper_strip.qml
+
+test-e2e:
+	@bash tests/e2e_live.sh
+
 check-binary: $(SYSMON_BIN)
 	@echo "=== Binary hardening check: $(SYSMON_BIN) ==="
 	@readelf -h $(SYSMON_BIN) | grep -qE 'Type:\s+DYN' && echo "PIE: OK (DYN)" || (echo "PIE: MISSING"; exit 1)
@@ -81,7 +89,7 @@ lint:
 	@echo "=== Python syntax ==="
 	@python3 -m py_compile $(SHELL_DIR)/scripts/*.py scripts/nova-impact.py && rm -rf $(SHELL_DIR)/scripts/__pycache__ scripts/__pycache__ && echo "py_compile: OK"
 	@echo "=== Bash syntax ==="
-	@bash -n scripts/nova-voice scripts/nova-voice-demo install.sh packaging/PKGBUILD && echo "bash -n: OK"
+	@bash -n scripts/nova-voice scripts/nova-voice-demo install.sh packaging/PKGBUILD tests/e2e_live.sh && echo "bash -n: OK"
 	@echo "=== Backup clutter check ==="
 	@baks=$$(find . -maxdepth 5 -not -path './.git/*' -not -path './target/*' -name '*.bak*' | wc -l); \
 	if [ "$$baks" -ne 0 ]; then echo "ERROR: $$baks .bak* files found"; find . -maxdepth 5 -not -path './.git/*' -not -path './target/*' -name '*.bak*'; exit 1; fi; \
@@ -92,17 +100,20 @@ lint:
 	modproc=$$(grep -rnE --include='*.qml' '\bProcess\s*\{' $(SHELL_DIR)/modules $(SHELL_DIR)/components 2>/dev/null | wc -l); \
 	newfn=$$(grep -rnE --include='*.qml' --include='*.js' '\bnew Function\b' $(SHELL_DIR)/config $(SHELL_DIR)/components $(SHELL_DIR)/utils $(SHELL_DIR)/modules $(SHELL_DIR)/services $(SHELL_DIR)/shell.qml 2>/dev/null | wc -l); \
 	borders=$$(grep -rnE --include='*.qml' 'border\.width\s*:' $(SHELL_DIR) 2>/dev/null | grep -vE 'border\.width\s*:\s*0(\s|$$)' | grep -vE '(CaptureOverlayWindow\.qml|CaptureAnnotateWindow\.qml|CalendarSpecialEditor\.qml):.*border\.width\s*:\s*[0-9]+(\s|$$)' | wc -l); \
+	unguarded=$$(python3 -c 'import pathlib, re; bad=[]; [bad.append((str(p), m.start(), m.group(0).strip())) for p in sorted(pathlib.Path("shell").rglob("*.qml")) for t in [p.read_text(encoding="utf-8")] for m in re.finditer(r"readonly\s+property\s+\w+\s+\w+\s*:\s*(?:\{[^}]*\}|[^\n]+)", t) if ".itemAt(" in m.group(0) and ".count" not in m.group(0)]; [print("  UNGUARDED:", b[0], b[2]) for b in bad]; print(len(bad))' | tail -n 1); \
 	echo "  hardcoded hex outside Theme.qml : $$hex"; \
 	echo "  hardcoded /home/<user> paths    : $$home"; \
 	echo "  Process {} inside modules/      : $$modproc"; \
 	echo "  new Function calls              : $$newfn"; \
 	echo "  disallowed border.width         : $$borders"; \
+	echo "  unguarded Repeater.itemAt()     : $$unguarded"; \
 	fail=0; \
 	if [ "$$hex" -ne 0 ]; then echo "ERROR: hardcoded hex outside Theme.qml must be 0"; fail=1; fi; \
 	if [ "$$home" -ne 0 ]; then echo "ERROR: hardcoded /home/<user> paths must be 0"; fail=1; fi; \
 	if [ "$$modproc" -ne 0 ]; then echo "ERROR: Process {} inside modules/ must be 0"; fail=1; fi; \
 	if [ "$$newfn" -ne 0 ]; then echo "ERROR: new Function calls must be 0"; fail=1; fi; \
 	if [ "$$borders" -ne 0 ]; then echo "ERROR: disallowed or fractional border.width must be 0"; grep -rnE --include='*.qml' 'border\.width\s*:' $(SHELL_DIR) 2>/dev/null | grep -vE 'border\.width\s*:\s*0(\s|$$)' | grep -vE '(CaptureOverlayWindow\.qml|CaptureAnnotateWindow\.qml|CalendarSpecialEditor\.qml):.*border\.width\s*:\s*[0-9]+(\s|$$)'; fail=1; fi; \
+	if [ "$$unguarded" -ne 0 ]; then echo "ERROR: unguarded Repeater.itemAt() property binding must be 0"; fail=1; fi; \
 	exit $$fail
 
 smoke: $(SYSMON_BIN)

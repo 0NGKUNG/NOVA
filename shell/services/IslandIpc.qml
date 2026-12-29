@@ -97,6 +97,13 @@ QtObject {
                 WallpaperService.openPicker();
                 return "open";
             }
+            if (act === "next" || act === "prev") {
+                const win = root.islandLoader ? root.islandLoader.item : null;
+                if (win && typeof win.stepWallpaperStrip === "function") {
+                    win.stepWallpaperStrip(act === "next" ? 1 : -1);
+                }
+                return act;
+            }
             WallpaperService.togglePicker();
             return WallpaperService.pickerOpen ? "open" : "closed";
         }
@@ -188,6 +195,14 @@ QtObject {
                 focusStage: win ? win._focusStage : "none",
                 activeFocusItem: af ? String(af) : "null"
             });
+        }
+
+        function debug_island_state(): string {
+            const win = root.islandLoader ? root.islandLoader.item : null;
+            if (!win || typeof win.debugIslandState !== "function") {
+                return JSON.stringify({ error: "island_unmounted" });
+            }
+            return JSON.stringify(win.debugIslandState());
         }
 
         function debug_agent_panel(kind: string): string {

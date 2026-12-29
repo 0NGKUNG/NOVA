@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.16.2` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.16.3` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -222,3 +222,9 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.16.2` (`2026-12-30`
 
 - **Notch-Native Background Card Strip (`shell/modules/island/notch/WallpaperNotchStrip.qml`)** — Moved wallpaper selection directly inside the morphing top NOVA notch, stripping headers, color dots, fit-mode filters, labels, and action buttons so only pure background cards render (`[ Solid Black, ...wallpapers, black + Import ]`) with wheel/arrow live preview, `Enter` to apply, and `Esc`/outside-click to revert.
 - **Cleanup (`shell`)** — Wired `WallpaperNotchStrip` into `NovaIsland.qml`, `NovaIslandWindow.qml`, `CollapsedPillBar.qml`, and `shell.qml`, and removed the obsolete standalone bottom `WallpaperPickerWindow.qml`.
+
+## `v0.16.3` — Fix First-Expand Black Notch, Center-Locked Wallpaper Strip & Real E2E Tests (`Dec 30, 2026`)
+
+- **First-Expand Black Notch Fix (`shell/modules/island/NovaIsland.qml`)** — Fixed the root cause where `activeLoader`, `displayedLoader`, and `sizingLoader` called `tabSlots.itemAt(...)` without reading `tabSlots.count` (caching `null` forever on initial `"search"` tab so `expandedEnterAnim` waited on the 650 ms safety fallback). Guarded all three bindings with `tabSlots.count`, added `_expandEpoch` race protection for rapid close/reopen, lowered `prewarmTimer` startup delay `450 → 150 ms`, and added `debug_island_state` IPC inspection.
+- **Center-Locked Overflow-Free Wallpaper Strip (`WallpaperNotchStrip.qml`)** — Removed the `+ Import` card (import remains in **Settings → Appearance**), enlarged `slotHeight` to `104 px` with selected card `scale: 1.0` (zero border/scale clipping) and unselected side cards at `0.86`, and added dynamic `leftMargin`/`rightMargin` so every card (including index `0` and last) locks cleanly to the exact horizontal center on arrows, wheel, drag-snap, and click.
+- **Automated Regression Gates (`Makefile`, `tests/qml/`, `tests/e2e_live.sh`)** — Added a static lint gate blocking unguarded `Repeater.itemAt()` property bindings, two headless Qt 6 runtime suites (`make test-qml`), and a real live Wayland E2E suite (`make test-e2e`) covering cold-start Search expand + real screenshot pixel luminance check, 3× rapid reopen, 7-tab sweep, wallpaper center-lock/overflow/no-import assertions, and zero QML runtime errors.
