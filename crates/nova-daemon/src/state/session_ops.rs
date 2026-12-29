@@ -1,4 +1,5 @@
 use super::{AppCore, ApprovalWaiter};
+use crate::agents::AgentProviderExt;
 use crate::models::{ApprovalRule, HookRelayResponse, QuestionExchange};
 use crate::system_tools::kill_owned_child_tree;
 use serde_json::{json, Value};

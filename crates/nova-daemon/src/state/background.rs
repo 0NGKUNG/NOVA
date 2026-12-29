@@ -1,4 +1,5 @@
 use super::*;
+use crate::agents::AgentProviderExt;
 
 impl AppCore {
     pub fn start_background_loops(&self) {

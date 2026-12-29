@@ -17,7 +17,10 @@ pub(super) fn chat_threads_path() -> PathBuf {
 }
 
 pub(super) fn chat_secrets_path() -> PathBuf {
-    nova_data_dir().join("chat_secrets.json")
+    let target = crate::fs_utils::nova_config_dir().join("chat_secrets.json");
+    let legacy = nova_data_dir().join("chat_secrets.json");
+    crate::fs_utils::migrate_legacy_file(&legacy, &target, true);
+    target
 }
 
 pub(super) fn chat_sandbox_path() -> PathBuf {
@@ -99,7 +102,7 @@ pub(super) fn load_secrets_map() -> BTreeMap<String, String> {
 pub(super) fn save_secrets_map(map: &BTreeMap<String, String>) -> Result<(), String> {
     let serialized = serde_json::to_string_pretty(map)
         .map_err(|e| format!("Failed to serialize chat secrets: {e}"))?;
-    crate::fs_utils::atomic_write_text(&chat_secrets_path(), &serialized)
+    crate::fs_utils::atomic_write_secret_text(&chat_secrets_path(), &serialized)
 }
 
 pub fn is_valid_secret_provider(provider: &str) -> bool {

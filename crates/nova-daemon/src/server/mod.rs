@@ -221,10 +221,8 @@ pub(crate) fn build_http_router(core: AppCore) -> Router {
             "/settings/gemini-pool",
             get(chat::api_get_gemini_pool).post(chat::api_mutate_gemini_pool),
         )
-        .route(
-            "/settings/voice-config",
-            get(chat::api_get_voice_config).post(chat::api_save_voice_config),
-        )
+        .route("/settings/voice-config", get(chat::api_get_voice_config).post(chat::api_save_voice_config))
+        .route("/system/capabilities", get(api_system_capabilities))
         .route("/monitor/ingest", post(monitor::api_monitor_ingest))
         .route("/knowledge", get(knowledge::api_knowledge))
         .route("/computer-use/status", get(api_computer_use_status))
@@ -840,6 +838,17 @@ async fn api_events_stream(
         StatusCode::OK,
         headers,
         axum::body::Body::from_stream(stream),
+    )
+        .into_response()
+}
+
+async fn api_system_capabilities() -> Response {
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "capabilities": nova_platform::capabilities::probe_host_capabilities(),
+        })),
     )
         .into_response()
 }

@@ -80,6 +80,11 @@ Singleton {
         Quickshell.execDetached(["hyprctl", "eval", String(lua)]);
     }
 
+    function dispatchMonitorConf(spec) {
+        if (!spec) return;
+        Quickshell.execDetached(["hyprctl", "keyword", "monitor", String(spec)]);
+    }
+
     function recordActiveToplevel(suppressRecording) {
         if (suppressRecording) return;
         const tl = currentActiveToplevel();

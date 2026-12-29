@@ -24,6 +24,39 @@ Singleton {
         refreshHypridle();
         refreshDisplays();
         refreshMonitorsFileStatus();
+        if (DaemonClient.tokenReady) refreshCapabilities();
+    }
+
+    // ---- Host Capabilities (auto-probed from nova-daemon) ----
+    property bool hasBacklight: true
+    property bool hasAutoRotate: false
+    property string chargeLimitBackend: "none" // "sysfs" | "hp-charge-limit-rs" | "none"
+    property string chargeLimitPath: ""
+    property string detectedInternalMonitor: ""
+    property string hyprConfigMode: "lua"
+
+    Connections {
+        target: DaemonClient
+        function onConnectionReady() {
+            root.refreshCapabilities();
+        }
+    }
+
+    function refreshCapabilities() {
+        DaemonClient.apiRequest("GET", "/api/system/capabilities", null, res => {
+            if (!res || !res.capabilities) return;
+            const c = res.capabilities;
+            root.hasBacklight = c.hasBacklight !== false;
+            root.hasAutoRotate = !!c.hasAutoRotate;
+            root.chargeLimitBackend = String(c.chargeLimitBackend || "none");
+            root.chargeLimitPath = String(c.chargeLimitPath || "");
+            root.detectedInternalMonitor = String(c.internalMonitor || "");
+            root.hyprConfigMode = String(c.hyprConfigMode || "conf");
+            if (root.detectedInternalMonitor && !root.internalMonitorName) {
+                root.internalMonitorName = root.detectedInternalMonitor;
+            }
+            if (root.chargeLimitBackend !== "none") root.refreshChargeLimit();
+        }, null);
     }
 
     // ---- Battery (Native UPower) ----
@@ -227,7 +260,7 @@ Singleton {
         if (root.nightLightEnabled) setNightLight(true);
     }
 
-    // ---- 80% Battery Charge Limit (hp-charge-limit-rs) ----
+    // ---- 80% Battery Charge Limit (generic sysfs threshold or hp-charge-limit-rs) ----
     property bool chargeLimitEnabled: true
     property bool chargeLimitAvailable: false
 
@@ -238,6 +271,14 @@ Singleton {
         stdout: SplitParser {
             onRead: data => {
                 const line = String(data || "").trim();
+                if (root.chargeLimitBackend === "sysfs") {
+                    const n = Number(line);
+                    if (!isNaN(n) && n > 0) {
+                        root.chargeLimitAvailable = true;
+                        root.chargeLimitEnabled = n < 95;
+                    }
+                    return;
+                }
                 if (/^bypass:\s*enabled/i.test(line)) {
                     root.chargeLimitEnabled = false;
                 } else if (/^bypass:\s*disabled/i.test(line)) {
@@ -256,18 +297,39 @@ Singleton {
     }
 
     function refreshChargeLimit() {
-        if (!chargeLimitStatusProc.running) chargeLimitStatusProc.running = true;
+        if (root.chargeLimitBackend === "none") {
+            root.chargeLimitAvailable = false;
+            return;
+        }
+        if (chargeLimitStatusProc.running) return;
+        if (root.chargeLimitBackend === "sysfs" && root.chargeLimitPath.length > 0) {
+            chargeLimitStatusProc.command = ["cat", root.chargeLimitPath];
+        } else if (root.chargeLimitBackend === "hp-charge-limit-rs") {
+            chargeLimitStatusProc.command = ["hp-charge-limit-rs", "status"];
+        } else {
+            return;
+        }
+        chargeLimitStatusProc.running = true;
     }
 
     function setChargeLimit(enabled) {
-        if (chargeLimitSetProc.running) return;
+        if (chargeLimitSetProc.running || root.chargeLimitBackend === "none") return;
         const want = !!enabled;
-        const arg = want ? "off" : "on";
         root.chargeLimitEnabled = want;
-        chargeLimitSetProc.command = [
-            "sh", "-c",
-            "sudo -n /usr/bin/hp-charge-limit-rs bypass " + arg + " >/dev/null 2>&1 || pkexec /usr/bin/hp-charge-limit-rs bypass " + arg + " >/dev/null 2>&1"
-        ];
+        if (root.chargeLimitBackend === "sysfs" && root.chargeLimitPath.length > 0) {
+            const val = want ? "80" : "100";
+            chargeLimitSetProc.command = [
+                "sh", "-c",
+                "printf '%s\\n' \"$1\" | tee \"$2\" >/dev/null 2>&1 || printf '%s\\n' \"$1\" | pkexec tee \"$2\" >/dev/null 2>&1",
+                "_", val, root.chargeLimitPath
+            ];
+        } else {
+            const arg = want ? "off" : "on";
+            chargeLimitSetProc.command = [
+                "sh", "-c",
+                "sudo -n /usr/bin/hp-charge-limit-rs bypass " + arg + " >/dev/null 2>&1 || pkexec /usr/bin/hp-charge-limit-rs bypass " + arg + " >/dev/null 2>&1"
+            ];
+        }
         chargeLimitSetProc.running = true;
     }
 
@@ -364,12 +426,16 @@ Singleton {
 
     // ---- Display Cast Mode & Live Monitor Config (via HyprlandService.dispatchMonitorLua) ----
     property var displays: []
-    property string internalMonitorName: Config.defaultInternalMonitor
+    property string internalMonitorName: root.detectedInternalMonitor || Config.defaultInternalMonitor
     property string externalMonitorName: ""
     property bool hasExternalMonitor: false
     property string displayCastMode: "laptop"
     property string _displaysBuf: ""
     readonly property string monitorsLuaPath: Config.configDir + "/hypr/monitors.lua"
+    readonly property string monitorsConfPath: Config.configDir + "/hypr/monitors.conf"
+    readonly property string monitorsConfigPath: root.hyprConfigMode === "lua" ? monitorsLuaPath : monitorsConfPath
+    readonly property string monitorsConfigName: root.hyprConfigMode === "lua" ? "monitors.lua" : "monitors.conf"
+    readonly property string hyprConfigFileName: root.hyprConfigMode === "lua" ? "hyprland.lua" : "hyprland.conf"
     property bool savedMonitorLayoutExists: false
     property bool _monitorsWriteRemoving: false
 
@@ -460,7 +526,7 @@ Singleton {
                     else if (!externalMon) externalMon = m;
                 }
                 root.displays = list;
-                root.internalMonitorName = internalMon ? String(internalMon.name) : Config.defaultInternalMonitor;
+                root.internalMonitorName = internalMon ? String(internalMon.name) : (root.detectedInternalMonitor || Config.defaultInternalMonitor);
                 root.externalMonitorName = externalMon ? String(externalMon.name) : "";
                 root.hasExternalMonitor = externalMon !== null;
 
@@ -484,7 +550,7 @@ Singleton {
 
     Process {
         id: monitorsFileCheckProc
-        command: ["test", "-s", root.monitorsLuaPath]
+        command: ["test", "-s", root.monitorsConfigPath]
         running: false
         onExited: code => {
             root.savedMonitorLayoutExists = (code === 0);
@@ -499,15 +565,18 @@ Singleton {
             root._monitorsWriteRemoving = false;
             root.refreshMonitorsFileStatus();
             if (code === 0) {
-                root.monitorLayoutSaved(true, wasRemoving ? "Removed saved monitors.lua" : "Saved layout to monitors.lua");
+                root.monitorLayoutSaved(true, wasRemoving ? ("Removed saved " + root.monitorsConfigName) : ("Saved layout to " + root.monitorsConfigName));
             } else {
-                root.monitorLayoutSaved(false, wasRemoving ? "Failed removing monitors.lua" : "Failed saving monitors.lua");
+                root.monitorLayoutSaved(false, wasRemoving ? ("Failed removing " + root.monitorsConfigName) : ("Failed saving " + root.monitorsConfigName));
             }
         }
     }
 
     function refreshMonitorsFileStatus() {
-        if (!monitorsFileCheckProc.running) monitorsFileCheckProc.running = true;
+        if (!monitorsFileCheckProc.running) {
+            monitorsFileCheckProc.command = ["test", "-s", root.monitorsConfigPath];
+            monitorsFileCheckProc.running = true;
+        }
     }
 
     function _sanitizeMonitorMode(rawMode) {
@@ -523,48 +592,82 @@ Singleton {
     function applyMonitorConfig(name, mode, position, scale, transform, disabled) {
         const cleanName = String(name || "").trim();
         if (!/^[A-Za-z0-9._-]+$/.test(cleanName)) return;
-        let lua = "";
-        if (disabled) {
-            lua = "hl.monitor({ output = \"" + cleanName + "\", disabled = true })";
+        if (root.hyprConfigMode === "lua") {
+            let lua = "";
+            if (disabled) {
+                lua = "hl.monitor({ output = \"" + cleanName + "\", disabled = true })";
+            } else {
+                const cleanMode = root._sanitizeMonitorMode(mode);
+                const cleanPos = root._sanitizeMonitorPosition(position);
+                const cleanScale = Math.max(0.5, Math.min(3.0, Math.round(Number(scale || 1) * 100) / 100));
+                const cleanTf = Math.max(0, Math.min(3, Math.round(Number(transform || 0))));
+                lua = "hl.monitor({ output = \"" + cleanName + "\", mode = \"" + cleanMode
+                    + "\", position = \"" + cleanPos + "\", scale = " + cleanScale
+                    + ", transform = " + cleanTf + " })";
+            }
+            HyprlandService.dispatchMonitorLua(lua);
         } else {
-            const cleanMode = root._sanitizeMonitorMode(mode);
-            const cleanPos = root._sanitizeMonitorPosition(position);
-            const cleanScale = Math.max(0.5, Math.min(3.0, Math.round(Number(scale || 1) * 100) / 100));
-            const cleanTf = Math.max(0, Math.min(3, Math.round(Number(transform || 0))));
-            lua = "hl.monitor({ output = \"" + cleanName + "\", mode = \"" + cleanMode
-                + "\", position = \"" + cleanPos + "\", scale = " + cleanScale
-                + ", transform = " + cleanTf + " })";
+            let spec = "";
+            if (disabled) {
+                spec = cleanName + ", disable";
+            } else {
+                const cleanMode = root._sanitizeMonitorMode(mode);
+                const cleanPos = root._sanitizeMonitorPosition(position);
+                const cleanScale = Math.max(0.5, Math.min(3.0, Math.round(Number(scale || 1) * 100) / 100));
+                const cleanTf = Math.max(0, Math.min(3, Math.round(Number(transform || 0))));
+                spec = cleanName + ", " + cleanMode + ", " + cleanPos + ", " + cleanScale + ", transform, " + cleanTf;
+            }
+            HyprlandService.dispatchMonitorConf(spec);
         }
-        HyprlandService.dispatchMonitorLua(lua);
         displaysRefreshTimer.restart();
     }
 
     function saveMonitorLayout() {
         if (monitorsWriteProc.running) return;
-        const lines = ["-- Generated by NOVA Settings (safe to remove; hyprland.lua stays untouched)."];
+        const isLua = root.hyprConfigMode === "lua";
+        const lines = [isLua
+            ? "-- Generated by NOVA Settings (safe to remove; hyprland.lua stays untouched)."
+            : "# Generated by NOVA Settings (safe to remove; hyprland.conf stays untouched)."];
         for (let i = 0; i < root.displays.length; i++) {
             const m = root.displays[i];
             if (!m || !/^[A-Za-z0-9._-]+$/.test(String(m.name || ""))) continue;
-            if (m.disabled) {
-                lines.push("hl.monitor({ output = \"" + m.name + "\", disabled = true })");
-            } else {
-                const mode = root._sanitizeMonitorMode(m.width + "x" + m.height + "@" + m.refreshRate);
-                const pos = (i === 0 && m.x === 0 && m.y === 0) ? "0x0" : (m.x + "x" + m.y);
-                const cleanScale = Math.max(0.5, Math.min(3.0, Math.round(Number(m.scale || 1) * 100) / 100));
-                const cleanTf = Math.max(0, Math.min(3, Math.round(Number(m.transform || 0))));
-                let entry = "hl.monitor({ output = \"" + m.name + "\", mode = \"" + mode
-                    + "\", position = \"" + root._sanitizeMonitorPosition(pos)
-                    + "\", scale = " + cleanScale + ", transform = " + cleanTf;
-                if (m.mirrorOf && m.mirrorOf !== "none" && /^[A-Za-z0-9._-]+$/.test(String(m.mirrorOf))) {
-                    entry += ", mirror = \"" + m.mirrorOf + "\"";
+            if (isLua) {
+                if (m.disabled) {
+                    lines.push("hl.monitor({ output = \"" + m.name + "\", disabled = true })");
+                } else {
+                    const mode = root._sanitizeMonitorMode(m.width + "x" + m.height + "@" + m.refreshRate);
+                    const pos = (i === 0 && m.x === 0 && m.y === 0) ? "0x0" : (m.x + "x" + m.y);
+                    const cleanScale = Math.max(0.5, Math.min(3.0, Math.round(Number(m.scale || 1) * 100) / 100));
+                    const cleanTf = Math.max(0, Math.min(3, Math.round(Number(m.transform || 0))));
+                    let entry = "hl.monitor({ output = \"" + m.name + "\", mode = \"" + mode
+                        + "\", position = \"" + root._sanitizeMonitorPosition(pos)
+                        + "\", scale = " + cleanScale + ", transform = " + cleanTf;
+                    if (m.mirrorOf && m.mirrorOf !== "none" && /^[A-Za-z0-9._-]+$/.test(String(m.mirrorOf))) {
+                        entry += ", mirror = \"" + m.mirrorOf + "\"";
+                    }
+                    entry += " })";
+                    lines.push(entry);
                 }
-                entry += " })";
-                lines.push(entry);
+            } else {
+                if (m.disabled) {
+                    lines.push("monitor = " + m.name + ", disable");
+                } else {
+                    const mode = root._sanitizeMonitorMode(m.width + "x" + m.height + "@" + m.refreshRate);
+                    const pos = (i === 0 && m.x === 0 && m.y === 0) ? "0x0" : (m.x + "x" + m.y);
+                    const cleanScale = Math.max(0.5, Math.min(3.0, Math.round(Number(m.scale || 1) * 100) / 100));
+                    const cleanTf = Math.max(0, Math.min(3, Math.round(Number(m.transform || 0))));
+                    let entry = "monitor = " + m.name + ", " + mode + ", " + root._sanitizeMonitorPosition(pos)
+                        + ", " + cleanScale + ", transform, " + cleanTf;
+                    if (m.mirrorOf && m.mirrorOf !== "none" && /^[A-Za-z0-9._-]+$/.test(String(m.mirrorOf))) {
+                        entry += ", mirror, " + m.mirrorOf;
+                    }
+                    lines.push(entry);
+                }
             }
         }
         root._monitorsWriteRemoving = false;
         monitorsWriteProc.environment = ({
-            "NOVA_MON_PATH": root.monitorsLuaPath,
+            "NOVA_MON_PATH": root.monitorsConfigPath,
             "NOVA_MON_CONTENT": lines.join("\n") + "\n"
         });
         monitorsWriteProc.command = [
@@ -578,7 +681,7 @@ Singleton {
         if (monitorsWriteProc.running) return;
         root._monitorsWriteRemoving = true;
         monitorsWriteProc.environment = ({});
-        monitorsWriteProc.command = ["rm", "-f", root.monitorsLuaPath];
+        monitorsWriteProc.command = ["rm", "-f", root.monitorsConfigPath];
         monitorsWriteProc.running = true;
     }
 
@@ -598,7 +701,7 @@ Singleton {
 
     function setDisplayCastMode(mode) {
         const m = String(mode || "laptop");
-        const intName = root.internalMonitorName || Config.defaultInternalMonitor;
+        const intName = root.internalMonitorName || root.detectedInternalMonitor || Config.defaultInternalMonitor;
         const extName = root.externalMonitorName;
         if (!/^[A-Za-z0-9._-]+$/.test(intName)) return;
         if (extName && !/^[A-Za-z0-9._-]+$/.test(extName)) return;
@@ -606,26 +709,45 @@ Singleton {
         const intScale = Config.internalScale;
         if (!extName && m !== "laptop") return;
 
-        let lua = "";
-        if (m === "laptop") {
-            lua = "hl.monitor({ output = \"" + intName + "\", mode = \"" + intMode + "\", position = \"0x0\", scale = " + intScale + " })";
-            if (extName) {
-                lua += " hl.monitor({ output = \"" + extName + "\", disabled = true })";
+        if (root.hyprConfigMode === "lua") {
+            let lua = "";
+            if (m === "laptop") {
+                lua = "hl.monitor({ output = \"" + intName + "\", mode = \"" + intMode + "\", position = \"0x0\", scale = " + intScale + " })";
+                if (extName) {
+                    lua += " hl.monitor({ output = \"" + extName + "\", disabled = true })";
+                }
+            } else if (m === "extend") {
+                lua = "hl.monitor({ output = \"" + intName + "\", mode = \"" + intMode + "\", position = \"0x0\", scale = " + intScale + " }) "
+                    + "hl.monitor({ output = \"" + extName + "\", mode = \"preferred\", position = \"auto-right\", scale = 1 })";
+            } else if (m === "mirror") {
+                lua = "hl.monitor({ output = \"" + intName + "\", mode = \"" + intMode + "\", position = \"0x0\", scale = " + intScale + " }) "
+                    + "hl.monitor({ output = \"" + extName + "\", mode = \"preferred\", position = \"auto\", scale = 1, mirror = \"" + intName + "\" })";
+            } else if (m === "external") {
+                lua = "hl.monitor({ output = \"" + extName + "\", mode = \"preferred\", position = \"0x0\", scale = 1 }) "
+                    + "hl.monitor({ output = \"" + intName + "\", disabled = true })";
+            } else {
+                return;
             }
-        } else if (m === "extend") {
-            lua = "hl.monitor({ output = \"" + intName + "\", mode = \"" + intMode + "\", position = \"0x0\", scale = " + intScale + " }) "
-                + "hl.monitor({ output = \"" + extName + "\", mode = \"preferred\", position = \"auto-right\", scale = 1 })";
-        } else if (m === "mirror") {
-            lua = "hl.monitor({ output = \"" + intName + "\", mode = \"" + intMode + "\", position = \"0x0\", scale = " + intScale + " }) "
-                + "hl.monitor({ output = \"" + extName + "\", mode = \"preferred\", position = \"auto\", scale = 1, mirror = \"" + intName + "\" })";
-        } else if (m === "external") {
-            lua = "hl.monitor({ output = \"" + extName + "\", mode = \"preferred\", position = \"0x0\", scale = 1 }) "
-                + "hl.monitor({ output = \"" + intName + "\", disabled = true })";
+            root.displayCastMode = m;
+            HyprlandService.dispatchMonitorLua(lua);
         } else {
-            return;
+            if (m === "laptop") {
+                HyprlandService.dispatchMonitorConf(intName + ", " + intMode + ", 0x0, " + intScale);
+                if (extName) HyprlandService.dispatchMonitorConf(extName + ", disable");
+            } else if (m === "extend") {
+                HyprlandService.dispatchMonitorConf(intName + ", " + intMode + ", 0x0, " + intScale);
+                HyprlandService.dispatchMonitorConf(extName + ", preferred, auto-right, 1");
+            } else if (m === "mirror") {
+                HyprlandService.dispatchMonitorConf(intName + ", " + intMode + ", 0x0, " + intScale);
+                HyprlandService.dispatchMonitorConf(extName + ", preferred, auto, 1, mirror, " + intName);
+            } else if (m === "external") {
+                HyprlandService.dispatchMonitorConf(extName + ", preferred, 0x0, 1");
+                HyprlandService.dispatchMonitorConf(intName + ", disable");
+            } else {
+                return;
+            }
+            root.displayCastMode = m;
         }
-        root.displayCastMode = m;
-        HyprlandService.dispatchMonitorLua(lua);
         displaysRefreshTimer.restart();
     }
 }

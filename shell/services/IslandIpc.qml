@@ -539,7 +539,7 @@ QtObject {
                 return root._err("Bluetooth adapter is off. Turn Bluetooth on first.");
             }
             const q = String(args.name || "").trim().toLowerCase();
-            if (!q) return root._err("Provide device name or MAC substring (e.g. 'Moondrop', 'Xbox').");
+            if (!q) return root._err("Provide device name or MAC substring (e.g. 'Headphones', 'Controller').");
             const devs = BluetoothService.btDevices || [];
             let matched = null;
             const known = [];

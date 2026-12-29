@@ -1,4 +1,4 @@
-use crate::fs_utils::{atomic_write_text, nova_data_dir};
+use nova_core::fs_utils::{atomic_write_text, nova_data_dir};
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};

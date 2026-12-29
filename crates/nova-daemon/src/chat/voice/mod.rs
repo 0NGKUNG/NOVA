@@ -1,16 +1,16 @@
-pub mod audio_io;
+pub use nova_voice::audio_io;
 pub mod commands;
 pub mod gemini_audio;
 pub mod live;
 pub mod live_tools;
-pub mod modes;
+pub use nova_voice::modes;
 
-pub use audio_io::*;
 pub use commands::*;
 pub use gemini_audio::*;
 pub use live::*;
 pub use live_tools::*;
-pub use modes::*;
+pub use nova_voice::audio_io::*;
+pub use nova_voice::modes::*;
 
 use crate::state::AppCore;
 use serde::{Deserialize, Serialize};

@@ -349,7 +349,9 @@ SettingsPageShell {
         title: "Active Keybindings"
         badgeText: page.filteredBinds.length + " shown"
         badgeColor: Theme.textSecondary
-        subtitle: "Click any keybind to rebind it live. Changes validate with luac -p, back up hyprland.lua, and reload Hyprland."
+        subtitle: PowerDisplayService.hyprConfigMode === "lua"
+            ? "Click any keybind to rebind it live. Changes validate with luac -p, back up hyprland.lua, and reload Hyprland."
+            : "Click any keybind to rebind it live. Changes back up hyprland.conf and reload Hyprland."
 
         headerRight: [
             SettingsButton {

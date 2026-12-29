@@ -1,5 +1,8 @@
 use super::storage::{get_chat_secrets_status, load_secrets_map, mask_api_key};
-use crate::fs_utils::{atomic_write_text, nova_data_dir};
+use crate::fs_utils::{
+    atomic_write_secret_text, atomic_write_text, migrate_legacy_file, nova_config_dir,
+    nova_data_dir,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -227,11 +230,17 @@ pub fn reset_gemini_usage(id: Option<&str>) -> Value {
 }
 
 fn gemini_pool_path() -> PathBuf {
-    nova_data_dir().join("gemini_pool.json")
+    let target = nova_config_dir().join("gemini_pool.json");
+    let legacy = nova_data_dir().join("gemini_pool.json");
+    migrate_legacy_file(&legacy, &target, true);
+    target
 }
 
 fn voice_config_path() -> PathBuf {
-    nova_data_dir().join("voice_config.json")
+    let target = nova_config_dir().join("voice.json");
+    let legacy = nova_data_dir().join("voice_config.json");
+    migrate_legacy_file(&legacy, &target, false);
+    target
 }
 
 fn normalize_tier(raw: &str) -> String {
@@ -286,7 +295,7 @@ pub fn load_gemini_pool() -> Vec<GeminiKeyEntry> {
 pub fn save_gemini_pool(entries: &[GeminiKeyEntry]) -> Result<(), String> {
     let serialized = serde_json::to_string_pretty(entries)
         .map_err(|e| format!("Failed serializing Gemini key pool: {e}"))?;
-    atomic_write_text(&gemini_pool_path(), &serialized)
+    atomic_write_secret_text(&gemini_pool_path(), &serialized)
 }
 
 fn gemini_pool_candidates_from(
@@ -724,6 +733,7 @@ pub struct VoiceRuntimeConfig {
     pub wake_word_model: String,
     pub prefer_atspi_marks: bool,
     pub require_click_confirm: bool,
+    pub transcription_languages: Vec<String>,
 }
 
 impl Default for VoiceRuntimeConfig {
@@ -736,6 +746,7 @@ impl Default for VoiceRuntimeConfig {
             wake_word_model: String::new(),
             prefer_atspi_marks: false,
             require_click_confirm: false,
+            transcription_languages: Vec::new(),
         }
     }
 }
@@ -749,6 +760,13 @@ impl VoiceRuntimeConfig {
         self.wake_word_cooldown_sec =
             (self.wake_word_cooldown_sec.clamp(0.5, 10.0) * 10.0).round() / 10.0;
         self.wake_word_model = self.wake_word_model.trim().chars().take(256).collect();
+        self.transcription_languages = self
+            .transcription_languages
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .take(4)
+            .collect();
         self
     }
 }
@@ -875,6 +893,7 @@ mod tests {
             wake_word_model: "  /tmp/hey_nova.onnx  ".into(),
             prefer_atspi_marks: true,
             require_click_confirm: true,
+            transcription_languages: vec![" th-TH ".into(), "".into(), "en-US".into()],
         }
         .clamped();
         assert_eq!(cfg.barge_in_rms, 0.120);

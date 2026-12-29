@@ -282,7 +282,7 @@ pub struct AgentSession {
     /// CLI runtime used to create/control this session. `None` means this is
     /// observed app activity rather than a NOVA-managed CLI session.
     #[serde(default)]
-    pub runtime_provider: Option<crate::agents::AgentProvider>,
+    pub runtime_provider: Option<super::AgentProvider>,
     /// Codex's sandbox mode, persisted when its CLI thread is created.
     #[serde(default)]
     pub runtime_sandbox: Option<String>,

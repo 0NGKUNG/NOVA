@@ -152,7 +152,6 @@ impl MonitorStore {
         }
     }
 
-    #[cfg(test)]
     pub fn new_in_memory() -> Self {
         Self {
             path: None,

@@ -8,7 +8,6 @@ use crate::models::{
     AgentCapabilities, AgentDescriptor, AgentModelOption, AgentPermissionOption,
     AgentUsageSnapshot, SlashCommandItem,
 };
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::future::Future;
@@ -28,39 +27,26 @@ pub fn silent_tokio_command(program: impl AsRef<OsStr>) -> tokio::process::Comma
     tokio::process::Command::new(program)
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentProvider {
-    /// Antigravity's headless `agy` CLI.
-    #[default]
-    Agy,
+pub use crate::models::AgentProvider;
+
+#[allow(dead_code)]
+pub trait AgentProviderExt {
+    fn id(self) -> &'static str;
+    fn display_name(self) -> &'static str;
+    fn capabilities(self) -> AgentCapabilities;
 }
 
-impl AgentProvider {
-    pub fn id(self) -> &'static str {
+impl AgentProviderExt for AgentProvider {
+    fn id(self) -> &'static str {
         adapter_for(self).id()
     }
 
-    pub fn display_name(self) -> &'static str {
+    fn display_name(self) -> &'static str {
         adapter_for(self).display_name()
     }
 
-    pub fn capabilities(self) -> AgentCapabilities {
+    fn capabilities(self) -> AgentCapabilities {
         adapter_for(self).capabilities()
-    }
-
-    /// Parses an explicitly requested provider. Unknown values fail closed.
-    pub fn parse(value: Option<&str>) -> Result<Self, String> {
-        let normalized = value
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_ascii_lowercase);
-        match normalized.as_deref() {
-            None | Some("agy") | Some("antigravity") => Ok(Self::Agy),
-            Some(other) => Err(format!(
-                "Agent provider '{other}' is not supported. Supported agents: Antigravity."
-            )),
-        }
     }
 }
 

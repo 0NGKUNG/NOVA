@@ -22,9 +22,11 @@ Singleton {
     property string _diagBuf: ""
 
     readonly property string hyprLuaPath: Config.configDir + "/hypr/hyprland.lua"
+    readonly property string hyprConfPath: Config.configDir + "/hypr/hyprland.conf"
+    readonly property string hyprConfigPath: PowerDisplayService.hyprConfigMode === "lua" ? hyprLuaPath : hyprConfPath
     readonly property string bindsScriptPath: Config.scriptPath("nova-hypr-binds.py")
 
-    // ---- Shortcuts parser (reads active hl.bind entries from hyprland.lua) ----
+    // ---- Shortcuts parser (reads active binds from hyprland.lua or hyprland.conf) ----
     Process {
         id: shortcutsProc
         running: false
@@ -50,7 +52,7 @@ Singleton {
         if (shortcutsProc.running) return;
         root.shortcutsLoading = true;
         root._shortcutsBuf = "";
-        shortcutsProc.command = ["python3", root.bindsScriptPath, "list", root.hyprLuaPath];
+        shortcutsProc.command = ["python3", root.bindsScriptPath, "list", root.hyprConfigPath];
         shortcutsProc.running = true;
     }
 
@@ -85,7 +87,7 @@ Singleton {
         root.shortcutSaving = true;
         root._bindMutateBuf = "";
         bindMutateProc.command = [
-            "python3", root.bindsScriptPath, "rebind", root.hyprLuaPath,
+            "python3", root.bindsScriptPath, "rebind", root.hyprConfigPath,
             "--line", String(lineNo),
             "--old-raw-key", String(oldRawKey || ""),
             "--combo", String(combo || "")
@@ -98,7 +100,7 @@ Singleton {
         root.shortcutSaving = true;
         root._bindMutateBuf = "";
         bindMutateProc.command = [
-            "python3", root.bindsScriptPath, "add", root.hyprLuaPath,
+            "python3", root.bindsScriptPath, "add", root.hyprConfigPath,
             "--label", String(label || ""),
             "--combo", String(combo || ""),
             "--cmd", String(command || "")
@@ -111,7 +113,7 @@ Singleton {
         root.shortcutSaving = true;
         root._bindMutateBuf = "";
         bindMutateProc.command = [
-            "python3", root.bindsScriptPath, "delete", root.hyprLuaPath,
+            "python3", root.bindsScriptPath, "delete", root.hyprConfigPath,
             "--line", String(lineNo),
             "--old-raw-key", String(oldRawKey || "")
         ];

@@ -164,7 +164,7 @@ pub fn build_notch_action_payload(tool_name: &str, args: &Value) -> Result<Value
                 .is_empty()
             {
                 return Err(
-                    "Provide device name or MAC substring (e.g. 'Moondrop', 'Xbox').".into(),
+                    "Provide device name or MAC substring (e.g. 'Headphones', 'Controller').".into(),
                 );
             }
             if raw_action == "open_panel" {
@@ -440,8 +440,14 @@ fn exec_list_shortcuts(query: Option<&str>) -> LiveToolOutcome {
         };
     };
     let lua_path = format!("{home}/.config/hypr/hyprland.lua");
+    let conf_path = format!("{home}/.config/hypr/hyprland.conf");
+    let config_path = if std::path::Path::new(&lua_path).is_file() {
+        lua_path
+    } else {
+        conf_path
+    };
     let out = match std::process::Command::new("python3")
-        .args([script.as_str(), "list", lua_path.as_str()])
+        .args([script.as_str(), "list", config_path.as_str()])
         .output()
     {
         Ok(o) if o.status.success() => o,

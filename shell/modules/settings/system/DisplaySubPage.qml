@@ -121,7 +121,7 @@ ColumnLayout {
         title: "Displays & Monitors"
         badgeText: PowerDisplayService.displays.length + (PowerDisplayService.displays.length === 1 ? " display" : " displays")
         badgeColor: Theme.textSecondary
-        subtitle: "Apply changes live via Hyprland. Saving writes to ~/.config/hypr/monitors.lua without touching hyprland.lua."
+        subtitle: "Apply changes live via Hyprland. Saving writes to ~/.config/hypr/" + PowerDisplayService.monitorsConfigName + " without touching " + PowerDisplayService.hyprConfigFileName + "."
 
         headerRight: [
             SettingsButton {
@@ -360,6 +360,7 @@ ColumnLayout {
         title: "Brightness & Color"
 
         SettingsSlider {
+            visible: PowerDisplayService.hasBacklight
             showDivider: false
             label: "Screen Brightness"
             hint: "Adjusts internal backlight via brightnessctl."
@@ -372,6 +373,7 @@ ColumnLayout {
         }
 
         SettingsRow {
+            showDivider: PowerDisplayService.hasBacklight
             title: "Night Light"
             subtitle: "Reduces blue light using on-demand hyprsunset."
 
@@ -394,6 +396,7 @@ ColumnLayout {
         }
 
         SettingsRow {
+            visible: PowerDisplayService.hasAutoRotate
             title: "Auto-Rotate Screen"
             subtitle: "Automatically rotates display using auto-rotate.service."
 

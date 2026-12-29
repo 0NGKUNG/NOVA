@@ -39,6 +39,53 @@ pub fn installed_hook_exe_path() -> PathBuf {
     })
 }
 
+/// `$XDG_CONFIG_HOME/nova` (`~/.config/nova`) on Linux (created on demand).
+pub fn nova_config_dir() -> PathBuf {
+    let mut base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| user_home_dir().map(|p| p.join(".config")))
+        .unwrap_or_else(std::env::temp_dir);
+    base.push("nova");
+    let _ = fs::create_dir_all(&base);
+    base
+}
+
+/// Writes `content` atomically and restricts permissions to `0600` on Unix (for secrets/keys).
+pub fn atomic_write_secret_text(path: &Path, content: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed creating dir: {e}"))?;
+    }
+    let mut tmp_name: OsString = path.file_name().unwrap_or_default().to_os_string();
+    tmp_name.push(".tmp");
+    let tmp = path.with_file_name(tmp_name);
+    fs::write(&tmp, content).map_err(|e| format!("Failed writing temp file: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    }
+    let _ = fs::remove_file(path);
+    fs::rename(&tmp, path).map_err(|e| format!("Failed committing file: {e}"))?;
+    Ok(())
+}
+
+/// Copies a legacy file to its XDG target only when `target` does not exist yet and `legacy` does.
+/// Keeps `legacy` untouched for safe rollback. Returns `true` if a migration copy occurred.
+pub fn migrate_legacy_file(legacy: &Path, target: &Path, secret: bool) -> bool {
+    if target.exists() || !legacy.is_file() {
+        return false;
+    }
+    let Ok(content) = fs::read_to_string(legacy) else {
+        return false;
+    };
+    let res = if secret {
+        atomic_write_secret_text(target, &content)
+    } else {
+        atomic_write_text(target, &content)
+    };
+    res.is_ok()
+}
+
 /// Writes `content` to a sibling `<name>.tmp` file, then swaps it into place.
 pub fn atomic_write_text(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
@@ -140,5 +187,32 @@ mod tests {
         let root = std::env::temp_dir();
         assert!(path_inside(&root.join("nova-missing-xyz").join("a"), &root));
         assert!(!path_inside(&root.join(".."), &root));
+    }
+
+    #[test]
+    fn migrates_legacy_file_once_and_sets_secret_mode() {
+        let base = std::env::temp_dir().join(format!("nova-fs-migrate-{}", uuid::Uuid::new_v4()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let legacy = base.join("legacy.json");
+        let target = base.join("cfg").join("target.json");
+        fs::write(&legacy, r#"{"k":"v"}"#).unwrap();
+
+        assert!(migrate_legacy_file(&legacy, &target, true));
+        assert!(target.is_file());
+        assert!(legacy.is_file());
+        assert_eq!(fs::read_to_string(&target).unwrap(), r#"{"k":"v"}"#);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        // Second call does not overwrite existing target
+        fs::write(&target, r#"{"k":"new"}"#).unwrap();
+        assert!(!migrate_legacy_file(&legacy, &target, true));
+        assert_eq!(fs::read_to_string(&target).unwrap(), r#"{"k":"new"}"#);
+        let _ = fs::remove_dir_all(&base);
     }
 }

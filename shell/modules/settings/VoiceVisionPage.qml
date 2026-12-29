@@ -273,7 +273,7 @@ SettingsPageShell {
         // Section 2: Live Voice Barge-In
         SettingsGroup {
             title: "Live Voice Barge-In"
-            subtitle: "Controls how loudly you must speak to interrupt NOVA mid-sentence (persisted to voice_config.json)."
+            subtitle: "Controls how loudly you must speak to interrupt NOVA mid-sentence (persisted to voice.json)."
 
             SettingsRow {
                 showDivider: false

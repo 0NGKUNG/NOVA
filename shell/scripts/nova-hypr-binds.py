@@ -23,8 +23,87 @@ import subprocess
 import sys
 
 CUSTOM_MARKER = "-- [NOVA Shortcut] "
+CONF_CUSTOM_MARKER = "# [NOVA Shortcut] "
 MOD_ORDER = ("SUPER", "CTRL", "SHIFT", "ALT")
 SAFE_KEY_RE = re.compile(r"^[A-Za-z0-9_:\-]+$")
+CONF_BIND_RE = re.compile(r"^(bind[elrnm]*)\s*=\s*(.+)$")
+
+
+def is_conf_file(path: pathlib.Path) -> bool:
+    return path.suffix.lower() == ".conf"
+
+
+def extract_conf_vars(txt: str) -> tuple[str, str, str]:
+    m_mod = re.search(r"^\s*\$mainMod\s*=\s*(\S+)", txt, re.M)
+    main_mod = m_mod.group(1) if m_mod else "SUPER"
+    m_term = re.search(r"^\s*\$terminal\s*=\s*(.+?)\s*$", txt, re.M)
+    term = m_term.group(1) if m_term else "terminal"
+    m_fm = re.search(r"^\s*\$fileManager\s*=\s*(.+?)\s*$", txt, re.M)
+    fm = m_fm.group(1) if m_fm else "file manager"
+    return main_mod, term, fm
+
+
+def has_conf_main_mod_var(txt: str) -> bool:
+    return re.search(r"^\s*\$mainMod\s*=\s*\S+", txt, re.M) is not None
+
+
+def parse_conf_bind_line(line: str) -> tuple[str, str, str, str, str] | None:
+    st = line.strip()
+    if not st or st.startswith("#"):
+        return None
+    m = CONF_BIND_RE.match(st)
+    if not m:
+        return None
+    bind_kw, rhs = m.group(1), m.group(2)
+    parts = [p.strip() for p in rhs.split(",", 3)]
+    if len(parts) < 3:
+        return None
+    mods_raw, key_raw, dispatcher = parts[0], parts[1], parts[2]
+    params = parts[3] if len(parts) > 3 else ""
+    return bind_kw, mods_raw, key_raw, dispatcher, params
+
+
+def eval_conf_key_tokens(mods_raw: str, key_raw: str, main_mod: str) -> list[str]:
+    expanded = mods_raw.replace("$mainMod", main_mod)
+    tokens = [t.strip() for t in re.split(r"[\s+]+", expanded) if t.strip()]
+    if key_raw.strip():
+        tokens.append(key_raw.strip())
+    return tokens
+
+
+def format_conf_key_parts(mods: list[str], key: str, main_mod: str, use_var: bool) -> str:
+    out_mods = ["$mainMod" if (use_var and m == main_mod) else m for m in mods]
+    return f"{' '.join(out_mods)}, {key}"
+
+
+def friendly_conf_meta(dispatcher: str, params: str, key_label: str, term: str, fm: str) -> tuple[str, str, str]:
+    d = dispatcher.strip().lower()
+    p = params.strip()
+    if d == "killactive":
+        return ("Windows", "Close Active Window", "Close focused window")
+    if d == "togglefloating":
+        return ("Windows", "Toggle Floating", "Switch tiled / floating")
+    if d == "fullscreen":
+        return ("Windows", "Toggle Fullscreen", "Fullscreen focused window")
+    if d == "pseudo":
+        return ("Windows", "Toggle Pseudo Tile", "Keep window size in dwindle")
+    if d == "togglesplit":
+        return ("Windows", "Toggle Split Direction", "Horizontal / vertical split")
+    if d == "movefocus":
+        return ("Windows", "Focus " + p.title(), "Move keyboard focus")
+    if d == "swapwindow":
+        return ("Windows", "Swap " + p.title(), "Swap window position")
+    if d == "workspace" and p in ("e+1", "e-1"):
+        return ("Workspaces", "Next Workspace" if p == "e+1" else "Previous Workspace", "Switch workspace")
+    if d == "exec":
+        if p == "$terminal":
+            return ("System", "Open Terminal", term)
+        if p == "$fileManager":
+            return ("System", "Open File Manager", fm)
+        return friendly_meta(p, key_label, term, fm)
+    if d == "exit":
+        return ("System", "Exit Hyprland", "Log out of session")
+    return friendly_meta(f"{dispatcher} {params}".strip(), key_label, term, fm)
 
 
 def fail(message: str, code: int = 1) -> int:
@@ -268,20 +347,21 @@ def lua_escape_double_quoted(val: str) -> str:
     return val.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def safe_write_and_reload(lua_path: pathlib.Path, new_text: str) -> str | None:
-    tmp_path = lua_path.with_name(lua_path.name + ".nova-tmp")
-    bak_path = lua_path.with_name(lua_path.name + ".nova.bak")
+def safe_write_and_reload(cfg_path: pathlib.Path, new_text: str) -> str | None:
+    tmp_path = cfg_path.with_name(cfg_path.name + ".nova-tmp")
+    bak_path = cfg_path.with_name(cfg_path.name + ".nova.bak")
     tmp_path.write_text(new_text, encoding="utf-8")
     try:
-        luac = shutil.which("luac")
-        if luac:
-            res = subprocess.run([luac, "-p", str(tmp_path)], capture_output=True, text=True, timeout=5)
-            if res.returncode != 0:
-                err = (res.stderr or res.stdout or "Lua syntax error").strip()
-                return f"Syntax check failed (config untouched): {err}"
-        if lua_path.is_file():
-            shutil.copy2(lua_path, bak_path)
-        os.replace(tmp_path, lua_path)
+        if not is_conf_file(cfg_path):
+            luac = shutil.which("luac")
+            if luac:
+                res = subprocess.run([luac, "-p", str(tmp_path)], capture_output=True, text=True, timeout=5)
+                if res.returncode != 0:
+                    err = (res.stderr or res.stdout or "Lua syntax error").strip()
+                    return f"Syntax check failed (config untouched): {err}"
+        if cfg_path.is_file():
+            shutil.copy2(cfg_path, bak_path)
+        os.replace(tmp_path, cfg_path)
     finally:
         if tmp_path.exists():
             try:
@@ -300,7 +380,44 @@ def safe_write_and_reload(lua_path: pathlib.Path, new_text: str) -> str | None:
 def cmd_list(lua_path: pathlib.Path) -> int:
     items: list[dict[str, object]] = []
     main_mod = "SUPER"
-    if lua_path.is_file():
+    if lua_path.is_file() and is_conf_file(lua_path):
+        txt = lua_path.read_text(encoding="utf-8", errors="replace")
+        main_mod, term, fm = extract_conf_vars(txt)
+        lines = txt.splitlines()
+        for idx, line in enumerate(lines, start=1):
+            parsed = parse_conf_bind_line(line)
+            if not parsed:
+                continue
+            _kw, mods_raw, key_raw, dispatcher, params = parsed
+            tokens = eval_conf_key_tokens(mods_raw, key_raw, main_mod)
+            if not tokens:
+                continue
+            k_label = " + ".join(tokens)
+            raw_key = f"{mods_raw}, {key_raw}"
+            prev_line = lines[idx - 2].strip() if idx >= 2 else ""
+            is_custom = prev_line.startswith(CONF_CUSTOM_MARKER)
+            if is_custom:
+                label = prev_line[len(CONF_CUSTOM_MARKER) :].strip() or k_label
+                cmd_desc = params if dispatcher.lower() == "exec" else f"{dispatcher} {params}".strip()
+                cat = "NOVA" if "qs -c nova" in cmd_desc.lower() else "System"
+                title = label
+            else:
+                cat, title, cmd_desc = friendly_conf_meta(dispatcher, params, k_label, term, fm)
+            editable = not any(t.startswith("mouse:") for t in tokens)
+            items.append(
+                {
+                    "category": cat,
+                    "title": title,
+                    "command": cmd_desc,
+                    "keys": tokens,
+                    "rawRule": line.strip(),
+                    "rawKey": raw_key,
+                    "lineNo": idx,
+                    "editable": editable,
+                    "custom": is_custom,
+                }
+            )
+    elif lua_path.is_file():
         txt = lua_path.read_text(encoding="utf-8", errors="replace")
         main_mod, term, fm = extract_lua_vars(txt)
         lines = txt.splitlines()
@@ -342,6 +459,7 @@ def cmd_list(lua_path: pathlib.Path) -> int:
                     "custom": is_custom,
                 }
             )
+    if lua_path.is_file():
         items.append(
             {
                 "category": "Workspaces",
@@ -401,22 +519,36 @@ def cmd_rebind(lua_path: pathlib.Path, line_no: int, old_raw_key: str, combo: st
         return fail(str(e))
 
     txt = lua_path.read_text(encoding="utf-8", errors="replace")
-    main_mod, _term, _fm = extract_lua_vars(txt)
-    use_var = has_main_mod_var(txt)
     lines = txt.splitlines(keepends=True)
     if line_no < 1 or line_no > len(lines):
         return fail(f"Line {line_no} is out of range.")
 
     orig = lines[line_no - 1]
-    parsed = split_bind_args(orig)
-    if not parsed:
-        return fail(f"Line {line_no} is not a valid hl.bind() entry.")
-    arg_start, comma_pos, current_raw_key, _rhs = parsed
-    if current_raw_key != old_raw_key.strip():
-        return fail("Keybind changed on disk — click Refresh and try again.")
+    if is_conf_file(lua_path):
+        main_mod, _term, _fm = extract_conf_vars(txt)
+        use_var = has_conf_main_mod_var(txt)
+        parsed_c = parse_conf_bind_line(orig)
+        if not parsed_c:
+            return fail(f"Line {line_no} is not a valid bind line.")
+        bind_kw, mods_raw, key_raw, dispatcher, params = parsed_c
+        if f"{mods_raw}, {key_raw}" != old_raw_key.strip():
+            return fail("Keybind changed on disk — click Refresh and try again.")
+        new_key_parts = format_conf_key_parts(mods, key, main_mod, use_var)
+        tail = f", {params}" if params else ""
+        eol = "\n" if orig.endswith("\n") else ""
+        lines[line_no - 1] = f"{bind_kw} = {new_key_parts}, {dispatcher}{tail}{eol}"
+    else:
+        main_mod, _term, _fm = extract_lua_vars(txt)
+        use_var = has_main_mod_var(txt)
+        parsed = split_bind_args(orig)
+        if not parsed:
+            return fail(f"Line {line_no} is not a valid hl.bind() entry.")
+        arg_start, comma_pos, current_raw_key, _rhs = parsed
+        if current_raw_key != old_raw_key.strip():
+            return fail("Keybind changed on disk — click Refresh and try again.")
 
-    new_lua_key = format_lua_key_expr(mods, key, main_mod, use_var)
-    lines[line_no - 1] = orig[:arg_start] + new_lua_key + orig[comma_pos:]
+        new_lua_key = format_lua_key_expr(mods, key, main_mod, use_var)
+        lines[line_no - 1] = orig[:arg_start] + new_lua_key + orig[comma_pos:]
     err = safe_write_and_reload(lua_path, "".join(lines))
     if err:
         return fail(err)
@@ -440,12 +572,18 @@ def cmd_add(lua_path: pathlib.Path, label: str, combo: str, cmd: str) -> int:
         return fail(str(e))
 
     txt = lua_path.read_text(encoding="utf-8", errors="replace")
-    main_mod, _term, _fm = extract_lua_vars(txt)
-    use_var = has_main_mod_var(txt)
-    new_lua_key = format_lua_key_expr(mods, key, main_mod, use_var)
-    escaped_cmd = lua_escape_double_quoted(clean_cmd)
     sep = "" if txt.endswith("\n\n") else ("\n" if txt.endswith("\n") else "\n\n")
-    block = f'{sep}{CUSTOM_MARKER}{clean_label}\nhl.bind({new_lua_key}, hl.dsp.exec_cmd("{escaped_cmd}"))\n'
+    if is_conf_file(lua_path):
+        main_mod, _term, _fm = extract_conf_vars(txt)
+        use_var = has_conf_main_mod_var(txt)
+        key_parts = format_conf_key_parts(mods, key, main_mod, use_var)
+        block = f"{sep}{CONF_CUSTOM_MARKER}{clean_label}\nbind = {key_parts}, exec, {clean_cmd}\n"
+    else:
+        main_mod, _term, _fm = extract_lua_vars(txt)
+        use_var = has_main_mod_var(txt)
+        new_lua_key = format_lua_key_expr(mods, key, main_mod, use_var)
+        escaped_cmd = lua_escape_double_quoted(clean_cmd)
+        block = f'{sep}{CUSTOM_MARKER}{clean_label}\nhl.bind({new_lua_key}, hl.dsp.exec_cmd("{escaped_cmd}"))\n'
     err = safe_write_and_reload(lua_path, txt + block)
     if err:
         return fail(err)
@@ -462,11 +600,18 @@ def cmd_delete(lua_path: pathlib.Path, line_no: int, old_raw_key: str) -> int:
     if line_no < 2 or line_no > len(lines):
         return fail(f"Line {line_no} cannot be deleted.")
     prev = lines[line_no - 2].strip()
-    if not prev.startswith(CUSTOM_MARKER):
-        return fail("Only custom shortcuts added in NOVA Settings can be deleted.")
-    parsed = split_bind_args(lines[line_no - 1])
-    if not parsed or parsed[2] != old_raw_key.strip():
-        return fail("Keybind changed on disk — click Refresh and try again.")
+    if is_conf_file(lua_path):
+        if not prev.startswith(CONF_CUSTOM_MARKER):
+            return fail("Only custom shortcuts added in NOVA Settings can be deleted.")
+        parsed_c = parse_conf_bind_line(lines[line_no - 1])
+        if not parsed_c or f"{parsed_c[1]}, {parsed_c[2]}" != old_raw_key.strip():
+            return fail("Keybind changed on disk — click Refresh and try again.")
+    else:
+        if not prev.startswith(CUSTOM_MARKER):
+            return fail("Only custom shortcuts added in NOVA Settings can be deleted.")
+        parsed = split_bind_args(lines[line_no - 1])
+        if not parsed or parsed[2] != old_raw_key.strip():
+            return fail("Keybind changed on disk — click Refresh and try again.")
     del lines[line_no - 2 : line_no]
     err = safe_write_and_reload(lua_path, "".join(lines))
     if err:

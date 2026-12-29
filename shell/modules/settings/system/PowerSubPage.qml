@@ -91,11 +91,14 @@ ColumnLayout {
         }
 
         SettingsRow {
+            visible: PowerDisplayService.hasBattery && PowerDisplayService.chargeLimitBackend !== "none"
             showDivider: true
             title: "80% Battery Charge Limit"
-            subtitle: PowerDisplayService.chargeLimitAvailable
-                ? "Protects battery lifespan via hp-charge-limit-rs."
-                : "Managed by hp-charge-limit-rs (may require password if polkit prompts)."
+            subtitle: PowerDisplayService.chargeLimitBackend === "sysfs"
+                ? "Managed via Linux battery charge threshold (sysfs)."
+                : (PowerDisplayService.chargeLimitAvailable
+                    ? "Protects battery lifespan via hp-charge-limit-rs."
+                    : "Managed by hp-charge-limit-rs (may require password if polkit prompts).")
 
             SettingsToggle {
                 checked: PowerDisplayService.chargeLimitEnabled

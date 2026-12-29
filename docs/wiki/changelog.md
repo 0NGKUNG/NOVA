@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.8.2` (`2026-12-29`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.9.0` (`2026-12-29`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -86,3 +86,10 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.8.2` (`2026-12-29`)
 ## `v0.8.2` — Visualizer & Recording Band Fixes (`Dec 29, 2026`)
 
 - **Music & Recording Visualizers (`96498b8`)** — Updated `MediaViz.qml` to prefer NOVA's venv `numpy` interpreter with a pure-stdlib Goertzel fallback in `nova-viz.py`, and allowed `recording` state level bands through `VoiceService.qml`.
+
+## `v0.9.0` — Modular Workspace, Portability & Dual Hyprland Support (`Dec 29, 2026`)
+
+- **5-Crate Rust Workspace & Native Layout (`90f33ad`)** — Split backend into `nova-core`, `nova-platform`, `nova-voice`, `nova-daemon`, and `nova-hook`; moved C monitor sources to `native/nova-sysmon/`; removed dead `nova-shell-switch.sh`.
+- **Runtime Host Capabilities (`90f33ad`)** — Added `HostCapabilities` (`GET /api/system/capabilities`) probing locale, GPU driver, backlight, auto-rotate, internal monitor, charge-limit backend (`sysfs` / `hp-charge-limit-rs`), and Hyprland config mode; removed hardcoded user paths and locale defaults from source.
+- **Dual `hyprland.lua` / `hyprland.conf` Support (`c5d746a`)** — Added `hyprctl_dispatch_args()` translator in `nova-platform`, `.conf` bind list/add/rebind/delete in `nova-hypr-binds.py`, and dual-mode monitor persistence (`monitors.lua` / `monitors.conf`).
+- **Strict XDG Config Split (`c5d746a`)** — Auto-migrated `gemini_pool.json` (`0600`), `chat_secrets.json` (`0600`), and `voice.json` to `~/.config/nova/` while keeping runtime data (`gemini_usage.json`, threads, telemetry, wake-word samples) in `~/.local/share/nova/`.
