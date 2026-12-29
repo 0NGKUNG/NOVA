@@ -1,7 +1,7 @@
 # NOVA Development Rules
 
 ## Strictly Borderless UI
-- **Never** add decorative `border.width` / `border.color` outlines to cards, toolbars, trays, buttons, sliders, thumbnails, tooltips, badges, text inputs, or floating docks.
+- **Never** add decorative `border.width` / `border.color` outlines **or fake borders via nested colored wrapper rectangles with `anchors.margins`** around cards, toolbars, trays, buttons, sliders, thumbnails, tooltips, badges, text inputs, or floating docks.
 - **No box-in-box nesting:** Avoid wrapping controls in extra tray rectangles inside floating bars or putting keycap boxes inside hint pills. Place controls and typographic shortcuts directly on the frosted surface, separated by spacing or hairline vertical dividers.
 - Express depth and hierarchy strictly through **tonal surface layering** (`Theme.glassPanel` → `Theme.surfaceCard` → `Theme.islandPill` → `Theme.islandPillHover`), typography contrast, and spacing.
 - **Explicit functional exceptions only:**
