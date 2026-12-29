@@ -916,6 +916,197 @@ fn format_secs(secs: i64) -> String {
     format!("{m}:{rem:02}")
 }
 
+fn mpris_short_name(bus: &str) -> String {
+    let trimmed = bus.trim();
+    let stripped = trimmed
+        .strip_prefix("org.mpris.MediaPlayer2.")
+        .unwrap_or(trimmed);
+    stripped
+        .split(".instance")
+        .next()
+        .unwrap_or(stripped)
+        .to_string()
+}
+
+fn mpris_parse_player_entry(
+    bus: &str,
+    status_json: Option<&Value>,
+    meta_json: Option<&Value>,
+    pos_json: Option<&Value>,
+) -> Value {
+    let status = status_json
+        .and_then(|v| v.get("data"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let meta = meta_json.and_then(|v| v.get("data"));
+    let title = meta
+        .and_then(|m| m.get("xesam:title"))
+        .and_then(|v| v.get("data"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let artist = meta
+        .and_then(|m| m.get("xesam:artist"))
+        .and_then(|v| v.get("data"))
+        .map(|d| {
+            if let Some(arr) = d.as_array() {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            } else {
+                d.as_str().unwrap_or("").to_string()
+            }
+        })
+        .unwrap_or_default();
+    let len_us = meta
+        .and_then(|m| m.get("mpris:length"))
+        .and_then(|v| v.get("data"))
+        .and_then(Value::as_i64);
+    let track_id = meta
+        .and_then(|m| m.get("mpris:trackid"))
+        .and_then(|v| v.get("data"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let pos_us = pos_json.and_then(|v| v.get("data")).and_then(Value::as_i64);
+    let pos_secs = pos_us.map(|u| u / 1_000_000);
+    let len_secs = len_us.map(|u| u / 1_000_000);
+    json!({
+        "player": mpris_short_name(bus),
+        "bus": bus,
+        "status": status,
+        "artist": artist,
+        "title": title,
+        "trackId": track_id,
+        "positionSecs": pos_secs,
+        "lengthSecs": len_secs,
+        "positionText": pos_secs.map(format_secs),
+        "lengthText": len_secs.map(format_secs),
+        "positionUs": pos_us,
+    })
+}
+
+fn mpris_list_buses() -> Vec<String> {
+    let Ok(out) = Command::new("busctl")
+        .args(["--user", "list", "--no-legend"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|name| name.starts_with("org.mpris.MediaPlayer2."))
+        .map(str::to_string)
+        .collect()
+}
+
+fn mpris_get_prop_json(bus: &str, prop: &str) -> Option<Value> {
+    let out = Command::new("busctl")
+        .args([
+            "--user",
+            "--json=short",
+            "get-property",
+            bus,
+            "/org/mpris/MediaPlayer2",
+            "org.mpris.MediaPlayer2.Player",
+            prop,
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&out.stdout).ok()
+}
+
+fn mpris_select_bus(requested: Option<&str>) -> Result<String, String> {
+    let buses = mpris_list_buses();
+    if buses.is_empty() {
+        return Err("No active MPRIS2 media player found.".to_string());
+    }
+    if let Some(req) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+        let low = req.to_ascii_lowercase();
+        if let Some(found) = buses.iter().find(|b| b.to_ascii_lowercase().contains(&low)) {
+            return Ok(found.clone());
+        }
+        return Err(format!("No MPRIS2 media player matching '{req}'."));
+    }
+    for bus in &buses {
+        let status = mpris_get_prop_json(bus, "PlaybackStatus")
+            .and_then(|v| v.get("data").and_then(Value::as_str).map(str::to_string));
+        if status
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case("playing"))
+        {
+            return Ok(bus.clone());
+        }
+    }
+    Ok(buses[0].clone())
+}
+
+fn mpris_call_method(bus: &str, method: &str, extra: &[&str]) -> Result<(), String> {
+    let mut cmd = Command::new("busctl");
+    cmd.args([
+        "--user",
+        "call",
+        bus,
+        "/org/mpris/MediaPlayer2",
+        "org.mpris.MediaPlayer2.Player",
+        method,
+    ]);
+    if !extra.is_empty() {
+        cmd.args(extra);
+    }
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Failed running busctl: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        Err(if err.is_empty() {
+            format!("busctl {method} failed")
+        } else {
+            err
+        })
+    }
+}
+
+fn mpris_media_info() -> Result<Value, String> {
+    let buses = mpris_list_buses();
+    let mut players = Vec::new();
+    let mut active_idx: Option<usize> = None;
+    for bus in &buses {
+        let status = mpris_get_prop_json(bus, "PlaybackStatus");
+        let meta = mpris_get_prop_json(bus, "Metadata");
+        let pos = mpris_get_prop_json(bus, "Position");
+        let entry = mpris_parse_player_entry(bus, status.as_ref(), meta.as_ref(), pos.as_ref());
+        let is_playing = entry["status"]
+            .as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("playing"));
+        let idx = players.len();
+        if is_playing || active_idx.is_none() {
+            active_idx = Some(idx);
+        }
+        players.push(entry);
+    }
+    let active_player = active_idx
+        .map(|i| players[i].clone())
+        .unwrap_or(Value::Null);
+    Ok(json!({
+        "ok": true,
+        "count": players.len(),
+        "activePlayer": active_player,
+        "players": players,
+        "backend": "mpris",
+    }))
+}
+
 pub fn parse_playerctl_metadata(stdout: &str) -> Value {
     let mut players = Vec::new();
     let mut active_idx: Option<usize> = None;
@@ -1127,7 +1318,7 @@ fn exec_dev_apps(args: &Value) -> LiveToolOutcome {
             }
         }
         "media_info" => {
-            let out = match Command::new("playerctl")
+            let parsed = match Command::new("playerctl")
                 .args([
                     "-a",
                     "metadata",
@@ -1136,15 +1327,14 @@ fn exec_dev_apps(args: &Value) -> LiveToolOutcome {
                 ])
                 .output()
             {
-                Ok(o) => o,
-                Err(e) => {
-                    return err_outcome(
-                        format!("Failed running playerctl: {e}"),
-                        "Media info failed".to_string(),
-                    );
+                Ok(o) if o.status.success() => {
+                    parse_playerctl_metadata(&String::from_utf8_lossy(&o.stdout))
                 }
+                _ => match mpris_media_info() {
+                    Ok(v) => v,
+                    Err(e) => return err_outcome(e, "Media info failed".to_string()),
+                },
             };
-            let parsed = parse_playerctl_metadata(&String::from_utf8_lossy(&out.stdout));
             let summary = if let Some(title) = parsed["activePlayer"]["title"]
                 .as_str()
                 .filter(|s| !s.is_empty())
@@ -1164,24 +1354,53 @@ fn exec_dev_apps(args: &Value) -> LiveToolOutcome {
                 Ok(a) => a,
                 Err(e) => return err_outcome(e.clone(), e),
             };
-            match Command::new("playerctl")
+            let pctl_ok = Command::new("playerctl")
                 .args(&pctl_args)
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status()
-            {
-                Ok(s) if s.success() => ok_outcome(
-                    json!({ "ok": true, "args": pctl_args }),
+                .is_ok_and(|s| s.success());
+            if pctl_ok {
+                return ok_outcome(
+                    json!({ "ok": true, "args": pctl_args, "backend": "playerctl" }),
+                    "Seeked media".to_string(),
+                );
+            }
+            let bus = match mpris_select_bus(player) {
+                Ok(b) => b,
+                Err(e) => return err_outcome(e, "Seek failed".to_string()),
+            };
+            let seek_res = if let Some(target_secs) = pos {
+                let target_us = target_secs * 1_000_000;
+                let track_id = mpris_get_prop_json(&bus, "Metadata").and_then(|v| {
+                    v.get("data")
+                        .and_then(|m| m.get("mpris:trackid"))
+                        .and_then(|t| t.get("data"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                });
+                if let Some(tid) = track_id.filter(|s| !s.is_empty()) {
+                    let target_str = target_us.to_string();
+                    mpris_call_method(&bus, "SetPosition", &["o", &tid, "x", &target_str])
+                } else {
+                    let cur_us = mpris_get_prop_json(&bus, "Position")
+                        .and_then(|v| v.get("data").and_then(Value::as_i64))
+                        .unwrap_or(0);
+                    let diff_str = (target_us - cur_us).to_string();
+                    mpris_call_method(&bus, "Seek", &["x", &diff_str])
+                }
+            } else if let Some(d_secs) = delta {
+                let diff_str = (d_secs * 1_000_000).to_string();
+                mpris_call_method(&bus, "Seek", &["x", &diff_str])
+            } else {
+                Err("Missing seek target.".to_string())
+            };
+            match seek_res {
+                Ok(()) => ok_outcome(
+                    json!({ "ok": true, "player": mpris_short_name(&bus), "backend": "mpris" }),
                     "Seeked media".to_string(),
                 ),
-                Ok(_) => err_outcome(
-                    "playerctl seek failed or no active player.".to_string(),
-                    "Seek failed".to_string(),
-                ),
-                Err(e) => err_outcome(
-                    format!("Failed running playerctl: {e}"),
-                    "Seek failed".to_string(),
-                ),
+                Err(e) => err_outcome(e, "Seek failed".to_string()),
             }
         }
         "media_action" => {
@@ -1191,12 +1410,12 @@ fn exec_dev_apps(args: &Value) -> LiveToolOutcome {
                 .unwrap_or("")
                 .trim()
                 .to_ascii_lowercase();
-            let pctl_cmd = match command.as_str() {
-                "play_pause" | "toggle" => "play-pause",
-                "play" => "play",
-                "pause" => "pause",
-                "next" => "next",
-                "previous" | "prev" => "previous",
+            let (pctl_cmd, mpris_method) = match command.as_str() {
+                "play_pause" | "toggle" => ("play-pause", "PlayPause"),
+                "play" => ("play", "Play"),
+                "pause" => ("pause", "Pause"),
+                "next" => ("next", "Next"),
+                "previous" | "prev" => ("previous", "Previous"),
                 other => {
                     let msg = format!(
                         "Unknown media command '{other}'. Use play_pause, play, pause, next, or previous."
@@ -1223,6 +1442,8 @@ fn exec_dev_apps(args: &Value) -> LiveToolOutcome {
             } else {
                 1
             };
+            let mut backend = "playerctl";
+            let mut mpris_bus: Option<String> = None;
             for i in 0..repeat_count {
                 let mut cmd = Command::new("playerctl");
                 if let Some(p) = player_arg {
@@ -1231,24 +1452,25 @@ fn exec_dev_apps(args: &Value) -> LiveToolOutcome {
                 cmd.arg(pctl_cmd)
                     .stdout(Stdio::null())
                     .stderr(Stdio::null());
-                match cmd.status() {
-                    Ok(s) if s.success() => {
-                        if i + 1 < repeat_count {
-                            std::thread::sleep(std::time::Duration::from_millis(220));
-                        }
+                let pctl_ok = cmd.status().is_ok_and(|s| s.success());
+                if !pctl_ok {
+                    let bus = match mpris_bus.as_deref() {
+                        Some(b) => b.to_string(),
+                        None => match mpris_select_bus(player_arg) {
+                            Ok(b) => {
+                                mpris_bus = Some(b.clone());
+                                b
+                            }
+                            Err(e) => return err_outcome(e, "Media command failed".to_string()),
+                        },
+                    };
+                    if let Err(e) = mpris_call_method(&bus, mpris_method, &[]) {
+                        return err_outcome(e, "Media command failed".to_string());
                     }
-                    Ok(_) => {
-                        return err_outcome(
-                            "playerctl command failed or no active player.".to_string(),
-                            "Media command failed".to_string(),
-                        );
-                    }
-                    Err(e) => {
-                        return err_outcome(
-                            format!("Failed running playerctl: {e}"),
-                            "Media command failed".to_string(),
-                        );
-                    }
+                    backend = "mpris";
+                }
+                if i + 1 < repeat_count {
+                    std::thread::sleep(std::time::Duration::from_millis(220));
                 }
             }
             let summary = if repeat_count > 1 {
@@ -1257,7 +1479,7 @@ fn exec_dev_apps(args: &Value) -> LiveToolOutcome {
                 format!("Media: {pctl_cmd}")
             };
             ok_outcome(
-                json!({ "ok": true, "command": pctl_cmd, "count": repeat_count }),
+                json!({ "ok": true, "command": pctl_cmd, "count": repeat_count, "backend": backend }),
                 summary,
             )
         }
@@ -1312,5 +1534,42 @@ mod tests {
         );
         assert_eq!(normalize_close_tab_indices(Some(4), None), vec![4]);
         assert!(normalize_close_tab_indices(None, None).is_empty());
+    }
+
+    #[test]
+    fn parses_mpris_player_entry_and_short_name() {
+        assert_eq!(
+            mpris_short_name("org.mpris.MediaPlayer2.chromium.instance262597"),
+            "chromium"
+        );
+        assert_eq!(
+            mpris_short_name("org.mpris.MediaPlayer2.spotify"),
+            "spotify"
+        );
+        let status = json!({ "type": "s", "data": "Playing" });
+        let meta = json!({
+            "type": "a{sv}",
+            "data": {
+                "xesam:title": { "type": "s", "data": "SEVENTH HEAVEN" },
+                "xesam:artist": { "type": "as", "data": ["milet"] },
+                "mpris:length": { "type": "x", "data": 238000000 },
+                "mpris:trackid": { "type": "o", "data": "/org/chromium/Track1" }
+            }
+        });
+        let pos = json!({ "type": "x", "data": 23889469 });
+        let entry = mpris_parse_player_entry(
+            "org.mpris.MediaPlayer2.chromium.instance262597",
+            Some(&status),
+            Some(&meta),
+            Some(&pos),
+        );
+        assert_eq!(entry["player"], "chromium");
+        assert_eq!(entry["status"], "Playing");
+        assert_eq!(entry["title"], "SEVENTH HEAVEN");
+        assert_eq!(entry["artist"], "milet");
+        assert_eq!(entry["positionSecs"], 23);
+        assert_eq!(entry["lengthSecs"], 238);
+        assert_eq!(entry["positionText"], "0:23");
+        assert_eq!(entry["lengthText"], "3:58");
     }
 }

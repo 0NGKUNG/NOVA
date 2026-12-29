@@ -230,8 +230,13 @@ pub fn compute_pcm16_bands(pcm: &[u8], sample_rate_hz: f64) -> [u16; LIVE_BAND_C
     }
 
     let rms = (sum_sq / win_len as f64).sqrt();
-    const NOISE_FLOOR_RMS: f64 = 0.028;
-    if rms <= NOISE_FLOOR_RMS {
+    // Mic input (16 kHz) needs a gentler floor than NOVA TTS (24 kHz) so normal speech moves smoothly.
+    let noise_floor_rms = if sample_rate_hz <= 17000.0 {
+        0.014
+    } else {
+        0.022
+    };
+    if rms <= noise_floor_rms {
         return out;
     }
 
@@ -263,13 +268,14 @@ pub fn compute_pcm16_bands(pcm: &[u8], sample_rate_hz: f64) -> [u16; LIVE_BAND_C
         }
         let power = (s_prev2 * s_prev2 + s_prev * s_prev - coeff * s_prev * s_prev2).max(0.0);
         let mag = power.sqrt() / (win_len as f64 * 0.20);
-        // Balanced perceptual curve so speech moves musically without jumping on faint room noise.
-        let tilt = 1.0 + frac * 1.4;
-        let norm = (mag * tilt).powf(0.62) * 1.35;
-        let gated = if norm < 0.14 {
+        // Gentle tilt + soft-knee compression so both user mic and NOVA wave smoothly without clipping.
+        let tilt = 1.0 + frac * 0.45;
+        let x = (mag * tilt).powf(0.72) * 1.30;
+        let soft = x / (1.0 + 0.45 * x);
+        let gated = if soft < 0.06 {
             0.0
         } else {
-            norm.clamp(0.0, 1.0)
+            ((soft - 0.06) / 0.94).clamp(0.0, 1.0)
         };
         *slot = (gated * 1000.0).round() as u16;
     }
@@ -389,7 +395,7 @@ async fn connect_live_ws_with_setup(
 
         match attempt {
             Ok((ws_write, ws_read)) => {
-                crate::chat::pool::mark_gemini_key_used(api_key);
+                crate::chat::pool::clear_gemini_key_state(api_key);
                 return Ok((tier.clone(), api_key.clone(), ws_write, ws_read));
             }
             Err(e) => {
@@ -548,7 +554,7 @@ pub fn spawn_live_session(
         const SILENCE_PREROLL_CHUNKS: usize = 3; // 300 ms pre-roll so word starts aren't clipped
         const STARTUP_MAX_CHUNKS: usize = 50; // max 5 s buffered during WS handshake
         const BARGE_PREROLL_MAX_FRAMES: usize = 10; // ~200 ms pre-roll so first syllable isn't clipped
-        const POST_START_GUARD_MS: u64 = 380;
+        const POST_START_GUARD_MS: u64 = 200;
         const USER_VIS_BYTES: usize = 1056; // 33 ms at 16 kHz s16 mono
         const NOVA_VIS_BYTES: usize = 1584; // 33 ms at 24 kHz s16 mono
 
@@ -987,11 +993,13 @@ pub fn spawn_live_session(
                                     pcm_accum.clear();
                                     continue;
                                 }
+                                let effective_barge_rms = (barge_in_rms * 0.65).clamp(0.015, 0.030);
+                                let effective_barge_frames = barge_in_frames_needed.min(3);
                                 let can_barge = now >= (nova_turn_started_at + Duration::from_millis(POST_START_GUARD_MS))
                                     && now >= barge_cooldown_until;
                                 if can_barge {
                                     let rms = compute_pcm16_rms(&pcm_buf[..n]);
-                                    if rms >= barge_in_rms {
+                                    if rms >= effective_barge_rms {
                                         barge_loud_frames = barge_loud_frames.saturating_add(1);
                                     } else {
                                         barge_loud_frames = barge_loud_frames.saturating_sub(1);
@@ -1000,7 +1008,7 @@ pub fn spawn_live_session(
                                     barge_loud_frames = 0;
                                 }
 
-                                if barge_loud_frames < barge_in_frames_needed {
+                                if barge_loud_frames < effective_barge_frames {
                                     if barge_preroll.len() >= BARGE_PREROLL_MAX_FRAMES {
                                         barge_preroll.pop_front();
                                     }
@@ -1012,7 +1020,7 @@ pub fn spawn_live_session(
                                 }
 
                                 // Barge-in triggered: flush speaker playback immediately and forward
-                                // buffered pre-roll so Gemini hears the interruption from the first syllable.
+                                // buffered pre-roll + current frame right away so Gemini hears syllable 0.
                                 drop(play_stdin.take());
                                 if let Some(mut old_p) = player.take() {
                                     let _ = old_p.kill().await;
@@ -1029,10 +1037,25 @@ pub fn spawn_live_session(
                                 was_nova_speaking = false;
                                 barge_loud_frames = 0;
                                 barge_cooldown_until = now + Duration::from_millis(400);
-                                barge_ignore_audio_until = Some(now + Duration::from_millis(550));
+                                barge_ignore_audio_until = Some(now + Duration::from_millis(1500));
+                                let mut barge_burst = Vec::with_capacity(barge_preroll.len() * n + n);
                                 while let Some(prev) = barge_preroll.pop_front() {
-                                    pcm_accum.extend_from_slice(&prev);
+                                    barge_burst.extend_from_slice(&prev);
                                     user_vis_accum.extend_from_slice(&prev);
+                                }
+                                barge_burst.extend_from_slice(&pcm_buf[..n]);
+                                if !barge_burst.is_empty() {
+                                    let b64 = base64::engine::general_purpose::STANDARD.encode(&barge_burst);
+                                    let payload = json!({
+                                        "realtimeInput": {
+                                            "audio": {
+                                                "data": b64,
+                                                "mimeType": "audio/pcm;rate=16000"
+                                            }
+                                        }
+                                    }).to_string();
+                                    sent_audio_chunks += 1;
+                                    let _ = ws_write.send(Message::Text(payload)).await;
                                 }
                                 mic_stream_open = true;
                                 last_voice_at = now;
@@ -1355,6 +1378,7 @@ pub fn spawn_live_session(
                                     in_flight_tools.push(tool_jh);
                                 }
                                 ParsedLiveEvent::TurnComplete => {
+                                    barge_ignore_audio_until = None;
                                     flush_buffers(&mut cur_user_buf, &mut cur_model_buf, &mut transcript_log);
                                     if pending_post_action.is_some() {
                                         post_action_turn_done = true;

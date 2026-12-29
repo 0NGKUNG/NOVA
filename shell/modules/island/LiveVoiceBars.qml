@@ -14,9 +14,9 @@ Item {
 
     readonly property bool isNovaSpeaking: VoiceService.voiceLiveSpeaker === "nova"
 
-    property color col1: lv.isNovaSpeaking ? Theme.cyan : Theme.textSecondary
+    property color col1: lv.isNovaSpeaking ? Theme.cyan : Theme.textSubtext0
     property color col2: lv.isNovaSpeaking ? Theme.blue : Theme.textWhite
-    property color col3: lv.isNovaSpeaking ? Theme.lavender : Theme.textSecondary
+    property color col3: lv.isNovaSpeaking ? Theme.lavender : Theme.textSubtext0
 
     Behavior on col1 { ColorAnimation { duration: 220; easing.type: Easing.OutCubic } }
     Behavior on col2 { ColorAnimation { duration: 220; easing.type: Easing.OutCubic } }
@@ -59,10 +59,10 @@ Item {
                         ? index
                         : Math.min(arr.length - 1, Math.round(index * (arr.length - 1) / Math.max(1, lv.barCount - 1)));
                     const raw = Math.max(0.0, Math.min(1.0, Number(arr[srcIdx] || 0) / 1000.0));
-                    // Mic input is naturally quieter than NOVA's TTS output; lift user/recording bands smoothly
+                    // Continuous soft-knee lift for mic input so user bars taper organically without clipping
                     return lv.isNovaSpeaking
                         ? raw
-                        : (raw > 0.02 ? Math.min(1.0, Math.pow(raw, 0.62) * 1.45) : raw);
+                        : ((raw * 1.35) / (1.0 + raw * 0.45));
                 }
 
                 readonly property color barCol: lv.colorFor(index)
@@ -78,10 +78,10 @@ Item {
                     height: mainBar.height + 5
                     radius: Math.max(3, width * 0.5)
                     color: slot.barCol
-                    opacity: Math.max(0.0, (slot.norm - 0.16) * 0.38)
+                    opacity: Math.max(0.0, (slot.norm - 0.18) * 0.28)
                 }
 
-                // Symmetric rounded pill bar driven by real speech frequency band
+                // Symmetric rounded pill bar interpolated smoothly at 120Hz
                 Rectangle {
                     id: mainBar
                     anchors.centerIn: parent
@@ -89,7 +89,10 @@ Item {
                     height: slot.barH
                     radius: width * 0.5
                     color: slot.barCol
-                    opacity: 0.45 + 0.55 * slot.norm
+                    opacity: 0.42 + 0.58 * slot.norm
+
+                    Behavior on height { NumberAnimation { duration: 65; easing.type: Easing.OutCubic } }
+                    Behavior on opacity { NumberAnimation { duration: 80; easing.type: Easing.OutCubic } }
                 }
             }
         }
