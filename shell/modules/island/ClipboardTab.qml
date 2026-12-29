@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import "../../config"
 import "../../services"
 
-// Nautilus-style 5-column Grid Clipboard Manager backed by cliphist + persistent text & image pins.
+// Nautilus-style 5-column Grid Clipboard Manager backed by native Wayland clipboard & persistent pins.
 // Includes clamped currentIndex, 2-click Clear confirmation, cached thumbnails, and lightbox keys.
 Item {
     id: root

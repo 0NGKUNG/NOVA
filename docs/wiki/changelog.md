@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.13.0` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.14.0` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -183,3 +183,9 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.13.0` (`2026-12-30`
   - `network.rs` (`NetworkManager` D-Bus rescan/connect/PSK/disconnect/forget, retired `nmcli` and `nova-wifi-helper.py`)
   - `bluetooth.rs` (`BlueZ` + scoped temporary `Agent1` pairing, retired `bluetoothctl` and `nova-bt-helper.py`)
 - **Daemon API & Event Push (`nova-daemon/src/server/system.rs`)** — Exposed `/api/system/{hypr/*,brightness,power-saver,inhibit,notify,wifi/*,bluetooth/action,nvme-smart}`, added `hypr_event` NDJSON push with capabilities cache invalidation on monitor/config changes, and added `nativeHyprSocket` / `nativeDbus` to `/api/system/capabilities`.
+
+## `v0.14.0` — Native Wayland Clipboard & Night Light (`Dec 30, 2026`)
+
+- **Native Wayland Clipboard (`nova-platform/src/wayland/clipboard.rs`)** — Implemented `zwlr_data_control_manager_v1` watcher & selection server with persistent `0600` store (`<data_dir>/clipboard/index.json` + `blobs/`), 128-bit deduplication preserving pinned state, 100-item unpinned retention cap, one-time legacy `clip-pins.json` migration, self-selection loop guard (`application/x-nova-clipboard-self`), password-manager hint filtering (`x-kde-passwordManagerHint`), and non-blocking pipe transfers.
+- **Native Wayland Night Light (`nova-platform/src/wayland/gamma.rs`)** — Implemented `zwlr_gamma_control_manager_v1` color temperature ramp worker (2500–6500 K blackbody curve, zero idle CPU via `poll`, output hotplug support, clean gamma restore on disable/shutdown).
+- **Daemon APIs & Retirement (`nova-daemon`, `shell`)** — Exposed `/api/system/night-light` (`GET`/`POST`), `/api/system/clipboard` (`GET`), and `/api/system/clipboard/{copy,pin,delete,clear}` (`POST`), pushed `clipboard_changed` over `/api/events`, migrated `capture.rs`, `workspace.rs`, `computer_use.rs`, `ClipboardService.qml` (0 `Process {}` objects), `PowerDisplayService.qml`, and `CaptureService.qml`; retired `wl-clipboard` (`wl-copy`/`wl-paste`), `cliphist`, `hyprsunset`, `system_tools/clipboard.rs`, and the `arboard` crate.

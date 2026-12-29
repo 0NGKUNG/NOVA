@@ -1,9 +1,7 @@
 mod attachments;
-mod clipboard;
 mod launch;
 mod workspace_exec;
 pub use attachments::*;
-pub use clipboard::*;
 pub use launch::*;
 pub use workspace_exec::*;
 

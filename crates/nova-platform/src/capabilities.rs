@@ -25,6 +25,8 @@ pub struct HostCapabilities {
     pub wayland_screencopy: bool,
     pub wayland_virtual_pointer: bool,
     pub wayland_virtual_keyboard: bool,
+    pub wayland_data_control: bool,
+    pub wayland_gamma_control: bool,
     pub screen_recorder: String, // "gpu-screen-recorder" | "wf-recorder" | "wl-screenrec" | "none"
     pub annotator: String,       // "satty" | "swappy" | "none"
     pub has_vaapi: bool,
@@ -238,6 +240,8 @@ pub fn probe_host_capabilities() -> HostCapabilities {
         wayland_screencopy: wl.screencopy,
         wayland_virtual_pointer: wl.virtual_pointer,
         wayland_virtual_keyboard: wl.virtual_keyboard,
+        wayland_data_control: wl.data_control,
+        wayland_gamma_control: wl.gamma_control,
         screen_recorder: detect_first_bin(&["gpu-screen-recorder", "wf-recorder", "wl-screenrec"]),
         annotator: detect_first_bin(&["satty", "swappy"]),
         has_vaapi: dir_has_prefix(Path::new("/dev/dri"), "renderD"),

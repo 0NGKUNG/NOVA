@@ -480,11 +480,6 @@ Singleton {
         if (root.phase === "preview") root.phase = "idle";
     }
 
-    Process {
-        id: copyImageProc
-        running: false
-    }
-
     function annotatePreview() {
         const p = root.previewPath;
         const w = root.previewWidth;
@@ -520,9 +515,8 @@ Singleton {
 
     function copyImageFile(path) {
         const p = String(path || "").trim();
-        if (!p || copyImageProc.running) return;
-        copyImageProc.command = ["sh", "-c", "wl-copy --type image/png < \"$1\"", "nova-copy", p];
-        copyImageProc.running = true;
+        if (!p || !DaemonClient.tokenReady) return;
+        DaemonClient.apiRequest("POST", "/api/system/clipboard/copy", { path: p }, null, null);
     }
 
     function finishAnnotation(savedPath, w, h, askNova) {

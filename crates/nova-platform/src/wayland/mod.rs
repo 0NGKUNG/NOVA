@@ -1,6 +1,8 @@
-//! Pure-Rust Wayland client helpers for native screen capture and virtual input.
+//! Pure-Rust Wayland client helpers for capture, virtual input, clipboard, and gamma control.
 
 pub mod capture;
+pub mod clipboard;
+pub mod gamma;
 pub mod input;
 
 use serde::{Deserialize, Serialize};
@@ -17,6 +19,8 @@ pub struct WaylandCapabilities {
     pub screencopy: bool,
     pub virtual_pointer: bool,
     pub virtual_keyboard: bool,
+    pub data_control: bool,
+    pub gamma_control: bool,
 }
 
 fn current_uid_from_proc() -> Option<String> {
@@ -124,6 +128,8 @@ pub fn probe_wayland_capabilities() -> WaylandCapabilities {
                 "zwlr_screencopy_manager_v1" => caps.screencopy = true,
                 "zwlr_virtual_pointer_manager_v1" => caps.virtual_pointer = true,
                 "zwp_virtual_keyboard_manager_v1" => caps.virtual_keyboard = true,
+                "zwlr_data_control_manager_v1" => caps.data_control = true,
+                "zwlr_gamma_control_manager_v1" => caps.gamma_control = true,
                 _ => {}
             }
         }

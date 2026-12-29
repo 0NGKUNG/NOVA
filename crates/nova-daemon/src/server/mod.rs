@@ -255,6 +255,21 @@ pub(crate) fn build_http_router(core: AppCore) -> Router {
             post(system::api_bluetooth_action),
         )
         .route("/system/nvme-smart", get(system::api_nvme_smart))
+        .route(
+            "/system/night-light",
+            get(system::api_night_light_get).post(system::api_night_light_set),
+        )
+        .route("/system/clipboard", get(system::api_clipboard_list))
+        .route(
+            "/system/clipboard/copy",
+            post(system::api_clipboard_copy_native),
+        )
+        .route("/system/clipboard/pin", post(system::api_clipboard_pin))
+        .route(
+            "/system/clipboard/delete",
+            post(system::api_clipboard_delete),
+        )
+        .route("/system/clipboard/clear", post(system::api_clipboard_clear))
         .route("/capture/screenshot", post(capture::api_capture_screenshot))
         .route(
             "/capture/file-attachment",

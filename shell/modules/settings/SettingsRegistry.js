@@ -86,7 +86,7 @@ var PAGES = [
                 icon: "󰍹",
                 label: "Display",
                 subtitle: "Monitors, resolution, refresh rate, scale, brightness, and Night Light",
-                keywords: "monitor resolution refresh hz scale rotate brightness night light hyprsunset cast projector"
+                keywords: "monitor resolution refresh hz scale rotate brightness night light gamma color temperature cast projector"
             },
             {
                 id: "sound",

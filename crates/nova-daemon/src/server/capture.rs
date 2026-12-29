@@ -12,9 +12,8 @@ use nova_platform::wayland::capture::{capture_rgb, encode_rgb_png, CaptureTarget
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use uuid::Uuid;
 
 const MAX_ATTACHMENT_BYTES: u64 = 10_000_000;
@@ -141,25 +140,6 @@ fn capture_via_grim_png(target: &CaptureTarget) -> Result<(Vec<u8>, u32, u32), S
     Ok((out.stdout, w, h))
 }
 
-fn copy_png_to_clipboard(bytes: &[u8]) -> bool {
-    let Ok(mut child) = Command::new("wl-copy")
-        .args(["--type", "image/png"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return false;
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        if stdin.write_all(bytes).is_err() {
-            return false;
-        }
-        // Drop stdin before waiting so wl-copy forks cleanly.
-    }
-    child.wait().map(|s| s.success()).unwrap_or(false)
-}
-
 fn capture_dir() -> Result<PathBuf, String> {
     let home =
         user_home_dir().ok_or_else(|| "Could not determine user home directory.".to_string())?;
@@ -224,7 +204,7 @@ pub fn validate_image_attachment_path(
 }
 
 pub async fn api_capture_screenshot(
-    State(_state): State<AppCore>,
+    State(state): State<AppCore>,
     Json(req): Json<ScreenshotRequest>,
 ) -> (StatusCode, Json<Value>) {
     let wl_target = match build_capture_target(&req) {
@@ -266,7 +246,10 @@ pub async fn api_capture_screenshot(
         write_last_capture_pointer(&out_path);
 
         let copied = if copy_clip {
-            copy_png_to_clipboard(&png_bytes)
+            state
+                .clipboard
+                .copy_bytes("image/png", png_bytes.clone(), true)
+                .is_ok()
         } else {
             false
         };
