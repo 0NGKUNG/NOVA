@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Layouts
 import "../../../config"
 import "../../../services"
 
@@ -94,43 +93,51 @@ Item {
         }
     }
 
-    // Right: compact status icons + live clock
+    // Right: status alerts · live clock | wallpaper & settings actions (mirrors leftZone 14px inset & 28×28 pills)
     Row {
         id: rightZone
         anchors.right: parent.right
-        anchors.rightMargin: 16
+        anchors.rightMargin: 14
         anchors.top: parent.top
         anchors.topMargin: 5
         height: 28
-        spacing: 6
+        spacing: 8
 
-        Text {
-            visible: AudioService.audioMuted
+        // Cluster 1: status alert icons
+        Row {
+            visible: AudioService.audioMuted || header.micMutedOn || header.lowBatOn
             anchors.verticalCenter: parent.verticalCenter
-            text: "󰖁"
-            color: Theme.yellow
-            font.family: Theme.fontIcon
-            font.pixelSize: 12
+            spacing: 6
+
+            Text {
+                visible: AudioService.audioMuted
+                anchors.verticalCenter: parent.verticalCenter
+                text: "󰖁"
+                color: Theme.yellow
+                font.family: Theme.fontIcon
+                font.pixelSize: 12
+            }
+
+            Text {
+                visible: header.micMutedOn
+                anchors.verticalCenter: parent.verticalCenter
+                text: "󰍭"
+                color: Theme.red
+                font.family: Theme.fontIcon
+                font.pixelSize: 12
+            }
+
+            Text {
+                visible: header.lowBatOn
+                anchors.verticalCenter: parent.verticalCenter
+                text: PowerDisplayService.batteryIcon
+                color: PowerDisplayService.batteryCritical ? Theme.red : Theme.yellow
+                font.family: Theme.fontIcon
+                font.pixelSize: 12
+            }
         }
 
-        Text {
-            visible: header.micMutedOn
-            anchors.verticalCenter: parent.verticalCenter
-            text: "󰍭"
-            color: Theme.red
-            font.family: Theme.fontIcon
-            font.pixelSize: 12
-        }
-
-        Text {
-            visible: header.lowBatOn
-            anchors.verticalCenter: parent.verticalCenter
-            text: PowerDisplayService.batteryIcon
-            color: PowerDisplayService.batteryCritical ? Theme.red : Theme.yellow
-            font.family: Theme.fontIcon
-            font.pixelSize: 12
-        }
-
+        // Cluster 2: live clock
         Text {
             anchors.verticalCenter: parent.verticalCenter
             text: DesktopService.timeText
@@ -140,53 +147,65 @@ Item {
             font.weight: Font.DemiBold
         }
 
+        // Subtle hairline divider between clock and action buttons
         Rectangle {
-            width: 24
-            height: 24
-            radius: Theme.radiusSm
+            width: 1
+            height: 12
             anchors.verticalCenter: parent.verticalCenter
-            color: wpMouse.containsMouse ? Theme.glassPillHover : "transparent"
-            Behavior on color { ColorAnimation { duration: 140 } }
-
-            Text {
-                anchors.centerIn: parent
-                text: "󰸉"
-                color: wpMouse.containsMouse ? Theme.textPrimary : Theme.textMuted
-                font.family: Theme.fontIcon
-                font.pixelSize: 12
-            }
-
-            MouseArea {
-                id: wpMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: WallpaperService.openPicker()
-            }
+            color: Theme.glassDivider
         }
 
-        Rectangle {
-            width: 24
-            height: 24
-            radius: Theme.radiusSm
+        // Cluster 3: action buttons (28×28, spacing 2 — exact match to leftZone tabs)
+        Row {
             anchors.verticalCenter: parent.verticalCenter
-            color: gearMouse.containsMouse ? Theme.glassPillHover : "transparent"
-            Behavior on color { ColorAnimation { duration: 140 } }
+            spacing: 2
 
-            Text {
-                anchors.centerIn: parent
-                text: "󰒓"
-                color: gearMouse.containsMouse ? Theme.textPrimary : Theme.textMuted
-                font.family: Theme.fontIcon
-                font.pixelSize: 12
+            Rectangle {
+                width: 28
+                height: 28
+                radius: Theme.radiusMd
+                color: wpMouse.containsMouse ? Theme.glassPillHover : "transparent"
+                Behavior on color { ColorAnimation { duration: 140 } }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "󰸉"
+                    color: wpMouse.containsMouse ? Theme.textPrimary : Theme.textMuted
+                    font.family: Theme.fontIcon
+                    font.pixelSize: 12
+                }
+
+                MouseArea {
+                    id: wpMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: WallpaperService.openPicker()
+                }
             }
 
-            MouseArea {
-                id: gearMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: IslandState.openSettings("api")
+            Rectangle {
+                width: 28
+                height: 28
+                radius: Theme.radiusMd
+                color: gearMouse.containsMouse ? Theme.glassPillHover : "transparent"
+                Behavior on color { ColorAnimation { duration: 140 } }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "󰒓"
+                    color: gearMouse.containsMouse ? Theme.textPrimary : Theme.textMuted
+                    font.family: Theme.fontIcon
+                    font.pixelSize: 12
+                }
+
+                MouseArea {
+                    id: gearMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: IslandState.openSettings("api")
+                }
             }
         }
     }
