@@ -26,7 +26,13 @@ Singleton {
     readonly property string screenRecorder: PowerDisplayService.screenRecorder
     readonly property bool hasRecorder: screenRecorder !== "none"
     readonly property string annotator: PowerDisplayService.annotator
-    readonly property bool hasAnnotator: annotator !== "none"
+    readonly property bool hasAnnotator: true // Built-in NOVA native annotator
+
+    // Built-in annotator state
+    property bool annotating: false
+    property string annotatePath: ""
+    property int annotateWidth: 0
+    property int annotateHeight: 0
 
     // Active monitor logical coordinates (populated on openPicker)
     property string monName: ""
@@ -471,15 +477,71 @@ Singleton {
         if (root.phase === "preview") root.phase = "idle";
     }
 
+    Process {
+        id: copyImageProc
+        running: false
+    }
+
     function annotatePreview() {
         const p = root.previewPath;
-        if (!p || !root.hasAnnotator) return;
-        if (root.annotator === "satty") {
-            Quickshell.execDetached(["satty", "--filename", p]);
-        } else {
-            Quickshell.execDetached(["swappy", "-f", p]);
-        }
+        if (!p || root.previewKind !== "image") return;
+        root.openAnnotator(p, root.previewWidth, root.previewHeight);
         root.dismissPreview();
+    }
+
+    function openAnnotator(path, w, h) {
+        const clean = String(path || "").trim();
+        if (!clean) return;
+        root.annotatePath = clean;
+        root.annotateWidth = Math.max(0, Math.round(Number(w || 0)));
+        root.annotateHeight = Math.max(0, Math.round(Number(h || 0)));
+        root.annotating = true;
+    }
+
+    function closeAnnotator() {
+        root.annotating = false;
+    }
+
+    function makeAnnotatedOutputPath(srcPath) {
+        const s = String(srcPath || "").trim();
+        if (!s) return Config.homeDir + "/Pictures/capture/shot_" + root._timestamp() + "_edit.png";
+        const slash = s.lastIndexOf("/");
+        const dir = slash > 0 ? s.slice(0, slash) : (Config.homeDir + "/Pictures/capture");
+        const base = slash >= 0 ? s.slice(slash + 1) : s;
+        const dot = base.lastIndexOf(".");
+        const stem = (dot > 0 ? base.slice(0, dot) : base).replace(/_edit$/, "");
+        return dir + "/" + stem + "_edit.png";
+    }
+
+    function copyImageFile(path) {
+        const p = String(path || "").trim();
+        if (!p || copyImageProc.running) return;
+        copyImageProc.command = ["sh", "-c", "wl-copy --type image/png < \"$1\"", "nova-copy", p];
+        copyImageProc.running = true;
+    }
+
+    function finishAnnotation(savedPath, w, h, askNova) {
+        const p = String(savedPath || "").trim();
+        root.annotating = false;
+        if (!p) return;
+        root.copyImageFile(p);
+        root.previewSerial += 1;
+        root.previewKind = "image";
+        root.previewPath = p;
+        const parts = p.split("/");
+        root.previewFilename = parts.length > 0 ? parts[parts.length - 1] : "edited.png";
+        root.previewWidth = Math.max(0, Math.round(Number(w || 0)));
+        root.previewHeight = Math.max(0, Math.round(Number(h || 0)));
+        root.previewTitle = "Edited & Copied";
+        root.previewMeta = (root.previewWidth > 0 && root.previewHeight > 0)
+            ? (root.previewWidth + " × " + root.previewHeight + " · PNG")
+            : "PNG";
+        if (askNova) {
+            root.askNovaPreview();
+        } else {
+            root.phase = "preview";
+            previewDismissTimer.restart();
+        }
     }
 
     function openPreviewFile() {

@@ -99,7 +99,9 @@ PanelWindow {
         // ---- Region Mode: 4-rect surround scrim leaving selection crystal-clear ----
         Item {
             anchors.fill: parent
-            visible: CaptureService.target === "region"
+            opacity: CaptureService.target === "region" ? 1.0 : 0.0
+            visible: opacity > 0.01
+            Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
             // Full scrim when no box drawn yet
             Rectangle {
@@ -183,7 +185,17 @@ PanelWindow {
         // ---- Window Mode: soft rounded hover highlight + click to capture window ----
         Item {
             anchors.fill: parent
-            visible: CaptureService.target === "window"
+            opacity: CaptureService.target === "window" ? 1.0 : 0.0
+            visible: opacity > 0.01
+            Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+
+            property bool _hadHover: false
+            Connections {
+                target: CaptureService
+                function onHoveredWindowChanged() {
+                    if (!CaptureService.hoveredWindow) parent._hadHover = false;
+                }
+            }
 
             Rectangle {
                 anchors.fill: parent
@@ -191,16 +203,30 @@ PanelWindow {
             }
 
             Rectangle {
+                id: winHighlight
                 readonly property var hw: CaptureService.hoveredWindow
-                visible: !!hw
-                x: hw ? hw.x : 0
-                y: hw ? hw.y : 0
-                width: hw ? hw.w : 0
-                height: hw ? hw.h : 0
+                opacity: hw ? 1.0 : 0.0
+                visible: opacity > 0.01
+                x: hw ? hw.x : x
+                y: hw ? hw.y : y
+                width: hw ? hw.w : width
+                height: hw ? hw.h : height
                 radius: Theme.radiusLg
                 color: Theme.alpha(Theme.textPrimary, 0.05)
                 border.width: 1.5
                 border.color: win.frameColor
+
+                onHwChanged: {
+                    if (hw && !parent._hadHover) {
+                        parent._hadHover = true;
+                    }
+                }
+
+                Behavior on opacity { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                Behavior on x { enabled: winHighlight.opacity > 0.5 && winHighlight.parent._hadHover; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                Behavior on y { enabled: winHighlight.opacity > 0.5 && winHighlight.parent._hadHover; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                Behavior on width { enabled: winHighlight.opacity > 0.5 && winHighlight.parent._hadHover; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                Behavior on height { enabled: winHighlight.opacity > 0.5 && winHighlight.parent._hadHover; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
                 Rectangle {
                     anchors.left: parent.left
@@ -228,7 +254,9 @@ PanelWindow {
         // ---- Screen Mode: soft inset frame + click anywhere ----
         Item {
             anchors.fill: parent
-            visible: CaptureService.target === "screen"
+            opacity: CaptureService.target === "screen" ? 1.0 : 0.0
+            visible: opacity > 0.01
+            Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
             Rectangle {
                 anchors.fill: parent
@@ -242,7 +270,10 @@ PanelWindow {
 
         // Subtle bottom-edge hint pill (keeps center of screen completely unobstructed)
         Rectangle {
-            visible: (CaptureService.target === "region" && !win.hasSel) || CaptureService.target === "screen"
+            readonly property bool shown: (CaptureService.target === "region" && !win.hasSel) || CaptureService.target === "screen"
+            opacity: shown ? 1.0 : 0.0
+            visible: opacity > 0.01
+            Behavior on opacity { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 22
@@ -339,6 +370,15 @@ PanelWindow {
 
             onReleased: {
                 win.dragMode = "";
+            }
+
+            onDoubleClicked: mouse => {
+                if (mouse.button !== Qt.LeftButton) return;
+                if (CaptureService.target === "region" && win.hasSel
+                    && mouse.x >= win.selX && mouse.x <= win.selX + win.selW
+                    && mouse.y >= win.selY && mouse.y <= win.selY + win.selH) {
+                    CaptureService.triggerCapture();
+                }
             }
         }
     }

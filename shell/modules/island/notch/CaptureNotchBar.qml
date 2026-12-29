@@ -314,66 +314,95 @@ Item {
                 }
             }
 
-            // Divider | (Record mode only)
-            Rectangle {
-                visible: cap.isRecord
+            // Collapsible Audio Section (smoothly expands in Record mode; 0px in Screenshot mode)
+            Item {
+                id: audioSection
                 anchors.verticalCenter: parent.verticalCenter
-                width: 1
-                height: 16
-                color: Theme.alpha(Theme.textPrimary, 0.14)
-            }
+                height: 30
+                width: cap.isRecord ? audioInner.implicitWidth : 0
+                opacity: cap.isRecord ? 1.0 : 0.0
+                visible: width > 1
+                clip: true
 
-            // Section 3: Audio toggles (Record mode only — zero space taken in Screenshot mode)
-            Row {
-                visible: cap.isRecord
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 4
-
-                Rectangle {
-                    width: 28
-                    height: 28
-                    radius: Theme.radiusSm
-                    color: CaptureService.recordAudioOut
-                        ? Theme.islandPillHover
-                        : (sysAudMa.containsMouse ? Theme.islandPill : Theme.surfaceCard)
-                    Behavior on color { ColorAnimation { duration: 110 } }
-                    Text {
-                        anchors.centerIn: parent
-                        text: CaptureService.recordAudioOut ? "󰕾" : "󰖁"
-                        color: CaptureService.recordAudioOut ? Theme.textPrimary : Theme.textSubtext0
-                        font.family: Theme.fontIcon
-                        font.pixelSize: 13
-                    }
-                    MouseArea {
-                        id: sysAudMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: CaptureService.recordAudioOut = !CaptureService.recordAudioOut
+                Behavior on width {
+                    NumberAnimation {
+                        duration: 190
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
                     }
                 }
+                Behavior on opacity {
+                    NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+                }
 
-                Rectangle {
-                    width: 28
-                    height: 28
-                    radius: Theme.radiusSm
-                    color: CaptureService.recordAudioMic
-                        ? Theme.islandPillHover
-                        : (micAudMa.containsMouse ? Theme.islandPill : Theme.surfaceCard)
-                    Behavior on color { ColorAnimation { duration: 110 } }
-                    Text {
-                        anchors.centerIn: parent
-                        text: CaptureService.recordAudioMic ? "󰍬" : "󰍭"
-                        color: CaptureService.recordAudioMic ? Theme.textPrimary : Theme.textSubtext0
-                        font.family: Theme.fontIcon
-                        font.pixelSize: 13
+                Row {
+                    id: audioInner
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    spacing: 10
+
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 1
+                        height: 16
+                        color: Theme.alpha(Theme.textPrimary, 0.14)
                     }
-                    MouseArea {
-                        id: micAudMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: CaptureService.recordAudioMic = !CaptureService.recordAudioMic
+
+                    Row {
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 4
+
+                        Rectangle {
+                            width: 28
+                            height: 28
+                            radius: Theme.radiusSm
+                            color: CaptureService.recordAudioOut
+                                ? Theme.islandPillHover
+                                : (sysAudMa.containsMouse ? Theme.islandPill : Theme.surfaceCard)
+                            scale: sysAudMa.pressed ? 0.94 : 1.0
+                            Behavior on color { ColorAnimation { duration: 110 } }
+                            Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
+                            Text {
+                                anchors.centerIn: parent
+                                text: CaptureService.recordAudioOut ? "󰕾" : "󰖁"
+                                color: CaptureService.recordAudioOut ? Theme.textPrimary : Theme.textSubtext0
+                                font.family: Theme.fontIcon
+                                font.pixelSize: 13
+                            }
+                            MouseArea {
+                                id: sysAudMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: CaptureService.recordAudioOut = !CaptureService.recordAudioOut
+                            }
+                        }
+
+                        Rectangle {
+                            width: 28
+                            height: 28
+                            radius: Theme.radiusSm
+                            color: CaptureService.recordAudioMic
+                                ? Theme.islandPillHover
+                                : (micAudMa.containsMouse ? Theme.islandPill : Theme.surfaceCard)
+                            scale: micAudMa.pressed ? 0.94 : 1.0
+                            Behavior on color { ColorAnimation { duration: 110 } }
+                            Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
+                            Text {
+                                anchors.centerIn: parent
+                                text: CaptureService.recordAudioMic ? "󰍬" : "󰍭"
+                                color: CaptureService.recordAudioMic ? Theme.textPrimary : Theme.textSubtext0
+                                font.family: Theme.fontIcon
+                                font.pixelSize: 13
+                            }
+                            MouseArea {
+                                id: micAudMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: CaptureService.recordAudioMic = !CaptureService.recordAudioMic
+                            }
+                        }
                     }
                 }
             }
@@ -404,24 +433,46 @@ Item {
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     height: 30
-                    width: goLbl.implicitWidth + 20
+                    width: goRow.implicitWidth + 20
                     radius: Theme.radiusSm
                     opacity: (cap.isRecord && !CaptureService.hasRecorder) ? 0.55 : 1.0
+                    scale: goMa.pressed ? 0.96 : 1.0
                     color: cap.isRecord
                         ? (goMa.containsMouse ? Theme.dangerTintHover : Theme.dangerTint)
                         : (goMa.containsMouse ? Theme.surfacePanelHover : Theme.islandPillHover)
+                    border.width: 1
+                    border.color: cap.isRecord
+                        ? Theme.alpha(Theme.red, 0.35)
+                        : Theme.alpha(Theme.textPrimary, 0.16)
                     Behavior on color { ColorAnimation { duration: 110 } }
+                    Behavior on border.color { ColorAnimation { duration: 110 } }
                     Behavior on opacity { NumberAnimation { duration: 100 } }
+                    Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
 
-                    Text {
-                        id: goLbl
+                    Row {
+                        id: goRow
                         anchors.centerIn: parent
-                        text: cap.isRecord ? "Record" : "Capture"
-                        color: cap.isRecord ? Theme.red : Theme.textPrimary
-                        font.family: Theme.fontUI
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
-                        Behavior on color { ColorAnimation { duration: 110 } }
+                        spacing: 6
+
+                        Rectangle {
+                            visible: cap.isRecord
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 6
+                            height: 6
+                            radius: 3
+                            color: Theme.red
+                        }
+
+                        Text {
+                            id: goLbl
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: cap.isRecord ? "Record" : "Capture"
+                            color: cap.isRecord ? Theme.red : Theme.textPrimary
+                            font.family: Theme.fontUI
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                            Behavior on color { ColorAnimation { duration: 110 } }
+                        }
                     }
 
                     MouseArea {
@@ -626,15 +677,17 @@ Item {
                 }
             }
 
-            // Optional Annotate button (only when satty/swappy detected)
+            // Built-in NOVA Annotate button (always ready for images — zero external package required)
             Rectangle {
-                visible: CaptureService.hasAnnotator && CaptureService.previewKind === "image"
+                visible: CaptureService.previewKind === "image"
                 Layout.alignment: Qt.AlignVCenter
                 height: 26
                 implicitWidth: annLbl.implicitWidth + 14
                 radius: Theme.radiusSm
                 color: annMa.containsMouse ? Theme.islandPillHover : Theme.islandPill
+                scale: annMa.pressed ? 0.96 : 1.0
                 Behavior on color { ColorAnimation { duration: 110 } }
+                Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
 
                 Text {
                     id: annLbl

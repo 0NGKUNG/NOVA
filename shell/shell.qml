@@ -126,4 +126,12 @@ ShellRoot {
 
         CaptureOverlayWindow {}
     }
+
+    // 7. Lazy Native Screenshot Annotator (0 MB RAM when idle, zero satty dependency)
+    LazyLoader {
+        id: annotateLoader
+        active: CaptureService.annotating
+
+        CaptureAnnotateWindow {}
+    }
 }
