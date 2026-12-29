@@ -477,6 +477,8 @@ pub fn spawn_live_pcm_player() -> Result<tokio::process::Child, String> {
     }
     let mut cmd = tokio::process::Command::new("pw-play");
     cmd.args([
+        "--latency",
+        "60ms",
         "--raw",
         "--rate",
         "24000",

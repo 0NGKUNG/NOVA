@@ -1394,6 +1394,22 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
                 .clamp(-30, 30);
             let maybe_move = if let Some((lx, ly, _)) = resolved_xy {
                 move_cursor_and_settle(lx, ly, false)
+            } else if let Some((sx, sy)) =
+                run_hypr_json(&["activewindow", "-j"]).ok().and_then(|w| {
+                    let at = w.get("at")?.as_array()?;
+                    let sz = w.get("size")?.as_array()?;
+                    let x = at.first()?.as_i64()?;
+                    let y = at.get(1)?.as_i64()?;
+                    let ww = sz.first()?.as_i64()?;
+                    let wh = sz.get(1)?.as_i64()?;
+                    if ww <= 0 || wh <= 0 {
+                        return None;
+                    }
+                    // Default to center-right (60% X, 50% Y) so scrolling hits main content, not left sidebars.
+                    Some((x + (ww * 60) / 100, y + wh / 2))
+                })
+            {
+                move_cursor_and_settle(sx, sy, false)
             } else {
                 Ok(())
             };
@@ -1456,7 +1472,7 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
                 }
             }
             if is_click_action {
-                let wait_ms = if verify { settle_ms.max(120) } else { 280 };
+                let wait_ms = if verify { settle_ms.max(120) } else { 350 };
                 if wait_ms > 0 {
                     std::thread::sleep(Duration::from_millis(wait_ms));
                 }

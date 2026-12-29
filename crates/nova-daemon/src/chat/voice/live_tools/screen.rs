@@ -787,7 +787,7 @@ pub(super) fn capture_fresh_grounding_image(
 ) -> Result<(Vec<u8>, CaptureRegion, Option<String>), String> {
     if let Some(reg) = target_window_region {
         let geom = build_grim_geometry(reg.origin_x, reg.origin_y, reg.width, reg.height)?;
-        let jpeg = run_grim_jpeg(&GrimTarget::Geometry(geom), "1.0", "84")?;
+        let jpeg = run_grim_jpeg(&GrimTarget::Geometry(geom), "0.75", "75")?;
         return Ok((jpeg, reg, monitor_name.map(str::to_string)));
     }
     let monitors_val = run_hypr_json(&["monitors", "-j"])?;
@@ -813,7 +813,7 @@ pub(super) fn capture_fresh_grounding_image(
     let reg = mon_obj.and_then(monitor_logical_region).ok_or_else(|| {
         "Could not determine monitor dimensions for vision grounding.".to_string()
     })?;
-    let jpeg = run_grim_jpeg(&GrimTarget::Output(mon_name.to_string()), "1.0", "84")?;
+    let jpeg = run_grim_jpeg(&GrimTarget::Output(mon_name.to_string()), "0.75", "75")?;
     Ok((jpeg, reg, Some(mon_name.to_string())))
 }
 

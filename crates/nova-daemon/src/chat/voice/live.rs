@@ -547,7 +547,7 @@ pub fn spawn_live_session(
         const SILENCE_PREROLL_CHUNKS: usize = 3; // 300 ms pre-roll so word starts aren't clipped
         const STARTUP_MAX_CHUNKS: usize = 50; // max 5 s buffered during WS handshake
         const BARGE_PREROLL_MAX_FRAMES: usize = 10; // ~200 ms pre-roll so first syllable isn't clipped
-        const POST_START_GUARD_MS: u64 = 260;
+        const POST_START_GUARD_MS: u64 = 380;
         const USER_VIS_BYTES: usize = 1056; // 33 ms at 16 kHz s16 mono
         const NOVA_VIS_BYTES: usize = 1584; // 33 ms at 24 kHz s16 mono
 

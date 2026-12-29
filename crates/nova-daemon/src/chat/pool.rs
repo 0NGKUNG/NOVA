@@ -140,6 +140,56 @@ pub fn gemini_pool_candidates() -> Result<Vec<(String, String)>, String> {
     gemini_pool_candidates_from(&entries, &map, now)
 }
 
+fn gemini_pool_ready_candidates_from(
+    entries: &[GeminiKeyEntry],
+    cooldowns: &HashMap<String, KeyCooldownState>,
+    now: Instant,
+) -> Result<Vec<(String, String)>, String> {
+    let mut ready = Vec::new();
+    let mut cooled = Vec::new();
+    for entry in entries {
+        if !entry.enabled {
+            continue;
+        }
+        let key = entry.key.trim();
+        if key.is_empty() {
+            continue;
+        }
+        let label = format!("{}:{}", normalize_tier(&entry.tier), entry.label);
+        let in_cooldown = cooldowns
+            .get(&entry.id)
+            .and_then(|s| s.cooldown_until)
+            .is_some_and(|until| until > now);
+        if in_cooldown {
+            cooled.push((label, key.to_string()));
+        } else {
+            ready.push((label, key.to_string()));
+        }
+    }
+    if !ready.is_empty() {
+        return Ok(ready);
+    }
+    if !cooled.is_empty() {
+        return Ok(cooled);
+    }
+    Err(
+        "No enabled Gemini API key configured. Add a key in NOVA Settings → API & Providers."
+            .to_string(),
+    )
+}
+
+/// Returns only non-cooled enabled Gemini keys when at least one is ready (falling back to cooled
+/// keys only if every enabled key is currently in cooldown).
+pub fn gemini_pool_ready_candidates() -> Result<Vec<(String, String)>, String> {
+    let entries = load_gemini_pool();
+    let now = Instant::now();
+    let map = cooldown_store()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    gemini_pool_ready_candidates_from(&entries, &map, now)
+}
+
 pub fn mark_gemini_key_quota_hit(api_key: &str, err: &str) {
     let trimmed = api_key.trim();
     if trimmed.is_empty() {
@@ -444,8 +494,8 @@ pub struct VoiceRuntimeConfig {
 impl Default for VoiceRuntimeConfig {
     fn default() -> Self {
         Self {
-            barge_in_rms: 0.048,
-            barge_in_frames: 4,
+            barge_in_rms: 0.056,
+            barge_in_frames: 5,
             wake_word_threshold: 0.40,
             wake_word_cooldown_sec: 2.5,
             wake_word_model: String::new(),
@@ -564,6 +614,20 @@ mod tests {
         // All disabled -> error
         let none_enabled = vec![entries[1].clone()];
         assert!(gemini_pool_candidates_from(&none_enabled, &empty, now).is_err());
+
+        // Ready-only helper skips cooled keys when at least one ready key exists
+        let ready_only = gemini_pool_ready_candidates_from(&entries, &cd, now).unwrap();
+        let ready_keys: Vec<&str> = ready_only.iter().map(|(_, k)| k.as_str()).collect();
+        assert_eq!(
+            ready_keys,
+            vec!["AIza-second-key-0003", "AIza-paid-key-0004"]
+        );
+
+        // When every enabled key is cooled, ready-only helper falls back to cooled keys
+        let only_k1 = vec![entries[0].clone()];
+        let fallback = gemini_pool_ready_candidates_from(&only_k1, &cd, now).unwrap();
+        assert_eq!(fallback.len(), 1);
+        assert_eq!(fallback[0].1, "AIza-first-key-0001");
     }
 
     #[test]

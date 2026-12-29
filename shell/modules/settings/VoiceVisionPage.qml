@@ -10,8 +10,8 @@ SettingsPageShell {
     signal navigateRequested(string pageId, string subId)
 
     property bool _barReady: false
-    property real bargeInRms: 0.048
-    property int bargeInFrames: 4
+    property real bargeInRms: 0.056
+    property int bargeInFrames: 5
     property real wakeThreshold: 0.40
     property real wakeCooldown: 2.5
     property string wakeModel: ""
@@ -31,8 +31,8 @@ SettingsPageShell {
 
     readonly property string activePresetId: {
         if (Math.abs(page.bargeInRms - 0.032) < 0.001 && page.bargeInFrames === 3) return "quiet";
-        if (Math.abs(page.bargeInRms - 0.048) < 0.001 && page.bargeInFrames === 4) return "balanced";
-        if (Math.abs(page.bargeInRms - 0.062) < 0.001 && page.bargeInFrames === 5) return "noisy";
+        if (Math.abs(page.bargeInRms - 0.056) < 0.001 && page.bargeInFrames === 5) return "balanced";
+        if (Math.abs(page.bargeInRms - 0.068) < 0.001 && page.bargeInFrames === 6) return "noisy";
         return "";
     }
 
@@ -99,11 +99,11 @@ SettingsPageShell {
             page.bargeInRms = 0.032;
             page.bargeInFrames = 3;
         } else if (presetId === "balanced") {
-            page.bargeInRms = 0.048;
-            page.bargeInFrames = 4;
-        } else if (presetId === "noisy") {
-            page.bargeInRms = 0.062;
+            page.bargeInRms = 0.056;
             page.bargeInFrames = 5;
+        } else if (presetId === "noisy") {
+            page.bargeInRms = 0.068;
+            page.bargeInFrames = 6;
         } else {
             return;
         }

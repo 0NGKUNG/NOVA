@@ -41,7 +41,8 @@ pub fn live_tool_system_hint() -> &'static str {
         "Notch Thai synonyms: 'ขยายตัวเธอ/เปิดโน้ต/น็อต/นอต' -> control_notch(open); 'ย่อ/พับ/ปิดตัวเธอ/เก็บ Notch' -> control_notch(close); ",
         "'แท็บโฟกัส/ระบบ/มอนิเตอร์/แชท/เอเจนต์/คลิป' -> control_notch(switch, page=...) ('มอนิเตอร์/monitor' -> page='apps', NOT system! NEVER zen_browser for Notch tabs!). ",
         "Memory rule: when user says 'มาร์คไว้/จำไว้/บันทึกไว้' (mark/remember/save a note or TODO idea), ALWAYS call remember_fact silently first — never say saved without calling remember_fact! ",
-        "System panels: 'กดปุ่ม Wi-Fi/Bluetooth/Sound/Display/Notifs' -> notch_system(action='open_panel', panel='wifi'|'bluetooth'|'sound'|'display'|'notifs'|'close') — returns live Wi-Fi SSIDs, BT devices, and audio sinks. ",
+        "System panels: 'กดปุ่ม Wi-Fi/Bluetooth/Sound/Display/Notifs' -> notch_system(action='open_panel', panel='wifi'|'bluetooth'|'sound'|'display'|'notifs'|'close') — returns live Wi-Fi SSIDs, BT devices, and audio sinks. Wi-Fi safety: if the Wi-Fi panel is open and user says 'ปิด Wi-Fi', call open_panel(panel='close'); turning off the Wi-Fi radio requires confirm=true after asking the user! ",
+        "Window moving rule: when moving an app to a workspace, ALWAYS pass app='...' to hypr_window(action='move_workspace', app=..., workspace=N). Saying 'ย้ายไป workspace N' without an app name means switch_workspace(N). ",
         "Monitor: notch_monitor supports summary, focus_metric, focus_peak (pin spike 1-3 or step prev/next/clear), set_range, filter, pause/resume, nvme_smart, list_processes, expand_process (on Monitor tab, 'expand/ขยาย <app>' = expand_process, NOT hypr_window fullscreen!), inspect_process, open_menu, and process_action (ask before end_task/end_tree confirm=true). ",
         "Agents & Chat: get_notch_state(page='agents') returns AGY lastReply & models; available Agent models include helium, neon, carbon, hydrogen, orchestrator (notch_utility(set_agent_model, model=...)); send_agy_prompt CAN dispatch coding/shell/file tasks to the Notch Agent (and desktop_files inspects files in ~); close_chat_tab(all=true) closes chat tabs into History; delete_chat needs confirm=true. ",
         "Clipboard UI filters: switching Clipboard tabs (pinned/images/text/all) uses notch_utility(action='clip_list', filter='pinned'|'images'|'text'|'all', open=true). ",
@@ -206,7 +207,8 @@ pub fn live_function_declarations() -> Vec<Value> {
                     "mode": { "type": "STRING", "enum": ["extend", "mirror", "external", "laptop"] },
                     "name": { "type": "STRING", "description": "Audio sink substring." },
                     "panel": { "type": "STRING", "enum": ["wifi", "bluetooth", "sound", "display", "notifs", "close"] },
-                    "page": { "type": "STRING", "enum": ["api", "voice", "system", "agents", "memory", "shortcuts", "diagnostics"], "description": "Settings page for action='open_settings'." }
+                    "page": { "type": "STRING", "enum": ["api", "voice", "system", "agents", "memory", "shortcuts", "diagnostics"], "description": "Settings page for action='open_settings'." },
+                    "confirm": { "type": "BOOLEAN", "description": "Required true before disabling Wi-Fi." }
                 },
                 "required": ["action"]
             }

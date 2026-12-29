@@ -1,11 +1,12 @@
 use super::screen::{
     build_grim_geometry, compute_zoom_region, run_grim_jpeg, CaptureRegion, GrimTarget,
 };
-use crate::chat::pool::{mark_gemini_key_quota_hit, mark_gemini_key_used};
+use crate::chat::pool::{
+    gemini_pool_ready_candidates, mark_gemini_key_quota_hit, mark_gemini_key_used,
+};
 use crate::chat::sse::extract_api_error_message;
 use crate::chat::voice::gemini_audio::{
-    extract_interaction_output_text, gemini_api_key_candidates, is_gemini_quota_error,
-    GEMINI_API_BASE,
+    extract_interaction_output_text, is_gemini_quota_error, GEMINI_API_BASE,
 };
 use base64::Engine;
 use serde_json::{json, Value};
@@ -13,6 +14,7 @@ use std::future::Future;
 use std::time::Duration;
 
 const PRIMARY_VISION_MODEL: &str = "gemini-3.5-flash-lite";
+const SECONDARY_VISION_MODEL: &str = "gemini-3.1-flash-lite";
 const FALLBACK_VISION_MODEL: &str = "gemini-helium";
 const VISION_TIMEOUT_SECS: u64 = 7;
 
@@ -254,13 +256,17 @@ async fn call_vision_json_async(
     prompt: &str,
     schema: Value,
 ) -> Result<(Value, String), String> {
-    let candidates = gemini_api_key_candidates()?;
+    let candidates = gemini_pool_ready_candidates()?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(VISION_TIMEOUT_SECS))
         .build()
         .map_err(|e| format!("Failed building vision HTTP client: {e}"))?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(jpeg);
-    let models = [PRIMARY_VISION_MODEL, FALLBACK_VISION_MODEL];
+    let models = [
+        PRIMARY_VISION_MODEL,
+        SECONDARY_VISION_MODEL,
+        FALLBACK_VISION_MODEL,
+    ];
 
     let mut last_err = String::from("No vision attempt succeeded.");
     for (tier_label, api_key) in &candidates {
@@ -441,7 +447,7 @@ pub fn ground_ui_target(
     };
     let bw = xmax - xmin;
     let bh = ymax - ymin;
-    let needs_zoom = bw < 140 || bh < 110 || stage1.confidence != "high";
+    let needs_zoom = (bw < 45 && bh < 45) || stage1.confidence == "low";
     if !needs_zoom {
         return Ok(stage1);
     }
