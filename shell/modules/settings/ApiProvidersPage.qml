@@ -83,13 +83,13 @@ SettingsPageShell {
 
     function testKey(id) {
         const next = Object.assign({}, page.testResults);
-        next[id] = { testing: true, ok: false, quotaStatus: "", text: "Testing quota…" };
+        next[id] = { testing: true, ok: false, quotaStatus: "", text: "Testing…" };
         page.testResults = next;
         DaemonClient.apiRequest("POST", "/api/settings/gemini-pool", { action: "test", id: id }, res => {
             if (!page) return;
             const upd = Object.assign({}, page.testResults);
             if (res && res.ok) {
-                upd[id] = { testing: false, ok: true, quotaStatus: "ready", text: "✓ Quota OK · " + (res.latencyMs || 0) + " ms" };
+                upd[id] = { testing: false, ok: true, quotaStatus: "ready", text: "✓ " + (res.latencyMs || 0) + " ms" };
             } else {
                 const qs = (res && res.quotaStatus) ? String(res.quotaStatus) : "error";
                 upd[id] = { testing: false, ok: false, quotaStatus: qs, text: "✗ " + ((res && res.error) ? String(res.error) : "Failed") };
@@ -149,36 +149,27 @@ SettingsPageShell {
         return v < 0.005 ? "<$0.01" : ("$" + v.toFixed(2));
     }
 
-    function fmtAgo(ms) {
-        const t = Number(ms || 0);
-        if (t <= 0) return "";
-        const diffSec = Math.max(0, Math.floor((Date.now() - t) / 1000));
-        if (diffSec < 60) return "just now";
-        if (diffSec < 3600) return Math.floor(diffSec / 60) + "m ago";
-        if (diffSec < 86400) return Math.floor(diffSec / 3600) + "h ago";
-        return Math.floor(diffSec / 86400) + "d ago";
-    }
-
     function fmtKeyUsageLine(modelData) {
         const u = modelData && modelData.usage ? modelData.usage : null;
-        if (!u || !u.total || Number(u.total.requests || 0) === 0) {
-            const hits = u && u.month ? Number(u.month.quotaHits || 0) : 0;
-            return hits > 0 ? ("No NOVA usage yet · 429 ×" + hits) : "No NOVA usage yet";
+        const td = (u && u.today) ? u.today : {};
+        const mo = (u && u.month) ? u.month : {};
+        const totalReq = (u && u.total) ? Number(u.total.requests || 0) : 0;
+        const hits = Number(mo.quotaHits || 0);
+        if (totalReq === 0) {
+            return hits > 0 ? ("429 ×" + hits) : "";
         }
-        const td = u.today || {};
-        const mo = u.month || {};
-        const parts = [
-            "Today: " + Number(td.requests || 0) + " req · " + page.fmtTokens(page.bucketTotalTokens(td)) + " tok",
-            "Month: " + Number(mo.requests || 0) + " req · " + page.fmtTokens(page.bucketTotalTokens(mo)) + " tok"
-        ];
+        const parts = [];
+        if (Number(td.requests || 0) > 0) {
+            parts.push(Number(td.requests) + " req · " + page.fmtTokens(page.bucketTotalTokens(td)) + " tok");
+        } else {
+            parts.push(Number(mo.requests || 0) + " req · " + page.fmtTokens(page.bucketTotalTokens(mo)) + " tok / mo");
+        }
         if (modelData.tier === "paid" && Number(mo.estCostUsd || 0) > 0) {
-            parts.push("~" + page.fmtCost(mo.estCostUsd));
+            parts.push(page.fmtCost(mo.estCostUsd));
         }
-        if (Number(mo.quotaHits || 0) > 0) {
-            parts.push("429 ×" + Number(mo.quotaHits));
+        if (hits > 0) {
+            parts.push("429 ×" + hits);
         }
-        const ago = page.fmtAgo(u.lastUsedMs || modelData.lastUsedMs);
-        if (ago) parts.push(ago);
         return parts.join(" · ");
     }
 
@@ -187,18 +178,13 @@ SettingsPageShell {
         const td = s.today || {};
         const mo = s.month || {};
         const parts = [
-            "NOVA Tracked",
-            "Today: " + Number(td.requests || 0) + " req (" + page.fmtTokens(page.bucketTotalTokens(td)) + " tok)",
-            "Month: " + Number(mo.requests || 0) + " req (" + page.fmtTokens(page.bucketTotalTokens(mo)) + " tok)"
+            "Today " + Number(td.requests || 0) + " · " + page.fmtTokens(page.bucketTotalTokens(td)),
+            "Month " + Number(mo.requests || 0) + " · " + page.fmtTokens(page.bucketTotalTokens(mo))
         ];
         if (Number(mo.estCostUsd || 0) > 0) {
-            parts.push("Est. Paid: ~" + page.fmtCost(mo.estCostUsd));
+            parts.push(page.fmtCost(mo.estCostUsd));
         }
-        return parts.join(" · ");
-    }
-
-    function isSpendOrQuotaError(msg) {
-        return /spend|billing|cap|quota|429|limit/i.test(String(msg || ""));
+        return parts.join("   ");
     }
 
     function openUrl(url) {
@@ -214,7 +200,7 @@ SettingsPageShell {
             title: "Gemini API Failover Pool"
             badgeText: page.readyCount + " / " + page.poolKeys.length + " ready"
             badgeColor: page.readyCount > 0 ? Theme.green : Theme.peach
-            subtitle: "Tried in priority order across Live Voice, Chat, Memory & Transcribe. Keys hitting 429 quota cool down automatically for 15 min."
+            subtitle: "Priority failover order. 429 keys cool down 15m."
 
             headerRight: [
                 SettingsButton {
@@ -267,7 +253,7 @@ SettingsPageShell {
 
                 Text {
                     anchors.centerIn: parent
-                    text: "No Gemini keys configured yet. Add a Free or Paid key below to enable failover."
+                    text: "No Gemini keys configured."
                     color: Theme.textSubtle
                     font.family: Theme.fontUI
                     font.pixelSize: 12
@@ -424,6 +410,7 @@ SettingsPageShell {
 
                                 Text {
                                     Layout.fillWidth: true
+                                    visible: text.length > 0
                                     text: page.fmtKeyUsageLine(keyRow.modelData)
                                     color: Theme.textSubtle
                                     font.family: Theme.fontMono
@@ -432,45 +419,23 @@ SettingsPageShell {
                                 }
                             }
 
-                            ColumnLayout {
+                            Text {
                                 visible: keyRow.errText.length > 0
                                 Layout.fillWidth: true
-                                spacing: 3
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: keyRow.errText
-                                    color: keyRow.tr !== null
-                                        ? ((keyRow.tr && keyRow.tr.ok)
-                                            ? Theme.green
-                                            : ((keyRow.tr && keyRow.tr.testing)
-                                                ? Theme.textSubtle
-                                                : ((keyRow.tr && keyRow.tr.quotaStatus === "cooldown") ? Theme.peach : Theme.red)))
-                                        : (keyRow.cooled ? Theme.peach : Theme.red)
-                                    font.family: Theme.fontMono
-                                    font.pixelSize: 11
-                                    font.weight: Font.Medium
-                                    wrapMode: Text.Wrap
-                                    maximumLineCount: 3
-                                    elide: Text.ElideRight
-                                }
-
-                                Text {
-                                    visible: (!keyRow.tr || !keyRow.tr.ok) && page.isSpendOrQuotaError(keyRow.errText)
-                                    text: "Open AI Studio Spend ↗"
-                                    color: spendLinkMouse.containsMouse ? Theme.textPrimary : Theme.textSubtext0
-                                    font.family: Theme.fontUI
-                                    font.pixelSize: 11
-                                    font.underline: spendLinkMouse.containsMouse
-
-                                    MouseArea {
-                                        id: spendLinkMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: page.openUrl("https://aistudio.google.com/spend")
-                                    }
-                                }
+                                text: keyRow.errText
+                                color: keyRow.tr !== null
+                                    ? ((keyRow.tr && keyRow.tr.ok)
+                                        ? Theme.green
+                                        : ((keyRow.tr && keyRow.tr.testing)
+                                            ? Theme.textSubtle
+                                            : ((keyRow.tr && keyRow.tr.quotaStatus === "cooldown") ? Theme.peach : Theme.red)))
+                                    : (keyRow.cooled ? Theme.peach : Theme.red)
+                                font.family: Theme.fontMono
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
                             }
                         }
 
@@ -749,11 +714,11 @@ SettingsPageShell {
                 }
             }
 
-            // Hairline-separated local usage summary footer
+            // Minimal usage summary footer (only shown when usage exists)
             Rectangle {
-                visible: page.poolKeys.length > 0
+                visible: page.poolKeys.length > 0 && Number((page.poolSummary.total && page.poolSummary.total.requests) || 0) > 0
                 Layout.fillWidth: true
-                implicitHeight: 40
+                implicitHeight: 38
                 color: "transparent"
 
                 Rectangle {
@@ -782,17 +747,10 @@ SettingsPageShell {
                     }
 
                     SettingsButton {
-                        text: "Rate Limits ↗"
+                        text: "Reset"
                         variant: "ghost"
                         compact: true
-                        onClicked: page.openUrl("https://aistudio.google.com/rate-limit")
-                    }
-
-                    SettingsButton {
-                        text: "Reset stats"
-                        variant: "ghost"
-                        compact: true
-                        onClicked: page.mutatePool({ action: "reset_usage" }, "Usage stats reset", false)
+                        onClicked: page.mutatePool({ action: "reset_usage" }, "Stats reset", false)
                     }
                 }
             }
@@ -801,7 +759,7 @@ SettingsPageShell {
         // Section 2: Other Chat Providers
         SettingsGroup {
             title: "Other Chat Providers"
-            subtitle: "Optional API keys for switching models in the Chat tab. Keys are stored masked and never logged."
+            subtitle: "Optional keys for other Chat models."
 
             Repeater {
                 model: page.otherProviders
