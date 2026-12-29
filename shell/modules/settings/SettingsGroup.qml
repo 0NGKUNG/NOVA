@@ -98,9 +98,7 @@ ColumnLayout {
         Layout.fillWidth: true
         implicitHeight: bodyCol.implicitHeight
         radius: 12
-        color: Theme.alpha(Theme.textPrimary, 0.04)
-        border.width: 1
-        border.color: Theme.alpha(Theme.textPrimary, 0.09)
+        color: Theme.alpha(Theme.textPrimary, 0.055)
         clip: true
 
         ColumnLayout {

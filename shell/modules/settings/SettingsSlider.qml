@@ -138,8 +138,6 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     x: Math.max(0, Math.min(bgTrack.width - width, bgTrack.width * slider.normPos - width / 2))
                     color: Theme.textPrimary
-                    border.width: 1
-                    border.color: Theme.alpha(Theme.textOnAccent, 0.25)
                 }
 
                 MouseArea {
@@ -168,9 +166,7 @@ Rectangle {
                 Layout.preferredWidth: 74
                 implicitHeight: 26
                 radius: 6
-                color: Theme.alpha(Theme.textPrimary, 0.06)
-                border.width: 1
-                border.color: Theme.alpha(Theme.textPrimary, 0.08)
+                color: Theme.alpha(Theme.textPrimary, 0.07)
 
                 Text {
                     anchors.centerIn: parent

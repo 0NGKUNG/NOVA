@@ -82,10 +82,8 @@ FloatingWindow {
         Layout.fillWidth: true
         implicitHeight: 38
         radius: 8
-        border.width: navRow.selected ? 1 : 0
-        border.color: Theme.alpha(Theme.textPrimary, 0.10)
         color: navRow.selected
-            ? Theme.alpha(Theme.textPrimary, 0.10)
+            ? Theme.alpha(Theme.textPrimary, 0.11)
             : (navMouse.containsMouse ? Theme.alpha(Theme.textPrimary, 0.05) : "transparent")
 
         Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
@@ -164,19 +162,17 @@ FloatingWindow {
         anchors.fill: parent
         radius: 14
         color: Theme.glassPanel
-        border.width: 1
-        border.color: Theme.alpha(Theme.textPrimary, 0.10)
         clip: true
 
         RowLayout {
             anchors.fill: parent
             spacing: 0
 
-            // Left Sidebar (236px, visibly elevated from canvas)
+            // Left Sidebar (236px, visibly elevated borderless plane)
             Rectangle {
                 Layout.preferredWidth: 236
                 Layout.fillHeight: true
-                color: Theme.alpha(Theme.textPrimary, 0.028)
+                color: Theme.alpha(Theme.textPrimary, 0.035)
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -197,8 +193,6 @@ FloatingWindow {
                             height: 28
                             radius: 8
                             color: Theme.alpha(Theme.textPrimary, 0.09)
-                            border.width: 1
-                            border.color: Theme.alpha(Theme.textPrimary, 0.14)
 
                             Text {
                                 anchors.centerIn: parent
@@ -246,13 +240,11 @@ FloatingWindow {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 34
                         radius: 9
-                        color: Theme.alpha(Theme.textPrimary, 0.055)
-                        border.width: 1
-                        border.color: searchInput.activeFocus
-                            ? Theme.alpha(Theme.textPrimary, 0.36)
-                            : Theme.alpha(Theme.textPrimary, 0.08)
+                        color: searchInput.activeFocus
+                            ? Theme.alpha(Theme.textPrimary, 0.11)
+                            : Theme.alpha(Theme.textPrimary, 0.06)
 
-                        Behavior on border.color { ColorAnimation { duration: 120 } }
+                        Behavior on color { ColorAnimation { duration: 120 } }
 
                         RowLayout {
                             anchors.fill: parent
@@ -409,12 +401,6 @@ FloatingWindow {
                     }
 
                     // Sidebar Footer
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 1
-                        color: Theme.hairline
-                    }
-
                     Text {
                         Layout.leftMargin: 8
                         text: "NOVA v0.5.1 · Hyprland"
@@ -423,13 +409,6 @@ FloatingWindow {
                         font.pixelSize: 11
                     }
                 }
-            }
-
-            // Hairline vertical divider
-            Rectangle {
-                Layout.preferredWidth: 1
-                Layout.fillHeight: true
-                color: Theme.hairline
             }
 
             // Right Detail Pane
@@ -456,8 +435,6 @@ FloatingWindow {
                             height: 36
                             radius: 10
                             color: Theme.alpha(win.activeItem.tint, 0.15)
-                            border.width: 1
-                            border.color: Theme.alpha(win.activeItem.tint, 0.24)
 
                             Text {
                                 anchors.centerIn: parent
@@ -518,14 +495,6 @@ FloatingWindow {
                                 onClicked: win.closeRequested()
                             }
                         }
-                    }
-
-                    Rectangle {
-                        anchors.bottom: parent.bottom
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        height: 1
-                        color: Theme.hairline
                     }
                 }
 

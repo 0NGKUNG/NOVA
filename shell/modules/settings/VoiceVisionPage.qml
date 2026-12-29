@@ -138,9 +138,7 @@ Flickable {
             Layout.fillWidth: true
             Layout.preferredHeight: 38
             radius: 10
-            color: page.toastError ? Theme.surfaceErrorBg : Theme.alpha(Theme.textPrimary, 0.08)
-            border.width: 1
-            border.color: page.toastError ? Theme.alpha(Theme.red, 0.35) : Theme.alpha(Theme.textPrimary, 0.22)
+            color: page.toastError ? Theme.surfaceErrorBg : Theme.alpha(Theme.textPrimary, 0.09)
 
             RowLayout {
                 anchors.fill: parent
@@ -236,11 +234,11 @@ Flickable {
                     Layout.preferredWidth: 250
                     Layout.preferredHeight: 34
                     radius: 8
-                    color: Theme.alpha(Theme.textPrimary, 0.05)
-                    border.width: 1
-                    border.color: mdlIn.activeFocus
-                        ? Theme.alpha(Theme.textPrimary, 0.36)
-                        : Theme.alpha(Theme.textPrimary, 0.09)
+                    color: mdlIn.activeFocus
+                        ? Theme.alpha(Theme.textPrimary, 0.11)
+                        : Theme.alpha(Theme.textPrimary, 0.06)
+
+                    Behavior on color { ColorAnimation { duration: 120 } }
 
                     TextInput {
                         id: mdlIn
@@ -456,9 +454,7 @@ Flickable {
                         Layout.preferredWidth: 74
                         implicitHeight: 26
                         radius: 6
-                        color: Theme.alpha(Theme.textPrimary, 0.06)
-                        border.width: 1
-                        border.color: Theme.alpha(Theme.textPrimary, 0.08)
+                        color: Theme.alpha(Theme.textPrimary, 0.07)
 
                         Text {
                             anchors.centerIn: parent

@@ -43,12 +43,9 @@ Rectangle {
                 : "transparent";
         }
         return btnArea.containsMouse
-            ? Theme.alpha(Theme.textPrimary, 0.13)
-            : Theme.alpha(Theme.textPrimary, 0.07);
+            ? Theme.alpha(Theme.textPrimary, 0.14)
+            : Theme.alpha(Theme.textPrimary, 0.08);
     }
-
-    border.width: (isPrimary || isGhost || isDanger) ? 0 : 1
-    border.color: Theme.alpha(Theme.textPrimary, 0.10)
 
     Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 

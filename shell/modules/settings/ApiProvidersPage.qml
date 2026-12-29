@@ -142,9 +142,7 @@ Flickable {
             Layout.fillWidth: true
             Layout.preferredHeight: 38
             radius: 10
-            color: page.toastError ? Theme.surfaceErrorBg : Theme.alpha(Theme.textPrimary, 0.08)
-            border.width: 1
-            border.color: page.toastError ? Theme.alpha(Theme.red, 0.35) : Theme.alpha(Theme.textPrimary, 0.22)
+            color: page.toastError ? Theme.surfaceErrorBg : Theme.alpha(Theme.textPrimary, 0.09)
 
             RowLayout {
                 anchors.fill: parent
@@ -397,9 +395,7 @@ Flickable {
                                 implicitWidth: 50
                                 implicitHeight: 28
                                 radius: 7
-                                color: Theme.alpha(Theme.textPrimary, 0.06)
-                                border.width: 1
-                                border.color: Theme.alpha(Theme.textPrimary, 0.08)
+                                color: Theme.alpha(Theme.textPrimary, 0.08)
 
                                 Row {
                                     anchors.fill: parent
@@ -536,11 +532,11 @@ Flickable {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 34
                             radius: 8
-                            color: Theme.alpha(Theme.textPrimary, 0.05)
-                            border.width: 1
-                            border.color: lblIn.activeFocus
-                                ? Theme.alpha(Theme.textPrimary, 0.36)
-                                : Theme.alpha(Theme.textPrimary, 0.09)
+                            color: lblIn.activeFocus
+                                ? Theme.alpha(Theme.textPrimary, 0.11)
+                                : Theme.alpha(Theme.textPrimary, 0.06)
+
+                            Behavior on color { ColorAnimation { duration: 120 } }
 
                             TextInput {
                                 id: lblIn
@@ -589,11 +585,11 @@ Flickable {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 34
                             radius: 8
-                            color: Theme.alpha(Theme.textPrimary, 0.05)
-                            border.width: 1
-                            border.color: keyIn.activeFocus
-                                ? Theme.alpha(Theme.textPrimary, 0.36)
-                                : Theme.alpha(Theme.textPrimary, 0.09)
+                            color: keyIn.activeFocus
+                                ? Theme.alpha(Theme.textPrimary, 0.11)
+                                : Theme.alpha(Theme.textPrimary, 0.06)
+
+                            Behavior on color { ColorAnimation { duration: 120 } }
 
                             RowLayout {
                                 anchors.fill: parent
@@ -716,8 +712,6 @@ Flickable {
                                 height: 28
                                 radius: 7
                                 color: Theme.alpha(provWrap.modelData.tint, 0.14)
-                                border.width: 1
-                                border.color: Theme.alpha(provWrap.modelData.tint, 0.22)
 
                                 Text {
                                     anchors.centerIn: parent
@@ -814,11 +808,11 @@ Flickable {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 34
                                 radius: 8
-                                color: Theme.alpha(Theme.textPrimary, 0.05)
-                                border.width: 1
-                                border.color: provInput.activeFocus
-                                    ? Theme.alpha(Theme.textPrimary, 0.36)
-                                    : Theme.alpha(Theme.textPrimary, 0.09)
+                                color: provInput.activeFocus
+                                    ? Theme.alpha(Theme.textPrimary, 0.11)
+                                    : Theme.alpha(Theme.textPrimary, 0.06)
+
+                                Behavior on color { ColorAnimation { duration: 120 } }
 
                                 RowLayout {
                                     anchors.fill: parent

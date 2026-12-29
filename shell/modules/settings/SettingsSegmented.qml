@@ -14,9 +14,7 @@ Rectangle {
     implicitWidth: segRow.implicitWidth + 6
     implicitHeight: seg.compact ? 28 : 32
     radius: 8
-    color: Theme.alpha(Theme.textPrimary, 0.05)
-    border.width: 1
-    border.color: Theme.alpha(Theme.textPrimary, 0.07)
+    color: Theme.alpha(Theme.textPrimary, 0.06)
 
     Row {
         id: segRow
@@ -45,8 +43,6 @@ Rectangle {
                         ? Theme.alpha(Theme.textPrimary, 0.06)
                         : "transparent";
                 }
-                border.width: (pill.isActive && !pill.hasAccent) ? 1 : 0
-                border.color: Theme.alpha(Theme.textPrimary, 0.14)
 
                 Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
