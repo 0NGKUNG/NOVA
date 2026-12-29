@@ -406,18 +406,22 @@ Item {
                     height: 30
                     width: goLbl.implicitWidth + 20
                     radius: Theme.radiusSm
-                    opacity: (cap.isRecord && !CaptureService.hasRecorder) ? 0.55 : (goMa.containsMouse ? 0.90 : 1.0)
-                    color: cap.isRecord ? Theme.red : Theme.textPrimary
+                    opacity: (cap.isRecord && !CaptureService.hasRecorder) ? 0.55 : 1.0
+                    color: cap.isRecord
+                        ? (goMa.containsMouse ? Theme.dangerTintHover : Theme.dangerTint)
+                        : (goMa.containsMouse ? Theme.surfacePanelHover : Theme.islandPillHover)
+                    Behavior on color { ColorAnimation { duration: 110 } }
                     Behavior on opacity { NumberAnimation { duration: 100 } }
 
                     Text {
                         id: goLbl
                         anchors.centerIn: parent
                         text: cap.isRecord ? "Record" : "Capture"
-                        color: Theme.textOnAccent
+                        color: cap.isRecord ? Theme.red : Theme.textPrimary
                         font.family: Theme.fontUI
                         font.pixelSize: 11
                         font.weight: Font.DemiBold
+                        Behavior on color { ColorAnimation { duration: 110 } }
                     }
 
                     MouseArea {
@@ -677,22 +681,21 @@ Item {
                 }
             }
 
-            // Bright Ask button (rounded-square)
+            // Frosted-glass Ask button (matches other buttons)
             Rectangle {
                 visible: CaptureService.previewKind === "image"
                 Layout.alignment: Qt.AlignVCenter
                 height: 26
                 implicitWidth: askLbl.implicitWidth + 16
                 radius: Theme.radiusSm
-                color: Theme.textPrimary
-                opacity: askMa.containsMouse ? 0.88 : 1.0
-                Behavior on opacity { NumberAnimation { duration: 100 } }
+                color: askMa.containsMouse ? Theme.surfacePanelHover : Theme.islandPillHover
+                Behavior on color { ColorAnimation { duration: 110 } }
 
                 Text {
                     id: askLbl
                     anchors.centerIn: parent
                     text: "Ask"
-                    color: Theme.textOnAccent
+                    color: Theme.textPrimary
                     font.family: Theme.fontUI
                     font.pixelSize: 11
                     font.weight: Font.DemiBold
