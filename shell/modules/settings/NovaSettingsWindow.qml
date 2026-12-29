@@ -159,15 +159,6 @@ FloatingWindow {
                 font.weight: navRow.selected ? Font.DemiBold : Font.Normal
                 elide: Text.ElideRight
             }
-
-            // Live green indicator dot when offline wake word is active
-            Rectangle {
-                visible: navRow.itemData.id === "voice" && VoiceService.wakeWordEnabled
-                width: 6
-                height: 6
-                radius: 3
-                color: Theme.green
-            }
         }
 
         // Compact icon-only content when sidebar is collapsed
@@ -183,18 +174,6 @@ FloatingWindow {
                     : (navMouse.containsMouse ? Theme.textPrimary : Theme.textSubtext0)
                 font.family: Theme.fontIcon
                 font.pixelSize: 16
-            }
-
-            Rectangle {
-                visible: navRow.itemData.id === "voice" && VoiceService.wakeWordEnabled
-                width: 6
-                height: 6
-                radius: 3
-                color: Theme.green
-                anchors.top: parent.top
-                anchors.right: parent.right
-                anchors.topMargin: 6
-                anchors.rightMargin: 6
             }
         }
 
