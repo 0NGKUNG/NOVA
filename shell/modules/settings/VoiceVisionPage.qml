@@ -571,15 +571,5 @@ Flickable {
         }
     }
 
-    // Slim right-edge scroll indicator
-    Rectangle {
-        visible: page.contentHeight > page.height
-        width: 4
-        radius: 2
-        color: Theme.alpha(Theme.textPrimary, 0.16)
-        anchors.right: parent.right
-        anchors.rightMargin: 4
-        height: Math.max(28, page.height * (page.height / Math.max(1, page.contentHeight)))
-        y: (page.contentY / Math.max(1, page.contentHeight - page.height)) * (page.height - height)
-    }
+    SettingsScrollBar { flickable: page }
 }

@@ -341,6 +341,7 @@ FloatingWindow {
 
                     // Grouped Navigation
                     Flickable {
+                        id: navFlick
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         contentWidth: width
@@ -405,6 +406,8 @@ FloatingWindow {
                                 font.pixelSize: 12
                             }
                         }
+
+                        SettingsScrollBar { flickable: navFlick }
                     }
 
                     // Sidebar Footer

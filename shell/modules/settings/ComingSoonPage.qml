@@ -120,4 +120,6 @@ Flickable {
             }
         }
     }
+
+    SettingsScrollBar { flickable: root }
 }
