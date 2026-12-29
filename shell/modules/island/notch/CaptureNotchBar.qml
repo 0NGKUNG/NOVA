@@ -3,10 +3,10 @@ import QtQuick.Layouts
 import "../../../config"
 import "../../../services"
 
-// Bright, crisp notch-native UI for Screen Capture & Recording:
-//   - Picking state (48px single-row flush bar inside NOVA's top notch)
-//   - Preview state (68px rounded thumbnail + Saved & Copied + Annotate / Folder / Ask / × + 10s progress)
-// Zero hardcoded hex colors, zero Process calls, zero bottom toolbar clutter.
+// Notch-native Screen Capture & Recording UI matching NOVA's rounded-square control style:
+//   - Picking state (46px flush bar): [Screenshot | Record] | [Region Window Screen] | (audio in Record) | [Capture] ×
+//   - Preview state (66px card): thumbnail + Saved & Copied + [Annotate] [Folder] [Ask] × + inset 7s bar
+// Strictly content-hugging width (zero dead space in Screenshot mode), zero hardcoded hex, zero Process calls.
 Item {
     id: cap
 
@@ -15,41 +15,71 @@ Item {
     property real animSlowMo: 1.0
 
     readonly property bool isRecord: CaptureService.mode === "record"
-    readonly property int pickerWidth: isRecord ? 656 : 566
-    readonly property int pickerHeight: 48
-    readonly property int previewWidth: 492
-    readonly property int previewHeight: 68
+    readonly property int pickerWidth: Math.ceil(pickerRow.implicitWidth + 28)
+    readonly property int pickerHeight: 46
+    readonly property int previewWidth: 468
+    readonly property int previewHeight: 66
 
     anchors.top: parent.top
     anchors.horizontalCenter: parent.horizontalCenter
     width: showingPreview ? previewWidth : pickerWidth
     height: showingPreview ? previewHeight : pickerHeight
-    visible: showingPicker || showingPreview || opacity > 0.01
-    opacity: (showingPicker || showingPreview) ? 1.0 : 0.0
+    visible: showingPicker || showingPreview || pickerBar.opacity > 0.01 || previewBar.opacity > 0.01
 
-    Behavior on opacity {
-        NumberAnimation { duration: Math.round(140 * cap.animSlowMo); easing.type: Easing.OutCubic }
-    }
-
-    // ---- State 1: Crisp Single-Row Picking Bar ----
+    // ---- State 1: Content-Hugging Rounded-Square Picking Bar ----
     Item {
         id: pickerBar
         anchors.fill: parent
-        visible: cap.showingPicker
+        opacity: 0.0
+        visible: opacity > 0.01
         enabled: cap.showingPicker
 
-        RowLayout {
-            anchors.fill: parent
-            anchors.leftMargin: 16
-            anchors.rightMargin: 16
+        SequentialAnimation {
+            id: pickerEnterAnim
+            PauseAnimation { duration: Math.round(30 * cap.animSlowMo) }
+            NumberAnimation {
+                target: pickerBar
+                property: "opacity"
+                to: 1.0
+                duration: Math.round(195 * cap.animSlowMo)
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [0.38, 0.0, 0.22, 1.0, 1.0, 1.0]
+            }
+        }
+        NumberAnimation {
+            id: pickerExitAnim
+            target: pickerBar
+            property: "opacity"
+            to: 0.0
+            duration: Math.round(80 * cap.animSlowMo)
+            easing.type: Easing.OutQuad
+        }
+
+        Connections {
+            target: cap
+            function onShowingPickerChanged() {
+                pickerEnterAnim.stop();
+                pickerExitAnim.stop();
+                if (cap.showingPicker) pickerEnterAnim.start();
+                else pickerExitAnim.start();
+            }
+        }
+
+        Component.onCompleted: {
+            pickerBar.opacity = cap.showingPicker ? 1.0 : 0.0;
+        }
+
+        Row {
+            id: pickerRow
+            anchors.centerIn: parent
             spacing: 10
 
-            // Mode switch: Shot | Record
+            // Section 1: [ Screenshot | Record ]
             Rectangle {
-                Layout.alignment: Qt.AlignVCenter
+                anchors.verticalCenter: parent.verticalCenter
                 height: 30
-                implicitWidth: modeRow.implicitWidth + 6
-                radius: Theme.radiusPill
+                width: modeRow.implicitWidth + 6
+                radius: Theme.radiusMd
                 color: Theme.surfaceCard
 
                 Row {
@@ -60,9 +90,9 @@ Item {
                     Rectangle {
                         readonly property bool active: !cap.isRecord
                         height: 24
-                        implicitWidth: shotLbl.implicitWidth + 16
-                        radius: Theme.radiusPill
-                        color: active ? Theme.islandPillHover : (shotMa.containsMouse ? Theme.glassPillHover : "transparent")
+                        width: shotLbl.implicitWidth + 16
+                        radius: Theme.radiusSm
+                        color: active ? Theme.textPrimary : (shotMa.containsMouse ? Theme.glassPillHover : "transparent")
                         Behavior on color { ColorAnimation { duration: 110 } }
 
                         Row {
@@ -72,14 +102,14 @@ Item {
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "󰄀"
-                                color: parent.parent.active ? Theme.textPrimary : Theme.textSecondary
+                                color: parent.parent.active ? Theme.textOnAccent : Theme.textSecondary
                                 font.family: Theme.fontIcon
                                 font.pixelSize: 12
                             }
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: "Shot"
-                                color: parent.parent.active ? Theme.textPrimary : Theme.textSecondary
+                                text: "Screenshot"
+                                color: parent.parent.active ? Theme.textOnAccent : Theme.textSecondary
                                 font.family: Theme.fontUI
                                 font.pixelSize: 11
                                 font.weight: parent.parent.active ? Font.DemiBold : Font.Medium
@@ -98,9 +128,9 @@ Item {
                     Rectangle {
                         readonly property bool active: cap.isRecord
                         height: 24
-                        implicitWidth: recLbl.implicitWidth + 16
-                        radius: Theme.radiusPill
-                        color: active ? Theme.islandPillHover : (recMa.containsMouse ? Theme.glassPillHover : "transparent")
+                        width: recLbl.implicitWidth + 16
+                        radius: Theme.radiusSm
+                        color: active ? Theme.textPrimary : (recMa.containsMouse ? Theme.glassPillHover : "transparent")
                         Behavior on color { ColorAnimation { duration: 110 } }
 
                         Row {
@@ -110,14 +140,14 @@ Item {
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "󰕧"
-                                color: parent.parent.active ? Theme.textPrimary : Theme.textSecondary
+                                color: parent.parent.active ? Theme.textOnAccent : Theme.textSecondary
                                 font.family: Theme.fontIcon
                                 font.pixelSize: 12
                             }
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "Record"
-                                color: parent.parent.active ? Theme.textPrimary : Theme.textSecondary
+                                color: parent.parent.active ? Theme.textOnAccent : Theme.textSecondary
                                 font.family: Theme.fontUI
                                 font.pixelSize: 11
                                 font.weight: parent.parent.active ? Font.DemiBold : Font.Medium
@@ -135,12 +165,20 @@ Item {
                 }
             }
 
-            // Target selector: Region | Window | Screen
+            // Divider |
             Rectangle {
-                Layout.alignment: Qt.AlignVCenter
+                anchors.verticalCenter: parent.verticalCenter
+                width: 1
+                height: 16
+                color: Theme.alpha(Theme.textPrimary, 0.14)
+            }
+
+            // Section 2: [ Region  Window  Screen ]
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
                 height: 30
-                implicitWidth: tgtGroupRow.implicitWidth + 6
-                radius: Theme.radiusLg
+                width: tgtGroupRow.implicitWidth + 6
+                radius: Theme.radiusMd
                 color: Theme.surfaceCard
 
                 Row {
@@ -159,8 +197,8 @@ Item {
                             required property var modelData
                             readonly property bool active: CaptureService.target === modelData.id
                             height: 24
-                            implicitWidth: tgtRow.implicitWidth + 14
-                            radius: Theme.radiusMd
+                            width: tgtRow.implicitWidth + 14
+                            radius: Theme.radiusSm
                             color: active ? Theme.islandPillHover : (tgtMa.containsMouse ? Theme.glassPillHover : "transparent")
                             Behavior on color { ColorAnimation { duration: 110 } }
 
@@ -197,16 +235,25 @@ Item {
                 }
             }
 
-            // Record-only audio toggles
+            // Divider | (Record mode only)
+            Rectangle {
+                visible: cap.isRecord
+                anchors.verticalCenter: parent.verticalCenter
+                width: 1
+                height: 16
+                color: Theme.alpha(Theme.textPrimary, 0.14)
+            }
+
+            // Section 3: Audio toggles (Record mode only — zero space taken in Screenshot mode)
             Row {
                 visible: cap.isRecord
-                Layout.alignment: Qt.AlignVCenter
-                spacing: 5
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 4
 
                 Rectangle {
-                    width: 30
-                    height: 30
-                    radius: 15
+                    width: 28
+                    height: 28
+                    radius: Theme.radiusSm
                     color: CaptureService.recordAudioOut
                         ? Theme.islandPillHover
                         : (sysAudMa.containsMouse ? Theme.islandPill : Theme.surfaceCard)
@@ -228,9 +275,9 @@ Item {
                 }
 
                 Rectangle {
-                    width: 30
-                    height: 30
-                    radius: 15
+                    width: 28
+                    height: 28
+                    radius: Theme.radiusSm
                     color: CaptureService.recordAudioMic
                         ? Theme.islandPillHover
                         : (micAudMa.containsMouse ? Theme.islandPill : Theme.surfaceCard)
@@ -252,72 +299,80 @@ Item {
                 }
             }
 
-            Item { Layout.fillWidth: true }
+            // Divider |
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 1
+                height: 16
+                color: Theme.alpha(Theme.textPrimary, 0.14)
+            }
 
-            // Inline hint when no recorder installed
+            // Optional recorder-missing hint (Record mode only)
             Text {
-                visible: CaptureService.recordingNotice.length > 0
-                Layout.alignment: Qt.AlignVCenter
+                visible: cap.isRecord && CaptureService.recordingNotice.length > 0
+                anchors.verticalCenter: parent.verticalCenter
                 text: CaptureService.recordingNotice
                 color: Theme.yellow
                 font.family: Theme.fontUI
                 font.pixelSize: 11
-                maximumLineCount: 1
-                elide: Text.ElideRight
             }
 
-            // Primary CTA: crisp bright Capture or coral Record
-            Rectangle {
-                Layout.alignment: Qt.AlignVCenter
-                height: 30
-                implicitWidth: goLbl.implicitWidth + 22
-                radius: Theme.radiusPill
-                opacity: (cap.isRecord && !CaptureService.hasRecorder) ? 0.55 : (goMa.containsMouse ? 0.90 : 1.0)
-                color: cap.isRecord ? Theme.red : Theme.textPrimary
-                Behavior on opacity { NumberAnimation { duration: 100 } }
+            // Section 4: Primary rounded-square CTA + minimal close ×
+            Row {
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 6
 
-                Text {
-                    id: goLbl
-                    anchors.centerIn: parent
-                    text: cap.isRecord ? "Record" : "Capture"
-                    color: Theme.textOnAccent
-                    font.family: Theme.fontUI
-                    font.pixelSize: 11
-                    font.weight: Font.DemiBold
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 30
+                    width: goLbl.implicitWidth + 20
+                    radius: Theme.radiusSm
+                    opacity: (cap.isRecord && !CaptureService.hasRecorder) ? 0.55 : (goMa.containsMouse ? 0.90 : 1.0)
+                    color: cap.isRecord ? Theme.red : Theme.textPrimary
+                    Behavior on opacity { NumberAnimation { duration: 100 } }
+
+                    Text {
+                        id: goLbl
+                        anchors.centerIn: parent
+                        text: cap.isRecord ? "Record" : "Capture"
+                        color: Theme.textOnAccent
+                        font.family: Theme.fontUI
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                    }
+
+                    MouseArea {
+                        id: goMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: CaptureService.triggerCapture()
+                    }
                 }
 
-                MouseArea {
-                    id: goMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: CaptureService.triggerCapture()
-                }
-            }
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 24
+                    height: 24
+                    radius: Theme.radiusSm
+                    color: closePickMa.containsMouse ? Theme.glassPillHover : "transparent"
+                    Behavior on color { ColorAnimation { duration: 110 } }
 
-            // Close button
-            Rectangle {
-                Layout.alignment: Qt.AlignVCenter
-                width: 28
-                height: 28
-                radius: 14
-                color: closePickMa.containsMouse ? Theme.islandPillHover : Theme.surfaceCard
-                Behavior on color { ColorAnimation { duration: 110 } }
+                    Text {
+                        anchors.centerIn: parent
+                        text: "×"
+                        color: closePickMa.containsMouse ? Theme.textPrimary : Theme.textSecondary
+                        font.family: Theme.fontUI
+                        font.pixelSize: 15
+                    }
 
-                Text {
-                    anchors.centerIn: parent
-                    text: "×"
-                    color: closePickMa.containsMouse ? Theme.textPrimary : Theme.textSecondary
-                    font.family: Theme.fontUI
-                    font.pixelSize: 15
-                }
-
-                MouseArea {
-                    id: closePickMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: CaptureService.cancel()
+                    MouseArea {
+                        id: closePickMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: CaptureService.cancel()
+                    }
                 }
             }
         }
@@ -327,10 +382,32 @@ Item {
     Item {
         id: previewBar
         anchors.fill: parent
-        visible: cap.showingPreview
+        opacity: 0.0
+        visible: opacity > 0.01
         enabled: cap.showingPreview
 
         property real progress: 1.0
+
+        SequentialAnimation {
+            id: previewEnterAnim
+            PauseAnimation { duration: Math.round(30 * cap.animSlowMo) }
+            NumberAnimation {
+                target: previewBar
+                property: "opacity"
+                to: 1.0
+                duration: Math.round(195 * cap.animSlowMo)
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [0.38, 0.0, 0.22, 1.0, 1.0, 1.0]
+            }
+        }
+        NumberAnimation {
+            id: previewExitAnim
+            target: previewBar
+            property: "opacity"
+            to: 0.0
+            duration: Math.round(80 * cap.animSlowMo)
+            easing.type: Easing.OutQuad
+        }
 
         function restartProgress() {
             progressAnim.stop();
@@ -346,15 +423,22 @@ Item {
             property: "progress"
             from: 1.0
             to: 0.0
-            duration: 10000
+            duration: 7000
             easing.type: Easing.Linear
         }
 
         Connections {
             target: cap
             function onShowingPreviewChanged() {
-                if (cap.showingPreview) previewBar.restartProgress();
-                else progressAnim.stop();
+                previewEnterAnim.stop();
+                previewExitAnim.stop();
+                if (cap.showingPreview) {
+                    previewEnterAnim.start();
+                    previewBar.restartProgress();
+                } else {
+                    previewExitAnim.start();
+                    progressAnim.stop();
+                }
             }
         }
 
@@ -374,6 +458,11 @@ Item {
             }
         }
 
+        Component.onCompleted: {
+            previewBar.opacity = cap.showingPreview ? 1.0 : 0.0;
+            if (cap.showingPreview) previewBar.restartProgress();
+        }
+
         HoverHandler {
             onHoveredChanged: {
                 if (cap.showingPreview) CaptureService.previewHovered = hovered;
@@ -385,15 +474,15 @@ Item {
             anchors.fill: parent
             anchors.leftMargin: 16
             anchors.rightMargin: 16
-            anchors.bottomMargin: 2
+            anchors.bottomMargin: 6
             spacing: 12
 
             // Clickable thumbnail tile
             Rectangle {
                 Layout.alignment: Qt.AlignVCenter
-                width: 68
-                height: 46
-                radius: Theme.radiusMd
+                width: 64
+                height: 42
+                radius: Theme.radiusSm
                 color: Theme.surfaceCard
                 border.width: 1
                 border.color: Theme.hairline
@@ -458,9 +547,9 @@ Item {
             Rectangle {
                 visible: CaptureService.hasAnnotator && CaptureService.previewKind === "image"
                 Layout.alignment: Qt.AlignVCenter
-                height: 28
-                implicitWidth: annLbl.implicitWidth + 16
-                radius: Theme.radiusMd
+                height: 26
+                implicitWidth: annLbl.implicitWidth + 14
+                radius: Theme.radiusSm
                 color: annMa.containsMouse ? Theme.islandPillHover : Theme.islandPill
                 Behavior on color { ColorAnimation { duration: 110 } }
 
@@ -485,9 +574,9 @@ Item {
             // Folder button
             Rectangle {
                 Layout.alignment: Qt.AlignVCenter
-                height: 28
-                implicitWidth: dirLbl.implicitWidth + 16
-                radius: Theme.radiusMd
+                height: 26
+                implicitWidth: dirLbl.implicitWidth + 14
+                radius: Theme.radiusSm
                 color: dirMa.containsMouse ? Theme.islandPillHover : Theme.islandPill
                 Behavior on color { ColorAnimation { duration: 110 } }
 
@@ -509,13 +598,13 @@ Item {
                 }
             }
 
-            // Bright Ask button (attaches screenshot to NOVA Chat)
+            // Bright Ask button (rounded-square)
             Rectangle {
                 visible: CaptureService.previewKind === "image"
                 Layout.alignment: Qt.AlignVCenter
-                height: 28
-                implicitWidth: askLbl.implicitWidth + 18
-                radius: Theme.radiusPill
+                height: 26
+                implicitWidth: askLbl.implicitWidth + 16
+                radius: Theme.radiusSm
                 color: Theme.textPrimary
                 opacity: askMa.containsMouse ? 0.88 : 1.0
                 Behavior on opacity { NumberAnimation { duration: 100 } }
@@ -541,10 +630,10 @@ Item {
             // Dismiss button
             Rectangle {
                 Layout.alignment: Qt.AlignVCenter
-                width: 26
-                height: 26
-                radius: 13
-                color: dismissMa.containsMouse ? Theme.islandPillHover : Theme.surfaceCard
+                width: 24
+                height: 24
+                radius: Theme.radiusSm
+                color: dismissMa.containsMouse ? Theme.glassPillHover : "transparent"
                 Behavior on color { ColorAnimation { duration: 110 } }
 
                 Text {
@@ -564,13 +653,26 @@ Item {
             }
         }
 
-        // Subtle 2px auto-dismiss progress bar along the bottom edge
+        // Inset rounded countdown track aligned strictly inside the flat bottom edge (> 18px curve radius)
         Rectangle {
             anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 22
+            anchors.rightMargin: 22
             anchors.bottom: parent.bottom
+            anchors.bottomMargin: 5
             height: 2
-            width: Math.max(0, parent.width * previewBar.progress)
-            color: Theme.alpha(Theme.textPrimary, 0.35)
+            radius: 1
+            color: Theme.alpha(Theme.textPrimary, 0.10)
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                radius: 1
+                width: Math.max(0, parent.width * previewBar.progress)
+                color: Theme.alpha(Theme.textPrimary, 0.42)
+            }
         }
     }
 }

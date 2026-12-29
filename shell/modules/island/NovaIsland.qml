@@ -333,9 +333,29 @@ Rectangle {
         anim.start();
     }
 
+    readonly property bool captureBarShown: root.showingCapturePicker || root.showingCapturePreview
+    property bool _captureCollapsing: false
+    Timer {
+        id: captureCollapseTimer
+        interval: Math.round(220 * root.animSlowMo)
+        repeat: false
+        onTriggered: root._captureCollapsing = false
+    }
+    onCaptureBarShownChanged: {
+        if (root.captureBarShown) {
+            captureCollapseTimer.stop();
+            root._captureCollapsing = false;
+        } else {
+            root._captureCollapsing = true;
+            captureCollapseTimer.restart();
+        }
+    }
+
     function geomTiming(axis) {
-        const expanding = root.expanded && (!root.keepContentAlive || root._openingAnim);
-        const collapsing = !root.expanded && root.keepContentAlive;
+        const expanding = (root.expanded && (!root.keepContentAlive || root._openingAnim))
+            || (root.captureBarShown && !root._captureCollapsing);
+        const collapsing = (!root.expanded && root.keepContentAlive)
+            || (!root.captureBarShown && root._captureCollapsing);
         if (expanding) {
             if (axis === "width")  return { delay: 0, dur: 220, curve: [0.18, 0.96, 0.24, 1.0, 1.0, 1.0] };
             if (axis === "height") return { delay: 0, dur: 220, curve: [0.30, 0.82, 0.26, 1.0, 1.0, 1.0] };

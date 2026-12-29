@@ -97,7 +97,7 @@ Singleton {
 
     Timer {
         id: previewDismissTimer
-        interval: 10000
+        interval: 7000
         repeat: false
         onTriggered: {
             if (!root.previewHovered && root.phase === "preview") {
