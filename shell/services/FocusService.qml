@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "."
 
 // Standalone Pomodoro focus timer (zero daemon dependency).
 Singleton {
@@ -34,7 +35,11 @@ Singleton {
             } else {
                 root.focusRemainingSec = 0;
                 root.focusRunning = false;
-                Quickshell.execDetached(["notify-send", "NOVA Focus", "Session complete!"]);
+                DaemonClient.apiRequest("POST", "/api/system/notify", {
+                    appName: "NOVA Focus",
+                    summary: "NOVA Focus",
+                    body: "Session complete!"
+                }, null, null);
             }
         }
     }

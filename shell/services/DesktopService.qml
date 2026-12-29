@@ -3,7 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
-import Quickshell.Io
+import "."
 
 // Pure OS/desktop state: fullscreen detection, system clock, and keyboard layout.
 // Emits signals instead of mutating UI singletons directly.
@@ -31,37 +31,35 @@ Singleton {
 
     // ---- Keyboard Layout (EN / TH, updated live via Hyprland rawEvent) ----
     property string keyboardLayout: "EN"
-    property string _devicesBuf: ""
 
     function parseLayoutName(raw) {
         if (!raw) return "EN";
         return String(raw).toLowerCase().includes("thai") ? "TH" : "EN";
     }
 
-    Process {
-        id: initLayoutProc
-        command: ["hyprctl", "devices", "-j"]
-        running: true
-        stdout: SplitParser {
-            onRead: data => {
-                root._devicesBuf += String(data || "");
-            }
-        }
-        onExited: {
-            try {
-                const parsed = JSON.parse(root._devicesBuf || "{}");
-                const kbs = Array.isArray(parsed.keyboards) ? parsed.keyboards : [];
-                for (let i = 0; i < kbs.length; i++) {
-                    if (kbs[i] && kbs[i].main) {
-                        const km = String(kbs[i].active_keymap || "").trim();
-                        if (km.length > 0) root.keyboardLayout = root.parseLayoutName(km);
-                        break;
-                    }
+    function _refreshInitialLayout() {
+        if (!DaemonClient.tokenReady) return;
+        DaemonClient.apiRequest("GET", "/api/system/hypr/devices", null, res => {
+            const parsed = (res && res.ok && res.devices) ? res.devices : null;
+            const kbs = (parsed && Array.isArray(parsed.keyboards)) ? parsed.keyboards : [];
+            for (let i = 0; i < kbs.length; i++) {
+                if (kbs[i] && kbs[i].main) {
+                    const km = String(kbs[i].active_keymap || "").trim();
+                    if (km.length > 0) root.keyboardLayout = root.parseLayoutName(km);
+                    break;
                 }
-            } catch (e) {
-                // Keep default EN layout if hyprctl JSON fails
             }
-            root._devicesBuf = "";
+        }, null);
+    }
+
+    Component.onCompleted: {
+        if (DaemonClient.tokenReady) root._refreshInitialLayout();
+    }
+
+    Connections {
+        target: DaemonClient
+        function onConnectionReady() {
+            root._refreshInitialLayout();
         }
     }
 
@@ -98,6 +96,10 @@ Singleton {
     }
 
     function switchKeyboardLayout() {
-        Quickshell.execDetached(["hyprctl", "switchxkblayout", "all", "next"]);
+        DaemonClient.apiRequest("POST", "/api/system/hypr/dispatch", {
+            mode: "switchxkblayout",
+            device: "all",
+            action: "next"
+        }, null, null);
     }
 }

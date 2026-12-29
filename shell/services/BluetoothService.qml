@@ -3,11 +3,11 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Bluetooth
-import Quickshell.Io
 import Quickshell.Services.UPower
 import "../config"
+import "."
 
-// Pure Bluetooth state backed by Quickshell.Bluetooth, UPower HID battery, and nova-bt-helper.py.
+// Pure Bluetooth state backed by Quickshell.Bluetooth, UPower HID battery, and native BlueZ D-Bus.
 Singleton {
     id: root
 
@@ -65,10 +65,11 @@ Singleton {
         root.btRefreshTick += 1;
     }
 
-    // ---- Bluetooth Actions (via nova-bt-helper.py / BlueZ Agent1) ----
+    // ---- Bluetooth Actions (via native nova-daemon BlueZ D-Bus Agent1) ----
     property string btBusyAddress: ""
     property string btBusyAction: ""
     property string btStatusError: ""
+    property bool _btActionBusy: false
 
     Timer {
         id: btErrClearTimer
@@ -77,43 +78,34 @@ Singleton {
         onTriggered: root.btStatusError = ""
     }
 
-    Process {
-        id: btActionProc
-        running: false
-        stdout: SplitParser {
-            onRead: data => {
-                const line = String(data || "").trim();
-                if (!line) return;
-                if (line.indexOf("STATUS:") === 0) {
-                    root.btBusyAction = line.slice(7);
-                } else if (line.indexOf("ERROR:") === 0) {
-                    root.btStatusError = line.slice(6) || "Bluetooth operation failed";
-                    btErrClearTimer.restart();
-                }
-            }
-        }
-        onExited: (code) => {
-            root.btBusyAddress = "";
-            root.btBusyAction = "";
-            if (btAdapter) btAdapter.pairable = false;
-            if (code !== 0 && root.btStatusError.length === 0) {
-                root.btStatusError = "Bluetooth operation failed";
-                btErrClearTimer.restart();
-            }
-            root.btRefreshTick += 1;
-        }
-    }
-
     function _runBtHelper(action, dev, initialLabel) {
-        if (!dev || btActionProc.running) return;
+        if (!dev || root._btActionBusy) return;
         const addr = String(dev.address || "").trim();
         if (!addr) return;
         btErrClearTimer.stop();
         root.btStatusError = "";
         root.btBusyAddress = addr;
         root.btBusyAction = initialLabel;
-        btActionProc.command = ["python3", Config.scriptPath("nova-bt-helper.py"), action, addr];
-        btActionProc.running = true;
+        root._btActionBusy = true;
+        DaemonClient.apiRequest("POST", "/api/system/bluetooth/action", { action: action, address: addr }, res => {
+            root._btActionBusy = false;
+            root.btBusyAddress = "";
+            root.btBusyAction = "";
+            if (btAdapter) btAdapter.pairable = false;
+            if (res && !res.ok) {
+                root.btStatusError = String(res.message || res.error || "Bluetooth operation failed");
+                btErrClearTimer.restart();
+            }
+            root.btRefreshTick += 1;
+        }, err => {
+            root._btActionBusy = false;
+            root.btBusyAddress = "";
+            root.btBusyAction = "";
+            if (btAdapter) btAdapter.pairable = false;
+            root.btStatusError = String(err || "Bluetooth operation failed");
+            btErrClearTimer.restart();
+            root.btRefreshTick += 1;
+        }, false, 55000);
     }
 
     function btPairAndConnect(dev) {

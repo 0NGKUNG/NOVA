@@ -120,104 +120,76 @@ Singleton {
         }
     }
 
-    Process {
-        id: monitorsProc
-        command: ["hyprctl", "monitors", "-j"]
-        running: false
-        stdout: SplitParser {
-            splitMarker: ""
-            onRead: data => { root._monitorsBuf += String(data || ""); }
-        }
-        onExited: code => {
-            if (code === 0) {
-                try {
-                    const mons = JSON.parse(root._monitorsBuf || "[]");
-                    if (Array.isArray(mons) && mons.length > 0) {
-                        const fm = Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : "";
-                        let chosen = null;
+    function _refreshMonitorsAndClients() {
+        DaemonClient.apiRequest("GET", "/api/system/hypr/monitors", null, res => {
+            if (res && res.ok && Array.isArray(res.monitors)) {
+                const mons = res.monitors;
+                if (mons.length > 0) {
+                    const fm = Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : "";
+                    let chosen = null;
+                    for (let i = 0; i < mons.length; i++) {
+                        if (fm && mons[i] && mons[i].name === fm) { chosen = mons[i]; break; }
+                    }
+                    if (!chosen) {
                         for (let i = 0; i < mons.length; i++) {
-                            if (fm && mons[i] && mons[i].name === fm) { chosen = mons[i]; break; }
-                        }
-                        if (!chosen) {
-                            for (let i = 0; i < mons.length; i++) {
-                                if (mons[i] && mons[i].focused) { chosen = mons[i]; break; }
-                            }
-                        }
-                        if (!chosen) chosen = mons[0];
-                        if (chosen) {
-                            const scale = Number(chosen.scale || 1) || 1;
-                            const tf = Number(chosen.transform || 0) || 0;
-                            const rotated = (tf % 2) === 1;
-                            const pw = Number(chosen.width || 1920);
-                            const ph = Number(chosen.height || 1080);
-                            root.monName = String(chosen.name || "");
-                            root.monX = Math.round(Number(chosen.x || 0));
-                            root.monY = Math.round(Number(chosen.y || 0));
-                            root.monW = Math.max(1, Math.round((rotated ? ph : pw) / scale));
-                            root.monH = Math.max(1, Math.round((rotated ? pw : ph) / scale));
+                            if (mons[i] && mons[i].focused) { chosen = mons[i]; break; }
                         }
                     }
-                } catch (e) {}
-            }
-            root._monitorsBuf = "";
-            if (!clientsProc.running) {
-                root._clientsBuf = "";
-                clientsProc.running = true;
-            }
-        }
-    }
-
-    Process {
-        id: clientsProc
-        command: ["hyprctl", "clients", "-j"]
-        running: false
-        stdout: SplitParser {
-            splitMarker: ""
-            onRead: data => { root._clientsBuf += String(data || ""); }
-        }
-        onExited: code => {
-            if (code === 0) {
-                try {
-                    const list = JSON.parse(root._clientsBuf || "[]");
-                    const fw = Hyprland.focusedWorkspace ? Number(Hyprland.focusedWorkspace.id) : -1;
-                    const out = [];
-                    if (Array.isArray(list)) {
-                        for (let i = 0; i < list.length; i++) {
-                            const c = list[i];
-                            if (!c || c.hidden) continue;
-                            const wsId = c.workspace ? Number(c.workspace.id) : -1;
-                            if (fw > 0 && wsId !== fw) continue;
-                            const at = c.at || [0, 0];
-                            const sz = c.size || [0, 0];
-                            const wx = Number(at[0] || 0);
-                            const wy = Number(at[1] || 0);
-                            const ww = Number(sz[0] || 0);
-                            const wh = Number(sz[1] || 0);
-                            if (ww <= 0 || wh <= 0) continue;
-                            // Keep windows intersecting active monitor and convert to monitor-local coords
-                            if (wx + ww <= root.monX || wx >= root.monX + root.monW) continue;
-                            if (wy + wh <= root.monY || wy >= root.monY + root.monH) continue;
-                            out.push({
-                                address: String(c.address || ""),
-                                title: String(c.title || c.class || "Window"),
-                                appClass: String(c.class || ""),
-                                x: Math.max(0, Math.round(wx - root.monX)),
-                                y: Math.max(0, Math.round(wy - root.monY)),
-                                w: Math.min(root.monW, Math.round(ww)),
-                                h: Math.min(root.monH, Math.round(wh)),
-                                floating: !!c.floating
-                            });
-                        }
+                    if (!chosen) chosen = mons[0];
+                    if (chosen) {
+                        const scale = Number(chosen.scale || 1) || 1;
+                        const tf = Number(chosen.transform || 0) || 0;
+                        const rotated = (tf % 2) === 1;
+                        const pw = Number(chosen.width || 1920);
+                        const ph = Number(chosen.height || 1080);
+                        root.monName = String(chosen.name || "");
+                        root.monX = Math.round(Number(chosen.x || 0));
+                        root.monY = Math.round(Number(chosen.y || 0));
+                        root.monW = Math.max(1, Math.round((rotated ? ph : pw) / scale));
+                        root.monH = Math.max(1, Math.round((rotated ? pw : ph) / scale));
                     }
-                    // Floating windows checked first
-                    out.sort((a, b) => (b.floating ? 1 : 0) - (a.floating ? 1 : 0));
-                    root.visibleWindows = out;
-                } catch (e) {
-                    root.visibleWindows = [];
                 }
             }
-            root._clientsBuf = "";
-        }
+            root._refreshClients();
+        }, _err => {
+            root._refreshClients();
+        });
+    }
+
+    function _refreshClients() {
+        DaemonClient.apiRequest("GET", "/api/system/hypr/clients", null, res => {
+            if (!res || !res.ok || !Array.isArray(res.clients)) return;
+            const list = res.clients;
+            const fw = Hyprland.focusedWorkspace ? Number(Hyprland.focusedWorkspace.id) : -1;
+            const out = [];
+            for (let i = 0; i < list.length; i++) {
+                const c = list[i];
+                if (!c || c.hidden) continue;
+                const wsId = c.workspace ? Number(c.workspace.id) : -1;
+                if (fw > 0 && wsId !== fw) continue;
+                const at = c.at || [0, 0];
+                const sz = c.size || [0, 0];
+                const wx = Number(at[0] || 0);
+                const wy = Number(at[1] || 0);
+                const ww = Number(sz[0] || 0);
+                const wh = Number(sz[1] || 0);
+                if (ww <= 0 || wh <= 0) continue;
+                if (wx + ww <= root.monX || wx >= root.monX + root.monW) continue;
+                if (wy + wh <= root.monY || wy >= root.monY + root.monH) continue;
+                out.push({
+                    address: String(c.address || ""),
+                    title: String(c.title || c.class || "Window"),
+                    appClass: String(c.class || ""),
+                    x: Math.max(0, Math.round(wx - root.monX)),
+                    y: Math.max(0, Math.round(wy - root.monY)),
+                    w: Math.min(root.monW, Math.round(ww)),
+                    h: Math.min(root.monH, Math.round(wh)),
+                    floating: !!c.floating
+                });
+            }
+            out.sort((a, b) => (b.floating ? 1 : 0) - (a.floating ? 1 : 0));
+            root.visibleWindows = out;
+        }, null);
     }
 
     Timer {
@@ -300,10 +272,7 @@ Singleton {
             root.monH = Math.max(1, Math.round((rotated ? pw : ph) / scale));
         }
         root.phase = "picking";
-        if (!monitorsProc.running) {
-            root._monitorsBuf = "";
-            monitorsProc.running = true;
-        }
+        root._refreshMonitorsAndClients();
         PowerDisplayService.refreshCapabilities();
     }
 
