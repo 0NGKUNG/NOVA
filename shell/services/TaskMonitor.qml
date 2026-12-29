@@ -199,7 +199,15 @@ Singleton {
     }
 
     Process {
-        id: detailsProc
+        id: procDetailsProc
+        running: false
+        stdout: SplitParser {
+            onRead: line => root._handleDetailsJson(line)
+        }
+    }
+
+    Process {
+        id: nvmeSmartProc
         running: false
         stdout: SplitParser {
             onRead: line => root._handleDetailsJson(line)
@@ -217,18 +225,19 @@ Singleton {
     function fetchProcDetails(pid) {
         const p = parseInt(pid, 10) || 0;
         if (p <= 0) return;
-        if (detailsProc.running) detailsProc.running = false;
-        detailsProc.command = ["python3", root.extraScript, "proc-details", String(p)];
-        detailsProc.running = true;
+        if (procDetailsProc.running) procDetailsProc.running = false;
+        procDetailsProc.command = ["python3", root.extraScript, "proc-details", String(p)];
+        procDetailsProc.running = true;
     }
 
     function fetchNvmeSmart(force) {
         const now = Date.now();
         if (!force && root.nvmeSmart && root.nvmeSmart.ok && (now - root._lastSmartFetchMs) < 300000) return;
+        if (nvmeSmartProc.running && !force) return;
         root._lastSmartFetchMs = now;
-        if (detailsProc.running) detailsProc.running = false;
-        detailsProc.command = ["python3", root.extraScript, "nvme-smart"];
-        detailsProc.running = true;
+        if (nvmeSmartProc.running) nvmeSmartProc.running = false;
+        nvmeSmartProc.command = ["python3", root.extraScript, "nvme-smart"];
+        nvmeSmartProc.running = true;
     }
 
     function setProcessAffinity(pid, coresArr) {
@@ -458,6 +467,15 @@ Singleton {
         root.sampleUpdated();
     }
 
+    property int _sysmonCrashCount: 0
+
+    Timer {
+        id: sysmonRestartTimer
+        interval: 1000
+        repeat: false
+        onTriggered: root.ensureRunning()
+    }
+
     Process {
         id: sysmonProc
         running: false
@@ -467,6 +485,8 @@ Singleton {
         onStarted: {
             root._procReady = true;
             root._pendingBgSnap = false;
+            root._sysmonCrashCount = 0;
+            sysmonRestartTimer.stop();
             if (!root.staticInfo || !root.staticInfo.hostModel) {
                 sysmonProc.write("STATIC\n");
             }
@@ -478,9 +498,14 @@ Singleton {
             warmupTimer.restart();
         }
 
-        onExited: {
+        onExited: code => {
             root._procReady = false;
             root._pendingBgSnap = false;
+            if (!DesktopService.fullscreenActive && root._sysmonCrashCount < 5) {
+                root._sysmonCrashCount += 1;
+                sysmonRestartTimer.interval = Math.min(16000, 1000 * Math.pow(2, root._sysmonCrashCount - 1));
+                sysmonRestartTimer.restart();
+            }
         }
 
         stdout: SplitParser {
@@ -538,6 +563,7 @@ Singleton {
         function onFullscreenActiveChanged() {
             if (DesktopService.fullscreenActive) {
                 warmupTimer.stop();
+                sysmonRestartTimer.stop();
                 root._pendingBgSnap = false;
                 if (sysmonProc.running) {
                     sysmonProc.write("QUIT\n");

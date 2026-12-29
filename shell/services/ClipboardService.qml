@@ -77,10 +77,32 @@ Singleton {
         }
     }
 
+    property var _pinFileQueue: []
+    property var _deleteQueue: []
+
     Process {
         id: pinFileProc
         running: false
-        onExited: (code, status) => root.refresh()
+        onExited: (code, status) => {
+            if (root._pinFileQueue.length > 0) {
+                const nextCmd = root._pinFileQueue.shift();
+                pinFileProc.command = nextCmd;
+                pinFileProc.running = true;
+            } else {
+                root.refresh();
+            }
+        }
+    }
+
+    function _enqueuePinFileCmd(cmd) {
+        if (!pinFileProc.running) {
+            pinFileProc.command = cmd;
+            pinFileProc.running = true;
+        } else {
+            const q = root._pinFileQueue.slice();
+            q.push(cmd);
+            root._pinFileQueue = q;
+        }
     }
 
     // Decodes full text content when pinning a text entry so pinned snippets are never truncated
@@ -194,7 +216,26 @@ Singleton {
     Process {
         id: deleteProc
         running: false
-        onExited: (code, status) => root.refresh()
+        onExited: (code, status) => {
+            if (root._deleteQueue.length > 0) {
+                const nextCmd = root._deleteQueue.shift();
+                deleteProc.command = nextCmd;
+                deleteProc.running = true;
+            } else {
+                root.refresh();
+            }
+        }
+    }
+
+    function _enqueueDeleteCmd(cmd) {
+        if (!deleteProc.running) {
+            deleteProc.command = cmd;
+            deleteProc.running = true;
+        } else {
+            const q = root._deleteQueue.slice();
+            q.push(cmd);
+            root._deleteQueue = q;
+        }
     }
 
     Process {
@@ -374,11 +415,9 @@ Singleton {
             if (removedPath || item.pinned) {
                 root.pins = nextPins;
                 savePins();
-                if (removedPath && !pinFileProc.running) {
-                    pinFileProc.command = ["rm", "-f", "--", String(removedPath)];
-                    pinFileProc.running = true;
+                if (removedPath) {
+                    root._enqueuePinFileCmd(["rm", "-f", "--", String(removedPath)]);
                 } else {
-                    if (removedPath) Quickshell.execDetached(["rm", "-f", "--", String(removedPath)]);
                     refresh();
                 }
                 showStatus("Unpinned");
@@ -386,7 +425,7 @@ Singleton {
                 if (!/^\d+$/.test(String(item.id || ""))) return;
                 root._pinCounter += 1;
                 const pinId = "pin-img-" + Date.now() + "-" + root._pinCounter;
-                const destDir = root.homeDir + "/.local/share/nova/clip-pins";
+                const destDir = Config.dataDir + "/clip-pins";
                 const destPath = destDir + "/" + pinId + ".png";
                 nextPins.unshift({
                     id: pinId,
@@ -397,12 +436,11 @@ Singleton {
                 });
                 root.pins = nextPins;
                 savePins();
-                pinFileProc.command = [
+                root._enqueuePinFileCmd([
                     "sh", "-c",
                     "mkdir -p -m 700 \"$1\"; src=\"$2/$3.png\"; if [ -s \"$src\" ]; then cp \"$src\" \"$4\"; else cliphist decode \"$3\" > \"$4\" 2>/dev/null; fi",
                     "_", destDir, root.thumbDir, String(item.id), destPath
-                ];
-                pinFileProc.running = true;
+                ]);
                 showStatus("Image pinned");
             }
             return;
@@ -491,11 +529,11 @@ Singleton {
             refresh();
             return;
         }
-        deleteProc.command = ["sh", "-c", "printf '%s' \"$1\" | cliphist delete 2>/dev/null || true", "_", String(item.rawLine || "")];
-        deleteProc.running = true;
+        root._enqueueDeleteCmd(["sh", "-c", "printf '%s' \"$1\" | cliphist delete 2>/dev/null || true", "_", String(item.rawLine || "")]);
     }
 
     function clearHistory() {
+        if (wipeProc.running) return;
         wipeProc.running = true;
     }
 }

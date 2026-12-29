@@ -4,6 +4,7 @@ import Quickshell.Wayland
 import Quickshell.Hyprland
 import Quickshell.Widgets
 import "../../config"
+import "../../components"
 import "../../services"
 import "../../utils/OverviewLogic.js" as OverviewLogic
 
@@ -35,9 +36,7 @@ PanelWindow {
 
     WlrLayershell.namespace: "nova-workspace-overview"
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: win._focusStage === "ondemand"
-        ? WlrKeyboardFocus.OnDemand
-        : WlrKeyboardFocus.None
+    WlrLayershell.keyboardFocus: focusCtrl.keyboardFocus
     exclusiveZone: -1
 
     anchors {
@@ -59,51 +58,11 @@ PanelWindow {
         height: 0
     }
 
-    property string _focusStage: "ondemand" // "ondemand" | "none"
-
-    HyprlandFocusGrab {
-        id: openFocusGrab
-        windows: [ win ]
-        active: false
-        onCleared: {
-            active = false;
-        }
-    }
-
-    Timer {
-        id: grabActivateTimer
-        interval: 16
-        repeat: false
-        onTriggered: {
-            if (!win.closing) openFocusGrab.active = true;
-        }
-    }
-
-    Timer {
-        id: refocusAfterGrabTimer
-        interval: 32
-        repeat: false
-        onTriggered: {
-            if (!win.closing) keyHost.forceActiveFocus();
-        }
-    }
-
-    Timer {
-        id: releaseFocusTimer
-        interval: 35
-        repeat: false
-        onTriggered: {
-            if (win.closing) win._focusStage = "none";
-        }
-    }
-
-    function pulseFocusForOpen() {
-        if (win.closing) return;
-        releaseFocusTimer.stop();
-        win._focusStage = "ondemand";
-        openFocusGrab.active = false;
-        grabActivateTimer.restart();
-        refocusAfterGrabTimer.restart();
+    HyprlandFocusController {
+        id: focusCtrl
+        targetWindow: win
+        focusItem: keyHost
+        active: !win.closing
     }
 
     // HiDPI scale-aware logical monitor size so client at/size coordinates fill each card 1:1
@@ -213,15 +172,7 @@ PanelWindow {
     function beginClose() {
         if (win.closing) return;
         win.closing = true;
-        grabActivateTimer.stop();
-        refocusAfterGrabTimer.stop();
-        openFocusGrab.active = false;
-        if (win._focusStage !== "none") {
-            win._focusStage = "ondemand";
-            releaseFocusTimer.restart();
-        } else {
-            releaseFocusTimer.stop();
-        }
+        focusCtrl.beginRelease();
         fileDropSwitchTimer.stop();
         win.fileDropTargetWsId = -1;
         if (win.dragging) win.endDrag(false);
@@ -233,7 +184,7 @@ PanelWindow {
         win._openedWsId = win.activeWsId;
         Hyprland.refreshToplevels();
         win.syncInitialSelection();
-        win.pulseFocusForOpen();
+        focusCtrl.pulseOpen();
         keyHost.forceActiveFocus();
     }
 
@@ -402,7 +353,7 @@ PanelWindow {
         HyprlandService.refreshWallpaper(win.targetMon ? String(win.targetMon.name || "") : "");
         win.syncInitialSelection();
         if (!win.closing) {
-            win.pulseFocusForOpen();
+            focusCtrl.pulseOpen();
             keyHost.forceActiveFocus();
         }
     }

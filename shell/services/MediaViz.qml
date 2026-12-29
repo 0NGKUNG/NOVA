@@ -141,7 +141,8 @@ Singleton {
         running: false
         command: [
             "sh", "-c",
-            "PY=\"$HOME/.local/share/nova/wakeword-venv/bin/python3\"; [ -x \"$PY\" ] || PY=python3; exec \"$PY\" \"$HOME/.config/quickshell/nova/scripts/nova-viz.py\""
+            "PY=\"${XDG_DATA_HOME:-$HOME/.local/share}/nova/wakeword-venv/bin/python3\"; [ -x \"$PY\" ] || PY=python3; exec \"$PY\" \"$1\"",
+            "_", Config.scriptPath("nova-viz.py")
         ]
         onExited: (code, status) => {
             if (root.wanted && root._restartAttempts < 5) {
