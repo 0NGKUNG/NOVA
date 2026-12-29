@@ -17,7 +17,11 @@ mod knowledge;
 
 mod monitor;
 
+mod system;
+
 mod workspace;
+
+pub(crate) use system::invalidate_capabilities_cache;
 
 use http::err_response;
 
@@ -224,7 +228,33 @@ pub(crate) fn build_http_router(core: AppCore) -> Router {
             "/settings/voice-config",
             get(chat::api_get_voice_config).post(chat::api_save_voice_config),
         )
-        .route("/system/capabilities", get(api_system_capabilities))
+        .route("/system/capabilities", get(system::api_system_capabilities))
+        .route("/system/hypr/monitors", get(system::api_hypr_monitors))
+        .route("/system/hypr/clients", get(system::api_hypr_clients))
+        .route("/system/hypr/devices", get(system::api_hypr_devices))
+        .route("/system/hypr/dispatch", post(system::api_hypr_dispatch))
+        .route(
+            "/system/brightness",
+            get(system::api_brightness_get).post(system::api_brightness_set),
+        )
+        .route(
+            "/system/power-saver",
+            get(system::api_power_saver_get).post(system::api_power_saver_set),
+        )
+        .route(
+            "/system/inhibit",
+            get(system::api_inhibit_get).post(system::api_inhibit_set),
+        )
+        .route("/system/notify", post(system::api_notify))
+        .route("/system/wifi/rescan", post(system::api_wifi_rescan))
+        .route("/system/wifi/connect", post(system::api_wifi_connect))
+        .route("/system/wifi/disconnect", post(system::api_wifi_disconnect))
+        .route("/system/wifi/forget", post(system::api_wifi_forget))
+        .route(
+            "/system/bluetooth/action",
+            post(system::api_bluetooth_action),
+        )
+        .route("/system/nvme-smart", get(system::api_nvme_smart))
         .route("/capture/screenshot", post(capture::api_capture_screenshot))
         .route(
             "/capture/file-attachment",
@@ -893,52 +923,6 @@ async fn api_events_stream(
         StatusCode::OK,
         headers,
         axum::body::Body::from_stream(stream),
-    )
-        .into_response()
-}
-
-const CAPABILITIES_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
-
-fn capabilities_cache() -> &'static std::sync::Mutex<
-    Option<(
-        std::time::Instant,
-        nova_platform::capabilities::HostCapabilities,
-    )>,
-> {
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<
-            Option<(
-                std::time::Instant,
-                nova_platform::capabilities::HostCapabilities,
-            )>,
-        >,
-    > = std::sync::OnceLock::new();
-    CACHE.get_or_init(|| std::sync::Mutex::new(None))
-}
-
-async fn api_system_capabilities() -> Response {
-    if let Some((ts, cached)) = crate::lock_unpoisoned(capabilities_cache()).as_ref() {
-        if ts.elapsed() < CAPABILITIES_CACHE_TTL {
-            return (
-                StatusCode::OK,
-                Json(json!({
-                    "ok": true,
-                    "capabilities": cached,
-                })),
-            )
-                .into_response();
-        }
-    }
-    let caps = tokio::task::spawn_blocking(nova_platform::capabilities::probe_host_capabilities)
-        .await
-        .unwrap_or_else(|_| nova_platform::capabilities::probe_host_capabilities());
-    *crate::lock_unpoisoned(capabilities_cache()) = Some((std::time::Instant::now(), caps.clone()));
-    (
-        StatusCode::OK,
-        Json(json!({
-            "ok": true,
-            "capabilities": caps,
-        })),
     )
         .into_response()
 }

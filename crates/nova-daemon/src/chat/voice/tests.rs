@@ -812,28 +812,6 @@ fn app_integrations_phase2_helpers_and_safety() {
     assert!(!is_safe_note_filename("../evil.md"));
     assert!(!is_safe_note_filename("sub/note.md"));
     assert!(!is_safe_note_filename("note.txt"));
-
-    // playerctl metadata parsing & seek arg builder
-    let sample = "mpv\tPaused\tArtist A\tSong A\t15000000\t120000000\nfirefox\tPlaying\tmilet\tFly High\t65000000\t249000000\n";
-    let parsed = parse_playerctl_metadata(sample);
-    assert_eq!(parsed["count"], 2);
-    assert_eq!(parsed["activePlayer"]["player"], "firefox");
-    assert_eq!(parsed["activePlayer"]["positionText"], "1:05");
-    assert_eq!(parsed["activePlayer"]["lengthText"], "4:09");
-    assert_eq!(
-        build_playerctl_seek_args(Some(15), None, Some("firefox")).unwrap(),
-        vec!["-p", "firefox", "position", "15+"]
-    );
-    assert_eq!(
-        build_playerctl_seek_args(Some(-10), None, None).unwrap(),
-        vec!["position", "10-"]
-    );
-    assert_eq!(
-        build_playerctl_seek_args(None, Some(90), None).unwrap(),
-        vec!["position", "90"]
-    );
-    assert!(build_playerctl_seek_args(Some(10), None, Some("mpv; rm")).is_err());
-    assert!(build_playerctl_seek_args(Some(0), None, None).is_err());
 }
 
 #[test]

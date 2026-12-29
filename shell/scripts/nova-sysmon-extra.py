@@ -1,16 +1,12 @@
 #!/usr/bin/env python3
 """Lazy on-demand helper for NOVA Monitor:
-- nvme-smart
 - proc-details <pid>
 - set-affinity <pid> <csv_cores>
 """
 
 import json
 import os
-import subprocess
 import sys
-
-from _nova_common import c_locale_env
 
 
 def emit(obj):
@@ -24,106 +20,6 @@ def _read_small(path, limit=4096):
             return f.read(limit).strip()
     except OSError:
         return ""
-
-
-def _busctl_prop(obj_path, iface, prop):
-    try:
-        out = subprocess.check_output(
-            ["busctl", "get-property", "--json=short", "org.freedesktop.UDisks2", obj_path, iface, prop],
-            text=True,
-            stderr=subprocess.DEVNULL,
-            timeout=3,
-            env=c_locale_env(),
-        )
-        return json.loads(out).get("data")
-    except Exception:
-        return None
-
-
-def cmd_nvme_smart():
-    env = c_locale_env()
-    try:
-        tree_out = subprocess.check_output(
-            ["busctl", "tree", "--list", "org.freedesktop.UDisks2"],
-            text=True,
-            stderr=subprocess.DEVNULL,
-            timeout=3,
-            env=env,
-        )
-        drives = [ln.strip() for ln in tree_out.splitlines() if ln.strip().startswith("/org/freedesktop/UDisks2/drives/")]
-    except Exception as exc:
-        emit({"type": "nvme-smart", "ok": False, "error": f"UDisks2 unavailable: {exc}"})
-        return
-
-    iface = "org.freedesktop.UDisks2.NVMe.Controller"
-    target = None
-    attrs = None
-    for drv in drives:
-        try:
-            out = subprocess.check_output(
-                ["busctl", "call", "--json=short", "org.freedesktop.UDisks2", drv, iface, "SmartGetAttributes", "a{sv}", "0"],
-                text=True,
-                stderr=subprocess.DEVNULL,
-                timeout=3,
-                env=env,
-            )
-            parsed = json.loads(out)
-            data_list = parsed.get("data")
-            if isinstance(data_list, list) and data_list and isinstance(data_list[0], dict):
-                target = drv
-                attrs = data_list[0]
-                break
-        except Exception:
-            continue
-
-    if not target or not attrs:
-        emit({"type": "nvme-smart", "ok": False, "error": "No NVMe SMART controller found"})
-        return
-
-    def aval(key, default=0):
-        item = attrs.get(key)
-        if isinstance(item, dict):
-            return item.get("data", default)
-        return default
-
-    pct_used = int(aval("percent_used", 0) or 0)
-    avail_spare = int(aval("avail_spare", 100) or 0)
-    total_read_bytes = int(aval("total_data_read", 0) or 0)
-    total_written_bytes = int(aval("total_data_written", 0) or 0)
-    power_cycles = int(aval("power_cycles", 0) or 0)
-    unsafe_shutdowns = int(aval("unsafe_shutdowns", 0) or 0)
-    media_errors = int(aval("media_errors", 0) or 0)
-
-    temp_k = _busctl_prop(target, iface, "SmartTemperature")
-    temp_c = int(round(float(temp_k) - 273.15)) if temp_k is not None else 0
-    if temp_c <= 0:
-        temps = aval("temp_sensors", [])
-        if isinstance(temps, list) and temps and int(temps[0]) > 200:
-            temp_c = int(round(float(temps[0]) - 273.15))
-
-    poh = _busctl_prop(target, iface, "SmartPowerOnHours")
-    selftest = _busctl_prop(target, iface, "SmartSelftestStatus") or ""
-    crit_warn = _busctl_prop(target, iface, "SmartCriticalWarning")
-    crit_list = crit_warn if isinstance(crit_warn, list) else []
-
-    emit({
-        "type": "nvme-smart",
-        "ok": True,
-        "model": _read_small("/sys/class/nvme/nvme0/model"),
-        "firmware": _read_small("/sys/class/nvme/nvme0/firmware_rev"),
-        "healthPct": max(0, min(100, 100 - pct_used)),
-        "percentUsed": pct_used,
-        "availSpare": avail_spare,
-        "tempC": temp_c,
-        "powerOnHours": int(poh or 0),
-        "powerCycles": power_cycles,
-        "totalReadTb": round(total_read_bytes / 1e12, 2),
-        "totalWrittenTb": round(total_written_bytes / 1e12, 2),
-        "mediaErrors": media_errors,
-        "unsafeShutdowns": unsafe_shutdowns,
-        "selftestStatus": str(selftest),
-        "criticalWarning": ",".join(str(x) for x in crit_list) if crit_list else "",
-    })
 
 
 def _classify_fd(target):
@@ -333,9 +229,7 @@ def main():
         emit({"type": "error", "error": "Missing command"})
         return
     cmd = args[0]
-    if cmd == "nvme-smart":
-        cmd_nvme_smart()
-    elif cmd == "proc-details" and len(args) >= 2:
+    if cmd == "proc-details" and len(args) >= 2:
         cmd_proc_details(args[1])
     elif cmd == "set-affinity" and len(args) >= 3:
         cmd_set_affinity(args[1], args[2])

@@ -118,7 +118,7 @@ Singleton {
             subtitle: "Reload compositor configuration",
             glyph: "󰑓",
             badge: "SYS",
-            cmd: ["hyprctl", "reload"]
+            cmd: "hypr:reload"
         },
         {
             title: "Suspend",
@@ -338,6 +338,7 @@ Singleton {
             if (item.payload) ClipboardService.copyText(String(item.payload));
         } else if (item.kind === "cmd") {
             if (item.payload === "powersaver") PowerDisplayService.togglePowerSaver();
+            else if (item.payload === "hypr:reload") DaemonClient.apiRequest("POST", "/api/system/hypr/dispatch", { mode: "reload" }, null, null);
             else if (item.payload === "overview:open") IslandState.openOverview();
             else if (typeof item.payload === "string" && item.payload.indexOf("capture:") === 0) {
                 const sub = item.payload.slice(8);

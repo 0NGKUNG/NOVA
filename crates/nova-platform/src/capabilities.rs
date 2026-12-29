@@ -28,6 +28,8 @@ pub struct HostCapabilities {
     pub screen_recorder: String, // "gpu-screen-recorder" | "wf-recorder" | "wl-screenrec" | "none"
     pub annotator: String,       // "satty" | "swappy" | "none"
     pub has_vaapi: bool,
+    pub native_hypr_socket: bool,
+    pub native_dbus: bool,
 }
 
 fn dir_has_prefix(dir: &Path, prefix: &str) -> bool {
@@ -180,16 +182,7 @@ fn detect_gpu_driver() -> String {
 }
 
 fn detect_internal_monitor() -> String {
-    let Ok(out) = Command::new("hyprctl")
-        .args(["monitors", "all", "-j"])
-        .output()
-    else {
-        return String::new();
-    };
-    if !out.status.success() {
-        return String::new();
-    }
-    let Ok(Value::Array(mons)) = serde_json::from_slice(&out.stdout) else {
+    let Ok(Value::Array(mons)) = crate::hyprland_socket::hypr_json("monitors all") else {
         return String::new();
     };
     let mut first_name = String::new();
@@ -248,6 +241,8 @@ pub fn probe_host_capabilities() -> HostCapabilities {
         screen_recorder: detect_first_bin(&["gpu-screen-recorder", "wf-recorder", "wl-screenrec"]),
         annotator: detect_first_bin(&["satty", "swappy"]),
         has_vaapi: dir_has_prefix(Path::new("/dev/dri"), "renderD"),
+        native_hypr_socket: crate::hyprland_socket::socket_path().is_some(),
+        native_dbus: Path::new("/run/dbus/system_bus_socket").exists(),
     }
 }
 

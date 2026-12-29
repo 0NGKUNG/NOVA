@@ -1,6 +1,5 @@
 use super::schema::LiveToolOutcome;
 use serde_json::{json, Value};
-use std::process::Command;
 
 pub fn build_hypr_close_lua(address: Option<&str>) -> Result<String, String> {
     match address {
@@ -142,22 +141,13 @@ pub fn build_hypr_move_workspace_to_monitor_lua(
 }
 
 pub(super) fn run_hypr_json(args: &[&str]) -> Result<Value, String> {
-    let mut cmd = Command::new("hyprctl");
-    super::apply_session_env(&mut cmd);
-    let out = cmd
-        .args(args)
-        .output()
-        .map_err(|e| format!("Failed running hyprctl {}: {e}", args.join(" ")))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            format!("hyprctl {} failed.", args.join(" "))
-        } else {
-            stderr
-        });
-    }
-    serde_json::from_slice(&out.stdout)
-        .map_err(|e| format!("Failed parsing hyprctl {} JSON: {e}", args.join(" ")))
+    let endpoint = args
+        .iter()
+        .copied()
+        .filter(|a| *a != "-j")
+        .collect::<Vec<_>>()
+        .join(" ");
+    nova_platform::hyprland_socket::hypr_json(&endpoint)
 }
 
 pub fn summarize_monitors_json(raw: &Value) -> Value {
@@ -263,14 +253,8 @@ pub(super) fn find_matching_windows(
             return Err("Workspace number must be between 1 and 10.".to_string());
         }
     }
-    let mut cmd = Command::new("hyprctl");
-    super::apply_session_env(&mut cmd);
-    let out = cmd
-        .args(["clients", "-j"])
-        .output()
-        .map_err(|e| format!("Failed running hyprctl clients: {e}"))?;
-    let clients: Vec<Value> = serde_json::from_slice(&out.stdout)
-        .map_err(|e| format!("Failed parsing hyprctl clients JSON: {e}"))?;
+    let clients_val = nova_platform::hyprland_socket::hypr_json("clients")?;
+    let clients: Vec<Value> = clients_val.as_array().cloned().unwrap_or_default();
 
     let mut matches: Vec<(String, String)> = Vec::new();
     for c in clients {
@@ -338,32 +322,7 @@ pub(super) fn find_target_window(
 
 pub(super) fn run_hypr_dispatch(lua_expr: &str) -> Result<(), String> {
     let mode = nova_platform::compositor::HyprConfigMode::detect();
-    let argv = nova_platform::compositor::hyprctl_dispatch_args(lua_expr, mode);
-    let mut cmd = Command::new("hyprctl");
-    super::apply_session_env(&mut cmd);
-    let res = cmd
-        .args(&argv)
-        .output()
-        .map_err(|e| format!("Failed running hyprctl: {e}"))?;
-    if res.status.success() {
-        Ok(())
-    } else {
-        let detail = format!(
-            "{}{}",
-            String::from_utf8_lossy(&res.stdout).trim(),
-            String::from_utf8_lossy(&res.stderr).trim()
-        );
-        eprintln!(
-            "[nova-live] hyprctl failed for '{}' ({}): {detail}",
-            argv.join(" "),
-            mode.as_str()
-        );
-        Err(if detail.is_empty() {
-            "hyprctl dispatch failed.".to_string()
-        } else {
-            detail
-        })
-    }
+    nova_platform::hyprland_socket::hypr_dispatch(lua_expr, mode).map(|_| ())
 }
 
 pub fn build_hypr_workspace_lua(target: &str, move_window: bool) -> String {
@@ -428,30 +387,16 @@ fn summarize_agent_tasks(core: &crate::state::AppCore) -> Vec<Value> {
 }
 
 fn summarize_hypr_workspaces(core: &crate::state::AppCore) -> Result<Value, String> {
-    let mut ws_cmd = Command::new("hyprctl");
-    super::apply_session_env(&mut ws_cmd);
-    let ws_out = ws_cmd
-        .args(["workspaces", "-j"])
-        .output()
-        .map_err(|e| format!("Failed running hyprctl workspaces: {e}"))?;
-    let mut clients_cmd = Command::new("hyprctl");
-    super::apply_session_env(&mut clients_cmd);
-    let clients_out = clients_cmd
-        .args(["clients", "-j"])
-        .output()
-        .map_err(|e| format!("Failed running hyprctl clients: {e}"))?;
-    let mut active_cmd = Command::new("hyprctl");
-    super::apply_session_env(&mut active_cmd);
-    let active_out = active_cmd.args(["activeworkspace", "-j"]).output().ok();
+    let workspaces_val = nova_platform::hyprland_socket::hypr_json("workspaces")?;
+    let clients_val = nova_platform::hyprland_socket::hypr_json("clients")?;
+    let active_val = nova_platform::hyprland_socket::hypr_json("activeworkspace").ok();
 
-    let active_id = active_out
+    let active_id = active_val
         .as_ref()
-        .filter(|o| o.status.success())
-        .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
         .and_then(|v| v.get("id").and_then(Value::as_i64));
 
-    let workspaces: Vec<Value> = serde_json::from_slice(&ws_out.stdout).unwrap_or_default();
-    let clients: Vec<Value> = serde_json::from_slice(&clients_out.stdout).unwrap_or_default();
+    let workspaces: Vec<Value> = workspaces_val.as_array().cloned().unwrap_or_default();
+    let clients: Vec<Value> = clients_val.as_array().cloned().unwrap_or_default();
 
     let mut items = Vec::new();
     let mut used_ids = Vec::new();

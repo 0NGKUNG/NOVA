@@ -232,7 +232,7 @@ pub fn computer_use_status_json() -> Value {
         "rateLimitMaxPerMin": MAX_ACTIONS_PER_MINUTE,
         "rateLimitRemaining": rate_limit_remaining(),
         "backends": {
-            "hyprctl": command_exists("hyprctl"),
+            "hyprSocket": nova_platform::hyprland_socket::socket_path().is_some(),
             "waylandScreencopy": wl.screencopy,
             "waylandVirtualPointer": wl.virtual_pointer,
             "waylandVirtualKeyboard": wl.virtual_keyboard,

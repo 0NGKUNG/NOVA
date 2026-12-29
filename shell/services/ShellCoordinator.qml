@@ -26,7 +26,12 @@ QtObject {
     }
 
     function _sendDesktopNotif(appName, iconName, title, body) {
-        Quickshell.execDetached(["notify-send", "-a", appName, "-i", iconName, title, body]);
+        DaemonClient.apiRequest("POST", "/api/system/notify", {
+            appName: String(appName || "NOVA"),
+            icon: String(iconName || ""),
+            summary: String(title || ""),
+            body: String(body || "")
+        }, null, null);
     }
 
     Component.onCompleted: {

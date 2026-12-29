@@ -363,7 +363,7 @@ ColumnLayout {
             visible: PowerDisplayService.hasBacklight
             showDivider: false
             label: "Screen Brightness"
-            hint: "Adjusts internal backlight via brightnessctl."
+            hint: "Adjusts internal backlight natively via logind / sysfs."
             from: 5
             to: 100
             stepSize: 5

@@ -42,6 +42,16 @@ Singleton {
         target: DaemonClient
         function onConnectionReady() {
             root.refreshCapabilities();
+            root.refreshBrightness();
+            root.refreshPowerSaver();
+            root.refreshDisplays();
+            if (root.stayAwakeEnabled) root._syncInhibit("stay_awake", true, "Stay Awake");
+            if (root._liveVoiceInhibit) root._syncInhibit("live_voice", true, "NOVA Live Voice");
+        }
+        function onHyprEventReceived(name, _data) {
+            if (name === "monitoradded" || name === "monitorremoved") {
+                displaysRefreshTimer.restart();
+            }
         }
     }
 
@@ -85,54 +95,62 @@ Singleton {
         return "󰁹";
     }
 
-    // ---- Brightness (brightnessctl) ----
+    // ---- Brightness (native sysfs + logind D-Bus) ----
     property int brightnessPercent: 50
     property bool _pendingBrightnessOsd: false
     property int _queuedBrightness: -1
+    property bool _brightBusy: false
+    property bool _brightRefreshing: false
 
-    Process {
-        id: brightProc
-        command: ["brightnessctl", "-m"]
-        running: false
-        stdout: SplitParser {
-            onRead: data => {
-                const parts = String(data || "").trim().split(",");
-                if (parts.length >= 4) {
-                    const val = parseInt(parts[3].replace("%", ""), 10);
-                    if (!isNaN(val)) root.brightnessPercent = Math.max(0, Math.min(100, val));
-                }
-                if (root._pendingBrightnessOsd) {
-                    root._pendingBrightnessOsd = false;
-                    root.brightnessOsdRequested();
-                }
+    function refreshBrightness() {
+        if (root._brightRefreshing || root._brightBusy || root._queuedBrightness >= 0) return;
+        if (!DaemonClient.tokenReady) return;
+        root._brightRefreshing = true;
+        DaemonClient.apiRequest("GET", "/api/system/brightness", null, res => {
+            root._brightRefreshing = false;
+            if (res && res.ok && res.percent !== undefined) {
+                const val = Number(res.percent);
+                if (!isNaN(val)) root.brightnessPercent = Math.max(0, Math.min(100, Math.round(val)));
             }
-        }
+            if (root._pendingBrightnessOsd) {
+                root._pendingBrightnessOsd = false;
+                root.brightnessOsdRequested();
+            }
+        }, _err => {
+            root._brightRefreshing = false;
+            if (root._pendingBrightnessOsd) {
+                root._pendingBrightnessOsd = false;
+                root.brightnessOsdRequested();
+            }
+        });
     }
 
-    Process {
-        id: brightSetProc
-        running: false
-        onExited: {
+    function _sendBrightness(pct) {
+        root._brightBusy = true;
+        DaemonClient.apiRequest("POST", "/api/system/brightness", { percent: pct }, res => {
+            root._brightBusy = false;
             if (root._queuedBrightness >= 0) {
                 const next = root._queuedBrightness;
                 root._queuedBrightness = -1;
-                brightSetProc.command = ["brightnessctl", "set", next + "%"];
-                brightSetProc.running = true;
+                root._sendBrightness(next);
+            } else if (res && res.ok && res.percent !== undefined) {
+                root.brightnessPercent = Math.max(0, Math.min(100, Math.round(Number(res.percent))));
+            }
+        }, _err => {
+            root._brightBusy = false;
+            if (root._queuedBrightness >= 0) {
+                const next = root._queuedBrightness;
+                root._queuedBrightness = -1;
+                root._sendBrightness(next);
             } else {
                 root.refreshBrightness();
             }
-        }
-    }
-
-    function refreshBrightness() {
-        if (!brightProc.running && !brightSetProc.running && root._queuedBrightness < 0) {
-            brightProc.running = true;
-        }
+        });
     }
 
     function triggerBrightnessOsd() {
         root._pendingBrightnessOsd = true;
-        if (brightProc.running) {
+        if (root._brightRefreshing) {
             root.brightnessOsdRequested();
         } else {
             refreshBrightness();
@@ -143,40 +161,16 @@ Singleton {
         const clamped = Math.max(5, Math.min(100, Math.round(pct)));
         root.brightnessPercent = clamped;
         root.brightnessOsdRequested();
-        if (brightSetProc.running) {
+        if (root._brightBusy) {
             root._queuedBrightness = clamped;
         } else {
-            brightSetProc.command = ["brightnessctl", "set", clamped + "%"];
-            brightSetProc.running = true;
+            root._sendBrightness(clamped);
         }
     }
 
-    // ---- Uni Power Saver preset ($XDG_CONFIG_HOME/hypr/scripts/power-saver.sh) ----
+    // ---- Uni Power Saver preset (native PowerProfiles D-Bus + backlight + Hyprland socket) ----
     property bool powerSaverActive: PowerProfiles.profile === PowerProfile.PowerSaver
-    readonly property string _powerSaverScript: Config.powerSaverScript
-
-    Process {
-        id: powerSaverCheckProc
-        command: [root._powerSaverScript, "status"]
-        running: false
-        stdout: SplitParser {
-            onRead: data => {
-                const s = String(data || "").trim();
-                if (s === "on") root.powerSaverActive = true;
-                else if (s === "off") root.powerSaverActive = false;
-            }
-        }
-    }
-
-    Process {
-        id: powerSaverToggleProc
-        command: [root._powerSaverScript, "toggle"]
-        running: false
-        onExited: {
-            root.refreshPowerSaver();
-            root.refreshBrightness();
-        }
-    }
+    property bool _powerSaverBusy: false
 
     Timer {
         id: powerSaverVerifyTimer
@@ -197,13 +191,35 @@ Singleton {
     }
 
     function refreshPowerSaver() {
-        if (!powerSaverCheckProc.running) powerSaverCheckProc.running = true;
+        if (!DaemonClient.tokenReady) return;
+        DaemonClient.apiRequest("GET", "/api/system/power-saver", null, res => {
+            if (res && res.ok && typeof res.active === "boolean") {
+                root.powerSaverActive = res.active;
+            }
+        }, null);
     }
 
     function togglePowerSaver() {
-        if (powerSaverToggleProc.running) return;
+        if (root._powerSaverBusy || !DaemonClient.tokenReady) return;
+        root._powerSaverBusy = true;
         root.powerSaverActive = !root.powerSaverActive;
-        powerSaverToggleProc.running = true;
+        DaemonClient.apiRequest("POST", "/api/system/power-saver", {
+            action: "toggle",
+            internalMonitor: root.internalMonitorName || root.detectedInternalMonitor || Config.defaultInternalMonitor,
+            modeSaver: Config.internalModeSaver,
+            modeNormal: Config.internalModeNormal,
+            scale: Config.internalScale
+        }, res => {
+            root._powerSaverBusy = false;
+            if (res && res.ok && typeof res.active === "boolean") {
+                root.powerSaverActive = res.active;
+            }
+            root.refreshBrightness();
+        }, _err => {
+            root._powerSaverBusy = false;
+            root.refreshPowerSaver();
+            root.refreshBrightness();
+        });
     }
 
     // ---- Night Light (on-demand hyprsunset) ----
@@ -344,14 +360,21 @@ Singleton {
         setChargeLimit(!root.chargeLimitEnabled);
     }
 
-    // ---- Stay Awake (systemd-inhibit --what=idle) ----
+    // ---- Stay Awake (native org.freedesktop.login1.Manager.Inhibit OwnedFd) ----
     property bool stayAwakeEnabled: false
+    readonly property bool _liveVoiceInhibit: VoiceService.voiceState === "live_talk"
 
-    Process {
-        id: stayAwakeProc
-        running: root.stayAwakeEnabled || VoiceService.voiceState === "live_talk"
-        command: ["systemd-inhibit", "--what=idle", "--who=NOVA", "--why=Stay Awake", "sleep", "infinity"]
+    function _syncInhibit(source, enabled, reason) {
+        if (!DaemonClient.tokenReady) return;
+        DaemonClient.apiRequest("POST", "/api/system/inhibit", {
+            source: source,
+            enabled: !!enabled,
+            reason: reason
+        }, null, null);
     }
+
+    onStayAwakeEnabledChanged: root._syncInhibit("stay_awake", root.stayAwakeEnabled, "Stay Awake")
+    on_LiveVoiceInhibitChanged: root._syncInhibit("live_voice", root._liveVoiceInhibit, "NOVA Live Voice")
 
     function setStayAwake(enabled) {
         root.stayAwakeEnabled = !!enabled;
@@ -493,65 +516,52 @@ Singleton {
         return out;
     }
 
-    Process {
-        id: displaysProc
-        command: ["hyprctl", "monitors", "all", "-j"]
-        running: false
-        stdout: SplitParser {
-            onRead: data => {
-                root._displaysBuf += String(data || "");
-            }
-        }
-        onExited: {
-            try {
-                const raw = JSON.parse(root._displaysBuf || "[]");
-                const list = [];
-                let internalMon = null;
-                let externalMon = null;
-                for (let i = 0; i < raw.length; i++) {
-                    const m = raw[i];
-                    if (!m || !m.name) continue;
-                    const name = String(m.name);
-                    const w = Number(m.width || 0);
-                    const h = Number(m.height || 0);
-                    const hz = Math.round(Number(m.refreshRate || 0));
-                    list.push({
-                        name: name,
-                        description: String(m.description || ""),
-                        width: w,
-                        height: h,
-                        refreshRate: hz,
-                        x: Math.round(Number(m.x || 0)),
-                        y: Math.round(Number(m.y || 0)),
-                        scale: Math.round(Number(m.scale || 1) * 100) / 100,
-                        transform: Math.round(Number(m.transform || 0)),
-                        disabled: !!m.disabled,
-                        mirrorOf: String(m.mirrorOf || "none"),
-                        availableModes: root._parseAvailableModes(m.availableModes, w, h, m.refreshRate)
-                    });
-                    if (name === Config.defaultInternalMonitor || name.indexOf("eDP") === 0 || name.indexOf("LVDS") === 0) internalMon = m;
-                    else if (!externalMon) externalMon = m;
-                }
-                root.displays = list;
-                root.internalMonitorName = internalMon ? String(internalMon.name) : (root.detectedInternalMonitor || Config.defaultInternalMonitor);
-                root.externalMonitorName = externalMon ? String(externalMon.name) : "";
-                root.hasExternalMonitor = externalMon !== null;
+    property bool _displaysBusy: false
 
-                if (!externalMon) {
-                    root.displayCastMode = "laptop";
-                } else if (internalMon && internalMon.disabled) {
-                    root.displayCastMode = "external";
-                } else if (externalMon.disabled) {
-                    root.displayCastMode = "laptop";
-                } else if (externalMon.mirrorOf && externalMon.mirrorOf !== "none") {
-                    root.displayCastMode = "mirror";
-                } else {
-                    root.displayCastMode = "extend";
-                }
-            } catch (e) {
-                // Keep previous state on parse hiccup
-            }
-            root._displaysBuf = "";
+    function _applyDisplaysList(raw) {
+        if (!Array.isArray(raw)) return;
+        const list = [];
+        let internalMon = null;
+        let externalMon = null;
+        for (let i = 0; i < raw.length; i++) {
+            const m = raw[i];
+            if (!m || !m.name) continue;
+            const name = String(m.name);
+            const w = Number(m.width || 0);
+            const h = Number(m.height || 0);
+            const hz = Math.round(Number(m.refreshRate || 0));
+            list.push({
+                name: name,
+                description: String(m.description || ""),
+                width: w,
+                height: h,
+                refreshRate: hz,
+                x: Math.round(Number(m.x || 0)),
+                y: Math.round(Number(m.y || 0)),
+                scale: Math.round(Number(m.scale || 1) * 100) / 100,
+                transform: Math.round(Number(m.transform || 0)),
+                disabled: !!m.disabled,
+                mirrorOf: String(m.mirrorOf || "none"),
+                availableModes: root._parseAvailableModes(m.availableModes, w, h, m.refreshRate)
+            });
+            if (name === Config.defaultInternalMonitor || name.indexOf("eDP") === 0 || name.indexOf("LVDS") === 0) internalMon = m;
+            else if (!externalMon) externalMon = m;
+        }
+        root.displays = list;
+        root.internalMonitorName = internalMon ? String(internalMon.name) : (root.detectedInternalMonitor || Config.defaultInternalMonitor);
+        root.externalMonitorName = externalMon ? String(externalMon.name) : "";
+        root.hasExternalMonitor = externalMon !== null;
+
+        if (!externalMon) {
+            root.displayCastMode = "laptop";
+        } else if (internalMon && internalMon.disabled) {
+            root.displayCastMode = "external";
+        } else if (externalMon.disabled) {
+            root.displayCastMode = "laptop";
+        } else if (externalMon.mirrorOf && externalMon.mirrorOf !== "none") {
+            root.displayCastMode = "mirror";
+        } else {
+            root.displayCastMode = "extend";
         }
     }
 
@@ -700,10 +710,16 @@ Singleton {
     }
 
     function refreshDisplays() {
-        if (!displaysProc.running) {
-            root._displaysBuf = "";
-            displaysProc.running = true;
-        }
+        if (root._displaysBusy || !DaemonClient.tokenReady) return;
+        root._displaysBusy = true;
+        DaemonClient.apiRequest("GET", "/api/system/hypr/monitors?all=1", null, res => {
+            root._displaysBusy = false;
+            if (res && res.ok && Array.isArray(res.monitors)) {
+                root._applyDisplaysList(res.monitors);
+            }
+        }, _err => {
+            root._displaysBusy = false;
+        });
     }
 
     function setDisplayCastMode(mode) {

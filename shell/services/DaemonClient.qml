@@ -25,6 +25,7 @@ Singleton {
     signal voiceStateReceived(var status)
     signal voiceJobReceived(var ev)
     signal voiceLiveReceived(var ev)
+    signal hyprEventReceived(string name, string data)
 
     FileView {
         id: tokenFile
@@ -75,7 +76,7 @@ Singleton {
             authRetryTimer.queue = [];
             for (let i = 0; i < pending.length; i++) {
                 const req = pending[i];
-                root.apiRequest(req.method, req.path, req.payload, req.onOk, req.onErr, true);
+                root.apiRequest(req.method, req.path, req.payload, req.onOk, req.onErr, true, req.timeoutMs);
             }
         }
     }
@@ -148,16 +149,20 @@ Singleton {
             root.voiceLiveReceived(ev);
             return;
         }
+        if (ev.type === "hypr_event" && ev.name) {
+            root.hyprEventReceived(String(ev.name), String(ev.data || ""));
+            return;
+        }
     }
 
-    function apiRequest(method, path, payload, onOk, onErr, _retriedAuth) {
+    function apiRequest(method, path, payload, onOk, onErr, _retriedAuth, timeoutMs) {
         if (!root.ipcToken) {
             if (onErr) onErr("Daemon token not ready");
             return;
         }
         const xhr = new XMLHttpRequest();
         xhr.open(method, root.baseUrl + path, true);
-        xhr.timeout = 20000;
+        xhr.timeout = timeoutMs || 20000;
         xhr.setRequestHeader("X-Nova-Token", root.ipcToken);
         xhr.setRequestHeader("Content-Type", "application/json");
         xhr.ontimeout = function() {
@@ -172,7 +177,7 @@ Singleton {
             if (xhr.status === 401 && !_retriedAuth) {
                 tokenFile.reload();
                 const q = authRetryTimer.queue.slice();
-                q.push({ method: method, path: path, payload: payload, onOk: onOk, onErr: onErr });
+                q.push({ method: method, path: path, payload: payload, onOk: onOk, onErr: onErr, timeoutMs: timeoutMs });
                 authRetryTimer.queue = q;
                 if (!authRetryTimer.running) authRetryTimer.start();
                 return;

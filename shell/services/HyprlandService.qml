@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
+import "."
 
 // Centralized, input-validated Hyprland Lua/classic dispatcher and window tracker.
 Singleton {
@@ -144,20 +145,13 @@ Singleton {
         const silentBool = silent ? "true" : "false";
         const classicCmd = (silent ? "movetoworkspacesilent " : "movetoworkspace ") + id + ",address:" + cleanAddr;
         if (preserveCursor) {
-            if (Hyprland.usingLua) {
-                const lua = "local p = hl.get_cursor_pos(); hl.dispatch(hl.dsp.window.move({ workspace = " + id + ", silent = " + silentBool + ", window = \"address:" + cleanAddr + "\" })); if p then local x, y = p.x or p[1], p.y or p[2]; if x and y then hl.dispatch(hl.dsp.cursor.move({ x = math.floor(x), y = math.floor(y) })) end end";
-                Quickshell.execDetached(["hyprctl", "eval", lua]);
-            } else {
-                Quickshell.execDetached([
-                    "sh", "-c",
-                    "cmd=\"$1\"; pos=$(hyprctl cursorpos 2>/dev/null | tr -d ','); set -- $pos; " +
-                    "if [ -n \"$1\" ] && [ -n \"$2\" ]; then " +
-                    "hyprctl --batch \"dispatch $cmd ; dispatch movecursor $1 $2\" >/dev/null 2>&1; " +
-                    "else hyprctl dispatch \"$cmd\" >/dev/null 2>&1; fi",
-                    "nova-move-keep-cursor",
-                    classicCmd
-                ]);
-            }
+            DaemonClient.apiRequest("POST", "/api/system/hypr/dispatch", {
+                mode: "move_window",
+                address: cleanAddr,
+                workspaceId: id,
+                silent: !!silent,
+                preserveCursor: true
+            }, null, null);
             return true;
         }
         if (Hyprland.usingLua) {
@@ -173,20 +167,11 @@ Singleton {
         if (!cleanAddr) return false;
         const classicCmd = "closewindow address:" + cleanAddr;
         if (preserveCursor) {
-            if (Hyprland.usingLua) {
-                const lua = "local p = hl.get_cursor_pos(); hl.dispatch(hl.dsp.window.close({ window = \"address:" + cleanAddr + "\" })); if p then local x, y = p.x or p[1], p.y or p[2]; if x and y then hl.dispatch(hl.dsp.cursor.move({ x = math.floor(x), y = math.floor(y) })) end end";
-                Quickshell.execDetached(["hyprctl", "eval", lua]);
-            } else {
-                Quickshell.execDetached([
-                    "sh", "-c",
-                    "cmd=\"$1\"; pos=$(hyprctl cursorpos 2>/dev/null | tr -d ','); set -- $pos; " +
-                    "if [ -n \"$1\" ] && [ -n \"$2\" ]; then " +
-                    "hyprctl --batch \"dispatch $cmd ; dispatch movecursor $1 $2\" >/dev/null 2>&1; " +
-                    "else hyprctl dispatch \"$cmd\" >/dev/null 2>&1; fi",
-                    "nova-close-keep-cursor",
-                    classicCmd
-                ]);
-            }
+            DaemonClient.apiRequest("POST", "/api/system/hypr/dispatch", {
+                mode: "close_window",
+                address: cleanAddr,
+                preserveCursor: true
+            }, null, null);
             return true;
         }
         if (Hyprland.usingLua) {
@@ -199,12 +184,19 @@ Singleton {
 
     function dispatchMonitorLua(lua) {
         if (!lua) return;
-        Quickshell.execDetached(["hyprctl", "eval", String(lua)]);
+        DaemonClient.apiRequest("POST", "/api/system/hypr/dispatch", {
+            mode: "eval",
+            lua: String(lua)
+        }, null, null);
     }
 
     function dispatchMonitorConf(spec) {
         if (!spec) return;
-        Quickshell.execDetached(["hyprctl", "keyword", "monitor", String(spec)]);
+        DaemonClient.apiRequest("POST", "/api/system/hypr/dispatch", {
+            mode: "keyword",
+            key: "monitor",
+            value: String(spec)
+        }, null, null);
     }
 
     function recordActiveToplevel(suppressRecording) {

@@ -230,14 +230,19 @@ Singleton {
         procDetailsProc.running = true;
     }
 
+    property bool _smartFetching: false
+
     function fetchNvmeSmart(force) {
         const now = Date.now();
         if (!force && root.nvmeSmart && root.nvmeSmart.ok && (now - root._lastSmartFetchMs) < 300000) return;
-        if (nvmeSmartProc.running && !force) return;
+        if (root._smartFetching && !force) return;
+        if (!DaemonClient.tokenReady) return;
         root._lastSmartFetchMs = now;
-        if (nvmeSmartProc.running) nvmeSmartProc.running = false;
-        nvmeSmartProc.command = ["python3", root.extraScript, "nvme-smart"];
-        nvmeSmartProc.running = true;
+        root._smartFetching = true;
+        DaemonClient.apiCall("GET", "/api/system/nvme-smart", null, res => {
+            root._smartFetching = false;
+            if (res) root.nvmeSmart = res;
+        }, { type: "nvme-smart" });
     }
 
     function setProcessAffinity(pid, coresArr) {

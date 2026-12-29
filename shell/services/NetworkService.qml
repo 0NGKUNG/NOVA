@@ -2,11 +2,11 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import Quickshell.Networking
 import "../config"
+import "."
 
-// Pure Wi-Fi & Ethernet state backed by Quickshell.Networking + nova-wifi-helper.py.
+// Pure Wi-Fi & Ethernet state backed by Quickshell.Networking + native Rust NetworkManager D-Bus.
 Singleton {
     id: root
 
@@ -30,15 +30,8 @@ Singleton {
     readonly property bool wifiScanning: !!(wifiDevice && wifiDevice.scannerEnabled)
     readonly property bool wifiActivelyScanning: wifiRescanPending
 
-    Process {
-        id: nmRescanProc
-        command: ["nmcli", "device", "wifi", "rescan"]
-        running: false
-        onExited: {
-            root.wifiRefreshTick += 1;
-            wifiRescanEndTimer.restart();
-        }
-    }
+    property bool _wifiRescanBusy: false
+    property bool _wifiActionBusy: false
 
     Timer {
         id: wifiRescanEndTimer
@@ -104,7 +97,17 @@ Singleton {
         root.wifiRescanPending = true;
         root.wifiRefreshTick += 1;
         wifiRescanGuardTimer.restart();
-        if (!nmRescanProc.running) nmRescanProc.running = true;
+        if (root._wifiRescanBusy) return;
+        root._wifiRescanBusy = true;
+        DaemonClient.apiRequest("POST", "/api/system/wifi/rescan", ({}), _res => {
+            root._wifiRescanBusy = false;
+            root.wifiRefreshTick += 1;
+            wifiRescanEndTimer.restart();
+        }, _err => {
+            root._wifiRescanBusy = false;
+            root.wifiRefreshTick += 1;
+            wifiRescanEndTimer.restart();
+        });
     }
 
     function toggleWifiScanning() {
@@ -213,7 +216,7 @@ Singleton {
         return list;
     }
 
-    // ---- Wi-Fi Actions (via nova-wifi-helper.py / NM D-Bus) ----
+    // ---- Wi-Fi Actions (via native nova-daemon NetworkManager D-Bus) ----
     property string wifiBusySsid: ""
     property string wifiBusyAction: ""
     property string wifiStatusError: ""
@@ -225,90 +228,92 @@ Singleton {
         onTriggered: root.wifiStatusError = ""
     }
 
-    Process {
-        id: wifiActionProc
-        running: false
-        stdout: SplitParser {
-            onRead: data => {
-                const line = String(data || "").trim();
-                if (!line) return;
-                if (line.indexOf("STATUS:") === 0) {
-                    root.wifiBusyAction = line.slice(7);
-                } else if (line.indexOf("NEED_PSK:") === 0) {
-                    const ssid = line.slice(9);
-                    root.wifiStatusError = "Password required";
-                    wifiErrClearTimer.restart();
-                    root.wifiNeedsPassword(ssid, "Password required");
-                } else if (line.indexOf("AUTH_FAILED:") === 0) {
-                    const msg = line.slice(12) || "Wrong password or authentication failed";
-                    root.wifiStatusError = msg;
-                    wifiErrClearTimer.restart();
-                    if (root.wifiBusySsid) root.wifiNeedsPassword(root.wifiBusySsid, msg);
-                } else if (line.indexOf("ERROR:") === 0) {
-                    root.wifiStatusError = line.slice(6) || "Connection failed";
-                    wifiErrClearTimer.restart();
-                }
+    function _finishWifiAction(res, ssid, isAuthAction) {
+        const targetSsid = ssid || root.wifiBusySsid;
+        root._wifiActionBusy = false;
+        root.wifiBusySsid = "";
+        root.wifiBusyAction = "";
+        if (res && res.status === "need_psk") {
+            root.wifiStatusError = "Password required";
+            wifiErrClearTimer.restart();
+            root.wifiNeedsPassword(res.ssid || targetSsid, "Password required");
+        } else if (res && res.status === "auth_failed") {
+            const msg = String(res.message || "Wrong password or authentication failed");
+            root.wifiStatusError = msg;
+            wifiErrClearTimer.restart();
+            if (targetSsid) root.wifiNeedsPassword(targetSsid, msg);
+        } else if (res && !res.ok) {
+            root.wifiStatusError = String(res.message || res.error || "Connection failed");
+            wifiErrClearTimer.restart();
+            if (isAuthAction && targetSsid && res.status === "need_psk") {
+                root.wifiNeedsPassword(targetSsid, root.wifiStatusError);
             }
         }
-        onExited: {
-            root.wifiBusySsid = "";
-            root.wifiBusyAction = "";
-            wifiActionProc.environment = ({});
-            root.wifiRefreshTick += 1;
-        }
+        root.wifiRefreshTick += 1;
     }
 
     function wifiConnect(net) {
-        if (!net || wifiActionProc.running) return;
+        if (!net || root._wifiActionBusy) return;
         const ssid = String(net.name || "").trim();
         if (!ssid) return;
         wifiErrClearTimer.stop();
         root.wifiStatusError = "";
         root.wifiBusySsid = ssid;
         root.wifiBusyAction = "Connecting…";
-        wifiActionProc.environment = ({});
-        wifiActionProc.command = ["python3", Config.scriptPath("nova-wifi-helper.py"), "connect", ssid];
-        wifiActionProc.running = true;
+        root._wifiActionBusy = true;
+        DaemonClient.apiRequest("POST", "/api/system/wifi/connect", { ssid: ssid }, res => {
+            root._finishWifiAction(res, ssid, true);
+        }, err => {
+            root._finishWifiAction({ ok: false, status: "error", message: String(err || "Connection failed") }, ssid, true);
+        }, false, 35000);
     }
 
     function wifiConnectWithPsk(ssid, psk) {
         const clean = String(ssid || "").trim();
-        if (!clean || wifiActionProc.running) return;
+        if (!clean || root._wifiActionBusy) return;
         wifiErrClearTimer.stop();
         root.wifiStatusError = "";
         root.wifiBusySsid = clean;
         root.wifiBusyAction = "Connecting…";
-        wifiActionProc.environment = ({ "NOVA_WIFI_PSK": String(psk || "") });
-        wifiActionProc.command = ["python3", Config.scriptPath("nova-wifi-helper.py"), "connect-psk", clean];
-        wifiActionProc.running = true;
+        root._wifiActionBusy = true;
+        DaemonClient.apiRequest("POST", "/api/system/wifi/connect", { ssid: clean, psk: String(psk || "") }, res => {
+            root._finishWifiAction(res, clean, true);
+        }, err => {
+            root._finishWifiAction({ ok: false, status: "error", message: String(err || "Connection failed") }, clean, true);
+        }, false, 35000);
     }
 
     function wifiDisconnectNet(net) {
-        if (wifiActionProc.running) return;
+        if (root._wifiActionBusy) return;
         const ssid = net ? String(net.name || "") : "";
         const iface = (wifiDevice && wifiDevice.name) ? String(wifiDevice.name) : "";
         wifiErrClearTimer.stop();
         root.wifiStatusError = "";
         root.wifiBusySsid = ssid;
         root.wifiBusyAction = "Disconnecting…";
-        wifiActionProc.environment = ({});
-        wifiActionProc.command = iface
-            ? ["python3", Config.scriptPath("nova-wifi-helper.py"), "disconnect", iface]
-            : ["python3", Config.scriptPath("nova-wifi-helper.py"), "disconnect"];
-        wifiActionProc.running = true;
+        root._wifiActionBusy = true;
+        const body = iface ? { iface: iface } : ({});
+        DaemonClient.apiRequest("POST", "/api/system/wifi/disconnect", body, res => {
+            root._finishWifiAction(res, ssid, false);
+        }, err => {
+            root._finishWifiAction({ ok: false, status: "error", message: String(err || "Disconnect failed") }, ssid, false);
+        }, false, 20000);
     }
 
     function wifiForgetNet(net) {
-        if (!net || wifiActionProc.running) return;
+        if (!net || root._wifiActionBusy) return;
         const ssid = String(net.name || "").trim();
         if (!ssid) return;
         wifiErrClearTimer.stop();
         root.wifiStatusError = "";
         root.wifiBusySsid = ssid;
         root.wifiBusyAction = "Forgetting…";
-        wifiActionProc.environment = ({});
-        wifiActionProc.command = ["python3", Config.scriptPath("nova-wifi-helper.py"), "forget", ssid];
-        wifiActionProc.running = true;
+        root._wifiActionBusy = true;
+        DaemonClient.apiRequest("POST", "/api/system/wifi/forget", { ssid: ssid }, res => {
+            root._finishWifiAction(res, ssid, false);
+        }, err => {
+            root._finishWifiAction({ ok: false, status: "error", message: String(err || "Forget failed") }, ssid, false);
+        }, false, 20000);
     }
 
     function toggleWifi() {

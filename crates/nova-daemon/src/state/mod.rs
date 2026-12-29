@@ -115,6 +115,7 @@ pub struct AppCore {
     pub inner: Arc<Mutex<InnerState>>,
     pub events_tx: broadcast::Sender<Value>,
     pub monitor_store: Arc<Mutex<crate::monitor_store::MonitorStore>>,
+    pub idle_inhibitor: Arc<nova_platform::dbus::inhibit::IdleInhibitor>,
     snapshot_cache: Arc<Mutex<SnapshotCache>>,
 }
 
@@ -169,6 +170,7 @@ impl AppCore {
             monitor_store: Arc::new(Mutex::new(crate::monitor_store::MonitorStore::load(
                 data_dir.join("monitor_history.json"),
             ))),
+            idle_inhibitor: Arc::new(nova_platform::dbus::inhibit::IdleInhibitor::new()),
             snapshot_cache: Arc::new(Mutex::new(SnapshotCache::default())),
         };
 
@@ -200,6 +202,7 @@ impl AppCore {
             monitor_store: Arc::new(Mutex::new(
                 crate::monitor_store::MonitorStore::new_in_memory(),
             )),
+            idle_inhibitor: Arc::new(nova_platform::dbus::inhibit::IdleInhibitor::new()),
             snapshot_cache: Arc::new(Mutex::new(SnapshotCache::default())),
         }
     }
