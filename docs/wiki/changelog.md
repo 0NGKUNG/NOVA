@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.10.0` (`2026-12-29`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.0` (`2026-12-29`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -100,3 +100,9 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.10.0` (`2026-12-29`
 - **Notch Screen Capture & Recording HUD (`c3a6f8e`..`a156c2b`)** — Added borderless, icon-only `40px` notch picker (`Region` / `Window` / `Screen`, `Screenshot` / `Record`, synced zero-snap audio expansion, `45ms` idle tuck-out, shutter-iris `Capture` CTA), live `● REC` pill, `444×58` preview card with 7s inset progress bar, `Ask` opening a fresh NOVA Chat session with the screenshot attached, and `POST /api/capture/screenshot` + `/api/capture/file-attachment`.
 - **Built-in Native Annotator (`5b7998f`..`7b38445`)** — Added lazy-loaded `CaptureAnnotateWindow` with Arrow, Box, Pen, Highlighter, irreversible Mosaic Blur (lazy `180px` sampler), inline Text, Undo/Redo, full-res `grabToImage` PNG export, concentric `20×20` color swatch ring, async image decode, 120 Hz stroke decimation, and zero external annotator dependency.
 - **Borderless UI Standard (`1e3a65e`, `eba157d`)** — Codified NOVA's strictly borderless, no box-in-box design rules in `AGENTS.md`.
+
+## `v0.11.0` — Visual Workspace Overview & Live Voice Polish (`Dec 29, 2026`)
+
+- **Visual Workspace Overview (`5da175a`..`91054ef`, `df1d904`)** — Added lazy-loaded borderless 5×2 (`1–5`, `6–9, 0`) frosted panel (`WorkspaceOverviewWindow.qml`) with pure-JS layout engine (`OverviewLogic.js`), HiDPI logical coordinate scaling (`logicalMonitorSize`), live `ScreencopyView` thumbnails, portable wallpaper discovery (`hyprpaper` / `swww` / `awww`), drag-to-move windows between workspaces with cursor preservation, `1–9/0` quick jump, type-to-filter, and exit wave transition.
+- **Live Voice UX & Media Control (`9a8b6f1`, `76448c4`)** — Added native D-Bus MPRIS2 (`busctl --user`) fallback for media playback/seek without `playerctl`, snappier echo-cancelled barge-in with pre-roll flush, calibrated 16 kHz mic spectrum gain (`LiveVoiceBars.qml`), and automatic key cooldown clearing on Live WS connect.
+- **TTS Mutex Deadlock Fix (`2d38c8f`)** — Dropped `runtime()` lock guard before `emit_voice_state()` in `speak_text` when `play: false`.
