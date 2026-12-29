@@ -3,6 +3,34 @@ use crate::agents::AgentProviderExt;
 
 impl AppCore {
     pub fn start_background_loops(&self) {
+        // Direct Hyprland `.socket2.sock` event listener -> broadcasts key compositor events to QML
+        let hypr_tx = self.events_tx.clone();
+        let (ev_tx, mut ev_rx) =
+            tokio::sync::broadcast::channel::<nova_platform::hyprland_socket::HyprEvent>(64);
+        tokio::spawn(async move {
+            nova_platform::hyprland_socket::spawn_socket2_listener(ev_tx).await;
+        });
+        tokio::spawn(async move {
+            while let Ok(ev) = ev_rx.recv().await {
+                if matches!(
+                    ev.name.as_str(),
+                    "monitoradded" | "monitorremoved" | "activelayout" | "configreloaded"
+                ) {
+                    if matches!(
+                        ev.name.as_str(),
+                        "monitoradded" | "monitorremoved" | "configreloaded"
+                    ) {
+                        crate::server::invalidate_capabilities_cache();
+                    }
+                    let _ = hypr_tx.send(json!({
+                        "type": "hypr_event",
+                        "name": ev.name,
+                        "data": ev.data,
+                    }));
+                }
+            }
+        });
+
         // Non-blocking warm-up of live `agy.exe models` + installed skills/agents/version
         let models_core = self.clone();
         tokio::spawn(async move {

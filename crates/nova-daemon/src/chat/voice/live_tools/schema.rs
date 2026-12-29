@@ -473,7 +473,7 @@ pub(super) fn raw_live_function_declarations() -> Vec<Value> {
         json!({
             "name": "dev_apps",
             "behavior": "BLOCKING",
-            "description": "Open project/file in IDE/Kitty, or media_info/media_seek/media_action via playerctl.",
+            "description": "Open project/file in IDE/Kitty, or media_info/media_seek/media_action via native MPRIS2 D-Bus.",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {

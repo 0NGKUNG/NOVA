@@ -245,18 +245,16 @@ pub fn focus_session_window(
         .collect();
 
     if !target_pids.is_empty() {
-        if let Ok(out) = silent_cmd("hyprctl").args(["clients", "-j"]).output() {
-            if out.status.success() {
-                if let Ok(clients) = serde_json::from_slice::<Vec<serde_json::Value>>(&out.stdout) {
-                    for client in clients {
-                        if let Some(pid) = client.get("pid").and_then(|v| v.as_u64()) {
-                            let pid_u32 = pid as u32;
-                            if target_pids.contains(&pid_u32) {
-                                let _ = silent_cmd("hyprctl")
-                                    .args(["dispatch", "focuswindow", &format!("pid:{pid_u32}")])
-                                    .output();
-                                return Ok("Focused active session window".to_string());
-                            }
+        if let Ok(clients_val) = nova_platform::hyprland_socket::hypr_json("clients") {
+            if let Some(clients) = clients_val.as_array() {
+                for client in clients {
+                    if let Some(pid) = client.get("pid").and_then(|v| v.as_u64()) {
+                        let pid_u32 = pid as u32;
+                        if target_pids.contains(&pid_u32) {
+                            let _ = nova_platform::hyprland_socket::hypr_dispatch_raw(&format!(
+                                "focuswindow pid:{pid_u32}"
+                            ));
+                            return Ok("Focused active session window".to_string());
                         }
                     }
                 }

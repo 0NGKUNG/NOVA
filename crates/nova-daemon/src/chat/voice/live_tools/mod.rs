@@ -12,9 +12,8 @@ mod vision_grounder;
 
 #[cfg(test)]
 pub use apps::{
-    build_browser_switch_tab_lua, build_playerctl_seek_args, build_zen_shortcut_lua,
-    build_zen_switch_tab_lua, decompress_mozlz4, extract_zen_tabs_from_session,
-    parse_playerctl_metadata,
+    build_browser_switch_tab_lua, build_zen_shortcut_lua, build_zen_switch_tab_lua,
+    decompress_mozlz4, extract_zen_tabs_from_session,
 };
 #[cfg(test)]
 pub use computer_use::{
@@ -71,31 +70,7 @@ fn current_uid_from_proc() -> Option<String> {
 
 /// Discovers the newest live Hyprland instance signature directory containing `.socket.sock`.
 pub fn discover_hyprland_signature(runtime_dir: &Path) -> Option<String> {
-    let hypr_dir = runtime_dir.join("hypr");
-    let entries = std::fs::read_dir(hypr_dir).ok()?;
-    let mut best: Option<(String, std::time::SystemTime)> = None;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        let sock = path.join(".socket.sock");
-        if !sock.exists() {
-            continue;
-        }
-        let name = entry.file_name().to_string_lossy().to_string();
-        let mtime = std::fs::metadata(&sock)
-            .and_then(|m| m.modified())
-            .unwrap_or(std::time::UNIX_EPOCH);
-        let replace = match &best {
-            None => true,
-            Some((_, bm)) => mtime >= *bm,
-        };
-        if replace {
-            best = Some((name, mtime));
-        }
-    }
-    best.map(|(n, _)| n)
+    nova_platform::hyprland_socket::discover_hyprland_signature(runtime_dir)
 }
 
 /// Self-heals `XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY`, and `HYPRLAND_INSTANCE_SIGNATURE` on child
