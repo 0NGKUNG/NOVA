@@ -1580,8 +1580,29 @@ QtObject {
             if (CaptureService.phase === "picking" || CaptureService.phase === "preview") {
                 CaptureService.cancel();
             }
+            IslandState.closeOverview();
             IslandState.close();
             return "closed";
+        }
+
+        function overview(action: string): string {
+            const act = String(action || "toggle").trim().toLowerCase();
+            if (act === "close") {
+                IslandState.closeOverview();
+                return "closed";
+            }
+            if (act === "open") {
+                if (CaptureService.phase === "picking" || CaptureService.phase === "preview") CaptureService.cancel();
+                IslandState.openOverview();
+                return "open";
+            }
+            if (IslandState.overviewOpen) {
+                IslandState.closeOverview();
+                return "closed";
+            }
+            if (CaptureService.phase === "picking" || CaptureService.phase === "preview") CaptureService.cancel();
+            IslandState.openOverview();
+            return "open";
         }
 
         function capture(mode: string): string {

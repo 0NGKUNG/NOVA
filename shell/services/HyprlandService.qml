@@ -75,6 +75,29 @@ Singleton {
         return true;
     }
 
+    function dispatchMoveWindowToWorkspace(addr, wsId, silent) {
+        const cleanAddr = normalizeAddr(addr);
+        const id = Math.floor(Number(wsId || 0));
+        if (!cleanAddr || !(id > 0)) return false;
+        if (Hyprland.usingLua) {
+            Hyprland.dispatch("hl.dsp.window.move({ workspace = " + id + ", silent = " + (silent ? "true" : "false") + ", window = \"address:" + cleanAddr + "\" })");
+        } else {
+            Hyprland.dispatch((silent ? "movetoworkspacesilent " : "movetoworkspace ") + id + ",address:" + cleanAddr);
+        }
+        return true;
+    }
+
+    function dispatchCloseAddress(addr) {
+        const cleanAddr = normalizeAddr(addr);
+        if (!cleanAddr) return false;
+        if (Hyprland.usingLua) {
+            Hyprland.dispatch("hl.dsp.window.close({ window = \"address:" + cleanAddr + "\" })");
+        } else {
+            Hyprland.dispatch("closewindow address:" + cleanAddr);
+        }
+        return true;
+    }
+
     function dispatchMonitorLua(lua) {
         if (!lua) return;
         Quickshell.execDetached(["hyprctl", "eval", String(lua)]);

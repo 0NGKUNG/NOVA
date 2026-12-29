@@ -481,6 +481,60 @@ function runAll(mods) {
     var pruned = MH.updateAnomalyTracker(tr, [{ pid: 104, rssKb: 100000, cpu: 1, gpu: 0, diskReadBps: 0, diskWriteBps: 0 }], 200000);
     assertEq(pruned.state["101"], undefined, "Anomaly prunes exited PID");
 
+    // ---- 10. OverviewLogic (Visual Workspace Overview) ----
+    var OV = mods.OverviewLogic;
+    var ovWs = [
+        { id: 1, name: "1" },
+        { id: 2, name: "2" },
+        { id: 7, name: "7" },
+        { id: -99, name: "special:magic" }
+    ];
+    var ovTls = [
+        { address: "0xaaa", title: "agy — NOVA", workspace: { id: 1 }, lastIpcObject: { address: "0xaaa", class: "kitty", at: [0, 0], size: [960, 1080], floating: false, focusHistoryID: 0 } },
+        { address: "0xbbb", title: "Lecture.pdf", workspace: { id: 1 }, lastIpcObject: { address: "0xbbb", class: "zathura", at: [960, 0], size: [960, 1080], floating: false, focusHistoryID: 1 } },
+        { address: "0xccc", title: "Calculator", workspace: { id: 1 }, lastIpcObject: { address: "0xccc", class: "qalc", at: [400, 300], size: [300, 200], floating: true, focusHistoryID: 2 } },
+        { address: "0xddd", title: "Discord", workspace: { id: 2 }, lastIpcObject: { address: "0xddd", class: "discord", at: [0, 0], size: [1920, 1080], floating: false, focusHistoryID: 0 } },
+        { address: "0xeee", title: "Scratch", workspace: { id: -99 }, lastIpcObject: { address: "0xeee", class: "kitty", at: [0, 0], size: [800, 600], floating: true, focusHistoryID: 0 } }
+    ];
+    var ovModel = OV.buildWorkspaces(ovWs, ovTls, 2, 5, "");
+    assertEq(ovModel.workspaces.length, 6, "Overview builds persistent 1..5 plus ws 7, skipping special");
+    assertEq(ovModel.totalWindows, 4, "Overview counts non-special windows only");
+    assertEq(ovModel.nextEmptyWsId, 6, "Overview finds smallest unused workspace id");
+    assert(ovModel.workspaces[1].isActive === true, "Overview marks active workspace");
+    assertEq(ovModel.workspaces[0].windows[2].address, "0xccc", "Overview sorts floating windows after tiled");
+
+    var ovFilt = OV.buildWorkspaces(ovWs, ovTls, 2, 5, "lect");
+    assertEq(ovFilt.workspaces.length, 1, "Overview filter hides empty workspaces");
+    assertEq(ovFilt.workspaces[0].id, 1, "Overview filter retains matching workspace");
+    assertEq(ovFilt.workspaces[0].windows[0].title, "Lecture.pdf", "Overview filter matches window title");
+
+    var mini = OV.computeMiniLayout(ovModel.workspaces[0].windows, 0, 0, 1920, 1080, 320, 180, 4);
+    assertEq(mini.length, 3, "Overview mini layout preserves window count");
+    assert(mini[0].w < 160 && mini[0].x >= 0 && mini[0].x + mini[0].w <= 320, "Overview mini layout scales & clamps X");
+    assert(mini[2].zOrder > mini[0].zOrder, "Overview mini layout places floating window above tiled");
+
+    var gridFallback = OV.computeMiniLayout([
+        { address: "0x1", at: [0, 0], size: [0, 0], floating: false },
+        { address: "0x2", at: [0, 0], size: [0, 0], floating: false }
+    ], 0, 0, 1920, 1080, 320, 180, 4);
+    assertEq(gridFallback.length, 2, "Overview mini layout falls back to grid for missing sizes");
+    assert(gridFallback[1].x > gridFallback[0].x, "Overview fallback grid places windows side-by-side");
+
+    var navRight = OV.stepSelection(ovModel.workspaces, 0, 1, 1, 0);
+    assert(navRight.wsIdx === 1 && navRight.winIdx === 0, "Overview stepSelection moves right and selects first window");
+    var navWrapLeft = OV.stepSelection(ovModel.workspaces, 0, 0, -1, 0);
+    assert(navWrapLeft.wsIdx === 5 && navWrapLeft.winIdx === -1, "Overview stepSelection wraps left onto empty workspace");
+    var navDown = OV.stepSelection(ovModel.workspaces, 0, 2, 0, 1);
+    assert(navDown.wsIdx === 0 && navDown.winIdx === 0, "Overview stepSelection wraps window index down");
+
+    var rects = [
+        { wsId: 1, isNew: false, x: 10, y: 10, w: 100, h: 60 },
+        { wsId: 6, isNew: true,  x: 120, y: 10, w: 100, h: 60 }
+    ];
+    var hit1 = OV.hitWorkspaceCard(150, 40, rects);
+    assert(hit1 && hit1.wsId === 6 && hit1.isNew === true, "Overview hitWorkspaceCard hits +New card");
+    assertEq(OV.hitWorkspaceCard(5, 5, rects), null, "Overview hitWorkspaceCard returns null outside cards");
+
     return { passed: passed, failed: failed, failures: failures };
 }
 

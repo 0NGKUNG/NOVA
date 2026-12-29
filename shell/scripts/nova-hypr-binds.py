@@ -216,6 +216,8 @@ def friendly_meta(expr: str, key_label: str, term: str, fm: str) -> tuple[str, s
         return ("NOVA", "Toggle Search / Launcher", "Search apps, files & settings")
     if "island toggle windows" in low:
         return ("NOVA", "Window Switcher", "Switch open windows")
+    if "island overview" in low:
+        return ("NOVA", "Workspace Overview", "Open visual workspace & window overview")
     if "island toggle focus" in low:
         return ("NOVA", "Toggle Focus Tab", "Timer and tasks")
     if "island toggle notifs" in low:

@@ -58,6 +58,13 @@ Singleton {
             cmd: ["hyprlock"]
         },
         {
+            title: "Workspace Overview",
+            subtitle: "Visual workspaces & live window previews",
+            glyph: "󱂬",
+            badge: "CMD",
+            cmd: "overview:open"
+        },
+        {
             title: "Screenshot Area",
             subtitle: "Pick region, window, or screen inside NOVA notch",
             glyph: "󰹑",
@@ -331,6 +338,7 @@ Singleton {
             if (item.payload) ClipboardService.copyText(String(item.payload));
         } else if (item.kind === "cmd") {
             if (item.payload === "powersaver") PowerDisplayService.togglePowerSaver();
+            else if (item.payload === "overview:open") IslandState.openOverview();
             else if (typeof item.payload === "string" && item.payload.indexOf("capture:") === 0) {
                 const sub = item.payload.slice(8);
                 if (sub === "record") CaptureService.openPicker("record", "region");
