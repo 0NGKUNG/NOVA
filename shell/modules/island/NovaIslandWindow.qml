@@ -202,6 +202,14 @@ PanelWindow {
         refocusAfterGrabTimer.restart();
     }
 
+    function stepWallpaperStrip(delta) {
+        novaIsland.stepWallpaperStrip(delta);
+    }
+
+    function debugIslandState() {
+        return novaIsland.debugIslandState();
+    }
+
     onWantsKeyboardFocusChanged: {
         if (win.wantsKeyboardFocus) {
             win.pulseFocusForOpen();

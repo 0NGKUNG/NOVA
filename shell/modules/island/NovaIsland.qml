@@ -36,16 +36,20 @@ Rectangle {
     property int lastTabIndex: 0
     property var lastTabSize: ({})
     property bool isTabSwitching: false
+    property int _expandEpoch: 0
     property int _prewarmIdx: 0
     readonly property var _prewarmOrder: ["search", "system", "apps", "chat", "agents", "focus", "clip"]
-    readonly property var activeLoader: tabSlots.itemAt(activeTabIndex)
+    readonly property var activeLoader: (tabSlots.count > activeTabIndex && activeTabIndex >= 0) ? tabSlots.itemAt(activeTabIndex) : null
     readonly property int activeTabIndex: tabIndexFor(IslandState.activeTab)
-    readonly property var displayedLoader: tabSlots.itemAt(tabIndexFor(root.displayedTab))
+    readonly property var displayedLoader: {
+        const idx = tabIndexFor(root.displayedTab);
+        return (tabSlots.count > idx && idx >= 0) ? tabSlots.itemAt(idx) : null;
+    }
 
     // Staggered background pre-instantiation: warms all 7 tabs smoothly while closed so first expand has 0ms black wait
     Timer {
         id: prewarmTimer
-        interval: 450
+        interval: 150
         running: true
         repeat: false
         onTriggered: {
@@ -139,16 +143,44 @@ Rectangle {
         }
     }
 
-    function tryStartExpandReveal() {
+    function stepWallpaperStrip(delta) {
+        if (root.showingWallpaperPicker) {
+            wallpaperNotchStrip.stepBy(delta);
+        }
+    }
+
+    function debugIslandState() {
         const cur = root.activeLoader;
+        return {
+            open: !!root.expanded,
+            activeTab: String(IslandState.activeTab || ""),
+            displayedTab: String(root.displayedTab || ""),
+            pendingExpandReveal: !!root.pendingExpandReveal,
+            revealLeadElapsed: !!root.revealLeadElapsed,
+            expandedBodyOpacity: Number(expandedBody.opacity || 0),
+            expandedBodyVisible: !!expandedBody.visible,
+            activeLoaderNull: !cur,
+            activeLoaderStatus: cur ? Number(cur.status) : -1,
+            activeLoaderOpacity: cur ? Number(cur.opacity || 0) : -1,
+            activeLoaderVisible: cur ? !!cur.visible : false,
+            sizingLoaderNull: !root.sizingLoader,
+            tabSlotsCount: Number(tabSlots.count || 0),
+            prewarmIdx: Number(root._prewarmIdx || 0),
+            wallpaper: wallpaperNotchStrip.debugStripMetrics()
+        };
+    }
+
+    function tryStartExpandReveal() {
+        const cur = root.loaderForTab(IslandState.activeTab);
         if (root.expanded && root.pendingExpandReveal && root.revealLeadElapsed && cur && cur.status === Loader.Ready && cur.slotTab === IslandState.activeTab) {
             revealSafetyTimer.stop();
             root.pendingExpandReveal = false;
             root.displayedTab = IslandState.activeTab;
+            const epoch = root._expandEpoch;
             Qt.callLater(() => {
-                if (!root.expanded) return;
-                expandedEnterAnim.start();
-                root.handleSlotLoaded(root.activeLoader);
+                if (!root.expanded || root._expandEpoch !== epoch) return;
+                expandedEnterAnim.restart();
+                root.handleSlotLoaded(root.loaderForTab(IslandState.activeTab));
             });
         }
     }
@@ -168,15 +200,20 @@ Rectangle {
         repeat: false
         onTriggered: {
             if (!root.expanded || !root.pendingExpandReveal) return;
-            const cur = root.activeLoader;
+            const cur = root.loaderForTab(IslandState.activeTab);
             if (cur && !cur.active) cur.active = true;
             if (cur && cur.status !== Loader.Ready) {
                 console.warn("[NOVA] Expand reveal fallback — tab status:", IslandState.activeTab, cur.status);
             }
             root.pendingExpandReveal = false;
             root.displayedTab = IslandState.activeTab;
-            expandedEnterAnim.start();
-            Qt.callLater(() => { if (root.expanded) root.handleSlotLoaded(root.activeLoader); });
+            expandedEnterAnim.restart();
+            const epoch = root._expandEpoch;
+            Qt.callLater(() => {
+                if (root.expanded && root._expandEpoch === epoch) {
+                    root.handleSlotLoaded(root.loaderForTab(IslandState.activeTab));
+                }
+            });
         }
     }
 
@@ -288,7 +325,10 @@ Rectangle {
     readonly property int questionHeight: questionCard.cardHeight
     readonly property int toastWidth: Math.min(maxWidth, 400)
     readonly property string sizingTab: root.expanded ? IslandState.activeTab : root.displayedTab
-    readonly property var sizingLoader: tabSlots.itemAt(tabIndexFor(root.sizingTab))
+    readonly property var sizingLoader: {
+        const idx = tabIndexFor(root.sizingTab);
+        return (tabSlots.count > idx && idx >= 0) ? tabSlots.itemAt(idx) : null;
+    }
     readonly property bool sizingSlotReady: !!(sizingLoader && sizingLoader.status === Loader.Ready && sizingLoader.item !== null)
     readonly property int expandedWidth: Math.min(
         maxWidth,
@@ -633,6 +673,7 @@ Rectangle {
         NumberAnimation { id: expandedExitAnim; target: expandedBody; property: "opacity"; to: 0.0; duration: Math.round(80 * root.animSlowMo); easing.type: Easing.OutCubic }
 
         function startExpandContent() {
+            root._expandEpoch += 1;
             revealLeadTimer.stop();
             expandedExitAnim.stop(); expandedEnterAnim.stop();
             tabSwitchSizingTimer.stop();
@@ -650,7 +691,10 @@ Rectangle {
             revealSafetyTimer.restart();
             root.tryStartExpandReveal();
             if (targetLoader && targetLoader.status === Loader.Ready) {
-                Qt.callLater(() => { if (root.expanded) root.handleSlotLoaded(targetLoader); });
+                const epoch = root._expandEpoch;
+                Qt.callLater(() => {
+                    if (root.expanded && root._expandEpoch === epoch) root.handleSlotLoaded(targetLoader);
+                });
             }
         }
 
@@ -660,6 +704,7 @@ Rectangle {
                 if (root.expanded) {
                     expandedBody.startExpandContent();
                 } else {
+                    root._expandEpoch += 1;
                     revealLeadTimer.stop(); revealSafetyTimer.stop();
                     expandedEnterAnim.stop(); tabSwitchSizingTimer.stop();
                     root.pendingExpandReveal = false;
