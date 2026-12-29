@@ -1,5 +1,8 @@
 use super::storage::{get_chat_secrets_status, load_secrets_map, mask_api_key};
-use crate::fs_utils::{atomic_write_text, nova_data_dir};
+use crate::fs_utils::{
+    atomic_write_secret_text, atomic_write_text, migrate_legacy_file, nova_config_dir,
+    nova_data_dir,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -227,11 +230,17 @@ pub fn reset_gemini_usage(id: Option<&str>) -> Value {
 }
 
 fn gemini_pool_path() -> PathBuf {
-    nova_data_dir().join("gemini_pool.json")
+    let target = nova_config_dir().join("gemini_pool.json");
+    let legacy = nova_data_dir().join("gemini_pool.json");
+    migrate_legacy_file(&legacy, &target, true);
+    target
 }
 
 fn voice_config_path() -> PathBuf {
-    nova_data_dir().join("voice_config.json")
+    let target = nova_config_dir().join("voice.json");
+    let legacy = nova_data_dir().join("voice_config.json");
+    migrate_legacy_file(&legacy, &target, false);
+    target
 }
 
 fn normalize_tier(raw: &str) -> String {
@@ -286,7 +295,7 @@ pub fn load_gemini_pool() -> Vec<GeminiKeyEntry> {
 pub fn save_gemini_pool(entries: &[GeminiKeyEntry]) -> Result<(), String> {
     let serialized = serde_json::to_string_pretty(entries)
         .map_err(|e| format!("Failed serializing Gemini key pool: {e}"))?;
-    atomic_write_text(&gemini_pool_path(), &serialized)
+    atomic_write_secret_text(&gemini_pool_path(), &serialized)
 }
 
 fn gemini_pool_candidates_from(

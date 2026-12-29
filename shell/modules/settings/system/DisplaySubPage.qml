@@ -121,7 +121,7 @@ ColumnLayout {
         title: "Displays & Monitors"
         badgeText: PowerDisplayService.displays.length + (PowerDisplayService.displays.length === 1 ? " display" : " displays")
         badgeColor: Theme.textSecondary
-        subtitle: "Apply changes live via Hyprland. Saving writes to ~/.config/hypr/monitors.lua without touching hyprland.lua."
+        subtitle: "Apply changes live via Hyprland. Saving writes to ~/.config/hypr/" + PowerDisplayService.monitorsConfigName + " without touching " + PowerDisplayService.hyprConfigFileName + "."
 
         headerRight: [
             SettingsButton {

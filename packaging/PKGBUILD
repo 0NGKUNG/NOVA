@@ -20,6 +20,7 @@ makedepends=(
 optdepends=(
     'kitty: default terminal emulator'
     'cliphist: clipboard history backend'
+    'pipewire: audio server and capture'
     'wireplumber: PipeWire volume control'
     'brightnessctl: laptop backlight control'
     'networkmanager: Wi-Fi management'

@@ -25,16 +25,21 @@ import time
 from pathlib import Path
 
 def load_voice_config() -> dict:
+    xdg_config = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    cfg_base = Path(xdg_config) if xdg_config else (Path.home() / ".config")
     xdg_data = os.environ.get("XDG_DATA_HOME", "").strip()
-    base = Path(xdg_data) if xdg_data else (Path.home() / ".local" / "share")
-    cfg_path = base / "nova" / "voice_config.json"
-    try:
-        if cfg_path.is_file():
-            data = json.loads(cfg_path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-    except Exception:
-        pass
+    data_base = Path(xdg_data) if xdg_data else (Path.home() / ".local" / "share")
+    for cfg_path in (
+        cfg_base / "nova" / "voice.json",
+        data_base / "nova" / "voice_config.json",
+    ):
+        try:
+            if cfg_path.is_file():
+                data = json.loads(cfg_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            pass
     return {}
 
 

@@ -351,10 +351,12 @@ pub(super) fn find_target_window(
 }
 
 pub(super) fn run_hypr_dispatch(lua_expr: &str) -> Result<(), String> {
+    let mode = nova_platform::compositor::HyprConfigMode::detect();
+    let argv = nova_platform::compositor::hyprctl_dispatch_args(lua_expr, mode);
     let mut cmd = Command::new("hyprctl");
     super::apply_session_env(&mut cmd);
     let res = cmd
-        .args(["dispatch", lua_expr])
+        .args(&argv)
         .output()
         .map_err(|e| format!("Failed running hyprctl: {e}"))?;
     if res.status.success() {
@@ -365,7 +367,11 @@ pub(super) fn run_hypr_dispatch(lua_expr: &str) -> Result<(), String> {
             String::from_utf8_lossy(&res.stdout).trim(),
             String::from_utf8_lossy(&res.stderr).trim()
         );
-        eprintln!("[nova-live] hyprctl failed for '{lua_expr}': {detail}");
+        eprintln!(
+            "[nova-live] hyprctl failed for '{}' ({}): {detail}",
+            argv.join(" "),
+            mode.as_str()
+        );
         Err(if detail.is_empty() {
             "hyprctl dispatch failed.".to_string()
         } else {
@@ -973,13 +979,9 @@ pub(super) fn exec_hypr_tool(
                     .get("move_window")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                // This Hyprland setup uses Lua config mode, so `hyprctl dispatch` expects `hl.dsp.*(...)`.
                 let lua_expr = build_hypr_workspace_lua(&target, move_win);
-                let mut cmd = Command::new("hyprctl");
-                super::apply_session_env(&mut cmd);
-                let out = cmd.args(["dispatch", &lua_expr]).output();
-                match out {
-                    Ok(res) if res.status.success() => {
+                match run_hypr_dispatch(&lua_expr) {
+                    Ok(()) => {
                         let msg = if move_win {
                             format!("Moved window to workspace {target}")
                         } else {
@@ -990,26 +992,7 @@ pub(super) fn exec_hypr_tool(
                             msg,
                         )
                     }
-                    Ok(res) => {
-                        let detail = format!(
-                            "{}{}",
-                            String::from_utf8_lossy(&res.stdout).trim(),
-                            String::from_utf8_lossy(&res.stderr).trim()
-                        );
-                        eprintln!("[nova-live] hyprctl failed for '{lua_expr}': {detail}");
-                        err_outcome(
-                            if detail.is_empty() {
-                                "hyprctl dispatch failed.".to_string()
-                            } else {
-                                detail
-                            },
-                            "Workspace switch failed".to_string(),
-                        )
-                    }
-                    Err(e) => err_outcome(
-                        format!("Failed running hyprctl: {e}"),
-                        "Workspace switch failed".to_string(),
-                    ),
+                    Err(e) => err_outcome(e, "Workspace switch failed".to_string()),
                 }
             }
             Err(e) => err_outcome(e.clone(), e),

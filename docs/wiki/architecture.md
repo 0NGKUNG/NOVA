@@ -4,12 +4,21 @@ NOVA separates presentation (Quickshell QML/JS), orchestration & persistence (Ru
 
 ## Repository Layout
 
-- `crates/nova-daemon/` — Tokio + Axum headless daemon (`127.0.0.1:47920`), ACP agent orchestration, chat providers, Gemini Live voice, `monitor_store.rs`, `knowledge.rs`, and HTTP/WebSocket API.
+- `crates/nova-core/` — Shared models, filesystem/XDG helpers (`0600` secret writes, legacy migration), risk classification, wiki knowledge, and `monitor_store.rs`.
+- `crates/nova-platform/` — Host capability probing (`HostCapabilities`), binary resolution, and `CompositorAdapter` (`HyprlandAdapter` supporting both `hyprland.lua` and `hyprland.conf`).
+- `crates/nova-voice/` — Shared voice modes and audio I/O primitives.
+- `crates/nova-daemon/` — Tokio + Axum headless daemon (`127.0.0.1:47920`), ACP agent orchestration, chat providers, Gemini Live voice, and HTTP/WebSocket API (incl. `GET /api/system/capabilities`).
 - `crates/nova-hook/` — Lightweight hook binary invoked by coding agents (fails open so agents never block).
-- `shell/` — Quickshell configuration (`shell.qml`, `config/`, `components/`, `services/`, `modules/bar/`, `modules/island/`, `utils/`, `scripts/`).
+- `native/nova-sysmon/` — Hardened C system telemetry helper (NDJSON over stdin/stdout).
+- `shell/` — Quickshell configuration (`shell.qml`, `config/`, `components/`, `services/`, `modules/bar/`, `modules/island/`, `utils/`, `scripts/`, `assets/wakeword/`).
 - `docs/wiki/` — Structured self-knowledge wiki queried by `nova_knowledge` and `GET /api/knowledge`.
 - `tests/js/` — Dual-runtime pure-JS test suite shared by `qml6` (Qt 6 V4) and `node` (CI).
 - `systemd/` & `packaging/` — User systemd unit and Arch `PKGBUILD` recipe (`nova-shell`).
+
+## XDG Storage Split
+
+- **User config (`$XDG_CONFIG_HOME/nova/`, default `~/.config/nova/`):** `gemini_pool.json` (`0600`), `chat_secrets.json` (`0600`), and `voice.json`. Legacy files in `~/.local/share/nova/` are auto-migrated on first read without deleting originals.
+- **Runtime data (`$XDG_DATA_HOME/nova/`, default `~/.local/share/nova/`):** `ipc.token`, `gemini_usage.json`, chat threads, SQLite telemetry store, wake-word verifier/samples, and logs.
 
 ## Data & IPC Flow
 
