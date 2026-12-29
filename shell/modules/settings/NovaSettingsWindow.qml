@@ -245,8 +245,8 @@ FloatingWindow {
                         spacing: 10
 
                         Rectangle {
-                            width: 28
-                            height: 28
+                            Layout.preferredWidth: 28
+                            Layout.preferredHeight: 28
                             radius: 8
                             color: Theme.alpha(Theme.textPrimary, 0.09)
 
@@ -261,10 +261,12 @@ FloatingWindow {
 
                         ColumnLayout {
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 0
                             spacing: 1
 
                             Text {
-                                text: "NOVA Settings"
+                                Layout.fillWidth: true
+                                text: "Settings"
                                 color: Theme.textPrimary
                                 font.family: Theme.fontUI
                                 font.pixelSize: 14
@@ -273,16 +275,18 @@ FloatingWindow {
                             }
 
                             RowLayout {
+                                Layout.fillWidth: true
                                 spacing: 5
 
                                 Rectangle {
-                                    width: 6
-                                    height: 6
+                                    Layout.preferredWidth: 6
+                                    Layout.preferredHeight: 6
                                     radius: 3
                                     color: DaemonClient.connected ? Theme.green : Theme.yellow
                                 }
 
                                 Text {
+                                    Layout.fillWidth: true
                                     text: DaemonClient.connected ? "Daemon connected" : "Local mode"
                                     color: Theme.textFeedMuted
                                     font.family: Theme.fontUI
@@ -293,8 +297,8 @@ FloatingWindow {
                         }
 
                         Rectangle {
-                            width: 28
-                            height: 28
+                            Layout.preferredWidth: 28
+                            Layout.preferredHeight: 28
                             radius: 7
                             color: collapseMouse.containsMouse
                                 ? Theme.alpha(Theme.textPrimary, 0.10)
@@ -324,8 +328,8 @@ FloatingWindow {
                     Rectangle {
                         visible: win.sidebarCollapsed
                         Layout.alignment: Qt.AlignHCenter
-                        width: 36
-                        height: 36
+                        Layout.preferredWidth: 36
+                        Layout.preferredHeight: 36
                         radius: 8
                         color: expandMouse.containsMouse
                             ? Theme.alpha(Theme.textPrimary, 0.11)
@@ -354,8 +358,8 @@ FloatingWindow {
                     Rectangle {
                         visible: win.sidebarCollapsed
                         Layout.alignment: Qt.AlignHCenter
-                        width: 36
-                        height: 34
+                        Layout.preferredWidth: 36
+                        Layout.preferredHeight: 34
                         radius: 9
                         color: searchIconMouse.containsMouse
                             ? Theme.alpha(Theme.textPrimary, 0.11)
@@ -535,8 +539,8 @@ FloatingWindow {
                                 Layout.alignment: Qt.AlignHCenter
                                 Layout.topMargin: 8
                                 Layout.bottomMargin: 8
-                                width: 24
-                                height: 1
+                                Layout.preferredWidth: 24
+                                Layout.preferredHeight: 1
                                 color: Theme.hairline
                             }
 
@@ -576,8 +580,8 @@ FloatingWindow {
                         visible: win.sidebarCollapsed
                         Layout.alignment: Qt.AlignHCenter
                         Layout.bottomMargin: 4
-                        width: 6
-                        height: 6
+                        Layout.preferredWidth: 6
+                        Layout.preferredHeight: 6
                         radius: 3
                         color: DaemonClient.connected ? Theme.green : Theme.yellow
                     }
