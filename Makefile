@@ -57,6 +57,7 @@ test-qml:
 	@QT_QPA_PLATFORM=offscreen qml6 tests/qml/test_island_expand.qml
 	@QT_QPA_PLATFORM=offscreen qml6 tests/qml/test_wallpaper_strip.qml
 	@QT_QPA_PLATFORM=offscreen qml6 tests/qml/test_clip_sizing.qml
+	@QT_QPA_PLATFORM=offscreen qml6 tests/qml/test_lock_service.qml
 
 test-e2e:
 	@bash tests/e2e_live.sh

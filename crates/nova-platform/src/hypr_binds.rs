@@ -404,8 +404,8 @@ fn friendly_meta(expr: &str, key_label: &str, term: &str, fm: &str) -> (String, 
     if low.contains("playerctl play-pause") {
         return tup("Media", "Play / Pause", "Toggle media playback");
     }
-    if low.contains("hyprlock") {
-        return tup("System", "Lock Screen", "Run hyprlock");
+    if low.contains("island lock") || low.contains("hyprlock") {
+        return tup("System", "Lock Screen", "Lock session");
     }
     if low.contains("hyprshutdown") || low.contains("dsp.exit") {
         return tup("System", "Exit Hyprland", "Log out of session");
@@ -1196,5 +1196,13 @@ until x == 1
             .unwrap()
             .contains("bind = $mainMod SHIFT, Q, killactive"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recognizes_native_nova_lock_bind() {
+        let (cat, title, _) =
+            friendly_meta("qs -c nova ipc call island lock", "", "kitty", "nautilus");
+        assert_eq!(cat, "System");
+        assert_eq!(title, "Lock Screen");
     }
 }

@@ -231,7 +231,21 @@ if s1["cardCount"] > 1:
 print("Wallpaper strip E2E OK:", {"cards": s1["cardCount"], "openIdx": s1["selectedIndex"], "nextIdx": s2["selectedIndex"], "prevIdx": s3["selectedIndex"], "errOpen": s1["selectedCenterErrorPx"], "errNext": s2["selectedCenterErrorPx"], "errPrev": s3["selectedCenterErrorPx"]})
 PY
 
-echo "=== [E2E 6/6] Quickshell runtime log error check ==="
+echo "=== [E2E 6/6] Lock service readiness & Quickshell runtime log error check ==="
+LOCK_JSON="$(qs -c nova ipc call island debug_lock_state)"
+SEARCH_SNAP="$(qs -c nova ipc call island state search)"
+python3 - "$LOCK_JSON" "$SEARCH_SNAP" <<'PY'
+import json, sys
+lk = json.loads(sys.argv[1])
+sr = json.loads(sys.argv[2])
+assert lk.get("locked") is False, lk
+assert lk.get("authenticating") is False, lk
+assert len(str(lk.get("currentUser", ""))) > 0, lk
+assert "password" not in json.dumps(lk).lower(), f"password field leaked in debug_lock_state: {lk}"
+cmds = sr.get("content", {}).get("commands", [])
+assert "Lock Screen" in cmds, f"Lock Screen missing from Search commands: {cmds}"
+print("Lock service E2E OK:", lk)
+PY
 LOG_TEXT="$(qs log -c nova --tail 120 2>&1 || true)"
 BAD="$(printf '%s\n' "$LOG_TEXT" | grep -E 'TypeError|ReferenceError|Expand reveal fallback|Tab failed to load|Binding loop' || true)"
 if [ -n "$BAD" ]; then

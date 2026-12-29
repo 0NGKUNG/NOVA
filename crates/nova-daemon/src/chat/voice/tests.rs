@@ -823,6 +823,7 @@ fn computer_use_phase3_safety_builders_and_approval_gate() {
     ));
     assert!(is_blocked_window_target("pinentry-gtk", "Passphrase"));
     assert!(is_blocked_window_target("hyprlock", ""));
+    assert!(is_blocked_window_target("nova-lock", ""));
     assert!(is_blocked_window_target("Bitwarden", "Vault"));
     assert!(is_blocked_window_target("zen", "Unlock Keyring"));
     assert!(!is_blocked_window_target("zen", "GitHub - NOVA"));
