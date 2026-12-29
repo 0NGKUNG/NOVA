@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.6.0` (`2026-12-29`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.7.0` (`2026-12-29`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -64,4 +64,11 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.6.0` (`2026-12-29`)
 - **Precision Click (`cc7e931`)** — Added 2-stage zoom crop, click crosshair overlay, fine coordinate grid, and AT-SPI Set-of-Mark targeting for more reliable Wayland computer use.
 - **Multi-Key Gemini Failover & Live Voice Config (`85221fd`)** — Added multi-key Gemini API pool with automatic failover and live-reloaded `voice_config.json`.
 - **Standalone NOVA Settings (`c6f84e4`..`cbfd017`)** — Built a lazy-loaded, borderless, full-width dark-glass Settings window (`Ctrl+K` deep sub-page search, collapsible `236px ↔ 64px` sidebar with `Ctrl+B`, Windows 11 Hub → Breadcrumb drill-down + Related Settings, viewport-pinned draggable `SettingsScrollBar`) covering all 7 live pages: **API & Providers**, **Voice & Vision**, **System & Hardware** (Display with `~/.config/hypr/monitors.lua` persistence, Sound/PipeWire routing, Network, Bluetooth, Power), **Agents & Sessions** (provider-aware hub + Account/Models/Extensions/Sessions), **Memory & Privacy**, **Shortcuts** (searchable live `hyprland.lua` binds), and **Diagnostics** (RAM/PID/PipeWire xruns/logs/report export), backed by `SettingsPageShell`, `SettingsRegistry.js`, `SettingsDiagService`, and lazy sub-pages.
+
+## `v0.7.0` — 2-Brain Vision Grounding, Editable Shortcuts & Live Voice Stability (`Dec 29, 2026`)
+
+- **2-Brain Vision Grounding (`4efccb5`, `2fa0fa1`)** — Offloaded UI locating & screen understanding to a fast dedicated vision grounder (`gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → `gemini-helium` fallback, ready-only key pool selection, smart auto-zoom only for tiny/low-confidence targets), semantic `computer_use(target=...)` clicks, structured `see_screen(question=...)` analysis, Smart Click Confirm (`Always Confirm Clicks` toggle in Voice & Vision), content-area default scrolling, and post-click P6 PPM screen-change verification.
+- **Editable Hyprland Shortcuts (`5fde801`)** — Added `nova-hypr-binds.py` and turned NOVA Settings → Shortcuts into a live keybind manager with modifier toggles, live Capture key recorder, conflict detection, custom shortcut add/delete, `luac -p` syntax validation, `.nova.bak` backups, and instant `hyprctl reload` (fixing stray `SUPER"` quotes).
+- **Real Gemini Quota & Cap Probing (`45fa9dc`)** — Upgraded API & Providers `Test` (plus `Test All`) to run a real 1-token `POST /v1beta/interactions` quota/spending-cap probe with persistent `Ready` / `Cooldown` / `Error` status.
+- **Live Voice Stability, Barge-In & UX Fixes (`f202e18`, `2fa0fa1`)** — Enabled full-duplex barge-in for PipeWire `monitor.mode = true` (`nova_voice_clean`), tuned default barge-in against fan noise (`0.056` RMS / `5` frames / `380 ms` onset guard), added `60 ms` `pw-play` latency buffer, enforced strict single-session ownership (`kill_on_drop`, `abort_handle`, `sessionId` visualizer filtering), moved Live tool execution off the `tokio::select!` loop, added Wi-Fi-off confirmation and empty-workspace `move_workspace` guards, fixed multi-browser visible-workspace routing, and filtered `FocusTab` to today's schedule/todos only.
 - **Live Session Fixes (`0cc606d`)** — Queued `brightSetProc` to stop brightness UI desync + auto-inhibit `hypridle` during Live Voice; fixed Chat feed bottom scrolling via `positionViewAtEnd()`; guarded Zen-only tab listing/history/bookmarks on Chromium and added atomic `close_tab(tab_index)`; added `close_window` `address` and `all=true`; forced Thai/Unicode `type_text` through `wl-copy` paste and clamped scroll deltas; added `count` (1–10) for multi-track `media_action` skips.
