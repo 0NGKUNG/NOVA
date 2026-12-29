@@ -508,6 +508,7 @@ Rectangle {
         width: parent.width
         expanded: root.expanded
         keepContentAlive: root.keepContentAlive
+        captureCollapsing: root._captureCollapsing
         animSlowMo: root.animSlowMo
         foldedHeight: root.foldedHeight
         transientHeight: root.transientHeight

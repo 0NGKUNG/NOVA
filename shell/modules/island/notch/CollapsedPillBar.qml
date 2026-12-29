@@ -13,6 +13,9 @@ Item {
 
     property bool expanded: false
     property bool keepContentAlive: false
+    property bool captureCollapsing: false
+    readonly property bool tuckFast: bar.expanded || CaptureService.phase === "picking" || CaptureService.phase === "preview"
+    readonly property bool delayReturn: bar.keepContentAlive || bar.captureCollapsing
     property real animSlowMo: 1.0
     property int foldedHeight: 26
     property int transientHeight: 26
@@ -90,11 +93,17 @@ Item {
             function onShowingIdleChanged() {
                 clockFadeInDelayed.stop(); clockFadeInFast.stop(); clockFadeOut.stop(); clockTuckOut.stop();
                 if (bar.showingIdle) {
-                    if (bar.keepContentAlive) clockFadeInDelayed.start();
+                    if (bar.delayReturn) clockFadeInDelayed.start();
                     else clockFadeInFast.start();
                 } else {
-                    if (bar.expanded) clockTuckOut.start();
+                    if (bar.tuckFast) clockTuckOut.start();
                     else clockFadeOut.start();
+                }
+            }
+            function onTuckFastChanged() {
+                if (bar.tuckFast && !bar.showingIdle && clockRow.opacity > 0.01) {
+                    clockFadeInDelayed.stop(); clockFadeInFast.stop(); clockFadeOut.stop();
+                    clockTuckOut.start();
                 }
             }
         }
@@ -115,7 +124,7 @@ Item {
             width: clockRow.targetContentW
 
             Behavior on width {
-                enabled: clockRow.opacity > 0.01 && !bar.expanded && !bar.keepContentAlive
+                enabled: clockRow.opacity > 0.01 && !bar.tuckFast && !bar.delayReturn
                 NumberAnimation { duration: 190; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.20, 0.92, 0.26, 1.0, 1.0, 1.0] }
             }
 
@@ -358,11 +367,17 @@ Item {
             function onShowingVisualizerChanged() {
                 vizFadeInDelayed.stop(); vizFadeInFast.stop(); vizFadeOut.stop(); vizTuckOut.stop();
                 if (bar.showingVisualizer) {
-                    if (bar.keepContentAlive) vizFadeInDelayed.start();
+                    if (bar.delayReturn) vizFadeInDelayed.start();
                     else vizFadeInFast.start();
                 } else {
-                    if (bar.expanded) vizTuckOut.start();
+                    if (bar.tuckFast) vizTuckOut.start();
                     else vizFadeOut.start();
+                }
+            }
+            function onTuckFastChanged() {
+                if (bar.tuckFast && !bar.showingVisualizer && vizWrap.opacity > 0.01) {
+                    vizFadeInDelayed.stop(); vizFadeInFast.stop(); vizFadeOut.stop();
+                    vizTuckOut.start();
                 }
             }
         }
@@ -585,11 +600,11 @@ Item {
             function onShowingWorkspaceChanged() {
                 wsFadeIn.stop(); wsFadeOut.stop(); wsTuckOut.stop();
                 if (bar.showingWorkspace) wsFadeIn.start();
-                else if (bar.expanded) wsTuckOut.start();
+                else if (bar.tuckFast) wsTuckOut.start();
                 else wsFadeOut.start();
             }
-            function onExpandedChanged() {
-                if (bar.expanded && wsMorphWrap.opacity > 0.01) {
+            function onTuckFastChanged() {
+                if (bar.tuckFast && wsMorphWrap.opacity > 0.01) {
                     wsFadeIn.stop(); wsFadeOut.stop(); wsTuckOut.start();
                 }
             }
@@ -620,7 +635,7 @@ Item {
         visible: opacity > 0.01
 
         Behavior on opacity {
-            NumberAnimation { duration: bar.expanded ? Math.round(45 * bar.animSlowMo) : 220; easing.type: bar.expanded ? Easing.OutQuad : Easing.InOutSine }
+            NumberAnimation { duration: bar.tuckFast ? Math.round(45 * bar.animSlowMo) : 220; easing.type: bar.tuckFast ? Easing.OutQuad : Easing.InOutSine }
         }
 
         readonly property int pct: AudioService.audioMuted ? 0 : AudioService.volumePercent
@@ -670,7 +685,7 @@ Item {
         visible: opacity > 0.01
 
         Behavior on opacity {
-            NumberAnimation { duration: bar.expanded ? Math.round(45 * bar.animSlowMo) : 220; easing.type: bar.expanded ? Easing.OutQuad : Easing.InOutSine }
+            NumberAnimation { duration: bar.tuckFast ? Math.round(45 * bar.animSlowMo) : 220; easing.type: bar.tuckFast ? Easing.OutQuad : Easing.InOutSine }
         }
 
         Text {
@@ -718,7 +733,7 @@ Item {
         readonly property bool isThai: DesktopService.keyboardLayout === "TH"
 
         Behavior on opacity {
-            NumberAnimation { duration: bar.expanded ? Math.round(45 * bar.animSlowMo) : 220; easing.type: bar.expanded ? Easing.OutQuad : Easing.InOutSine }
+            NumberAnimation { duration: bar.tuckFast ? Math.round(45 * bar.animSlowMo) : 220; easing.type: bar.tuckFast ? Easing.OutQuad : Easing.InOutSine }
         }
 
         Row {
