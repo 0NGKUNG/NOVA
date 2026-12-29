@@ -426,6 +426,12 @@ pub fn classify_computer_use_risk_smart(
                     true,
                     "Confirm potentially destructive click".to_string(),
                 )
+            } else if target_label.is_none() {
+                (
+                    "medium",
+                    true,
+                    "Confirm unlabeled coordinate click".to_string(),
+                )
             } else {
                 ("low", false, "Safe UI click".to_string())
             }

@@ -80,24 +80,33 @@ SettingsPageShell {
 
     function testKey(id) {
         const next = Object.assign({}, page.testResults);
-        next[id] = { testing: true, ok: false, text: "Testing…" };
+        next[id] = { testing: true, ok: false, quotaStatus: "", text: "Testing quota…" };
         page.testResults = next;
         DaemonClient.apiRequest("POST", "/api/settings/gemini-pool", { action: "test", id: id }, res => {
             if (!page) return;
             const upd = Object.assign({}, page.testResults);
             if (res && res.ok) {
-                upd[id] = { testing: false, ok: true, text: "✓ " + (res.latencyMs || 0) + " ms" };
+                upd[id] = { testing: false, ok: true, quotaStatus: "ready", text: "✓ Quota OK · " + (res.latencyMs || 0) + " ms" };
             } else {
-                upd[id] = { testing: false, ok: false, text: "✗ " + ((res && res.error) ? String(res.error).slice(0, 42) : "Failed") };
-                page.refreshPool();
+                const qs = (res && res.quotaStatus) ? String(res.quotaStatus) : "error";
+                upd[id] = { testing: false, ok: false, quotaStatus: qs, text: "✗ " + ((res && res.error) ? String(res.error).slice(0, 68) : "Failed") };
             }
             page.testResults = upd;
+            page.refreshPool();
         }, err => {
             if (!page) return;
             const upd = Object.assign({}, page.testResults);
-            upd[id] = { testing: false, ok: false, text: "✗ " + String(err || "Error").slice(0, 42) };
+            upd[id] = { testing: false, ok: false, quotaStatus: "error", text: "✗ " + String(err || "Error").slice(0, 68) };
             page.testResults = upd;
         });
+    }
+
+    function testAllKeys() {
+        const list = page.poolKeys;
+        for (let i = 0; i < list.length; i++) {
+            const k = list[i];
+            if (k && k.enabled && k.id) page.testKey(k.id);
+        }
     }
 
     function saveOtherSecret(providerId, secretVal) {
@@ -129,6 +138,13 @@ SettingsPageShell {
             subtitle: "Tried in priority order across Live Voice, Chat, Memory & Transcribe. Keys hitting 429 quota cool down automatically for 15 min."
 
             headerRight: [
+                SettingsButton {
+                    text: "Test All"
+                    variant: "subtle"
+                    compact: true
+                    visible: page.poolKeys.length > 0
+                    onClicked: page.testAllKeys()
+                },
                 SettingsButton {
                     text: "Reset cooldowns"
                     variant: "ghost"
@@ -275,6 +291,7 @@ SettingsPageShell {
                                 // Status dot + label
                                 RowLayout {
                                     spacing: 5
+                                    readonly property bool hasErr: String(keyRow.modelData.quotaStatus || "") === "error"
 
                                     Rectangle {
                                         width: 6
@@ -282,16 +299,18 @@ SettingsPageShell {
                                         radius: 3
                                         color: !keyRow.modelData.enabled
                                             ? Theme.textFeedMuted
-                                            : (keyRow.cooled ? Theme.peach : Theme.green)
+                                            : (keyRow.cooled ? Theme.peach : (parent.hasErr ? Theme.red : Theme.green))
                                     }
 
                                     Text {
                                         text: !keyRow.modelData.enabled
                                             ? "Disabled"
-                                            : (keyRow.cooled ? page.fmtCooldown(keyRow.modelData.cooldownRemainingSec) : "Ready")
+                                            : (keyRow.cooled
+                                                ? page.fmtCooldown(keyRow.modelData.cooldownRemainingSec)
+                                                : (parent.hasErr ? "Error" : "Ready"))
                                         color: !keyRow.modelData.enabled
                                             ? Theme.textFeedMuted
-                                            : (keyRow.cooled ? Theme.peach : Theme.green)
+                                            : (keyRow.cooled ? Theme.peach : (parent.hasErr ? Theme.red : Theme.green))
                                         font.family: Theme.fontUI
                                         font.pixelSize: 11
                                         font.weight: Font.Medium
@@ -313,11 +332,18 @@ SettingsPageShell {
                                 }
 
                                 Text {
-                                    visible: keyRow.tr !== null
-                                    text: keyRow.tr ? keyRow.tr.text : ""
-                                    color: (keyRow.tr && keyRow.tr.ok)
-                                        ? Theme.green
-                                        : ((keyRow.tr && keyRow.tr.testing) ? Theme.textSubtle : Theme.red)
+                                    visible: keyRow.tr !== null || String(keyRow.modelData.lastError || "").length > 0
+                                    Layout.fillWidth: true
+                                    text: keyRow.tr !== null
+                                        ? keyRow.tr.text
+                                        : ("✗ " + String(keyRow.modelData.lastError || "").slice(0, 80))
+                                    color: keyRow.tr !== null
+                                        ? ((keyRow.tr && keyRow.tr.ok)
+                                            ? Theme.green
+                                            : ((keyRow.tr && keyRow.tr.testing)
+                                                ? Theme.textSubtle
+                                                : ((keyRow.tr && keyRow.tr.quotaStatus === "cooldown") ? Theme.peach : Theme.red)))
+                                        : (keyRow.cooled ? Theme.peach : Theme.red)
                                     font.family: Theme.fontMono
                                     font.pixelSize: 11
                                     font.weight: Font.Medium

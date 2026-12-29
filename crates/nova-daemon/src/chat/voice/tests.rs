@@ -447,7 +447,7 @@ fn parses_wav_duration_including_extra_chunks_and_validates_ids() {
     );
     assert_eq!(
         live_setup["generationConfig"]["thinkingConfig"]["thinkingLevel"],
-        "LOW"
+        "MINIMAL"
     );
     let decls = live_setup["tools"][0]["functionDeclarations"]
         .as_array()

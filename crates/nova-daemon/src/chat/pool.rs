@@ -157,6 +157,41 @@ pub fn mark_gemini_key_quota_hit(api_key: &str, err: &str) {
     }
 }
 
+pub fn mark_gemini_key_error(api_key: &str, err: &str) {
+    let trimmed = api_key.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let entries = load_gemini_pool();
+    let Some(entry) = entries.iter().find(|e| e.key.trim() == trimmed) else {
+        return;
+    };
+    let short_err: String = err.trim().chars().take(160).collect();
+    if let Ok(mut g) = cooldown_store().lock() {
+        let st = g.entry(entry.id.clone()).or_default();
+        st.cooldown_until = None;
+        st.last_error = Some(short_err);
+    }
+}
+
+pub fn clear_gemini_key_state(api_key: &str) {
+    let trimmed = api_key.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let entries = load_gemini_pool();
+    let Some(entry) = entries.iter().find(|e| e.key.trim() == trimmed) else {
+        return;
+    };
+    let epoch_ms = chrono::Utc::now().timestamp_millis();
+    if let Ok(mut g) = cooldown_store().lock() {
+        let st = g.entry(entry.id.clone()).or_default();
+        st.cooldown_until = None;
+        st.last_error = None;
+        st.last_used_epoch_ms = Some(epoch_ms);
+    }
+}
+
 pub fn mark_gemini_key_used(api_key: &str) {
     let trimmed = api_key.trim();
     if trimmed.is_empty() {
@@ -203,6 +238,16 @@ pub fn get_gemini_pool_status_json() -> Value {
                 .filter(|u| *u > now)
                 .map(|u| u.duration_since(now).as_secs())
                 .unwrap_or(0);
+            let last_err = st.and_then(|s| s.last_error.clone());
+            let quota_status = if !e.enabled {
+                "disabled"
+            } else if rem_sec > 0 {
+                "cooldown"
+            } else if last_err.is_some() {
+                "error"
+            } else {
+                "ready"
+            };
             json!({
                 "id": e.id,
                 "label": e.label,
@@ -210,7 +255,8 @@ pub fn get_gemini_pool_status_json() -> Value {
                 "enabled": e.enabled,
                 "masked": mask_api_key(&e.key),
                 "cooldownRemainingSec": rem_sec,
-                "lastError": st.and_then(|s| s.last_error.clone()),
+                "quotaStatus": quota_status,
+                "lastError": last_err,
                 "lastUsedMs": st.and_then(|s| s.last_used_epoch_ms),
             })
         })
@@ -308,14 +354,24 @@ pub async fn test_gemini_pool_key(id: &str) -> Result<Value, String> {
     let Some(entry) = entries.iter().find(|e| e.id == id) else {
         return Err(format!("Gemini key '{id}' not found."));
     };
+    const PROBE_MODEL: &str = "gemini-3.5-flash-lite";
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(12))
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))?;
     let started = Instant::now();
+    let body = json!({
+        "model": PROBE_MODEL,
+        "store": false,
+        "input": "ping",
+        "generation_config": {
+            "max_output_tokens": 1
+        }
+    });
     let resp = client
-        .get("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1")
+        .post("https://generativelanguage.googleapis.com/v1beta/interactions")
         .header("x-goog-api-key", entry.key.trim())
+        .json(&body)
         .send()
         .await;
     let latency_ms = started.elapsed().as_millis() as u64;
@@ -323,35 +379,51 @@ pub async fn test_gemini_pool_key(id: &str) -> Result<Value, String> {
         Ok(r) => {
             let status = r.status().as_u16();
             if r.status().is_success() {
-                mark_gemini_key_used(&entry.key);
+                clear_gemini_key_state(&entry.key);
                 Ok(json!({
                     "ok": true,
                     "id": id,
                     "status": status,
                     "latencyMs": latency_ms,
+                    "quotaStatus": "ready",
+                    "model": PROBE_MODEL,
                 }))
             } else {
-                let body = r.text().await.unwrap_or_default();
-                let msg = super::sse::extract_api_error_message("Gemini", status, &body);
-                if status == 429 {
+                let err_body = r.text().await.unwrap_or_default();
+                let msg = super::sse::extract_api_error_message("Gemini", status, &err_body);
+                let low = msg.to_ascii_lowercase();
+                let is_quota_or_cap = status == 429
+                    || crate::chat::voice::gemini_audio::is_gemini_quota_error(&msg)
+                    || ["spending", "billing", "cap", "exhausted", "limit"]
+                        .iter()
+                        .any(|kw| low.contains(kw));
+                if is_quota_or_cap {
                     mark_gemini_key_quota_hit(&entry.key, &msg);
+                } else {
+                    mark_gemini_key_error(&entry.key, &msg);
                 }
                 Ok(json!({
                     "ok": false,
                     "id": id,
                     "status": status,
                     "latencyMs": latency_ms,
+                    "quotaStatus": if is_quota_or_cap { "cooldown" } else { "error" },
                     "error": msg,
                 }))
             }
         }
-        Err(e) => Ok(json!({
-            "ok": false,
-            "id": id,
-            "status": 0,
-            "latencyMs": latency_ms,
-            "error": format!("Request failed: {e}"),
-        })),
+        Err(e) => {
+            let msg = format!("Request failed: {e}");
+            mark_gemini_key_error(&entry.key, &msg);
+            Ok(json!({
+                "ok": false,
+                "id": id,
+                "status": 0,
+                "latencyMs": latency_ms,
+                "quotaStatus": "error",
+                "error": msg,
+            }))
+        }
     }
 }
 
