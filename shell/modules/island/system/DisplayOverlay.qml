@@ -110,6 +110,55 @@ Item {
             }
         }
 
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 32
+            radius: 9
+            color: wpBtnMouse.containsMouse ? Theme.glassPillHover : Theme.alpha(Theme.textPrimary, 0.07)
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                spacing: 10
+
+                Text {
+                    Layout.minimumWidth: 18
+                    Layout.preferredWidth: 18
+                    Layout.maximumWidth: 18
+                    horizontalAlignment: Text.AlignHCenter
+                    text: "󰸉"
+                    color: Theme.accent
+                    font.family: Theme.fontIcon
+                    font.pixelSize: 14
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "Wallpaper & Palette"
+                    color: Theme.textPrimary
+                    font.family: Theme.fontUI
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
+                }
+
+                Text {
+                    text: Icons.chevronRight
+                    color: Theme.textMuted
+                    font.family: Theme.fontUI
+                    font.pixelSize: 13
+                }
+            }
+
+            MouseArea {
+                id: wpBtnMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: WallpaperService.openPicker()
+            }
+        }
+
         Item { Layout.fillHeight: true }
     }
 }

@@ -10,6 +10,7 @@ Singleton {
     // Surfaces (paired with Hyprland layer blur + ignore_alpha = 0.2, zero borders)
     readonly property color glassBar:        "#b3181825" // Mocha Mantle rgba(24, 24, 37, 0.70)
     readonly property color glassPanel:      "#f50b0b12" // Unified NOVA Island — dark Crust rgba(11, 11, 18, 0.96)
+    readonly property color wallpaperBlack:  "#000000"   // Pure black desktop wallpaper mode
     readonly property color islandPill:      "#24ffffff" // rgba(255, 255, 255, 0.14)
     readonly property color islandPillHover: "#36ffffff" // rgba(255, 255, 255, 0.21)
     readonly property color surfaceCard:     "#14ffffff" // rgba(255, 255, 255, 0.08)

@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
-import "../../config"
-import "../../services"
+import "../../../config"
+import "../../../services"
 import ".."
 
 // Appearance & Wallpaper sub-page inside System & Hardware settings.
@@ -26,11 +26,11 @@ ColumnLayout {
             Layout.preferredHeight: 170
             radius: Theme.radiusLg
             clip: true
-            color: Theme.surfaceRecessed
+            color: WallpaperService.solidBlack ? Theme.wallpaperBlack : Theme.surfaceRecessed
 
             Image {
                 anchors.fill: parent
-                visible: WallpaperService.wallpaperUrl.length > 0
+                visible: !WallpaperService.solidBlack && WallpaperService.wallpaperUrl.length > 0
                 source: WallpaperService.wallpaperUrl
                 sourceSize: Qt.size(960, 480)
                 fillMode: WallpaperService.fitMode === "contain"
@@ -42,8 +42,8 @@ ColumnLayout {
 
             Text {
                 anchors.centerIn: parent
-                visible: WallpaperService.wallpaperUrl.length === 0
-                text: "No wallpaper selected"
+                visible: WallpaperService.solidBlack || WallpaperService.wallpaperUrl.length === 0
+                text: WallpaperService.solidBlack ? "Solid Black" : "No wallpaper selected"
                 color: Theme.textMuted
                 font.family: Theme.fontUI
                 font.pixelSize: 12
@@ -65,6 +65,7 @@ ColumnLayout {
                     Text {
                         Layout.fillWidth: true
                         text: {
+                            if (WallpaperService.solidBlack) return "Solid Black";
                             const p = WallpaperService.wallpaperPath;
                             if (!p) return "None";
                             const idx = p.lastIndexOf("/");
@@ -74,6 +75,13 @@ ColumnLayout {
                         font.family: Theme.fontUI
                         font.pixelSize: 12
                         elide: Text.ElideRight
+                    }
+
+                    SettingsButton {
+                        text: WallpaperService.importing ? "Importing…" : "Import"
+                        compact: true
+                        enabled: !WallpaperService.importing
+                        onClicked: WallpaperService.importFromDialog()
                     }
 
                     SettingsButton {

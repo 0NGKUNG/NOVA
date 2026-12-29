@@ -46,7 +46,7 @@ ShellRoot {
 
     // 0. Native WlrLayer.Background Wallpaper Renderer (0 external wallpaper daemons)
     Variants {
-        model: WallpaperService.wallpaperUrl.length > 0 ? Quickshell.screens : []
+        model: (WallpaperService.effectiveUrl.length > 0 || WallpaperService.effectiveSolidBlack) ? Quickshell.screens : []
 
         WallpaperLayer {
             required property var modelData

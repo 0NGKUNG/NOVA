@@ -118,6 +118,8 @@ fn default_accent_preset() -> String {
 pub struct WallpaperPrefs {
     #[serde(default)]
     pub path: String,
+    #[serde(default)]
+    pub solid_black: bool,
     #[serde(default = "default_wallpaper_fit")]
     pub fit_mode: String,
     #[serde(default = "default_accent_mode")]
@@ -136,6 +138,7 @@ impl Default for WallpaperPrefs {
     fn default() -> Self {
         Self {
             path: String::new(),
+            solid_black: false,
             fit_mode: default_wallpaper_fit(),
             accent_mode: default_accent_mode(),
             accent_preset: default_accent_preset(),
@@ -224,7 +227,7 @@ impl AppCore {
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
 
-        if persisted.wallpaper.path.trim().is_empty() {
+        if !persisted.wallpaper.solid_black && persisted.wallpaper.path.trim().is_empty() {
             if let Some(seed) = nova_platform::wallpaper::detect_initial_wallpaper_path() {
                 persisted.wallpaper.path = seed;
             }
@@ -1518,13 +1521,15 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
     fn persisted_store_defaults_and_roundtrips_wallpaper_prefs() {
         use super::{PersistedStore, WallpaperPrefs};
         let legacy: PersistedStore = serde_json::from_str("{}").expect("legacy store parses");
+        assert!(!legacy.wallpaper.solid_black);
         assert_eq!(legacy.wallpaper.fit_mode, "cover");
         assert_eq!(legacy.wallpaper.accent_mode, "preset");
         assert_eq!(legacy.wallpaper.accent_preset, "blue");
 
         let mut store = legacy;
         store.wallpaper = WallpaperPrefs {
-            path: "/tmp/wall.png".to_string(),
+            path: String::new(),
+            solid_black: true,
             fit_mode: "contain".to_string(),
             accent_mode: "auto".to_string(),
             accent_preset: "mauve".to_string(),
@@ -1533,6 +1538,7 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
             folders: Vec::new(),
         };
         let raw = serde_json::to_string(&store).expect("serialize store");
+        assert!(raw.contains("\"solidBlack\":true"));
         let parsed: PersistedStore = serde_json::from_str(&raw).expect("roundtrip store");
         assert_eq!(parsed.wallpaper, store.wallpaper);
     }

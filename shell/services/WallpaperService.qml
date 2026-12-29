@@ -10,7 +10,17 @@ Singleton {
     id: root
 
     property string wallpaperPath: ""
-    readonly property string wallpaperUrl: wallpaperPath.length > 0 ? ("file://" + wallpaperPath) : ""
+    property bool solidBlack: false
+    readonly property string wallpaperUrl: (!solidBlack && wallpaperPath.length > 0) ? ("file://" + wallpaperPath) : ""
+
+    // Transient live-preview state used by the horizontal wallpaper carousel
+    property bool previewActive: false
+    property string previewPath: ""
+    property bool previewSolidBlack: false
+    readonly property bool effectiveSolidBlack: previewActive ? previewSolidBlack : solidBlack
+    readonly property string effectivePath: previewActive ? (previewSolidBlack ? "" : previewPath) : (solidBlack ? "" : wallpaperPath)
+    readonly property string effectiveUrl: effectivePath.length > 0 ? ("file://" + effectivePath) : ""
+
     property string fitMode: "cover"          // "cover" | "contain" | "fill"
     property string accentMode: "preset"      // "preset" | "auto"
     property string accentPreset: "blue"
@@ -18,6 +28,7 @@ Singleton {
     property var swatches: []
     property var items: []
     property bool loading: false
+    property bool importing: false
     property bool pickerOpen: false
 
     Component.onCompleted: {
@@ -42,6 +53,7 @@ Singleton {
 
     function _applyState(st) {
         if (!st || typeof st !== "object") return;
+        if (st.solidBlack !== undefined) root.solidBlack = !!st.solidBlack;
         if (st.path !== undefined) root.wallpaperPath = String(st.path || "");
         if (st.fitMode) root.fitMode = String(st.fitMode);
         if (st.accentMode) root.accentMode = String(st.accentMode);
@@ -79,13 +91,69 @@ Singleton {
         });
     }
 
+    function setPreviewWallpaper(path) {
+        const p = String(path || "").trim();
+        if (!p) return;
+        root.previewSolidBlack = false;
+        root.previewPath = p;
+        root.previewActive = true;
+    }
+
+    function setPreviewSolidBlack() {
+        root.previewSolidBlack = true;
+        root.previewPath = "";
+        root.previewActive = true;
+    }
+
+    function clearPreview() {
+        root.previewActive = false;
+        root.previewPath = "";
+        root.previewSolidBlack = false;
+    }
+
     function setWallpaper(path) {
         if (!DaemonClient.tokenReady) return;
         const p = String(path || "").trim();
         if (!p) return;
-        DaemonClient.apiRequest("POST", "/api/system/wallpaper/set", { path: p }, res => {
+        root.solidBlack = false;
+        root.wallpaperPath = p;
+        root.clearPreview();
+        DaemonClient.apiRequest("POST", "/api/system/wallpaper/set", {
+            path: p,
+            solidBlack: false
+        }, res => {
             if (res && res.ok) root._applyState(res.state);
         }, null);
+    }
+
+    function setSolidBlack() {
+        if (!DaemonClient.tokenReady) return;
+        root.solidBlack = true;
+        root.wallpaperPath = "";
+        root.clearPreview();
+        DaemonClient.apiRequest("POST", "/api/system/wallpaper/set", {
+            solidBlack: true
+        }, res => {
+            if (res && res.ok) root._applyState(res.state);
+        }, null);
+    }
+
+    function importFromDialog() {
+        if (!DaemonClient.tokenReady || root.importing) return;
+        root.importing = true;
+        // Release overlay focus grab before opening the native XDG Desktop Portal dialog.
+        root.pickerOpen = false;
+        DaemonClient.apiRequest("POST", "/api/system/wallpaper/import", {}, res => {
+            root.importing = false;
+            root.clearPreview();
+            if (res && res.ok) {
+                if (res.state) root._applyState(res.state);
+                if (Array.isArray(res.items)) root.items = res.items;
+            }
+        }, _err => {
+            root.importing = false;
+            root.clearPreview();
+        }, false, 180000);
     }
 
     function setFitMode(mode) {
@@ -124,16 +192,23 @@ Singleton {
     function openPicker() {
         IslandState.close();
         IslandState.closeOverview();
+        root.clearPreview();
         root.refresh();
         root.pickerOpen = true;
     }
 
+    function cancelPicker() {
+        root.clearPreview();
+        root.pickerOpen = false;
+    }
+
     function closePicker() {
+        root.clearPreview();
         root.pickerOpen = false;
     }
 
     function togglePicker() {
-        if (root.pickerOpen) root.closePicker();
+        if (root.pickerOpen) root.cancelPicker();
         else root.openPicker();
     }
 }
