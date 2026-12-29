@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.4.1` (`2026-12-28`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.5.1` (`2026-12-29`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -49,3 +49,13 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.4.1` (`2026-12-28`)
 - **`bb816b7`** — Trigger background `SAMPLE` snapshots only on real spikes (fewer idle wakeups).
 - **`5e69b48`** — Use tabular digits (`tnum`) in Monitor sparkline cards and process table rows.
 - **`dbb336a`** — Hide idle `kitten` helper children under expanded apps when unfiltered.
+
+## `v0.5.0` — Offline Wake Word & Stability Fixes (`Dec 29, 2026`)
+
+- **Wake Word (`d4300dd`..`18e5bdb`)** — Added offline `nova-wakeword.py` listener (`pw-record --raw` + openWakeWord, `hey_jarvis` fallback, custom `hey_nova.onnx` ready, threshold `0.40`, `--debug` flag) and wired the **Wake Word** toggle into System slot #5 (replacing Auto Rotate) with `FileView` state persistence.
+- **Voice & Stability (`1f81e9e`..`ac4793d`)** — Tuned Live Voice barge-in (`0.048` RMS / `4` frames) against fan noise, fixed Calendar "Now" focus settling near midnight (`1d55703`), removed the fake Intel `xe` GPU `41%` clock-ratio fallback on `QUICK` ticks (`a866243`), and dropped `expandedBody` layer FBO rebuilds on fade (`1f81e9e`).
+
+## `v0.5.1` — Universal Browser & Live Session Fixes (`Dec 29, 2026`)
+
+- **Universal Browser Control (`1bb6610`)** — Auto-detects active browser across Zen, Chromium, Brave, Chrome, Firefox, Vivaldi, Edge, Opera, and LibreWolf; uses engine-aware tab switching (`CTRL+1..9` Chromium-family, `ALT+1..9` Zen/Firefox) and adds `address_bar`, `back`, `forward`, `find`, and `new_window`.
+- **Live Session Fixes (`0cc606d`)** — Queued `brightSetProc` to stop brightness UI desync + auto-inhibit `hypridle` during Live Voice; fixed Chat feed bottom scrolling via `positionViewAtEnd()`; guarded Zen-only tab listing/history/bookmarks on Chromium and added atomic `close_tab(tab_index)`; added `close_window` `address` and `all=true`; forced Thai/Unicode `type_text` through `wl-copy` paste and clamped scroll deltas; added `count` (1–10) for multi-track `media_action` skips.
