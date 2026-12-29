@@ -36,6 +36,15 @@ FloatingWindow {
         win.activeSubTab = (nextPage.subPages && nextPage.subPages.length > 0) ? String(subId || "") : "";
     }
 
+    Component.onCompleted: win.navigateTo(IslandState.settingsPage, IslandState.settingsSubPage)
+
+    Connections {
+        target: IslandState
+        function onSettingsNavSerialChanged() {
+            win.navigateTo(IslandState.settingsPage, IslandState.settingsSubPage);
+        }
+    }
+
     onVisibleChanged: {
         if (!visible) win.closeRequested();
     }

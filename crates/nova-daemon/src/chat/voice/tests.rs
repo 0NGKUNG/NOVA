@@ -889,19 +889,19 @@ fn computer_use_phase3_safety_builders_and_approval_gate() {
     assert!(build_cursor_move_lua(999_999, 0).is_err());
     assert_eq!(
         build_ydotool_click_args("click").unwrap(),
-        vec!["click", "--next-delay", "35", "0xC0"]
+        vec!["click", "--next-delay", "50", "0xC0"]
     );
     assert_eq!(
         build_ydotool_click_args("double_click").unwrap(),
-        vec!["click", "--repeat", "2", "--next-delay", "45", "0xC0"]
+        vec!["click", "--repeat", "2", "--next-delay", "55", "0xC0"]
     );
     assert_eq!(
         build_ydotool_click_args("right_click").unwrap(),
-        vec!["click", "--next-delay", "35", "0xC1"]
+        vec!["click", "--next-delay", "50", "0xC1"]
     );
     assert_eq!(
         build_ydotool_click_args("middle_click").unwrap(),
-        vec!["click", "--next-delay", "35", "0xC2"]
+        vec!["click", "--next-delay", "50", "0xC2"]
     );
     assert_eq!(
         build_ydotool_scroll_args(0, -5).unwrap(),

@@ -11,10 +11,15 @@ Singleton {
     property bool settingsOpen: false
     property string settingsPage: "api" // "api" | "voice" | "system" | "agents" | "memory" | "shortcuts" | "diagnostics"
 
-    function openSettings(page) {
+    property string settingsSubPage: ""
+    property int settingsNavSerial: 0
+
+    function openSettings(page, subPage) {
         if (page && String(page).trim().length > 0) {
             root.settingsPage = String(page).trim().toLowerCase();
         }
+        root.settingsSubPage = (subPage !== undefined && subPage !== null) ? String(subPage).trim().toLowerCase() : "";
+        root.settingsNavSerial += 1;
         root.close();
         root.settingsOpen = true;
     }

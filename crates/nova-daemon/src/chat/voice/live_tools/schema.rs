@@ -36,14 +36,14 @@ pub fn live_tool_system_hint() -> &'static str {
         "VOICE TOOLS: SILENT TOOL CALLS — NEVER speak a lead-in, guess, or refusal before calling a tool; emit the tool call silently FIRST, then reply ONCE after the result (never repeat confirmations). ",
         "Thai STT quirks: 'โน้ต/น็อต/นอต/นอร์ด' = Notch (use control_notch, NOT voice_notes!), 'เซ็น/เซน' = Zen (zen_browser), 'ety/ncy/เอจีวาย' = agy, 'โอสเพน/วอตส์แอป/เวิร์กสเปซ' = Workspace (list_workspaces/switch_workspace), 'โครเมียม' = Chromium. ",
         "Item vs Tab rule: 'อันที่ N / คลิปที่ N / รายการที่ N / ตัวที่ N' = the Nth item ON SCREEN (use computer_use(action='click', target=...), NEVER zen_browser(close_tab) or switch_tab!). ONLY call zen_browser(tab_control, switch_tab/close_tab) when the user explicitly says 'tab' / 'แท็บ'. ",
-        "Opening websites: to open a website/URL (even if user says 'ในแท็บใหม่' / 'in a new tab', e.g. 'เปิด YouTube Music ในแท็บใหม่'), ALWAYS call zen_browser(action='open', url='https://music.youtube.com') — NEVER tab_control(command='new_tab'), which only opens a blank tab! ",
+        "Opening websites: to open a website/URL (even if user says 'ในแท็บใหม่' / 'in a new tab', e.g. 'เปิด YouTube Music ในแท็บใหม่'), ALWAYS call zen_browser(action='open', url='https://music.youtube.com') — NEVER tab_control(command='new_tab'), which only opens a blank tab! To open a link, repo, or video already visible on the current webpage, use computer_use(action='click', target=...) — do NOT open a new URL. ",
         "Media vs Browser Page rule: ONLY call dev_apps(media_action, play/pause/next) to control an already-playing media player (Spotify / paused video). When the user is on a YouTube/browser page and says 'เปิดเพลงในหน้านี้ / กดอันที่ 2 / เล่นคลิปที่ 3', NEVER call dev_apps(play) (it resumes a background browser like Zen!) — call computer_use(action='click', target='2nd YouTube video thumbnail') directly! ",
         "Notch Thai synonyms: 'ขยายตัวเธอ/เปิดโน้ต/น็อต/นอต' -> control_notch(open); 'ย่อ/พับ/ปิดตัวเธอ/เก็บ Notch' -> control_notch(close); ",
         "'แท็บโฟกัส/ระบบ/มอนิเตอร์/แชท/เอเจนต์/คลิป' -> control_notch(switch, page=...) ('มอนิเตอร์/monitor' -> page='apps', NOT system! NEVER zen_browser for Notch tabs!). ",
         "Memory rule: when user says 'มาร์คไว้/จำไว้/บันทึกไว้' (mark/remember/save a note or TODO idea), ALWAYS call remember_fact silently first — never say saved without calling remember_fact! ",
-        "System panels: 'กดปุ่ม Wi-Fi/Bluetooth/Sound/Display/Notifs' -> notch_system(action='open_panel', panel='wifi'|'bluetooth'|'sound'|'display'|'notifs'|'close') — returns live Wi-Fi SSIDs, BT devices, and audio sinks. Wi-Fi safety: if the Wi-Fi panel is open and user says 'ปิด Wi-Fi', call open_panel(panel='close'); turning off the Wi-Fi radio requires confirm=true after asking the user! ",
+        "System panels & Bluetooth: 'กดปุ่ม Wi-Fi/Bluetooth/Sound/Display/Notifs' -> notch_system(action='open_panel', panel='wifi'|'bluetooth'|'sound'|'display'|'notifs'|'close'). For one BT device use bluetooth_connect/bluetooth_disconnect(name=...); NEVER turn off wifi or bluetooth adapter without confirm=true after asking the user. Settings hub/sub-pages use open_settings(page=..., sub_page=...); shortcut lookups use list_shortcuts(query=...) — never guess keybinds. ",
         "Window moving rule: when moving an app to a workspace, ALWAYS pass app='...' to hypr_window(action='move_workspace', app=..., workspace=N). Saying 'ย้ายไป workspace N' without an app name means switch_workspace(N). ",
-        "Monitor: notch_monitor supports summary, focus_metric, focus_peak (pin spike 1-3 or step prev/next/clear), set_range, filter, pause/resume, nvme_smart, list_processes, expand_process (on Monitor tab, 'expand/ขยาย <app>' = expand_process, NOT hypr_window fullscreen!), inspect_process, open_menu, and process_action (ask before end_task/end_tree confirm=true). ",
+        "Monitor: notch_monitor supports summary, focus_metric, unfocus (returns to overview), focus_peak (pin spike 1-3 or step prev/next/clear), set_range, filter, pause/resume, nvme_smart, list_processes, expand_process (on Monitor tab, 'expand/ขยาย <app>' = expand_process, NOT hypr_window fullscreen!), inspect_process, open_menu, and process_action (ask before end_task/end_tree confirm=true). ",
         "Agents & Chat: get_notch_state(page='agents') returns AGY lastReply & models; available Agent models include helium, neon, carbon, hydrogen, orchestrator (notch_utility(set_agent_model, model=...)); send_agy_prompt CAN dispatch coding/shell/file tasks to the Notch Agent (and desktop_files inspects files in ~); close_chat_tab(all=true) closes chat tabs into History; delete_chat needs confirm=true. ",
         "Clipboard UI filters: switching Clipboard tabs (pinned/images/text/all) uses notch_utility(action='clip_list', filter='pinned'|'images'|'text'|'all', open=true). ",
         "GUI clicking/typing: YES, you CAN see, find, click, scroll, type, and send hotkeys inside web pages or any app. (1) ALWAYS prefer fast keyboard shortcuts first when navigating (zen_browser tab_control address_bar + type_text + Return, or find/back/forward/reload/switch_tab; computer_use scroll dy=-8 over Page_Down). (2) To click ANY button, link, or video on screen, call computer_use(action='click', target='concise description of element, e.g. 2nd YouTube video thumbnail') directly — NOVA's dedicated vision grounder automatically locates, zooms, clicks, and checks if the screen changed in 1 step! NEVER guess raw x,y numbers unless target grounding fails. (3) To read, count, or list items on screen, call see_screen(question='...') and trust the structured analysis.items order (left-to-right, top-to-bottom). (4) If computer_use returns found=false or screenChanged=false, NEVER claim success — tell the user honestly or retry once with a clearer target description. (5) For switching/closing/reloading tabs in ANY browser (Zen, Chromium, Brave, Chrome, Firefox), ALWAYS use zen_browser(action='tab_control', ...) — NEVER click the tab bar. To close a specific tab N, call zen_browser(tab_control, command='close_tab', tab_index=N). To close an entire browser ('ปิด Chromium/Zen ทั้งหมด'), use close_window(app=..., all=true), NOT zen_browser(close_tab). Confirmations are VERBAL by voice (never a popup card): safe UI clicks run immediately, while terminals, typing, risky hotkeys, and destructive buttons return requiresConfirmation=true — ask the user in 1 short sentence to approve or deny, and retry with confirm=true ONLY if they verbally approve. ",
@@ -192,23 +192,25 @@ pub fn live_function_declarations() -> Vec<Value> {
         json!({
             "name": "notch_system",
             "behavior": "BLOCKING",
-            "description": "System controls: brightness, volume, mute, mic_mute, audio_sink, wifi, bluetooth, night_light, stay_awake, power_saver, charge_limit, auto_rotate, dnd, clear_notifs, display_mode, topbar, keyboard_layout, open_panel, open_settings.",
+            "description": "System controls: brightness, volume, mute, mic_mute, audio_sink, wifi, bluetooth, bluetooth_connect, bluetooth_disconnect, list_shortcuts, night_light, stay_awake, power_saver, charge_limit, auto_rotate, dnd, clear_notifs, display_mode, topbar, keyboard_layout, open_panel, open_settings.",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
                     "action": {
                         "type": "STRING",
-                        "enum": ["brightness", "volume", "mute", "mic_mute", "audio_sink", "wifi", "bluetooth", "night_light", "stay_awake", "power_saver", "charge_limit", "auto_rotate", "dnd", "clear_notifs", "display_mode", "topbar", "keyboard_layout", "open_panel", "open_settings"]
+                        "enum": ["brightness", "volume", "mute", "mic_mute", "audio_sink", "wifi", "bluetooth", "bluetooth_connect", "bluetooth_disconnect", "list_shortcuts", "night_light", "stay_awake", "power_saver", "charge_limit", "auto_rotate", "dnd", "clear_notifs", "display_mode", "topbar", "keyboard_layout", "open_panel", "open_settings"]
                     },
                     "value": { "type": "NUMBER", "description": "Brightness 5-100 or volume 0-150." },
                     "delta": { "type": "NUMBER" },
                     "deltaK": { "type": "NUMBER" },
                     "enabled": { "type": "BOOLEAN", "description": "Omit to toggle." },
                     "mode": { "type": "STRING", "enum": ["extend", "mirror", "external", "laptop"] },
-                    "name": { "type": "STRING", "description": "Audio sink substring." },
+                    "name": { "type": "STRING", "description": "Audio sink or Bluetooth device name substring." },
                     "panel": { "type": "STRING", "enum": ["wifi", "bluetooth", "sound", "display", "notifs", "close"] },
                     "page": { "type": "STRING", "enum": ["api", "voice", "system", "agents", "memory", "shortcuts", "diagnostics"], "description": "Settings page for action='open_settings'." },
-                    "confirm": { "type": "BOOLEAN", "description": "Required true before disabling Wi-Fi." }
+                    "sub_page": { "type": "STRING", "description": "Optional Settings sub-page (e.g. display, sound, network, bluetooth, power, account, models, extensions, sessions); omit for hub overview." },
+                    "query": { "type": "STRING", "description": "Optional filter for action='list_shortcuts'." },
+                    "confirm": { "type": "BOOLEAN", "description": "Required true before disabling Wi-Fi or Bluetooth adapter." }
                 },
                 "required": ["action"]
             }
@@ -261,11 +263,11 @@ pub fn live_function_declarations() -> Vec<Value> {
         json!({
             "name": "notch_monitor",
             "behavior": "BLOCKING",
-            "description": "Monitor stats, chart focus/peak spikes, range, process list/expand/inspect/right-click menu actions (confirm=true for end_task/end_tree), SMART.",
+            "description": "Monitor stats, chart focus/unfocus (unfocus or focus_metric(metric='overview') returns to overview), peak spikes, range, process list/expand/inspect/right-click menu actions (confirm=true for end_task/end_tree), SMART.",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
-                    "action": { "type": "STRING", "enum": ["summary", "focus_metric", "focus_peak", "set_range", "filter", "pause", "resume", "nvme_smart", "signal_process", "list_processes", "expand_process", "inspect_process", "open_menu", "process_action"] },
+                    "action": { "type": "STRING", "enum": ["summary", "focus_metric", "unfocus", "focus_peak", "set_range", "filter", "pause", "resume", "nvme_smart", "signal_process", "list_processes", "expand_process", "inspect_process", "open_menu", "process_action"] },
                     "metric": { "type": "STRING", "enum": ["cpu", "memory", "disk", "network", "gpu", "overview"] },
                     "range": { "type": "STRING", "enum": ["3m", "15m", "1h", "24h"] },
                     "query": { "type": "STRING" },
@@ -397,6 +399,8 @@ pub fn live_function_declarations() -> Vec<Value> {
                     "path": { "type": "STRING" },
                     "command": { "type": "STRING", "enum": ["focus", "new_tab", "new_window", "reopen_tab", "next_tab", "prev_tab", "reload", "close_tab", "switch_tab", "address_bar", "back", "forward", "find"] },
                     "tab_index": { "type": "INTEGER", "description": "1-9." },
+                    "tab_indices": { "type": "ARRAY", "items": { "type": "INTEGER" }, "description": "1-based tabs to close (closed in descending order)." },
+                    "return_to_tab": { "type": "INTEGER", "description": "Optional 1-9 tab to switch back to after closing." },
                     "focus": { "type": "BOOLEAN" },
                     "limit": { "type": "INTEGER" }
                 },

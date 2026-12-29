@@ -823,26 +823,65 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
                 };
             }
             if cmd.eq_ignore_ascii_case("close_tab") {
-                if let Some(idx) = args.get("tab_index").and_then(Value::as_i64) {
+                let mut indices = normalize_close_tab_indices(
+                    args.get("tab_index").and_then(Value::as_i64),
+                    args.get("tab_indices").and_then(Value::as_array),
+                );
+                if !indices.is_empty() {
                     let focus_expr = format!("hl.dsp.focus({{ window = \"address:{addr}\" }})");
                     if let Err(e) = run_hypr_dispatch(&focus_expr) {
                         return err_outcome(e.clone(), "Browser focus failed".to_string());
                     }
-                    if let Err(e) = build_browser_switch_tab_lua(idx, &addr, &label)
-                        .and_then(|expr| run_hypr_dispatch(&expr))
-                    {
-                        return err_outcome(e.clone(), "Browser switch_tab failed".to_string());
+                    let mut closed = Vec::new();
+                    for idx in indices.drain(..) {
+                        if let Err(e) = build_browser_switch_tab_lua(idx, &addr, &label)
+                            .and_then(|expr| run_hypr_dispatch(&expr))
+                        {
+                            return err_outcome(
+                                e.clone(),
+                                "Browser switch_tab failed".to_string(),
+                            );
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(60));
+                        if let Err(e) = build_zen_shortcut_lua("close_tab", &addr)
+                            .and_then(|expr| run_hypr_dispatch(&expr))
+                        {
+                            return err_outcome(
+                                e.clone(),
+                                "Browser close_tab failed".to_string(),
+                            );
+                        }
+                        closed.push(idx);
+                        std::thread::sleep(std::time::Duration::from_millis(60));
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(60));
-                    return match build_zen_shortcut_lua("close_tab", &addr)
-                        .and_then(|expr| run_hypr_dispatch(&expr))
-                    {
-                        Ok(()) => ok_outcome(
-                            json!({ "ok": true, "command": "close_tab", "tabIndex": idx, "window": label }),
-                            format!("{label}: closed tab {idx}"),
-                        ),
-                        Err(e) => err_outcome(e.clone(), "Browser close_tab failed".to_string()),
+                    let return_to = args
+                        .get("return_to_tab")
+                        .and_then(Value::as_i64)
+                        .filter(|n| (1..=9).contains(n));
+                    if let Some(rt) = return_to {
+                        let _ = build_browser_switch_tab_lua(rt, &addr, &label)
+                            .and_then(|expr| run_hypr_dispatch(&expr));
+                    }
+                    let summary = if closed.len() == 1 {
+                        format!("{label}: closed tab {}", closed[0])
+                    } else {
+                        let s = closed
+                            .iter()
+                            .map(|n| n.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        format!("{label}: closed tabs {s}")
                     };
+                    return ok_outcome(
+                        json!({
+                            "ok": true,
+                            "command": "close_tab",
+                            "closedTabs": closed,
+                            "returnToTab": return_to,
+                            "window": label
+                        }),
+                        summary,
+                    );
                 }
             }
             if args.get("focus").and_then(Value::as_bool).unwrap_or(false)
@@ -1237,10 +1276,47 @@ fn exec_dev_apps(args: &Value) -> LiveToolOutcome {
     }
 }
 
+fn normalize_close_tab_indices(
+    single: Option<i64>,
+    multi: Option<&Vec<Value>>,
+) -> Vec<i64> {
+    let mut out = Vec::new();
+    if let Some(arr) = multi {
+        for v in arr {
+            if let Some(n) = v.as_i64() {
+                if (1..=9).contains(&n) && !out.contains(&n) {
+                    out.push(n);
+                }
+            }
+        }
+    }
+    if let Some(n) = single {
+        if (1..=9).contains(&n) && !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    // Sort descending so closing higher-numbered tabs never shifts lower indices.
+    out.sort_unstable_by(|a, b| b.cmp(a));
+    out
+}
+
 pub(super) fn exec_apps_tool(call: &LiveFunctionCall) -> LiveToolOutcome {
     match call.name.as_str() {
         "zen_browser" => exec_zen_browser(&call.args),
         "dev_apps" => exec_dev_apps(&call.args),
         _ => unreachable!(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_close_tab_indices_descending_unique() {
+        let arr = vec![json!(3), json!(4), json!(3), json!(0), json!(10)];
+        assert_eq!(normalize_close_tab_indices(Some(2), Some(&arr)), vec![4, 3, 2]);
+        assert_eq!(normalize_close_tab_indices(Some(4), None), vec![4]);
+        assert!(normalize_close_tab_indices(None, None).is_empty());
     }
 }
