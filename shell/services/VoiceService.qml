@@ -223,6 +223,7 @@ Singleton {
     property string wakeWordError: ""
 
     readonly property bool _wakeWordShouldRun: root.wakeWordEnabled
+        && !root._wakeRestartPending
         && root.voiceState === "idle"
         && !AudioService.micMuted
     readonly property string _wakeScriptPath: Config.scriptPath("nova-wakeword.py")
@@ -253,6 +254,23 @@ Singleton {
         root.wakeWordError = "";
         root.wakeWordEnabled = !root.wakeWordEnabled;
         root._saveWakeWordState();
+    }
+
+    property bool _wakeRestartPending: false
+
+    Timer {
+        id: wakeRestartTimer
+        interval: 120
+        repeat: false
+        onTriggered: {
+            root._wakeRestartPending = false;
+        }
+    }
+
+    function restartWakeWordIfRunning() {
+        if (!root.wakeWordEnabled) return;
+        root._wakeRestartPending = true;
+        wakeRestartTimer.restart();
     }
 
     function _triggerLiveFromWake() {

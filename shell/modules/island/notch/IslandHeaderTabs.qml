@@ -139,5 +139,30 @@ Item {
             font.pixelSize: 12
             font.weight: Font.DemiBold
         }
+
+        Rectangle {
+            width: 24
+            height: 24
+            radius: Theme.radiusSm
+            anchors.verticalCenter: parent.verticalCenter
+            color: gearMouse.containsMouse ? Theme.glassPillHover : "transparent"
+            Behavior on color { ColorAnimation { duration: 140 } }
+
+            Text {
+                anchors.centerIn: parent
+                text: "󰒓"
+                color: gearMouse.containsMouse ? Theme.textPrimary : Theme.textMuted
+                font.family: Theme.fontIcon
+                font.pixelSize: 12
+            }
+
+            MouseArea {
+                id: gearMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: IslandState.openSettings("api")
+            }
+        }
     }
 }

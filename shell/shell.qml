@@ -7,6 +7,7 @@ import "./config"
 import "./services"
 import "./modules/bar"
 import "./modules/island"
+import "./modules/settings"
 
 // NOVA Shell Entry Point: Thin bootstrap composing TopBar, IslandHost, and IPC
 ShellRoot {
@@ -105,5 +106,15 @@ ShellRoot {
     // 4. IPC handler & state snapshotter
     IslandIpc {
         islandLoader: islandLoader
+    }
+
+    // 5. Lazy Standalone Settings Window (0 MB RAM when closed)
+    LazyLoader {
+        id: settingsLoader
+        active: IslandState.settingsOpen
+
+        NovaSettingsWindow {
+            onCloseRequested: IslandState.closeSettings()
+        }
     }
 }
