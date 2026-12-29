@@ -230,12 +230,11 @@ pub fn compute_pcm16_bands(pcm: &[u8], sample_rate_hz: f64) -> [u16; LIVE_BAND_C
     }
 
     let rms = (sum_sq / win_len as f64).sqrt();
-    // Mic input (16 kHz) needs a gentler floor than NOVA TTS (24 kHz) so normal speech moves smoothly.
-    let noise_floor_rms = if sample_rate_hz <= 17000.0 {
-        0.014
-    } else {
-        0.022
-    };
+    // Echo-cancelled 16 kHz mic input is much quieter than 24 kHz NOVA TTS; give mic calibrated gain.
+    let is_mic = sample_rate_hz <= 17000.0;
+    let noise_floor_rms = if is_mic { 0.010 } else { 0.022 };
+    let input_gain = if is_mic { 4.2 } else { 1.0 };
+    let curve_scale = if is_mic { 1.65 } else { 1.30 };
     if rms <= noise_floor_rms {
         return out;
     }
@@ -270,12 +269,12 @@ pub fn compute_pcm16_bands(pcm: &[u8], sample_rate_hz: f64) -> [u16; LIVE_BAND_C
         let mag = power.sqrt() / (win_len as f64 * 0.20);
         // Gentle tilt + soft-knee compression so both user mic and NOVA wave smoothly without clipping.
         let tilt = 1.0 + frac * 0.45;
-        let x = (mag * tilt).powf(0.72) * 1.30;
-        let soft = x / (1.0 + 0.45 * x);
-        let gated = if soft < 0.06 {
+        let x = (mag * input_gain * tilt).powf(0.68) * curve_scale;
+        let soft = x / (1.0 + 0.50 * x);
+        let gated = if soft < 0.04 {
             0.0
         } else {
-            ((soft - 0.06) / 0.94).clamp(0.0, 1.0)
+            ((soft - 0.04) / 0.96).clamp(0.0, 1.0)
         };
         *slot = (gated * 1000.0).round() as u16;
     }

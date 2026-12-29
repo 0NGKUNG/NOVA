@@ -62,7 +62,7 @@ Item {
                     // Continuous soft-knee lift for mic input so user bars taper organically without clipping
                     return lv.isNovaSpeaking
                         ? raw
-                        : ((raw * 1.35) / (1.0 + raw * 0.45));
+                        : ((raw * 1.55) / (1.0 + raw * 0.55));
                 }
 
                 readonly property color barCol: lv.colorFor(index)
