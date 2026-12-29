@@ -36,6 +36,9 @@ PanelWindow {
         && MissionControlService.urgentApproval === null
         && MissionControlService.urgentQuestion !== null
         && IslandState.questionFocused
+    readonly property bool wallpaperPickerActive: !win.hiddenForFullscreen
+        && !IslandState.interactive
+        && WallpaperService.pickerOpen
 
     Timer {
         id: showDelayTimer
@@ -130,7 +133,7 @@ PanelWindow {
     // and keeps it without a dropping timer, while clicking outside releases focus naturally.
     // On close, 2-step release (OnDemand + emptyMask for 35ms -> None) avoids Hyprland 0.57's
     // refocusLastWindow() focusing a stale window on an old workspace.
-    readonly property bool wantsKeyboardFocus: !win.hiddenForFullscreen && (IslandState.interactive || win.questionInputActive)
+    readonly property bool wantsKeyboardFocus: !win.hiddenForFullscreen && (IslandState.interactive || win.questionInputActive || WallpaperService.pickerOpen)
     readonly property bool closingFocusRelease: !win.wantsKeyboardFocus && win._focusStage === "ondemand"
     readonly property bool windowActive: !!(backdrop.Window.window && backdrop.Window.window.active)
     readonly property var focusedItem: backdrop.Window.window ? backdrop.Window.window.activeFocusItem : null
@@ -223,6 +226,17 @@ PanelWindow {
         }
     }
 
+    Connections {
+        target: WallpaperService
+        function onPickerOpenChanged() {
+            if (WallpaperService.pickerOpen && !win.hiddenForFullscreen) {
+                win.pulseFocusForOpen();
+                Qt.callLater(() => novaIsland.focusWallpaperStrip());
+                refocusAfterGrabTimer.restart();
+            }
+        }
+    }
+
     WlrLayershell.namespace: "nova-island"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: win._focusStage === "exclusive"
@@ -242,7 +256,7 @@ PanelWindow {
     mask: Region {
         item: (win.hiddenForFullscreen || win.closingFocusRelease)
             ? emptyMask
-            : (win.questionInputActive ? backdrop : novaIsland)
+            : ((win.questionInputActive || win.wallpaperPickerActive) ? backdrop : novaIsland)
     }
 
     Item {
@@ -258,9 +272,10 @@ PanelWindow {
 
         MouseArea {
             anchors.fill: parent
-            enabled: win.questionInputActive
+            enabled: win.questionInputActive || win.wallpaperPickerActive
             onClicked: {
-                if (win.questionInputActive) SearchService.yieldQuestionFocus();
+                if (win.wallpaperPickerActive) WallpaperService.cancelPicker();
+                else if (win.questionInputActive) SearchService.yieldQuestionFocus();
             }
         }
 

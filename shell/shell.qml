@@ -64,7 +64,7 @@ ShellRoot {
         }
     }
 
-    readonly property bool islandWanted: Config.enableBuiltinIsland && (!DesktopService.fullscreenActive || IslandState.open || CaptureService.phase !== "idle")
+    readonly property bool islandWanted: Config.enableBuiltinIsland && (!DesktopService.fullscreenActive || IslandState.open || CaptureService.phase !== "idle" || WallpaperService.pickerOpen)
     property bool islandMounted: true
 
     Component.onCompleted: {
@@ -178,13 +178,5 @@ ShellRoot {
         active: root.overviewMounted
 
         WorkspaceOverviewWindow {}
-    }
-
-    // 9. Lazy Wallpaper & Dynamic Palette Picker (0 MB RAM when closed)
-    LazyLoader {
-        id: wallpaperPickerLoader
-        active: WallpaperService.pickerOpen
-
-        WallpaperPickerWindow {}
     }
 }

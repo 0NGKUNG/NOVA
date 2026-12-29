@@ -125,8 +125,18 @@ Rectangle {
     }
 
     function refocusActive() {
+        if (root.showingWallpaperPicker) {
+            wallpaperNotchStrip.focusStrip();
+            return;
+        }
         if (!root.expanded) return;
         root.handleSlotLoaded(root.activeLoader);
+    }
+
+    function focusWallpaperStrip() {
+        if (root.showingWallpaperPicker) {
+            wallpaperNotchStrip.focusStrip();
+        }
     }
 
     function tryStartExpandReveal() {
@@ -237,22 +247,23 @@ Rectangle {
     }
 
     // ---- Pill state priority ----
-    readonly property bool showingCapturePicker: !root.expanded && CaptureService.phase === "picking"
-    readonly property bool showingCapturePreview: !root.expanded && !showingCapturePicker && CaptureService.phase === "preview"
-    readonly property bool showingApproval: !root.expanded && !showingCapturePicker && !showingCapturePreview && MissionControlService.urgentApproval !== null
-    readonly property bool showingQuestion: !root.expanded && !showingCapturePicker && !showingCapturePreview && !showingApproval && MissionControlService.urgentQuestion !== null
-    readonly property bool showingToast: !root.expanded && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && NotifService.activeToast !== null
-    readonly property bool showingWorkspace: !root.expanded && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && !showingToast && IslandState.transientKind === "workspace"
-    readonly property bool showingVolume: !root.expanded && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && !showingToast && IslandState.transientKind === "volume"
-    readonly property bool showingBrightness: !root.expanded && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && !showingToast && IslandState.transientKind === "brightness"
-    readonly property bool showingLayout: !root.expanded && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && !showingToast && IslandState.transientKind === "layout"
-    readonly property bool showingScreenRecording: !root.expanded && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && CaptureService.phase === "recording"
+    readonly property bool showingWallpaperPicker: !root.expanded && WallpaperService.pickerOpen
+    readonly property bool showingCapturePicker: !root.expanded && !showingWallpaperPicker && CaptureService.phase === "picking"
+    readonly property bool showingCapturePreview: !root.expanded && !showingWallpaperPicker && !showingCapturePicker && CaptureService.phase === "preview"
+    readonly property bool showingApproval: !root.expanded && !showingWallpaperPicker && !showingCapturePicker && !showingCapturePreview && MissionControlService.urgentApproval !== null
+    readonly property bool showingQuestion: !root.expanded && !showingWallpaperPicker && !showingCapturePicker && !showingCapturePreview && !showingApproval && MissionControlService.urgentQuestion !== null
+    readonly property bool showingToast: !root.expanded && !showingWallpaperPicker && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && NotifService.activeToast !== null
+    readonly property bool showingWorkspace: !root.expanded && !showingWallpaperPicker && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && !showingToast && IslandState.transientKind === "workspace"
+    readonly property bool showingVolume: !root.expanded && !showingWallpaperPicker && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && !showingToast && IslandState.transientKind === "volume"
+    readonly property bool showingBrightness: !root.expanded && !showingWallpaperPicker && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && !showingToast && IslandState.transientKind === "brightness"
+    readonly property bool showingLayout: !root.expanded && !showingWallpaperPicker && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && !showingToast && IslandState.transientKind === "layout"
+    readonly property bool showingScreenRecording: !root.expanded && !showingWallpaperPicker && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && CaptureService.phase === "recording"
     readonly property bool liveVoiceActive: VoiceService.voiceState === "live_talk" || VoiceService.voiceState === "live_translate"
     readonly property bool recordingVoiceActive: VoiceService.voiceState === "recording" || VoiceService.voiceState === "transcribing"
-    readonly property bool showingLiveVoice: !root.expanded && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && !showingScreenRecording && liveVoiceActive
-    readonly property bool showingRecordingVoice: !root.expanded && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && !showingScreenRecording && !showingLiveVoice && recordingVoiceActive
-    readonly property bool showingVisualizer: !root.expanded && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && !showingScreenRecording && !showingLiveVoice && !showingRecordingVoice && MediaViz.active && !AudioService.audioMuted
-    readonly property bool showingIdle: !root.expanded && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && !showingScreenRecording && !showingLiveVoice && !showingRecordingVoice && !showingVisualizer
+    readonly property bool showingLiveVoice: !root.expanded && !showingWallpaperPicker && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && !showingScreenRecording && liveVoiceActive
+    readonly property bool showingRecordingVoice: !root.expanded && !showingWallpaperPicker && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && !showingScreenRecording && !showingLiveVoice && recordingVoiceActive
+    readonly property bool showingVisualizer: !root.expanded && !showingWallpaperPicker && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && !showingScreenRecording && !showingLiveVoice && !showingRecordingVoice && MediaViz.active && !AudioService.audioMuted
+    readonly property bool showingIdle: !root.expanded && !showingWallpaperPicker && !showingCapturePicker && !showingCapturePreview && !showingApproval && !showingQuestion && !showingToast && !showingWorkspace && !showingVolume && !showingBrightness && !showingLayout && !showingScreenRecording && !showingLiveVoice && !showingRecordingVoice && !showingVisualizer
 
     readonly property bool hasUrgentAgent: MissionControlService.waitingCount > 0
     readonly property bool hasActiveAgent: MissionControlService.activeSessionCount > 0
@@ -293,6 +304,7 @@ Rectangle {
 
     readonly property real targetWidth: {
         if (expanded) return expandedWidth;
+        if (showingWallpaperPicker) return Math.min(maxWidth, wallpaperNotchStrip.stripWidth);
         if (showingCapturePicker) return Math.min(maxWidth, captureNotchBar.pickerWidth);
         if (showingCapturePreview) return Math.min(maxWidth, captureNotchBar.previewWidth);
         if (showingApproval) return approvalWidth;
@@ -303,6 +315,7 @@ Rectangle {
     }
     readonly property real targetHeight: {
         if (expanded) return expandedHeight;
+        if (showingWallpaperPicker) return wallpaperNotchStrip.stripHeight;
         if (showingCapturePicker) return captureNotchBar.pickerHeight;
         if (showingCapturePreview) return captureNotchBar.previewHeight;
         if (showingApproval) return approvalHeight;
@@ -311,7 +324,7 @@ Rectangle {
         if (showingWorkspace || showingVolume || showingBrightness || showingLayout) return transientHeight;
         return foldedHeight;
     }
-    readonly property real targetRadius: expanded ? 16 : ((showingCapturePicker || showingCapturePreview) ? 16 : ((showingApproval || showingQuestion) ? 15 : (showingToast ? 14 : (Config.enableTopBar ? 9 : 13))))
+    readonly property real targetRadius: expanded ? 16 : ((showingWallpaperPicker || showingCapturePicker || showingCapturePreview) ? 16 : ((showingApproval || showingQuestion) ? 15 : (showingToast ? 14 : (Config.enableTopBar ? 9 : 13))))
 
     Timer { id: openingAnimTimer; interval: Math.round(240 * root.animSlowMo); onTriggered: root._openingAnim = false }
     Timer { id: collapseTimer; interval: Math.round(260 * root.animSlowMo); onTriggered: { root.keepContentAlive = false; root.isTabSwitching = false; } }
@@ -364,11 +377,30 @@ Rectangle {
         }
     }
 
+    property bool _wallpaperCollapsing: false
+    Timer {
+        id: wallpaperCollapseTimer
+        interval: Math.round(220 * root.animSlowMo)
+        repeat: false
+        onTriggered: root._wallpaperCollapsing = false
+    }
+    onShowingWallpaperPickerChanged: {
+        if (root.showingWallpaperPicker) {
+            wallpaperCollapseTimer.stop();
+            root._wallpaperCollapsing = false;
+        } else {
+            root._wallpaperCollapsing = true;
+            wallpaperCollapseTimer.restart();
+        }
+    }
+
     function geomTiming(axis) {
         const expanding = (root.expanded && (!root.keepContentAlive || root._openingAnim))
-            || (root.captureBarShown && !root._captureCollapsing);
+            || (root.captureBarShown && !root._captureCollapsing)
+            || (root.showingWallpaperPicker && !root._wallpaperCollapsing);
         const collapsing = (!root.expanded && root.keepContentAlive)
-            || (!root.captureBarShown && root._captureCollapsing);
+            || (!root.captureBarShown && root._captureCollapsing)
+            || (!root.showingWallpaperPicker && root._wallpaperCollapsing);
         if (expanding) {
             if (axis === "width")  return { delay: 0, dur: 220, curve: [0.18, 0.96, 0.24, 1.0, 1.0, 1.0] };
             if (axis === "height") return { delay: 0, dur: 220, curve: [0.30, 0.82, 0.26, 1.0, 1.0, 1.0] };
@@ -522,6 +554,7 @@ Rectangle {
         expanded: root.expanded
         keepContentAlive: root.keepContentAlive
         captureCollapsing: root._captureCollapsing
+        wallpaperCollapsing: root._wallpaperCollapsing
         animSlowMo: root.animSlowMo
         foldedHeight: root.foldedHeight
         transientHeight: root.transientHeight
@@ -544,6 +577,12 @@ Rectangle {
         id: captureNotchBar
         showingPicker: root.showingCapturePicker
         showingPreview: root.showingCapturePreview
+        animSlowMo: root.animSlowMo
+    }
+
+    WallpaperNotchStrip {
+        id: wallpaperNotchStrip
+        showing: root.showingWallpaperPicker
         animSlowMo: root.animSlowMo
     }
 
