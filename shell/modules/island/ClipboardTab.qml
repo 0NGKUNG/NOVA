@@ -8,8 +8,16 @@ import "../../services"
 Item {
     id: root
 
-    readonly property int preferredWidth: 840
-    readonly property int preferredHeight: 470
+    readonly property int itemCount: root.filteredItems.length
+    readonly property int gridCols: root.previewItem !== null ? 5 : Math.max(3, Math.min(5, root.itemCount))
+    readonly property int rowCount: root.itemCount > 0 ? Math.ceil(root.itemCount / root.gridCols) : 0
+    readonly property int gridHeight: root.previewItem !== null
+        ? 374
+        : (root.rowCount === 0 ? 72 : Math.min(374, root.rowCount * 132))
+    readonly property int preferredWidth: root.previewItem !== null
+        ? 840
+        : (root.gridCols * 164 + 20)
+    readonly property int preferredHeight: 96 + root.gridHeight
 
     property string query: ""
     property string filterMode: "all" // "all" | "pinned" | "images" | "text"
@@ -393,7 +401,7 @@ Item {
         GridView {
             id: clipGrid
             anchors.fill: parent
-            readonly property int cols: 5
+            readonly property int cols: root.gridCols
             cellWidth: Math.floor(width / cols)
             cellHeight: 132
             clip: true

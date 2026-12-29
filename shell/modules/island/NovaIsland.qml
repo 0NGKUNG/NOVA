@@ -164,6 +164,10 @@ Rectangle {
             activeLoaderOpacity: cur ? Number(cur.opacity || 0) : -1,
             activeLoaderVisible: cur ? !!cur.visible : false,
             sizingLoaderNull: !root.sizingLoader,
+            expandedWidth: Number(root.expandedWidth || 0),
+            expandedHeight: Number(root.expandedHeight || 0),
+            targetWidth: Number(root.targetWidth || 0),
+            targetHeight: Number(root.targetHeight || 0),
             tabSlotsCount: Number(tabSlots.count || 0),
             prewarmIdx: Number(root._prewarmIdx || 0),
             wallpaper: wallpaperNotchStrip.debugStripMetrics()
@@ -237,7 +241,11 @@ Rectangle {
         const cached = root.lastTabSize[tab];
         if (cached && cached.w > 0) return cached.w;
         if (tab === "agents" || tab === "chat") return 920;
-        if (tab === "clip") return 840;
+        if (tab === "clip") {
+            const n = (ClipboardService.items || []).length;
+            const cols = Math.max(3, Math.min(5, n));
+            return cols * 164 + 20;
+        }
         if (tab === "apps") return 1060;
         if (tab === "system") return 988;
         return 620;
@@ -268,7 +276,12 @@ Rectangle {
         if (cached && cached.h > 0) return cached.h;
         if (tab === "apps") return 540;
         if (tab === "system") return 370;
-        if (tab === "clip") return 470;
+        if (tab === "clip") {
+            const n = (ClipboardService.items || []).length;
+            const cols = Math.max(3, Math.min(5, n));
+            const rows = n > 0 ? Math.ceil(n / cols) : 0;
+            return 96 + (rows === 0 ? 72 : Math.min(374, rows * 132));
+        }
         if (tab === "focus") return 182;
         return 398;
     }

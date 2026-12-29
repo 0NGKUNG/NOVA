@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.16.4` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.16.5` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -233,3 +233,9 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.16.4` (`2026-12-30`
 
 - **Borderless Wallpaper Cards (`shell/modules/island/notch/WallpaperNotchStrip.qml`)** — Removed the nested `Theme.accent` wrapper rectangle (`anchors.margins: 3`) that simulated a selection border; cards are now a single flat clipped `Rectangle` with selection expressed strictly via center position, scale (`1.0` vs `0.84`), and opacity (`1.0` vs `0.55`, hover `0.80`).
 - **Rule Clarification (`AGENTS.md`)** — Explicitly banned faking borders with nested colored wrapper rectangles and `anchors.margins`.
+
+## `v0.16.5` — Content-Hugging Clipboard & Notch Sizing (`Dec 30, 2026`)
+
+- **Content-Hugging Clipboard (`shell/modules/island/ClipboardTab.qml`)** — Replaced hardcoded `840 × 470` sizing with dynamic column/row hugging (`3..5` cols, `512 × 168` empty, `512–840 × 228` for 1 row, `840 × 360` for 2 rows, `840 × 470` max/lightbox) so 1-row clipboard content never shows empty space.
+- **Fallback & Wallpaper Strip Hugging (`NovaIsland.qml`, `WallpaperNotchStrip.qml`)** — Synced `fallbackWidthForTab`/`fallbackHeightForTab("clip")` to live `ClipboardService.items.length`, exposed `expandedWidth`/`expandedHeight`/`targetWidth`/`targetHeight` in `debug_island_state`, and hugged `WallpaperNotchStrip.stripWidth` when only 1 card exists.
+- **Automated Sizing Tests (`tests/qml/test_clip_sizing.qml`, `tests/e2e_live.sh`)** — Added headless QML sizing test suite and live E2E height assertion for the `clip` tab matching live item count.
