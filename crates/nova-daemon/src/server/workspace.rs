@@ -2,13 +2,13 @@ use super::http::err_response;
 use crate::state::AppCore;
 use crate::system_tools::{
     exec_workspace_shell_command, focus_session_window, launch_workspace_session, open_in_editor,
-    open_url_or_path, read_clipboard_image_data_url, read_clipboard_text, search_workspace_files,
-    write_clipboard_text,
+    open_url_or_path, search_workspace_files,
 };
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::Json;
+use base64::Engine;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -32,16 +32,28 @@ pub(super) async fn api_read_artifact(
     }
 }
 
-pub(super) async fn api_clipboard_image() -> impl IntoResponse {
-    match tokio::task::spawn_blocking(read_clipboard_image_data_url)
+pub(super) async fn api_clipboard_image(State(core): State<AppCore>) -> impl IntoResponse {
+    match tokio::task::spawn_blocking(move || core.clipboard.read_current_image())
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r)
     {
-        Ok(Some((data_url, name))) => (
-            StatusCode::OK,
-            Json(json!({ "ok": true, "dataUrl": data_url, "name": name })),
-        ),
+        Ok(Some((mime, bytes))) => {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            let ext = match mime.as_str() {
+                "image/jpeg" => "jpg",
+                "image/webp" => "webp",
+                _ => "png",
+            };
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "dataUrl": format!("data:{mime};base64,{b64}"),
+                    "name": format!("clipboard.{ext}")
+                })),
+            )
+        }
         Ok(None) => (StatusCode::OK, Json(json!({ "ok": false }))),
         Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
@@ -52,15 +64,18 @@ pub(super) struct TextReq {
     text: String,
 }
 
-pub(super) async fn api_clipboard_copy(Json(req): Json<TextReq>) -> impl IntoResponse {
-    match write_clipboard_text(&req.text) {
+pub(super) async fn api_clipboard_copy(
+    State(core): State<AppCore>,
+    Json(req): Json<TextReq>,
+) -> impl IntoResponse {
+    match core.clipboard.copy_text(&req.text, true) {
         Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
         Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }
 
-pub(super) async fn api_clipboard_text() -> impl IntoResponse {
-    match tokio::task::spawn_blocking(read_clipboard_text)
+pub(super) async fn api_clipboard_text(State(core): State<AppCore>) -> impl IntoResponse {
+    match tokio::task::spawn_blocking(move || core.clipboard.read_current_text())
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r)

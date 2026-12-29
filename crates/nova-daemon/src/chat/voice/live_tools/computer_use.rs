@@ -776,6 +776,7 @@ fn run_pointer_scroll(dx: i64, dy: i64) -> Result<&'static str, String> {
 }
 
 fn run_type_text(
+    core: &AppCore,
     text: &str,
     target_class: &str,
     addr: Option<&str>,
@@ -797,24 +798,8 @@ fn run_type_text(
             }
         }
     }
-    // Fallback (and primary path for Thai / non-ASCII): wl-copy + paste shortcut
-    let mut copy_cmd = Command::new("wl-copy");
-    super::apply_session_env(&mut copy_cmd);
-    let mut copy_child = copy_cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("wtype unavailable and wl-copy failed: {e}"))?;
-    if let Some(mut stdin) = copy_child.stdin.take() {
-        let _ = stdin.write_all(text.as_bytes());
-    }
-    let status = copy_child
-        .wait()
-        .map_err(|e| format!("wl-copy wait failed: {e}"))?;
-    if !status.success() {
-        return Err("wl-copy failed while pasting text.".to_string());
-    }
+    // Fallback (and primary path for Thai / non-ASCII): native Wayland clipboard + paste shortcut
+    core.clipboard.copy_text(text, false)?;
     std::thread::sleep(Duration::from_millis(25));
     let mods = if is_terminal_window(target_class) {
         "CTRL SHIFT"
@@ -823,7 +808,7 @@ fn run_type_text(
     };
     let expr = build_computer_use_hotkey_lua(Some(mods), "v", addr)?;
     run_hypr_dispatch(&expr)?;
-    Ok("wl-copy+paste")
+    Ok("wayland-clipboard+paste")
 }
 
 fn inspect_target_window(args: &Value) -> Result<(Option<String>, String, String), String> {
@@ -1479,7 +1464,7 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
         "type_text" => {
             let text = call.args.get("text").and_then(Value::as_str).unwrap_or("");
             let char_count = text.chars().count();
-            run_type_text(text, &target_class, target_addr.as_deref()).map(|backend| {
+            run_type_text(core, text, &target_class, target_addr.as_deref()).map(|backend| {
                 (
                     json!({ "ok": true, "action": "type_text", "chars": char_count, "backend": backend, "window": target_class }),
                     format!("Typed {char_count} char(s) via {backend}"),

@@ -496,3 +496,183 @@ pub(super) async fn api_nvme_smart() -> Response {
     let val: Value = dbus::udisks::nvme_smart().await;
     (StatusCode::OK, Json(val)).into_response()
 }
+
+pub(super) async fn api_night_light_get(State(core): State<AppCore>) -> Response {
+    let st = tokio::task::spawn_blocking(move || core.night_light.status())
+        .await
+        .unwrap_or_else(|_| nova_platform::wayland::gamma::NightLightStatus {
+            enabled: false,
+            temperature: nova_platform::wayland::gamma::DEFAULT_TEMP_K,
+            supported: false,
+            active_outputs: 0,
+        });
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "enabled": st.enabled,
+            "temperature": st.temperature,
+            "supported": st.supported,
+            "activeOutputs": st.active_outputs,
+        })),
+    )
+        .into_response()
+}
+
+#[derive(Deserialize)]
+pub(super) struct NightLightSetReq {
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    temperature: Option<u32>,
+    #[serde(default)]
+    toggle: bool,
+}
+
+pub(super) async fn api_night_light_set(
+    State(core): State<AppCore>,
+    Json(req): Json<NightLightSetReq>,
+) -> Response {
+    let res = tokio::task::spawn_blocking(move || {
+        core.night_light
+            .set_state(req.enabled, req.temperature, req.toggle)
+    })
+    .await;
+    match res {
+        Ok(Ok(st)) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "enabled": st.enabled,
+                "temperature": st.temperature,
+                "supported": st.supported,
+                "activeOutputs": st.active_outputs,
+            })),
+        )
+            .into_response(),
+        Ok(Err(e)) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "ok": false, "error": e })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct ClipboardListQuery {
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+pub(super) async fn api_clipboard_list(
+    State(core): State<AppCore>,
+    Query(q): Query<ClipboardListQuery>,
+) -> Response {
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let items = core.clipboard.list(limit);
+    (StatusCode::OK, Json(json!({ "ok": true, "items": items }))).into_response()
+}
+
+#[derive(Deserialize)]
+pub(super) struct ClipboardCopyNativeReq {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    path: Option<String>,
+}
+
+pub(super) async fn api_clipboard_copy_native(
+    State(core): State<AppCore>,
+    Json(req): Json<ClipboardCopyNativeReq>,
+) -> Response {
+    let res = if let Some(id) = req.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        core.clipboard.copy_item(id)
+    } else if let Some(raw_path) = req
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let owned_path = raw_path.to_string();
+        let cb = core.clipboard.clone();
+        match tokio::task::spawn_blocking(move || -> Result<(), String> {
+            let home = crate::fs_utils::user_home_dir()
+                .ok_or_else(|| "Could not determine user home directory.".to_string())?;
+            let (canon, mime) = super::capture::validate_image_attachment_path(&owned_path, &home)?;
+            let bytes =
+                std::fs::read(&canon).map_err(|e| format!("Failed reading image file: {e}"))?;
+            cb.copy_bytes(mime, bytes, true)
+        })
+        .await
+        {
+            Ok(inner) => inner,
+            Err(e) => Err(e.to_string()),
+        }
+    } else if let Some(text) = req.text {
+        core.clipboard.copy_text(&text, true)
+    } else {
+        Err("Provide id, text, or path.".to_string())
+    };
+    match res {
+        Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct ClipboardPinReq {
+    id: String,
+    #[serde(default)]
+    pinned: Option<bool>,
+}
+
+pub(super) async fn api_clipboard_pin(
+    State(core): State<AppCore>,
+    Json(req): Json<ClipboardPinReq>,
+) -> Response {
+    match core.clipboard.toggle_pin(req.id.trim(), req.pinned) {
+        Ok(item) => (StatusCode::OK, Json(json!({ "ok": true, "item": item }))).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct ClipboardDeleteReq {
+    id: String,
+}
+
+pub(super) async fn api_clipboard_delete(
+    State(core): State<AppCore>,
+    Json(req): Json<ClipboardDeleteReq>,
+) -> Response {
+    let deleted = core.clipboard.delete(req.id.trim());
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "deleted": deleted })),
+    )
+        .into_response()
+}
+
+pub(super) async fn api_clipboard_clear(State(core): State<AppCore>) -> Response {
+    let removed = core.clipboard.clear_history();
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "removed": removed })),
+    )
+        .into_response()
+}

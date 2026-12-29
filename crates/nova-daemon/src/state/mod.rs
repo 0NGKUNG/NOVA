@@ -116,6 +116,8 @@ pub struct AppCore {
     pub events_tx: broadcast::Sender<Value>,
     pub monitor_store: Arc<Mutex<crate::monitor_store::MonitorStore>>,
     pub idle_inhibitor: Arc<nova_platform::dbus::inhibit::IdleInhibitor>,
+    pub night_light: Arc<nova_platform::wayland::gamma::NightLightController>,
+    pub clipboard: Arc<nova_platform::wayland::clipboard::ClipboardManager>,
     snapshot_cache: Arc<Mutex<SnapshotCache>>,
 }
 
@@ -171,6 +173,10 @@ impl AppCore {
                 data_dir.join("monitor_history.json"),
             ))),
             idle_inhibitor: Arc::new(nova_platform::dbus::inhibit::IdleInhibitor::new()),
+            night_light: Arc::new(nova_platform::wayland::gamma::NightLightController::new()),
+            clipboard: Arc::new(nova_platform::wayland::clipboard::ClipboardManager::new(
+                data_dir.join("clipboard"),
+            )),
             snapshot_cache: Arc::new(Mutex::new(SnapshotCache::default())),
         };
 
@@ -203,6 +209,10 @@ impl AppCore {
                 crate::monitor_store::MonitorStore::new_in_memory(),
             )),
             idle_inhibitor: Arc::new(nova_platform::dbus::inhibit::IdleInhibitor::new()),
+            night_light: Arc::new(nova_platform::wayland::gamma::NightLightController::new()),
+            clipboard: Arc::new(nova_platform::wayland::clipboard::ClipboardManager::new(
+                std::env::temp_dir().join(format!("nova-test-clip-{}", uuid::Uuid::new_v4())),
+            )),
             snapshot_cache: Arc::new(Mutex::new(SnapshotCache::default())),
         }
     }

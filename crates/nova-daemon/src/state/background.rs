@@ -3,6 +3,12 @@ use crate::agents::AgentProviderExt;
 
 impl AppCore {
     pub fn start_background_loops(&self) {
+        // Native Wayland clipboard history watcher (`zwlr_data_control_manager_v1`)
+        let clip_tx = self.events_tx.clone();
+        self.clipboard.start(Some(Arc::new(move || {
+            let _ = clip_tx.send(json!({ "type": "clipboard_changed" }));
+        })));
+
         // Direct Hyprland `.socket2.sock` event listener -> broadcasts key compositor events to QML
         let hypr_tx = self.events_tx.clone();
         let (ev_tx, mut ev_rx) =

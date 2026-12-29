@@ -25,6 +25,8 @@ pub fn run_headless() {
             state::CORE_PORT
         );
         server::start_core_http_server(core.clone(), None).await;
+        core.night_light.shutdown();
+        core.clipboard.shutdown();
         chat::voice::shutdown_cleanup(&core);
     });
 }
