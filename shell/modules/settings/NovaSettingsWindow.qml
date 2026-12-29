@@ -43,7 +43,7 @@ FloatingWindow {
     Shortcut {
         sequence: "Escape"
         context: Qt.WindowShortcut
-        enabled: !searchInput.activeFocus
+        enabled: !searchInput.activeFocus && !(pageLoader.item && pageLoader.item.editingShortcut)
         onActivated: {
             if (win.inSubPage) win.activeSubTab = "";
             else win.closeRequested();

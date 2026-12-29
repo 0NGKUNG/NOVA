@@ -13,13 +13,16 @@ Singleton {
 
     property var shortcuts: []
     property bool shortcutsLoading: false
+    property bool shortcutSaving: false
     property string _shortcutsBuf: ""
+    property string _bindMutateBuf: ""
 
     property var diag: ({})
     property bool diagLoading: false
     property string _diagBuf: ""
 
     readonly property string hyprLuaPath: Config.configDir + "/hypr/hyprland.lua"
+    readonly property string bindsScriptPath: Config.scriptPath("nova-hypr-binds.py")
 
     // ---- Shortcuts parser (reads active hl.bind entries from hyprland.lua) ----
     Process {
@@ -47,94 +50,72 @@ Singleton {
         if (shortcutsProc.running) return;
         root.shortcutsLoading = true;
         root._shortcutsBuf = "";
-        shortcutsProc.environment = ({ "NOVA_HYPR_LUA": root.hyprLuaPath });
-        shortcutsProc.command = [
-            "python3", "-c",
-            "import json, os, pathlib, re\n"
-            + "p = pathlib.Path(os.environ['NOVA_HYPR_LUA'])\n"
-            + "items = []\n"
-            + "if p.is_file():\n"
-            + "    txt = p.read_text(encoding='utf-8', errors='replace')\n"
-            + "    m_mod = re.search(r'local\\s+mainMod\\s*=\\s*\"([^\"]+)\"', txt)\n"
-            + "    main_mod = m_mod.group(1) if m_mod else 'SUPER'\n"
-            + "    m_term = re.search(r'local\\s+terminal\\s*=\\s*\"([^\"]+)\"', txt)\n"
-            + "    term = m_term.group(1) if m_term else 'terminal'\n"
-            + "    m_fm = re.search(r'local\\s+fileManager\\s*=\\s*\"([^\"]+)\"', txt)\n"
-            + "    fm = m_fm.group(1) if m_fm else 'file manager'\n"
-            + "    def friendly(expr, key_label):\n"
-            + "        low = expr.lower()\n"
-            + "        if 'island toggle agents' in low: return ('NOVA', 'Toggle Agents Tab', 'Open or close Agents cockpit')\n"
-            + "        if 'island toggle chat' in low: return ('NOVA', 'Toggle Chat Tab', 'Open or close Quick Chat')\n"
-            + "        if 'island toggle clip' in low: return ('NOVA', 'Toggle Clipboard', 'Open clipboard history')\n"
-            + "        if 'island toggle search' in low: return ('NOVA', 'Toggle Search / Launcher', 'Search apps, files & settings')\n"
-            + "        if 'island toggle windows' in low: return ('NOVA', 'Window Switcher', 'Switch open windows')\n"
-            + "        if 'island toggle focus' in low: return ('NOVA', 'Toggle Focus Tab', 'Timer and tasks')\n"
-            + "        if 'island toggle notifs' in low: return ('NOVA', 'Toggle Notifications', 'Open notification inbox')\n"
-            + "        if 'island toggle system' in low: return ('NOVA', 'Toggle System Panel', 'Quick controls & calendar')\n"
-            + "        if 'island toggle power' in low: return ('NOVA', 'Toggle Power Menu', 'Lock, sleep, reboot or shutdown')\n"
-            + "        if 'island close' in low: return ('NOVA', 'Close NOVA Notch', 'Dismiss open island panel')\n"
-            + "        if 'nova-voice live' in low: return ('NOVA', 'Live Voice Toggle', 'Start or stop Live Voice')\n"
-            + "        if 'prompt accept' in low: return ('NOVA', 'Accept Pending Prompt', 'Approve urgent card action')\n"
-            + "        if 'prompt reject' in low: return ('NOVA', 'Reject Pending Prompt', 'Deny urgent card action')\n"
-            + "        if 'prompt source' in low: return ('NOVA', 'Inspect Prompt Source', 'Jump to requesting agent')\n"
-            + "        if 'window.close' in low: return ('Windows', 'Close Active Window', 'Close focused window')\n"
-            + "        if 'window.float' in low: return ('Windows', 'Toggle Floating', 'Switch tiled / floating')\n"
-            + "        if 'window.pseudo' in low: return ('Windows', 'Toggle Pseudo Tile', 'Keep window size in dwindle')\n"
-            + "        if 'togglesplit' in low: return ('Windows', 'Toggle Split Direction', 'Horizontal / vertical split')\n"
-            + "        if 'focus({ direction' in low:\n"
-            + "            d = re.search(r'direction\\s*=\\s*\"([^\"]+)\"', expr)\n"
-            + "            return ('Windows', 'Focus ' + (d.group(1).title() if d else 'Window'), 'Move keyboard focus')\n"
-            + "        if 'window.swap' in low:\n"
-            + "            d = re.search(r'direction\\s*=\\s*\"([^\"]+)\"', expr)\n"
-            + "            return ('Windows', 'Swap ' + (d.group(1).title() if d else 'Window'), 'Swap window position')\n"
-            + "        if 'mouse:272' in key_label: return ('Windows', 'Move Window (Drag)', 'Hold left mouse button')\n"
-            + "        if 'mouse:273' in key_label: return ('Windows', 'Resize Window (Drag)', 'Hold right mouse button')\n"
-            + "        if 'workspace = \"e+1\"' in expr: return ('Workspaces', 'Next Workspace', 'Scroll down on desktop')\n"
-            + "        if 'workspace = \"e-1\"' in expr: return ('Workspaces', 'Previous Workspace', 'Scroll up on desktop')\n"
-            + "        if 'wpctl set-volume' in low and '+' in expr: return ('Media', 'Volume Up', 'Increase output volume 5%')\n"
-            + "        if 'wpctl set-volume' in low and '-' in expr: return ('Media', 'Volume Down', 'Decrease output volume 5%')\n"
-            + "        if 'audio_sink@ toggle' in low: return ('Media', 'Mute Speakers', 'Toggle default output mute')\n"
-            + "        if 'audio_source@ toggle' in low: return ('Media', 'Mute Microphone', 'Toggle default mic mute')\n"
-            + "        if 'brightnessctl' in low and '+' in expr: return ('Media', 'Brightness Up', 'Increase backlight 5%')\n"
-            + "        if 'brightnessctl' in low and '-' in expr: return ('Media', 'Brightness Down', 'Decrease backlight 5%')\n"
-            + "        if 'playerctl next' in low: return ('Media', 'Next Track', 'Skip forward media')\n"
-            + "        if 'playerctl prev' in low: return ('Media', 'Previous Track', 'Skip backward media')\n"
-            + "        if 'playerctl play-pause' in low: return ('Media', 'Play / Pause', 'Toggle media playback')\n"
-            + "        if 'hyprlock' in low: return ('System', 'Lock Screen', 'Run hyprlock')\n"
-            + "        if 'hyprshutdown' in low or 'dsp.exit' in low: return ('System', 'Exit Hyprland', 'Log out of session')\n"
-            + "        if 'grim' in low and 'slurp' in low and 'last_capture_path' in low: return ('System', 'Capture Region (Save)', 'Save & copy screenshot')\n"
-            + "        if 'grim' in low and 'slurp' in low: return ('System', 'Capture Region', 'Copy screenshot region')\n"
-            + "        if 'grim' in low: return ('System', 'Capture Full Screen', 'Copy full display screenshot')\n"
-            + "        if 'exec_cmd(terminal)' in expr: return ('System', 'Open Terminal', term)\n"
-            + "        if 'exec_cmd(fileManager)' in expr: return ('System', 'Open File Manager', fm)\n"
-            + "        if 'waybar' in low: return ('System', 'Restart Waybar', 'Reload legacy bar')\n"
-            + "        clean = re.sub(r'\\s+', ' ', expr).strip()\n"
-            + "        return ('System', key_label, clean[:80])\n"
-            + "    for line in txt.splitlines():\n"
-            + "        st = line.strip()\n"
-            + "        if not st or st.startswith('--'): continue\n"
-            + "        if 'hl.bind(' not in st: continue\n"
-            + "        if '.. key' in st:\n"
-            + "            continue\n"
-            + "        m = re.search(r'hl\\.bind\\((.+?)\\s*,\\s*(.+?)\\)\\s*$', st)\n"
-            + "        if not m: continue\n"
-            + "        raw_k = m.group(1).strip()\n"
-            + "        rhs = m.group(2).strip()\n"
-            + "        k = raw_k.replace('mainMod .. ', '\"' + main_mod).replace('\"\"', '')\n"
-            + "        k = re.sub(r'\"\\s*\\.\\.\\s*\"', '', k).strip('\"').strip()\n"
-            + "        k = k.replace('mainMod', main_mod)\n"
-            + "        tokens = [t.strip() for t in k.split('+') if t.strip()]\n"
-            + "        k_label = ' + '.join(tokens)\n"
-            + "        cat, title, cmd = friendly(rhs, k_label)\n"
-            + "        items.append({'category': cat, 'title': title, 'command': cmd, 'keys': tokens, 'rawRule': st})\n"
-            + "    items.append({'category': 'Workspaces', 'title': 'Switch Workspace (1–10)', 'command': 'Focus workspace 1 through 0', 'keys': [main_mod, '1..0'], 'rawRule': main_mod + ' + 1..0 -> focus workspace'})\n"
-            + "    items.append({'category': 'Workspaces', 'title': 'Move Window to Workspace', 'command': 'Send focused window to workspace 1–10', 'keys': [main_mod, 'SHIFT', '1..0'], 'rawRule': main_mod + ' + SHIFT + 1..0 -> move window'})\n"
-            + "items.append({'category': 'NOVA', 'title': 'Toggle Settings Sidebar', 'command': 'Expand / collapse NOVA Settings sidebar', 'keys': ['Ctrl', 'B'], 'rawRule': 'NOVA Settings: Ctrl + B'})\n"
-            + "items.append({'category': 'NOVA', 'title': 'Search Settings', 'command': 'Focus NOVA Settings search field', 'keys': ['Ctrl', 'K'], 'rawRule': 'NOVA Settings: Ctrl + K'})\n"
-            + "items.append({'category': 'NOVA', 'title': 'Back / Close Settings', 'command': 'Step back to hub or close window', 'keys': ['Escape'], 'rawRule': 'NOVA Settings: Escape'})\n"
-            + "print(json.dumps(items))\n"
-        ];
+        shortcutsProc.command = ["python3", root.bindsScriptPath, "list", root.hyprLuaPath];
         shortcutsProc.running = true;
+    }
+
+    // ---- Shortcuts mutator (rebind / add / delete via nova-hypr-binds.py) ----
+    Process {
+        id: bindMutateProc
+        running: false
+        stdout: SplitParser {
+            splitMarker: ""
+            onRead: data => {
+                root._bindMutateBuf += String(data || "");
+            }
+        }
+        onExited: code => {
+            root.shortcutSaving = false;
+            let ok = code === 0;
+            let msg = ok ? "Shortcut updated & reloaded" : "Failed updating shortcut";
+            try {
+                const parsed = JSON.parse(root._bindMutateBuf || "{}");
+                if (typeof parsed.ok === "boolean") ok = parsed.ok;
+                if (parsed.message) msg = String(parsed.message);
+                else if (parsed.error) msg = String(parsed.error);
+            } catch (e) {}
+            root._bindMutateBuf = "";
+            root.actionToast(ok, msg);
+            if (ok) root.refreshShortcuts();
+        }
+    }
+
+    function rebindShortcut(lineNo, oldRawKey, combo) {
+        if (bindMutateProc.running) return;
+        root.shortcutSaving = true;
+        root._bindMutateBuf = "";
+        bindMutateProc.command = [
+            "python3", root.bindsScriptPath, "rebind", root.hyprLuaPath,
+            "--line", String(lineNo),
+            "--old-raw-key", String(oldRawKey || ""),
+            "--combo", String(combo || "")
+        ];
+        bindMutateProc.running = true;
+    }
+
+    function addShortcut(label, combo, command) {
+        if (bindMutateProc.running) return;
+        root.shortcutSaving = true;
+        root._bindMutateBuf = "";
+        bindMutateProc.command = [
+            "python3", root.bindsScriptPath, "add", root.hyprLuaPath,
+            "--label", String(label || ""),
+            "--combo", String(combo || ""),
+            "--cmd", String(command || "")
+        ];
+        bindMutateProc.running = true;
+    }
+
+    function deleteShortcut(lineNo, oldRawKey) {
+        if (bindMutateProc.running) return;
+        root.shortcutSaving = true;
+        root._bindMutateBuf = "";
+        bindMutateProc.command = [
+            "python3", root.bindsScriptPath, "delete", root.hyprLuaPath,
+            "--line", String(lineNo),
+            "--old-raw-key", String(oldRawKey || "")
+        ];
+        bindMutateProc.running = true;
     }
 
     // ---- Clipboard Copy helper ----
