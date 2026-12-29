@@ -819,3 +819,175 @@ pub(super) async fn api_media_crop_art(Json(req): Json<CropArtReq>) -> Response 
             .into_response(),
     }
 }
+
+fn is_valid_accent_preset(preset: &str) -> bool {
+    matches!(
+        preset,
+        "blue"
+            | "mauve"
+            | "lavender"
+            | "teal"
+            | "cyan"
+            | "green"
+            | "peach"
+            | "pink"
+            | "yellow"
+            | "red"
+    )
+}
+
+pub(super) async fn api_wallpaper_get(State(core): State<AppCore>) -> Response {
+    let mut state = core.wallpaper_prefs();
+    let folders = state.folders.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        if !state.path.is_empty() && state.dynamic_accent.is_empty() {
+            let p = std::path::PathBuf::from(&state.path);
+            if let Ok(pal) = nova_platform::wallpaper::extract_wallpaper_palette(&p) {
+                state.dynamic_accent = pal.accent;
+                state.swatches = pal.swatches;
+            }
+        }
+        let items = nova_platform::wallpaper::list_wallpapers(&folders);
+        (state, items)
+    })
+    .await;
+    match res {
+        Ok((next_state, items)) => {
+            if next_state != core.wallpaper_prefs() {
+                core.update_wallpaper_prefs(next_state.clone());
+            }
+            (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "state": next_state, "items": items })),
+            )
+                .into_response()
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct WallpaperSetReq {
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    fit_mode: Option<String>,
+    #[serde(default)]
+    accent_mode: Option<String>,
+    #[serde(default)]
+    accent_preset: Option<String>,
+}
+
+pub(super) async fn api_wallpaper_set(
+    State(core): State<AppCore>,
+    Json(req): Json<WallpaperSetReq>,
+) -> Response {
+    let mut next = core.wallpaper_prefs();
+    let mut path_changed = false;
+
+    if let Some(raw_path) = req.path {
+        let p_res = tokio::task::spawn_blocking(move || {
+            let canon = nova_platform::wallpaper::validate_wallpaper_path(&raw_path)?;
+            let pal = nova_platform::wallpaper::extract_wallpaper_palette(&canon)?;
+            Ok::<_, String>((canon.to_string_lossy().to_string(), pal))
+        })
+        .await;
+        match p_res {
+            Ok(Ok((canon_str, pal))) => {
+                next.path = canon_str;
+                next.dynamic_accent = pal.accent;
+                next.swatches = pal.swatches;
+                path_changed = true;
+            }
+            Ok(Err(e)) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "error": e })),
+                )
+                    .into_response();
+            }
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "ok": false, "error": e.to_string() })),
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    if let Some(fit) = req.fit_mode.as_deref().map(str::trim) {
+        let low = fit.to_ascii_lowercase();
+        if !matches!(low.as_str(), "cover" | "contain" | "fill") {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "Invalid fitMode. Use cover, contain, or fill." })),
+            )
+                .into_response();
+        }
+        next.fit_mode = low;
+    }
+
+    if let Some(mode) = req.accent_mode.as_deref().map(str::trim) {
+        let low = mode.to_ascii_lowercase();
+        if !matches!(low.as_str(), "preset" | "auto") {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "Invalid accentMode. Use preset or auto." })),
+            )
+                .into_response();
+        }
+        next.accent_mode = low;
+    }
+
+    if let Some(preset) = req.accent_preset.as_deref().map(str::trim) {
+        let low = preset.to_ascii_lowercase();
+        if !is_valid_accent_preset(&low) {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "Unknown accentPreset." })),
+            )
+                .into_response();
+        }
+        next.accent_preset = low;
+    }
+
+    if !path_changed && !next.path.is_empty() && next.dynamic_accent.is_empty() {
+        let p = std::path::PathBuf::from(&next.path);
+        if let Ok(Ok(pal)) = tokio::task::spawn_blocking(move || {
+            nova_platform::wallpaper::extract_wallpaper_palette(&p)
+        })
+        .await
+        {
+            next.dynamic_accent = pal.accent;
+            next.swatches = pal.swatches;
+        }
+    }
+
+    core.update_wallpaper_prefs(next.clone());
+    (StatusCode::OK, Json(json!({ "ok": true, "state": next }))).into_response()
+}
+
+pub(super) async fn api_wallpaper_rescan(State(core): State<AppCore>) -> Response {
+    let state = core.wallpaper_prefs();
+    let folders = state.folders.clone();
+    let res = tokio::task::spawn_blocking(move || nova_platform::wallpaper::list_wallpapers(&folders))
+        .await;
+    match res {
+        Ok(items) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "state": state, "items": items })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}

@@ -24,6 +24,22 @@ impl AppCore {
                     .set_holder("stay_awake", true, "Stay Awake")
                     .await;
             }
+            let wp = restore_core.wallpaper_prefs();
+            if !wp.path.is_empty() && wp.dynamic_accent.is_empty() {
+                let p = std::path::PathBuf::from(&wp.path);
+                if let Ok(Ok(pal)) = tokio::task::spawn_blocking(move || {
+                    nova_platform::wallpaper::extract_wallpaper_palette(&p)
+                })
+                .await
+                {
+                    let mut next = restore_core.wallpaper_prefs();
+                    if next.path == wp.path && next.dynamic_accent.is_empty() {
+                        next.dynamic_accent = pal.accent;
+                        next.swatches = pal.swatches;
+                        restore_core.update_wallpaper_prefs(next);
+                    }
+                }
+            }
         });
 
         // Native Wayland clipboard history watcher (`zwlr_data_control_manager_v1`)

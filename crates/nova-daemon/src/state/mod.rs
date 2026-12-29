@@ -101,6 +101,51 @@ impl Default for SystemTogglePrefs {
     }
 }
 
+fn default_wallpaper_fit() -> String {
+    "cover".to_string()
+}
+
+fn default_accent_mode() -> String {
+    "preset".to_string()
+}
+
+fn default_accent_preset() -> String {
+    "blue".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WallpaperPrefs {
+    #[serde(default)]
+    pub path: String,
+    #[serde(default = "default_wallpaper_fit")]
+    pub fit_mode: String,
+    #[serde(default = "default_accent_mode")]
+    pub accent_mode: String,
+    #[serde(default = "default_accent_preset")]
+    pub accent_preset: String,
+    #[serde(default)]
+    pub dynamic_accent: String,
+    #[serde(default)]
+    pub swatches: Vec<String>,
+    #[serde(default)]
+    pub folders: Vec<String>,
+}
+
+impl Default for WallpaperPrefs {
+    fn default() -> Self {
+        Self {
+            path: String::new(),
+            fit_mode: default_wallpaper_fit(),
+            accent_mode: default_accent_mode(),
+            accent_preset: default_accent_preset(),
+            dynamic_accent: String::new(),
+            swatches: Vec::new(),
+            folders: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct PersistedStore {
@@ -112,6 +157,8 @@ struct PersistedStore {
     chat_metadata: std::collections::BTreeMap<String, ChatHistoryMeta>,
     #[serde(default)]
     system_toggles: SystemTogglePrefs,
+    #[serde(default)]
+    wallpaper: WallpaperPrefs,
 }
 
 pub struct InnerState {
@@ -129,6 +176,7 @@ pub struct InnerState {
     pub approval_rules: Vec<ApprovalRule>,
     pub chat_metadata: std::collections::BTreeMap<String, ChatHistoryMeta>,
     pub system_toggles: SystemTogglePrefs,
+    pub wallpaper: WallpaperPrefs,
     pub ipc_token: String,
 }
 
@@ -171,10 +219,16 @@ impl AppCore {
         let data_dir = nova_data_dir();
         let store_path = data_dir.join("state.json");
 
-        let persisted: PersistedStore = fs::read_to_string(&store_path)
+        let mut persisted: PersistedStore = fs::read_to_string(&store_path)
             .ok()
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
+
+        if persisted.wallpaper.path.trim().is_empty() {
+            if let Some(seed) = nova_platform::wallpaper::detect_initial_wallpaper_path() {
+                persisted.wallpaper.path = seed;
+            }
+        }
 
         let ipc_token = ensure_token_file("ipc.token");
         let (events_tx, _) = broadcast::channel(32);
@@ -195,6 +249,7 @@ impl AppCore {
                 approval_rules: persisted.approval_rules,
                 chat_metadata: persisted.chat_metadata,
                 system_toggles: persisted.system_toggles,
+                wallpaper: persisted.wallpaper,
                 ipc_token,
             })),
             events_tx,
@@ -232,6 +287,7 @@ impl AppCore {
                 approval_rules: Vec::new(),
                 chat_metadata: std::collections::BTreeMap::new(),
                 system_toggles: SystemTogglePrefs::default(),
+                wallpaper: WallpaperPrefs::default(),
                 ipc_token: token.to_string(),
             })),
             events_tx,
@@ -295,6 +351,7 @@ impl AppCore {
                 approval_rules: guard.approval_rules.clone(),
                 chat_metadata: guard.chat_metadata.clone(),
                 system_toggles: guard.system_toggles.clone(),
+                wallpaper: guard.wallpaper.clone(),
             }
         };
         if let Ok(raw) = serde_json::to_string_pretty(&store) {
@@ -327,6 +384,22 @@ impl AppCore {
             );
         }
         self.persist();
+    }
+
+    pub fn wallpaper_prefs(&self) -> WallpaperPrefs {
+        crate::lock_unpoisoned(&self.inner).wallpaper.clone()
+    }
+
+    pub fn update_wallpaper_prefs(&self, next: WallpaperPrefs) {
+        {
+            let mut g = crate::lock_unpoisoned(&self.inner);
+            g.wallpaper = next.clone();
+        }
+        self.persist();
+        let _ = self.events_tx.send(json!({
+            "type": "wallpaper_changed",
+            "state": next,
+        }));
     }
 
     /// Updates persisted user metadata (custom title / pin state) for a saved or active chat session,
@@ -1439,5 +1512,28 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
         let raw = serde_json::to_string(&store).expect("serialize store");
         let parsed: PersistedStore = serde_json::from_str(&raw).expect("roundtrip store");
         assert_eq!(parsed.system_toggles, store.system_toggles);
+    }
+
+    #[test]
+    fn persisted_store_defaults_and_roundtrips_wallpaper_prefs() {
+        use super::{PersistedStore, WallpaperPrefs};
+        let legacy: PersistedStore = serde_json::from_str("{}").expect("legacy store parses");
+        assert_eq!(legacy.wallpaper.fit_mode, "cover");
+        assert_eq!(legacy.wallpaper.accent_mode, "preset");
+        assert_eq!(legacy.wallpaper.accent_preset, "blue");
+
+        let mut store = legacy;
+        store.wallpaper = WallpaperPrefs {
+            path: "/tmp/wall.png".to_string(),
+            fit_mode: "contain".to_string(),
+            accent_mode: "auto".to_string(),
+            accent_preset: "mauve".to_string(),
+            dynamic_accent: "#cba6f7".to_string(),
+            swatches: vec!["#cba6f7".to_string(), "#89b4fa".to_string()],
+            folders: Vec::new(),
+        };
+        let raw = serde_json::to_string(&store).expect("serialize store");
+        let parsed: PersistedStore = serde_json::from_str(&raw).expect("roundtrip store");
+        assert_eq!(parsed.wallpaper, store.wallpaper);
     }
 }
