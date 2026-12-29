@@ -15,15 +15,23 @@ Item {
     property real animSlowMo: 1.0
 
     readonly property bool isRecord: CaptureService.mode === "record"
-    readonly property int pickerWidth: Math.ceil(pickerRow.implicitWidth + 28)
+    // Deterministic final target width so NovaIsland runs one uninterrupted 220ms bezier curve
+    readonly property int pickerWidth: Math.ceil(
+        modeContainer.width + tgtContainer.width + actionGroup.implicitWidth
+        + 2 // two 1px dividers (div1 + div2)
+        + (cap.isRecord ? (audioInner.implicitWidth + 50) : 40)
+        + (cap.isRecord && CaptureService.recordingNotice.length > 0 ? (noticeTxt.implicitWidth + 10) : 0)
+        + 28
+    )
     readonly property int pickerHeight: 46
     readonly property int previewWidth: 468
     readonly property int previewHeight: 66
 
     anchors.top: parent.top
     anchors.horizontalCenter: parent.horizontalCenter
-    width: showingPreview ? previewWidth : pickerWidth
-    height: showingPreview ? previewHeight : pickerHeight
+    width: parent.width
+    height: parent.height
+    clip: true
     visible: showingPicker || showingPreview || pickerBar.opacity > 0.01 || previewBar.opacity > 0.01
 
     // ---- State 1: Content-Hugging Rounded-Square Picking Bar ----
@@ -31,28 +39,49 @@ Item {
         id: pickerBar
         anchors.fill: parent
         opacity: 0.0
+        scale: 0.94
+        transformOrigin: Item.Top
         visible: opacity > 0.01
         enabled: cap.showingPicker
 
-        SequentialAnimation {
+        ParallelAnimation {
             id: pickerEnterAnim
-            PauseAnimation { duration: Math.round(30 * cap.animSlowMo) }
+            SequentialAnimation {
+                PauseAnimation { duration: Math.round(15 * cap.animSlowMo) }
+                NumberAnimation {
+                    target: pickerBar
+                    property: "opacity"
+                    to: 1.0
+                    duration: Math.round(180 * cap.animSlowMo)
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: [0.38, 0.0, 0.22, 1.0, 1.0, 1.0]
+                }
+            }
+            NumberAnimation {
+                target: pickerBar
+                property: "scale"
+                to: 1.0
+                duration: Math.round(200 * cap.animSlowMo)
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [0.18, 0.96, 0.24, 1.0, 1.0, 1.0]
+            }
+        }
+        ParallelAnimation {
+            id: pickerExitAnim
             NumberAnimation {
                 target: pickerBar
                 property: "opacity"
-                to: 1.0
-                duration: Math.round(195 * cap.animSlowMo)
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: [0.38, 0.0, 0.22, 1.0, 1.0, 1.0]
+                to: 0.0
+                duration: Math.round(90 * cap.animSlowMo)
+                easing.type: Easing.OutQuad
             }
-        }
-        NumberAnimation {
-            id: pickerExitAnim
-            target: pickerBar
-            property: "opacity"
-            to: 0.0
-            duration: Math.round(80 * cap.animSlowMo)
-            easing.type: Easing.OutQuad
+            NumberAnimation {
+                target: pickerBar
+                property: "scale"
+                to: 0.94
+                duration: Math.round(120 * cap.animSlowMo)
+                easing.type: Easing.OutQuad
+            }
         }
 
         Connections {
@@ -67,6 +96,7 @@ Item {
 
         Component.onCompleted: {
             pickerBar.opacity = cap.showingPicker ? 1.0 : 0.0;
+            pickerBar.scale = cap.showingPicker ? 1.0 : 0.94;
         }
 
         Row {
@@ -326,13 +356,15 @@ Item {
 
                 Behavior on width {
                     NumberAnimation {
-                        duration: 190
+                        duration: Math.round((cap.isRecord ? 220 : 200) * cap.animSlowMo)
                         easing.type: Easing.BezierSpline
-                        easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+                        easing.bezierCurve: cap.isRecord
+                            ? [0.18, 0.96, 0.24, 1.0, 1.0, 1.0]
+                            : [0.30, 0.82, 0.26, 1.0, 1.0, 1.0]
                     }
                 }
                 Behavior on opacity {
-                    NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+                    NumberAnimation { duration: Math.round(160 * cap.animSlowMo); easing.type: Easing.OutCubic }
                 }
 
                 Row {
@@ -417,6 +449,7 @@ Item {
 
             // Optional recorder-missing hint (Record mode only)
             Text {
+                id: noticeTxt
                 visible: cap.isRecord && CaptureService.recordingNotice.length > 0
                 anchors.verticalCenter: parent.verticalCenter
                 text: CaptureService.recordingNotice
@@ -427,6 +460,7 @@ Item {
 
             // Section 4: Primary rounded-square CTA + minimal close ×
             Row {
+                id: actionGroup
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 6
 
@@ -517,30 +551,51 @@ Item {
         id: previewBar
         anchors.fill: parent
         opacity: 0.0
+        scale: 0.94
+        transformOrigin: Item.Top
         visible: opacity > 0.01
         enabled: cap.showingPreview
 
         property real progress: 1.0
 
-        SequentialAnimation {
+        ParallelAnimation {
             id: previewEnterAnim
-            PauseAnimation { duration: Math.round(30 * cap.animSlowMo) }
+            SequentialAnimation {
+                PauseAnimation { duration: Math.round(15 * cap.animSlowMo) }
+                NumberAnimation {
+                    target: previewBar
+                    property: "opacity"
+                    to: 1.0
+                    duration: Math.round(180 * cap.animSlowMo)
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: [0.38, 0.0, 0.22, 1.0, 1.0, 1.0]
+                }
+            }
+            NumberAnimation {
+                target: previewBar
+                property: "scale"
+                to: 1.0
+                duration: Math.round(200 * cap.animSlowMo)
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [0.18, 0.96, 0.24, 1.0, 1.0, 1.0]
+            }
+        }
+        ParallelAnimation {
+            id: previewExitAnim
             NumberAnimation {
                 target: previewBar
                 property: "opacity"
-                to: 1.0
-                duration: Math.round(195 * cap.animSlowMo)
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: [0.38, 0.0, 0.22, 1.0, 1.0, 1.0]
+                to: 0.0
+                duration: Math.round(90 * cap.animSlowMo)
+                easing.type: Easing.OutQuad
             }
-        }
-        NumberAnimation {
-            id: previewExitAnim
-            target: previewBar
-            property: "opacity"
-            to: 0.0
-            duration: Math.round(80 * cap.animSlowMo)
-            easing.type: Easing.OutQuad
+            NumberAnimation {
+                target: previewBar
+                property: "scale"
+                to: 0.94
+                duration: Math.round(120 * cap.animSlowMo)
+                easing.type: Easing.OutQuad
+            }
         }
 
         function restartProgress() {
@@ -594,6 +649,7 @@ Item {
 
         Component.onCompleted: {
             previewBar.opacity = cap.showingPreview ? 1.0 : 0.0;
+            previewBar.scale = cap.showingPreview ? 1.0 : 0.94;
             if (cap.showingPreview) previewBar.restartProgress();
         }
 

@@ -45,7 +45,7 @@ PanelWindow {
     property real origW: 0
     property real origH: 0
 
-    readonly property color scrimColor: Theme.alpha(Theme.glassPanel, 0.44)
+    readonly property color scrimColor: Theme.alpha(Theme.glassPanel, 0.28)
     readonly property color frameColor: Theme.alpha(Theme.textPrimary, 0.68)
     readonly property color handleColor: Theme.alpha(Theme.textPrimary, 0.86)
     readonly property int selX: CaptureService.selX
