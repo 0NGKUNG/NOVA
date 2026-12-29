@@ -24,6 +24,7 @@ Singleton {
         refreshHypridle();
         refreshDisplays();
         refreshMonitorsFileStatus();
+        refreshStayAwake();
         if (DaemonClient.tokenReady) refreshCapabilities();
     }
 
@@ -46,7 +47,7 @@ Singleton {
             root.refreshNightLight();
             root.refreshPowerSaver();
             root.refreshDisplays();
-            if (root.stayAwakeEnabled) root._syncInhibit("stay_awake", true, "Stay Awake");
+            root.refreshStayAwake();
             if (root._liveVoiceInhibit) root._syncInhibit("live_voice", true, "NOVA Live Voice");
         }
         function onHyprEventReceived(name, _data) {
@@ -271,13 +272,13 @@ Singleton {
         const next = Math.max(2500, Math.min(6500, Math.round((root.nightLightTemp + deltaK) / 250) * 250));
         if (next === root.nightLightTemp) return;
         root.nightLightTemp = next;
-        if (root.nightLightEnabled) setNightLight(true);
+        setNightLight(root.nightLightEnabled);
     }
 
     function setNightLightTemp(kelvin) {
         const next = Math.max(2500, Math.min(6500, Math.round(Number(kelvin || 4000) / 250) * 250));
         root.nightLightTemp = next;
-        if (root.nightLightEnabled) setNightLight(true);
+        setNightLight(root.nightLightEnabled);
     }
 
     // ---- 80% Battery Charge Limit (generic sysfs threshold or hp-charge-limit-rs) ----
@@ -359,7 +360,19 @@ Singleton {
 
     // ---- Stay Awake (native org.freedesktop.login1.Manager.Inhibit OwnedFd) ----
     property bool stayAwakeEnabled: false
+    property bool _hydratingStayAwake: false
     readonly property bool _liveVoiceInhibit: VoiceService.voiceState === "live_talk"
+
+    function refreshStayAwake() {
+        if (!DaemonClient.tokenReady) return;
+        DaemonClient.apiRequest("GET", "/api/system/inhibit", null, res => {
+            if (res && res.ok && Array.isArray(res.holders)) {
+                root._hydratingStayAwake = true;
+                root.stayAwakeEnabled = res.holders.indexOf("stay_awake") !== -1;
+                root._hydratingStayAwake = false;
+            }
+        }, null);
+    }
 
     function _syncInhibit(source, enabled, reason) {
         if (!DaemonClient.tokenReady) return;
@@ -370,7 +383,11 @@ Singleton {
         }, null, null);
     }
 
-    onStayAwakeEnabledChanged: root._syncInhibit("stay_awake", root.stayAwakeEnabled, "Stay Awake")
+    onStayAwakeEnabledChanged: {
+        if (!root._hydratingStayAwake) {
+            root._syncInhibit("stay_awake", root.stayAwakeEnabled, "Stay Awake");
+        }
+    }
     on_LiveVoiceInhibitChanged: root._syncInhibit("live_voice", root._liveVoiceInhibit, "NOVA Live Voice")
 
     function setStayAwake(enabled) {

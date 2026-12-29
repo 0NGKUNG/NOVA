@@ -388,15 +388,20 @@ pub(super) async fn api_inhibit_set(
         .set_holder(src, req.enabled, reason)
         .await
     {
-        Ok(active) => (
-            StatusCode::OK,
-            Json(json!({
-                "ok": true,
-                "active": active,
-                "holders": core.idle_inhibitor.active_holders(),
-            })),
-        )
-            .into_response(),
+        Ok(active) => {
+            if src == "stay_awake" {
+                core.save_stay_awake_pref(req.enabled);
+            }
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "active": active,
+                    "holders": core.idle_inhibitor.active_holders(),
+                })),
+            )
+                .into_response()
+        }
         Err(e) => (
             StatusCode::BAD_GATEWAY,
             Json(json!({ "ok": false, "error": e })),
@@ -533,23 +538,27 @@ pub(super) async fn api_night_light_set(
     State(core): State<AppCore>,
     Json(req): Json<NightLightSetReq>,
 ) -> Response {
+    let persist_core = core.clone();
     let res = tokio::task::spawn_blocking(move || {
         core.night_light
             .set_state(req.enabled, req.temperature, req.toggle)
     })
     .await;
     match res {
-        Ok(Ok(st)) => (
-            StatusCode::OK,
-            Json(json!({
-                "ok": true,
-                "enabled": st.enabled,
-                "temperature": st.temperature,
-                "supported": st.supported,
-                "activeOutputs": st.active_outputs,
-            })),
-        )
-            .into_response(),
+        Ok(Ok(st)) => {
+            persist_core.save_night_light_pref(st.enabled, st.temperature);
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "enabled": st.enabled,
+                    "temperature": st.temperature,
+                    "supported": st.supported,
+                    "activeOutputs": st.active_outputs,
+                })),
+            )
+                .into_response()
+        }
         Ok(Err(e)) => (
             StatusCode::BAD_GATEWAY,
             Json(json!({ "ok": false, "error": e })),

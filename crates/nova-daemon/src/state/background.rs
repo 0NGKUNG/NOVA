@@ -3,6 +3,29 @@ use crate::agents::AgentProviderExt;
 
 impl AppCore {
     pub fn start_background_loops(&self) {
+        // Restore persisted Stay Awake & Night Light preferences across restarts.
+        let restore_core = self.clone();
+        tokio::spawn(async move {
+            let prefs = restore_core.system_toggles();
+            if prefs.night_light_enabled
+                || prefs.night_light_temp != nova_platform::wayland::gamma::DEFAULT_TEMP_K
+            {
+                let nl = restore_core.night_light.clone();
+                let enabled = prefs.night_light_enabled;
+                let temp = prefs.night_light_temp;
+                let _ = tokio::task::spawn_blocking(move || {
+                    nl.set_state(Some(enabled), Some(temp), false)
+                })
+                .await;
+            }
+            if prefs.stay_awake {
+                let _ = restore_core
+                    .idle_inhibitor
+                    .set_holder("stay_awake", true, "Stay Awake")
+                    .await;
+            }
+        });
+
         // Native Wayland clipboard history watcher (`zwlr_data_control_manager_v1`)
         let clip_tx = self.events_tx.clone();
         self.clipboard.start(Some(Arc::new(move || {

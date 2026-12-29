@@ -2,7 +2,9 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Services.Notifications
+import "../config"
 
 // Native Wayland Notification Server replacing swaync
 // Emits non-focus-stealing live toasts for the folded NOVA Island pill.
@@ -13,6 +15,28 @@ Singleton {
     property bool fullscreenSuppressed: false
     property var activeToast: null
     property bool toastHovered: false
+
+    FileView {
+        id: notifStateFile
+        path: Config.dataDir + "/notif-state.json"
+        preload: true
+        atomicWrites: true
+        printErrors: false
+        onLoaded: {
+            try {
+                const parsed = JSON.parse(notifStateFile.text());
+                if (parsed && typeof parsed.dnd === "boolean") {
+                    root.dnd = parsed.dnd;
+                }
+            } catch (e) {
+                // Ignore invalid JSON
+            }
+        }
+    }
+
+    function _saveNotifState() {
+        notifStateFile.setText(JSON.stringify({ dnd: !!root.dnd }));
+    }
 
     onFullscreenSuppressedChanged: {
         if (root.fullscreenSuppressed) {
@@ -80,6 +104,7 @@ Singleton {
 
     function toggleDnd() {
         root.dnd = !root.dnd;
+        root._saveNotifState();
         if (root.dnd) {
             root.activeToast = null;
             toastTimer.stop();
