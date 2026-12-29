@@ -37,7 +37,7 @@ Item {
     }
 
     readonly property int stripHeight: root.slotHeight + root.padY * 2
-    readonly property int stripWidth: 500
+    readonly property int stripWidth: root.carouselItems.length <= 1 ? (root.cardWidth + root.padX * 2) : 500
 
     anchors.top: parent.top
     anchors.horizontalCenter: parent.horizontalCenter

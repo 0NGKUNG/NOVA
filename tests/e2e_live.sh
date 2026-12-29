@@ -184,6 +184,22 @@ assert s.get("activeLoaderVisible") is True, f"{tab}: not visible {s}"
 assert s.get("expandedBodyOpacity", 0) >= 0.99, f"{tab}: opacity {s}"
 print(f"Tab {tab} OK")
 PY
+    if [ "$tab" = "clip" ]; then
+        CLIP_SNAP="$(qs -c nova ipc call island state clip)"
+        python3 - "$CLIP_SNAP" "$STATE_JSON" <<'PY'
+import json, math, sys
+snap = json.loads(sys.argv[1])
+st = json.loads(sys.argv[2])
+n = int(snap.get("content", {}).get("count", 0))
+cols = max(3, min(5, n))
+rows = math.ceil(n / cols) if n > 0 else 0
+grid_h = 72 if rows == 0 else min(374, rows * 132)
+expected_h = 30 + 96 + grid_h
+actual_h = int(st.get("expandedHeight", 0))
+assert abs(actual_h - expected_h) <= 2, f"clip height mismatch: n={n} rows={rows} expected={expected_h} actual={actual_h}"
+print(f"Clip content-hug OK: items={n} rows={rows} height={actual_h}px")
+PY
+    fi
 done
 qs -c nova ipc call island close >/dev/null
 sleep 0.25
