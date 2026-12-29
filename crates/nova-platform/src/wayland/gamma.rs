@@ -5,7 +5,7 @@ use rustix::event::{poll, PollFd, PollFlags};
 use rustix::pipe::{pipe_with, PipeFlags};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
@@ -325,6 +325,19 @@ struct GammaState {
     temperature: u32,
 }
 
+fn write_gamma_shm_file(gamma_size: u32, temperature: u32) -> Result<std::fs::File, String> {
+    let bytes = build_gamma_ramp_bytes(gamma_size, temperature);
+    let mut file = create_shm_file("nova-gamma", bytes.len())?;
+    file.write_all(&bytes)
+        .map_err(|e| format!("Failed writing gamma ramp: {e}"))?;
+    file.flush()
+        .map_err(|e| format!("Failed flushing gamma ramp: {e}"))?;
+    // Rewind to offset 0 because compositors like Hyprland read(fd) from the current cursor.
+    file.rewind()
+        .map_err(|e| format!("Failed rewinding gamma ramp fd: {e}"))?;
+    Ok(file)
+}
+
 impl GammaState {
     fn new(temperature: u32) -> Self {
         Self {
@@ -358,13 +371,9 @@ impl GammaState {
         if size == 0 {
             return false;
         }
-        let bytes = build_gamma_ramp_bytes(size, temperature);
-        let Ok(mut file) = create_shm_file("nova-gamma", bytes.len()) else {
+        let Ok(file) = write_gamma_shm_file(size, temperature) else {
             return false;
         };
-        if file.write_all(&bytes).is_err() || file.flush().is_err() {
-            return false;
-        }
         ctrl.set_gamma(file.as_fd());
         true
     }
@@ -550,6 +559,14 @@ fn run_gamma_worker(
         return;
     }
 
+    // Roundtrip 3: confirm compositor accepted set_gamma without protocol errors or Failed.
+    if let Err(e) = queue.roundtrip(&mut state) {
+        state.destroy_all();
+        let _ = conn.flush();
+        let _ = init_tx.send(Err(format!("Wayland set_gamma roundtrip failed: {e}")));
+        return;
+    }
+
     let _ = conn.flush();
     let initial_active = state.active_count();
     *shared_outputs.lock().unwrap_or_else(|e| e.into_inner()) = initial_active;
@@ -576,14 +593,20 @@ fn run_gamma_worker(
             match cmd {
                 WorkerCmd::SetTemperature(temp, reply) => {
                     state.ensure_controls(&qh);
-                    let count = state.apply_all(temp);
-                    let _ = conn.flush();
-                    *shared_outputs.lock().unwrap_or_else(|e| e.into_inner()) = count;
-                    let res = if count > 0 {
-                        Ok(count)
-                    } else {
-                        Err("No outputs accepted gamma ramp update.".to_string())
+                    let _ = state.apply_all(temp);
+                    let res = match queue.roundtrip(&mut state) {
+                        Ok(_) => {
+                            let active = state.active_count();
+                            *shared_outputs.lock().unwrap_or_else(|e| e.into_inner()) = active;
+                            if active > 0 {
+                                Ok(active)
+                            } else {
+                                Err("No outputs accepted gamma ramp update.".to_string())
+                            }
+                        }
+                        Err(e) => Err(format!("Wayland set_gamma roundtrip failed: {e}")),
                     };
+                    let _ = conn.flush();
                     let _ = reply.send(res);
                 }
                 WorkerCmd::Disable => {
@@ -684,5 +707,15 @@ mod tests {
         assert_eq!(read_u16(&warm, 255), 65535);
         assert!(read_u16(&warm, 511) < 65535);
         assert!(read_u16(&warm, 767) < read_u16(&warm, 511));
+    }
+
+    #[test]
+    fn gamma_shm_file_is_rewound_to_zero_with_exact_payload_size() {
+        let size = 256u32;
+        let mut file = write_gamma_shm_file(size, 4200).unwrap();
+        assert_eq!(file.stream_position().unwrap(), 0);
+        let mut buf = Vec::new();
+        file.read_to_end(&mut buf).unwrap();
+        assert_eq!(buf.len(), (size as usize) * 6);
     }
 }
