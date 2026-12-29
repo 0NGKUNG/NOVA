@@ -14,8 +14,9 @@ Item {
     property bool expanded: false
     property bool keepContentAlive: false
     property bool captureCollapsing: false
-    readonly property bool tuckFast: bar.expanded || CaptureService.phase === "picking" || CaptureService.phase === "preview"
-    readonly property bool delayReturn: bar.keepContentAlive || bar.captureCollapsing
+    property bool wallpaperCollapsing: false
+    readonly property bool tuckFast: bar.expanded || CaptureService.phase === "picking" || CaptureService.phase === "preview" || WallpaperService.pickerOpen
+    readonly property bool delayReturn: bar.keepContentAlive || bar.captureCollapsing || bar.wallpaperCollapsing
     property real animSlowMo: 1.0
     property int foldedHeight: 26
     property int transientHeight: 26

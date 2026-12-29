@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.16.1` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.16.2` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -217,3 +217,8 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.16.1` (`2026-12-30`
 - **Native XDG Desktop Portal Import (`nova-platform/src/dbus/portal.rs`, `wallpaper.rs`)** — Pure-Rust `zbus` `org.freedesktop.portal.FileChooser.OpenFile` client (`Response` signal subscribed before invocation, percent-decoding spaces and UTF-8/Thai URIs) plus atomic `import_wallpaper_file` into `~/Pictures/wallpapers/` with image header validation, dedup, and filename collision suffixing.
 - **Solid Black Mode & Import API (`nova-daemon`)** — Added `solidBlack` to `WallpaperPrefs` (skipping `hyprpaper.conf` bootstrap when enabled), supported `solidBlack` in `POST /api/system/wallpaper/set`, and exposed `POST /api/system/wallpaper/import` (dialog or explicit `{ path }`) with palette extraction and `wallpaper_changed` broadcast.
 - **Bottom Horizontal Carousel & Quick Entry (`shell`)** — Redesigned `WallpaperPickerWindow.qml` as a borderless bottom-docked horizontal `ListView` with clear live desktop background preview, mouse-wheel + arrow-key stepping, `Enter` to apply, `Esc` to cancel and restore, dedicated `Solid Black` card, dark `+ Import` card, and quick entry buttons in `IslandHeaderTabs.qml`, `DisplayOverlay.qml`, and `AppearanceSubPage.qml`.
+
+## `v0.16.2` — Minimal Notch-Native Wallpaper Card Strip (`Dec 30, 2026`)
+
+- **Notch-Native Background Card Strip (`shell/modules/island/notch/WallpaperNotchStrip.qml`)** — Moved wallpaper selection directly inside the morphing top NOVA notch, stripping headers, color dots, fit-mode filters, labels, and action buttons so only pure background cards render (`[ Solid Black, ...wallpapers, black + Import ]`) with wheel/arrow live preview, `Enter` to apply, and `Esc`/outside-click to revert.
+- **Cleanup (`shell`)** — Wired `WallpaperNotchStrip` into `NovaIsland.qml`, `NovaIslandWindow.qml`, `CollapsedPillBar.qml`, and `shell.qml`, and removed the obsolete standalone bottom `WallpaperPickerWindow.qml`.

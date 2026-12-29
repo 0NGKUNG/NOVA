@@ -82,12 +82,12 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
   - `bar/` — `TopBar`, `Workspaces`, `StatusRight`.
   - `capture/` — `CaptureOverlayWindow`, `CaptureAnnotateWindow` (+ `AnnotateDraw.js`, `AnnotateStage`, `AnnotateBottomDock`).
   - `overview/` — `WorkspaceOverviewWindow` (borderless 3×3 floating grid).
-  - `wallpaper/` — `WallpaperLayer` (`WlrLayer.Background` crossfade renderer), `WallpaperPickerWindow` (lazy borderless grid + palette switcher).
+  - `wallpaper/` — `WallpaperLayer` (`WlrLayer.Background` crossfade & Solid Black renderer).
   - `settings/` — `NovaSettingsWindow` (+ `SettingsSidebar`), `SettingsRegistry.js`, shared controls (`Settings{Button,Group,NavRow,PageShell,Row,ScrollBar,Segmented,Slider,Toggle}`), pages (`AgentsSessionsPage`, `ApiProvidersPage`, `DiagnosticsPage`, `MemoryPrivacyPage`, `ShortcutsPage`, `SystemHardwarePage`, `VoiceVisionPage`), plus `agents/{Account,Extensions,Models,Sessions}SubPage` and `system/{Bluetooth,Display,Network,Power,Sound}SubPage`.
   - `island/` — `NovaIslandWindow`, `NovaIsland`, `LiveVoiceBars`, `MediaPalette`, `NotchBars`, 7 tabs (`SearchTab`, `AgentsTab`, `ChatTab`, `SystemTab`, `AppsTab`, `FocusTab`, `ClipboardTab`), plus domain subdirs:
     - `agents/` (32 files: drawers, cards, diff viewer, `AgentKeyRouter.js`, `AgentMarkdownHtml.js`, `AgentSlashCatalog.js`, `AgentThemeUtils.js`).
     - `chat/` (`ChatComposerDock`, `ChatFeedView`, `ChatHistoryDrawer`, `ChatMessageDelegate`, `ChatStreamingCard`, `ChatTopBar`).
-    - `notch/` (`ApprovalCard`, `CaptureNotchBar`, `CapturePickerBar`, `CapturePreviewCard`, `CollapsedPillBar`, `ConcaveEar`, `IslandHeaderTabs`, `QuestionCard`, `ToastPill`).
+    - `notch/` (`ApprovalCard`, `CaptureNotchBar`, `CapturePickerBar`, `CapturePreviewCard`, `CollapsedPillBar`, `ConcaveEar`, `IslandHeaderTabs`, `QuestionCard`, `ToastPill`, `WallpaperNotchStrip`).
     - `system/` (22 files: Bento calendar, quick controls, Wi-Fi/BT/Sound/Display overlays, notifications inbox, media player & synced lyrics).
     - `tasks/` (14 files: `MonitorFocusView`, `MonitorHardwareBreakdown`, `MonitorMomentSidebar`, `MonitorHistory.js`, `TaskChartUtils.js`, `TaskModelBuilder.js`, `TaskProcessActions`, `TaskCommandRouter`, process list/rows/inspector/menu, spark strip, system info pane).
 - **Pure-JS Utilities (`shell/utils/`):**
