@@ -1126,13 +1126,12 @@ pub async fn speak_text(core: &AppCore, req: TtsRequest) -> Result<Value, String
             }
             rt.last_error = None;
         }
-        emit_voice_state(core);
     } else {
         let mut rt = runtime().lock().unwrap();
         rt.last_tts_path = Some(out_path_str.clone());
         rt.last_error = None;
-        emit_voice_state(core);
     }
+    emit_voice_state(core);
 
     let mut resp = json!({
         "ok": true,
