@@ -484,9 +484,11 @@ Singleton {
 
     function annotatePreview() {
         const p = root.previewPath;
+        const w = root.previewWidth;
+        const h = root.previewHeight;
         if (!p || root.previewKind !== "image") return;
-        root.openAnnotator(p, root.previewWidth, root.previewHeight);
         root.dismissPreview();
+        root.openAnnotator(p, w, h);
     }
 
     function openAnnotator(path, w, h) {

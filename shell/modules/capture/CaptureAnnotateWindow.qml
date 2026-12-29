@@ -56,13 +56,19 @@ PanelWindow {
     property real textNormX: 0
     property real textNormY: 0
 
-    // Sample pixel buffer for true irreversible mosaic blur
+    // Sample pixel buffer for true irreversible mosaic blur (lazily loaded only when Blur tool is selected)
+    property bool sampleRequested: false
     property var samplePixels: null
     property int sampleW: 0
     property int sampleH: 0
 
-    readonly property real srcW: Math.max(1, baseImg.sourceSize.width || CaptureService.annotateWidth || 1280)
-    readonly property real srcH: Math.max(1, baseImg.sourceSize.height || CaptureService.annotateHeight || 720)
+    onToolChanged: {
+        if (tool === "blur") win.sampleRequested = true;
+    }
+
+    // Prefer known dimensions from CaptureService so stage lays out at exact size on frame 0
+    readonly property real srcW: Math.max(1, CaptureService.annotateWidth > 0 ? CaptureService.annotateWidth : (baseImg.sourceSize.width || 1280))
+    readonly property real srcH: Math.max(1, CaptureService.annotateHeight > 0 ? CaptureService.annotateHeight : (baseImg.sourceSize.height || 720))
     readonly property real availW: Math.max(160, win.width - 80)
     readonly property real availH: Math.max(160, win.height - 112)
     readonly property real fitScale: Math.min(availW / srcW, availH / srcH, 1.0)
@@ -185,76 +191,83 @@ PanelWindow {
     Shortcut { sequence: "Ctrl+Shift+Z"; onActivated: win.redo() }
     Shortcut { sequence: "Ctrl+S"; onActivated: win.exportAndFinish(false) }
 
-    // Hidden sampler canvas for true irreversible mosaic pixelation
-    Canvas {
-        id: sampleCanvas
-        visible: false
-        width: 1
-        height: 1
-        readonly property string imgUrl: CaptureService.annotatePath.length > 0
-            ? ("file://" + CaptureService.annotatePath)
-            : ""
+    // Lazy downsampled pixel sampler for mosaic blur (0 ms / 0 KB cost until Blur tool is selected)
+    Loader {
+        id: sampleLoader
+        active: win.sampleRequested
 
-        onImgUrlChanged: {
-            if (imgUrl.length > 0) loadImage(imgUrl);
-        }
-        onImageLoaded: {
-            const s = Math.min(1.0, 720.0 / Math.max(1, win.srcW));
-            const sw = Math.max(16, Math.round(win.srcW * s));
-            const sh = Math.max(16, Math.round(win.srcH * s));
-            sampleCanvas.width = sw;
-            sampleCanvas.height = sh;
-            requestPaint();
-        }
-        onPaint: {
-            if (imgUrl.length === 0 || !isImageLoaded(imgUrl)) return;
-            const ctx = getContext("2d");
-            ctx.clearRect(0, 0, width, height);
-            try {
-                ctx.drawImage(imgUrl, 0, 0, width, height);
-                const idata = ctx.getImageData(0, 0, width, height);
-                if (idata && idata.data && idata.data.length > 0) {
-                    win.samplePixels = idata.data;
-                    win.sampleW = width;
-                    win.sampleH = height;
+        sourceComponent: Canvas {
+            id: sampleCanvas
+            visible: false
+            width: 1
+            height: 1
+            readonly property string imgUrl: CaptureService.annotatePath.length > 0
+                ? ("file://" + CaptureService.annotatePath)
+                : ""
+
+            Component.onCompleted: {
+                if (imgUrl.length > 0) loadImage(imgUrl);
+            }
+            onImgUrlChanged: {
+                if (imgUrl.length > 0) loadImage(imgUrl);
+            }
+            onImageLoaded: {
+                const s = Math.min(1.0, 180.0 / Math.max(1, win.srcW));
+                const sw = Math.max(16, Math.round(win.srcW * s));
+                const sh = Math.max(16, Math.round(win.srcH * s));
+                sampleCanvas.width = sw;
+                sampleCanvas.height = sh;
+                requestPaint();
+            }
+            onPaint: {
+                if (imgUrl.length === 0 || !isImageLoaded(imgUrl)) return;
+                const ctx = getContext("2d");
+                ctx.clearRect(0, 0, width, height);
+                try {
+                    ctx.drawImage(imgUrl, 0, 0, width, height);
+                    const idata = ctx.getImageData(0, 0, width, height);
+                    if (idata && idata.data && idata.data.length > 0) {
+                        win.samplePixels = idata.data;
+                        win.sampleW = width;
+                        win.sampleH = height;
+                        drawCanvas.requestPaint();
+                    }
+                } catch (e) {
+                    win.samplePixels = null;
                 }
-            } catch (e) {
-                win.samplePixels = null;
             }
         }
     }
 
-    // Subtle fade/scale enter container
+    // Lightweight container (no full-screen scale transform; individual elements animate cleanly)
     Item {
         id: rootContent
         anchors.fill: parent
-        opacity: 0.0
-        scale: 0.985
 
         ParallelAnimation {
-            id: enterAnim
-            NumberAnimation {
-                target: rootContent
-                property: "opacity"
-                to: 1.0
-                duration: 160
-                easing.type: Easing.OutCubic
-            }
-            NumberAnimation {
-                target: rootContent
-                property: "scale"
-                to: 1.0
-                duration: 160
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
-            }
+            id: chromeEnterAnim
+            NumberAnimation { target: backdrop; property: "opacity"; to: 1.0; duration: 110; easing.type: Easing.OutCubic }
+            NumberAnimation { target: toolbar; property: "opacity"; to: 1.0; duration: 140; easing.type: Easing.OutCubic }
+            NumberAnimation { target: toolbar; property: "anchors.topMargin"; from: 6; to: 14; duration: 140; easing.type: Easing.OutCubic }
+            NumberAnimation { target: bottomDock; property: "opacity"; to: 1.0; duration: 120; easing.type: Easing.OutCubic }
         }
 
-        Component.onCompleted: enterAnim.start()
+        ParallelAnimation {
+            id: stageEnterAnim
+            NumberAnimation { target: captureStage; property: "opacity"; to: 1.0; duration: 140; easing.type: Easing.OutCubic }
+            NumberAnimation { target: captureStage; property: "scale"; to: 1.0; duration: 140; easing.type: Easing.OutCubic }
+        }
+
+        Component.onCompleted: {
+            chromeEnterAnim.start();
+            if (baseImg.status === Image.Ready) stageEnterAnim.start();
+        }
 
         // Dark backdrop
         Rectangle {
+            id: backdrop
             anchors.fill: parent
+            opacity: 0.0
             color: Theme.alpha(Theme.glassPanel, 0.86)
         }
 
@@ -262,6 +275,7 @@ PanelWindow {
         Rectangle {
             id: toolbar
             z: 10
+            opacity: 0.0
             anchors.top: parent.top
             anchors.topMargin: 14
             anchors.horizontalCenter: parent.horizontalCenter
@@ -658,6 +672,9 @@ PanelWindow {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.verticalCenter: parent.verticalCenter
             anchors.verticalCenterOffset: 16
+            opacity: 0.0
+            scale: 0.975
+            layer.enabled: stageEnterAnim.running
 
             Image {
                 id: baseImg
@@ -665,12 +682,19 @@ PanelWindow {
                 source: CaptureService.annotatePath.length > 0 ? ("file://" + CaptureService.annotatePath) : ""
                 fillMode: Image.Stretch
                 cache: false
+                asynchronous: true
                 smooth: true
+                onStatusChanged: {
+                    if (status === Image.Ready && captureStage.opacity < 0.99 && !stageEnterAnim.running) {
+                        stageEnterAnim.start();
+                    }
+                }
             }
 
             Canvas {
                 id: drawCanvas
                 anchors.fill: parent
+                visible: win.shapes.length > 0 || win.draftShape !== null
 
                 function drawSmoothStroke(ctx, pts, w, h) {
                     if (pts.length === 1) {
@@ -895,7 +919,14 @@ PanelWindow {
                     const nx = Math.max(0, Math.min(1, mouse.x / width));
                     const ny = Math.max(0, Math.min(1, mouse.y / height));
                     if (win.draftShape.kind === "pen" || win.draftShape.kind === "highlighter") {
-                        win.draftShape.points.push({ x: nx, y: ny });
+                        const pts = win.draftShape.points;
+                        if (pts.length > 0) {
+                            const prev = pts[pts.length - 1];
+                            const dx = (nx - prev.x) * width;
+                            const dy = (ny - prev.y) * height;
+                            if ((dx * dx + dy * dy) < 2.25) return; // Skip < 1.5px jitter for smooth 120Hz strokes
+                        }
+                        pts.push({ x: nx, y: ny });
                     } else {
                         win.draftShape.x1 = nx;
                         win.draftShape.y1 = ny;
@@ -925,6 +956,8 @@ PanelWindow {
 
         // Slim flat bottom tip pill (no nested keycap boxes)
         Rectangle {
+            id: bottomDock
+            opacity: 0.0
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 14
