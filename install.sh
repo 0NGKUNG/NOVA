@@ -120,6 +120,23 @@ for bin in nova-daemon nova-hook; do
     fi
 done
 
+# 3b. Seed bundled Hey Nova v2 wake-word model (never overwrites user files or personal verifier)
+WAKEWORD_SRC="$REPO_DIR/shell/assets/wakeword"
+WAKEWORD_DST="$PREFIX/.local/share/nova/wakeword"
+if [[ -d "$WAKEWORD_SRC" ]]; then
+    echo "=== Seeding wake-word model to $WAKEWORD_DST ==="
+    run mkdir -p "$WAKEWORD_DST"
+    for f in hey_nova.onnx hey_nova.onnx.data; do
+        if [[ -f "$WAKEWORD_SRC/$f" && ! -e "$WAKEWORD_DST/$f" ]]; then
+            if [[ "$DRY_RUN" -eq 1 ]]; then
+                echo "[dry-run] install -m 0644 \"$WAKEWORD_SRC/$f\" \"$WAKEWORD_DST/$f\""
+            else
+                install -m 0644 "$WAKEWORD_SRC/$f" "$WAKEWORD_DST/$f"
+            fi
+        fi
+    done
+fi
+
 # 4. Link Quickshell configuration safely
 echo "=== Linking Quickshell config: $QS_LINK -> $REPO_DIR/shell ==="
 if [[ -e "$QS_LINK" && ! -L "$QS_LINK" ]]; then

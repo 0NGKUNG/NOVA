@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.8.0` (`2026-12-29`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.8.1` (`2026-12-29`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -78,3 +78,7 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.8.0` (`2026-12-29`)
 - **Per-Key Gemini Usage & Spend (`07401bd`, `6fe35fd`)** — Persisted per-key Today/Month/Total request, token, 429 hit, and estimated Paid USD spend counters in `gemini_usage.json` across Chat SSE, Live Voice, Vision Grounding, Transcribe/Summarize/TTS, and Memory extraction; added clean minimal usage display, full wrapped error text, `AI Studio ↗` shortcut, and `Reset` control in Settings → API & Providers.
 - **Computer Use & Vision Reliability (`8a505a7`)** — Added 1px uinput pointer nudge before clicks and 50 ms click hold delay for reliable Chromium/Electron/QtWayland clicking, plus 3-minute per-model cooldown on `503`/overload vision spikes.
 - **Bluetooth, Monitor, Settings & Browser UX (`8a505a7`)** — Added `bluetooth_connect`/`bluetooth_disconnect` per-device actions and Bluetooth-off confirmation guard; added `notch_monitor(action='unfocus')` and peak-pin clearing; added `sub_page` support to `open_settings` and live `list_shortcuts` lookup via `nova-hypr-binds.py`; synced Clipboard UI filter live; added descending multi-tab `tab_indices` and `return_to_tab` to `zen_browser` `close_tab`.
+
+## `v0.8.1` — Bundled Wake-Word v2 Model (`Dec 29, 2026`)
+
+- **Bundled `"Hey Nova"` v2 Model** — Added `shell/assets/wakeword/hey_nova.onnx` (+ `.onnx.data`) directly to the repository, wired `nova-wakeword.py` to fall back to the bundled model while still picking up any personal `~/.local/share/nova/wakeword/hey_nova_verifier.pkl`, and updated `install.sh` to seed the wake-word model on fresh installs without overwriting user files.

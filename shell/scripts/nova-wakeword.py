@@ -10,7 +10,8 @@ and emits compact NDJSON events to stdout:
 Model selection order:
   1. $NOVA_WAKEWORD_MODEL (path to .onnx file or built-in openWakeWord name)
   2. ~/.local/share/nova/wakeword/hey_nova.onnx (if present)
-  3. Built-in "hey_jarvis" fallback
+  3. Repo-bundled shell/assets/wakeword/hey_nova.onnx (if present)
+  4. Built-in "hey_jarvis" fallback
 """
 
 from __future__ import annotations
@@ -69,6 +70,9 @@ def pick_model(openwakeword_mod: object) -> tuple[str, str]:
     custom = Path.home() / ".local" / "share" / "nova" / "wakeword" / "hey_nova.onnx"
     if custom.is_file():
         return str(custom), str(custom)
+    bundled_nova = Path(__file__).resolve().parent.parent / "assets" / "wakeword" / "hey_nova.onnx"
+    if bundled_nova.is_file():
+        return str(bundled_nova), str(bundled_nova)
     pkg_file = getattr(openwakeword_mod, "__file__", None)
     if pkg_file:
         bundled = Path(pkg_file).parent / "resources" / "models" / "hey_jarvis_v0.1.onnx"
@@ -88,6 +92,11 @@ def pick_verifier(model_path: str) -> dict[str, str]:
         candidate = Path(model_path).with_name(f"{model_stem}_verifier.pkl")
         if candidate.is_file():
             return {model_stem: str(candidate)}
+    user_verifier = (
+        Path.home() / ".local" / "share" / "nova" / "wakeword" / f"{model_stem}_verifier.pkl"
+    )
+    if user_verifier.is_file():
+        return {model_stem: str(user_verifier)}
     return {}
 
 
