@@ -160,9 +160,12 @@ def main() -> int:
     for f in files:
         p = Path(f)
         deps: list[str] = []
-        if f.startswith(("shell/services/", "shell/config/")) and p.suffix == ".qml" and p.stem not in ("ShellCoordinator", "IslandIpc"):
+        if f.startswith(("shell/services/", "shell/config/")) and p.suffix == ".qml" and p.stem not in ("ShellCoordinator", "IslandIpc") and not p.stem.startswith("Ipc"):
             pat = re.compile(rf"\b{re.escape(p.stem)}\.")
             deps = [rel for rel, txt in all_sources if rel != f and rel.endswith((".qml", ".js")) and pat.search(txt)]
+        elif f.startswith("shell/services/") and p.suffix == ".qml" and p.stem.startswith("Ipc"):
+            pat = re.compile(rf"\b{re.escape(p.stem)}\b")
+            deps = [rel for rel, txt in all_sources if rel != f and rel.endswith(".qml") and pat.search(txt)]
         elif f.startswith("shell/components/") and p.suffix == ".qml":
             pat = re.compile(rf"\b{re.escape(p.stem)}\b")
             deps = [rel for rel, txt in all_sources if rel != f and rel.endswith(".qml") and pat.search(txt)]

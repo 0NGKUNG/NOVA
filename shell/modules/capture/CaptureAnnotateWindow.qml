@@ -4,6 +4,7 @@ import Quickshell.Wayland
 import "../../config"
 import "../../components"
 import "../../services"
+import "AnnotateDraw.js" as AnnotateDraw
 
 // NOVA Native Screenshot Annotator (replaces external satty/swappy).
 // Supports Arrow, Box, Pen, Highlighter, irreversible Mosaic Blur, and inline Text,
@@ -55,7 +56,6 @@ PanelWindow {
     property var shapes: []
     property var redoStack: []
     property var draftShape: null
-    property bool drawing: false
     property bool exporting: false
 
     // Inline text tool state
@@ -74,47 +74,19 @@ PanelWindow {
     }
 
     // Prefer known dimensions from CaptureService so stage lays out at exact size on frame 0
-    readonly property real srcW: Math.max(1, CaptureService.annotateWidth > 0 ? CaptureService.annotateWidth : (baseImg.sourceSize.width || 1280))
-    readonly property real srcH: Math.max(1, CaptureService.annotateHeight > 0 ? CaptureService.annotateHeight : (baseImg.sourceSize.height || 720))
+    readonly property real srcW: Math.max(1, CaptureService.annotateWidth > 0 ? CaptureService.annotateWidth : (captureStage.imageSourceWidth || 1280))
+    readonly property real srcH: Math.max(1, CaptureService.annotateHeight > 0 ? CaptureService.annotateHeight : (captureStage.imageSourceHeight || 720))
     readonly property real availW: Math.max(160, win.width - 80)
     readonly property real availH: Math.max(160, win.height - 112)
     readonly property real fitScale: Math.min(availW / srcW, availH / srcH, 1.0)
     readonly property int stageW: Math.max(64, Math.round(srcW * fitScale))
     readonly property int stageH: Math.max(64, Math.round(srcH * fitScale))
 
-    function toolIndex(t) {
-        if (t === "box") return 1;
-        if (t === "pen") return 2;
-        if (t === "highlighter") return 3;
-        if (t === "blur") return 4;
-        if (t === "text") return 5;
-        return 0;
-    }
-
-    function toolLabel(t) {
-        if (t === "box") return "Box";
-        if (t === "pen") return "Pen";
-        if (t === "highlighter") return "Highlighter";
-        if (t === "blur") return "Blur";
-        if (t === "text") return "Text";
-        return "Arrow";
-    }
+    function toolIndex(t) { return AnnotateDraw.toolIndex(t); }
+    function toolLabel(t) { return AnnotateDraw.toolLabel(t); }
 
     function commitPendingText() {
-        if (!win.typingText) return;
-        const txt = String(textEditor.text || "").trim();
-        win.typingText = false;
-        textEditor.text = "";
-        if (txt.length > 0) {
-            win.pushShape({
-                kind: "text",
-                x: win.textNormX,
-                y: win.textNormY,
-                text: txt,
-                color: String(win.activeColor),
-                size: win.activeSize
-            });
-        }
+        captureStage.commitPendingText();
     }
 
     function pushShape(s) {
@@ -122,7 +94,7 @@ PanelWindow {
         next.push(s);
         win.shapes = next;
         win.redoStack = [];
-        drawCanvas.requestPaint();
+        captureStage.requestPaint();
     }
 
     function undo() {
@@ -133,7 +105,7 @@ PanelWindow {
         r.push(popped);
         win.shapes = next;
         win.redoStack = r;
-        drawCanvas.requestPaint();
+        captureStage.requestPaint();
     }
 
     function redo() {
@@ -144,7 +116,7 @@ PanelWindow {
         next.push(popped);
         win.redoStack = r;
         win.shapes = next;
-        drawCanvas.requestPaint();
+        captureStage.requestPaint();
     }
 
     function clearAll() {
@@ -152,14 +124,14 @@ PanelWindow {
         if (win.shapes.length === 0) return;
         win.shapes = [];
         win.redoStack = [];
-        drawCanvas.requestPaint();
+        captureStage.requestPaint();
     }
 
     function exportAndFinish(askNova) {
         if (win.exporting) return;
         win.commitPendingText();
         win.exporting = true;
-        drawCanvas.requestPaint();
+        captureStage.requestPaint();
 
         const maxDim = 2880;
         const scale = Math.min(1.0, maxDim / Math.max(win.srcW, win.srcH));
@@ -237,7 +209,7 @@ PanelWindow {
                         win.samplePixels = idata.data;
                         win.sampleW = width;
                         win.sampleH = height;
-                        drawCanvas.requestPaint();
+                        captureStage.requestPaint();
                     }
                 } catch (e) {
                     win.samplePixels = null;
@@ -267,7 +239,7 @@ PanelWindow {
 
         Component.onCompleted: {
             chromeEnterAnim.start();
-            if (baseImg.status === Image.Ready) stageEnterAnim.start();
+            if (captureStage.imageReady) stageEnterAnim.start();
         }
 
         // Dark backdrop
@@ -672,7 +644,7 @@ PanelWindow {
         }
 
         // ---- Centered Screenshot Canvas Stage ----
-        Item {
+        AnnotateStage {
             id: captureStage
             width: win.stageW
             height: win.stageH
@@ -683,387 +655,56 @@ PanelWindow {
             scale: 0.975
             layer.enabled: stageEnterAnim.running
 
-            Image {
-                id: baseImg
-                anchors.fill: parent
-                source: CaptureService.annotatePath.length > 0 ? ("file://" + CaptureService.annotatePath) : ""
-                fillMode: Image.Stretch
-                cache: false
-                asynchronous: true
-                smooth: true
-                onStatusChanged: {
-                    if (status === Image.Ready && captureStage.opacity < 0.99 && !stageEnterAnim.running) {
-                        stageEnterAnim.start();
-                    }
+            shapes: win.shapes
+            draftShape: win.draftShape
+            tool: win.tool
+            activeColor: win.activeColor
+            activeSize: win.activeSize
+            exporting: win.exporting
+            typingText: win.typingText
+            textNormX: win.textNormX
+            textNormY: win.textNormY
+            samplePixels: win.samplePixels
+            sampleW: win.sampleW
+            sampleH: win.sampleH
+
+            onImageBecameReady: {
+                if (captureStage.opacity < 0.99 && !stageEnterAnim.running) {
+                    stageEnterAnim.start();
                 }
             }
-
-            Canvas {
-                id: drawCanvas
-                anchors.fill: parent
-                visible: win.shapes.length > 0 || win.draftShape !== null
-
-                function drawSmoothStroke(ctx, pts, w, h) {
-                    if (pts.length === 1) {
-                        ctx.beginPath();
-                        ctx.arc(pts[0].x * w, pts[0].y * h, ctx.lineWidth * 0.5, 0, Math.PI * 2);
-                        ctx.fill();
-                        return;
-                    }
-                    ctx.beginPath();
-                    ctx.moveTo(pts[0].x * w, pts[0].y * h);
-                    if (pts.length === 2) {
-                        ctx.lineTo(pts[1].x * w, pts[1].y * h);
-                    } else {
-                        for (let i = 1; i < pts.length - 1; i++) {
-                            const midX = ((pts[i].x + pts[i + 1].x) * 0.5) * w;
-                            const midY = ((pts[i].y + pts[i + 1].y) * 0.5) * h;
-                            ctx.quadraticCurveTo(pts[i].x * w, pts[i].y * h, midX, midY);
-                        }
-                        const last = pts[pts.length - 1];
-                        ctx.lineTo(last.x * w, last.y * h);
-                    }
-                    ctx.stroke();
-                }
-
-                function drawShape(ctx, s, w, h, isDraft) {
-                    if (!s) return;
-                    ctx.save();
-                    if (s.kind === "box") {
-                        const x0 = Math.min(s.x0, s.x1) * w;
-                        const y0 = Math.min(s.y0, s.y1) * h;
-                        const rw = Math.abs(s.x1 - s.x0) * w;
-                        const rh = Math.abs(s.y1 - s.y0) * h;
-                        ctx.strokeStyle = s.color;
-                        ctx.lineWidth = s.size;
-                        ctx.lineJoin = "round";
-                        ctx.strokeRect(x0, y0, rw, rh);
-                    } else if (s.kind === "arrow") {
-                        const ax = s.x0 * w;
-                        const ay = s.y0 * h;
-                        const bx = s.x1 * w;
-                        const by = s.y1 * h;
-                        const angle = Math.atan2(by - ay, bx - ax);
-                        const head = Math.max(11, s.size * 3.6);
-                        const spread = Math.PI / 6.5;
-                        ctx.strokeStyle = s.color;
-                        ctx.fillStyle = s.color;
-                        ctx.lineWidth = s.size;
-                        ctx.lineCap = "round";
-                        ctx.beginPath();
-                        ctx.moveTo(ax, ay);
-                        ctx.lineTo(bx - Math.cos(angle) * head * 0.65, by - Math.sin(angle) * head * 0.65);
-                        ctx.stroke();
-
-                        ctx.beginPath();
-                        ctx.moveTo(bx, by);
-                        ctx.lineTo(bx - head * Math.cos(angle - spread), by - head * Math.sin(angle - spread));
-                        ctx.lineTo(bx - head * Math.cos(angle + spread), by - head * Math.sin(angle + spread));
-                        ctx.closePath();
-                        ctx.fill();
-                    } else if (s.kind === "pen" && Array.isArray(s.points) && s.points.length > 0) {
-                        ctx.strokeStyle = s.color;
-                        ctx.fillStyle = s.color;
-                        ctx.lineWidth = s.size;
-                        ctx.lineCap = "round";
-                        ctx.lineJoin = "round";
-                        drawSmoothStroke(ctx, s.points, w, h);
-                    } else if (s.kind === "highlighter" && Array.isArray(s.points) && s.points.length > 0) {
-                        ctx.globalAlpha = 0.36;
-                        ctx.strokeStyle = s.color;
-                        ctx.fillStyle = s.color;
-                        ctx.lineWidth = s.size * 3.4;
-                        ctx.lineCap = "round";
-                        ctx.lineJoin = "round";
-                        drawSmoothStroke(ctx, s.points, w, h);
-                    } else if (s.kind === "blur") {
-                        const nx0 = Math.min(s.x0, s.x1);
-                        const ny0 = Math.min(s.y0, s.y1);
-                        const nx1 = Math.max(s.x0, s.x1);
-                        const ny1 = Math.max(s.y0, s.y1);
-                        const rx = nx0 * w;
-                        const ry = ny0 * h;
-                        const rw = (nx1 - nx0) * w;
-                        const rh = (ny1 - ny0) * h;
-                        if (rw >= 2 && rh >= 2) {
-                            const pxData = win.samplePixels;
-                            const sw = win.sampleW;
-                            const sh = win.sampleH;
-                            if (pxData && sw > 0 && sh > 0) {
-                                const block = Math.max(8, Math.round(s.size * 2.8));
-                                for (let py = ry; py < ry + rh; py += block) {
-                                    const bh = Math.min(block, ry + rh - py);
-                                    for (let px = rx; px < rx + rw; px += block) {
-                                        const bw = Math.min(block, rx + rw - px);
-                                        const cx = Math.min(sw - 1, Math.max(0, Math.floor(((px + bw * 0.5) / w) * sw)));
-                                        const cy = Math.min(sh - 1, Math.max(0, Math.floor(((py + bh * 0.5) / h) * sh)));
-                                        const off = (cy * sw + cx) * 4;
-                                        const r = pxData[off];
-                                        const g = pxData[off + 1];
-                                        const b = pxData[off + 2];
-                                        ctx.fillStyle = "rgb(" + r + "," + g + "," + b + ")";
-                                        ctx.fillRect(px, py, bw + 0.5, bh + 0.5);
-                                    }
-                                }
-                            } else {
-                                ctx.fillStyle = Theme.toCanvasRgba(Theme.glassPanel, 0.96);
-                                ctx.fillRect(rx, ry, rw, rh);
-                            }
-                            if (isDraft) {
-                                ctx.save();
-                                ctx.setLineDash([4, 4]);
-                                ctx.lineWidth = 1;
-                                ctx.strokeStyle = Theme.toCanvasRgba(Theme.textPrimary, 0.65);
-                                ctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(0, rw - 1), Math.max(0, rh - 1));
-                                ctx.restore();
-                            }
-                        }
-                    } else if (s.kind === "text" && s.text) {
-                        const fsize = Math.round(14 + s.size * 2.2);
-                        ctx.font = "600 " + fsize + "px sans-serif";
-                        ctx.textBaseline = "top";
-                        ctx.lineWidth = 3.5;
-                        ctx.strokeStyle = Theme.toCanvasRgba(Theme.glassPanel, 0.78);
-                        ctx.strokeText(s.text, s.x * w, s.y * h);
-                        ctx.fillStyle = s.color;
-                        ctx.fillText(s.text, s.x * w, s.y * h);
-                    }
-                    ctx.restore();
-                }
-
-                onPaint: {
-                    const ctx = getContext("2d");
-                    ctx.clearRect(0, 0, width, height);
-                    for (let i = 0; i < win.shapes.length; i++) {
-                        drawShape(ctx, win.shapes[i], width, height, false);
-                    }
-                    if (win.draftShape) {
-                        drawShape(ctx, win.draftShape, width, height, true);
-                    }
+            onShapeCommitted: s => win.pushShape(s)
+            onDraftChanged: s => { win.draftShape = s; }
+            onTextPlacementRequested: (nx, ny) => {
+                win.textNormX = nx;
+                win.textNormY = ny;
+                win.typingText = true;
+            }
+            onTextCommitted: txt => {
+                win.typingText = false;
+                if (txt.length > 0) {
+                    win.pushShape({
+                        kind: "text",
+                        x: win.textNormX,
+                        y: win.textNormY,
+                        text: txt,
+                        color: String(win.activeColor),
+                        size: win.activeSize
+                    });
                 }
             }
-
-            // Inline Text Tool input (borderless tonal box with left accent bar)
-            Rectangle {
-                visible: win.typingText && !win.exporting
-                x: Math.max(4, Math.min(captureStage.width - width - 4, win.textNormX * captureStage.width - 4))
-                y: Math.max(4, Math.min(captureStage.height - height - 4, win.textNormY * captureStage.height - 4))
-                width: Math.max(120, Math.min(captureStage.width - 16, textEditor.contentWidth + 28))
-                height: 30
-                radius: Theme.radiusSm
-                color: Theme.alpha(Theme.glassPanel, 0.92)
-
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 6
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 2
-                    height: 18
-                    radius: 1
-                    color: win.activeColor
-                }
-
-                TextInput {
-                    id: textEditor
-                    anchors.fill: parent
-                    anchors.leftMargin: 13
-                    anchors.rightMargin: 8
-                    verticalAlignment: TextInput.AlignVCenter
-                    color: win.activeColor
-                    font.family: Theme.fontUI
-                    font.pixelSize: Math.round(14 + win.activeSize * 1.4)
-                    font.weight: Font.DemiBold
-                    selectionColor: Theme.selectionBg
-                    Keys.onReturnPressed: win.commitPendingText()
-                    Keys.onEnterPressed: win.commitPendingText()
-                    Keys.onEscapePressed: {
-                        win.typingText = false;
-                        textEditor.text = "";
-                    }
-                }
-            }
-
-            // Pointer drawing interaction
-            MouseArea {
-                anchors.fill: parent
-                enabled: !win.exporting
-                cursorShape: win.tool === "text" ? Qt.IBeamCursor : Qt.CrossCursor
-
-                onPressed: mouse => {
-                    const nx = Math.max(0, Math.min(1, mouse.x / width));
-                    const ny = Math.max(0, Math.min(1, mouse.y / height));
-                    if (win.tool === "text") {
-                        win.commitPendingText();
-                        win.textNormX = nx;
-                        win.textNormY = ny;
-                        win.typingText = true;
-                        Qt.callLater(() => textEditor.forceActiveFocus());
-                        return;
-                    }
-                    win.commitPendingText();
-                    win.drawing = true;
-                    if (win.tool === "pen" || win.tool === "highlighter") {
-                        win.draftShape = {
-                            kind: win.tool,
-                            points: [{ x: nx, y: ny }],
-                            color: String(win.activeColor),
-                            size: win.activeSize
-                        };
-                    } else {
-                        win.draftShape = {
-                            kind: win.tool,
-                            x0: nx, y0: ny,
-                            x1: nx, y1: ny,
-                            color: String(win.activeColor),
-                            size: win.activeSize
-                        };
-                    }
-                    drawCanvas.requestPaint();
-                }
-
-                onPositionChanged: mouse => {
-                    if (!win.drawing || !win.draftShape) return;
-                    const nx = Math.max(0, Math.min(1, mouse.x / width));
-                    const ny = Math.max(0, Math.min(1, mouse.y / height));
-                    if (win.draftShape.kind === "pen" || win.draftShape.kind === "highlighter") {
-                        const pts = win.draftShape.points;
-                        if (pts.length > 0) {
-                            const prev = pts[pts.length - 1];
-                            const dx = (nx - prev.x) * width;
-                            const dy = (ny - prev.y) * height;
-                            if ((dx * dx + dy * dy) < 2.25) return; // Skip < 1.5px jitter for smooth 120Hz strokes
-                        }
-                        pts.push({ x: nx, y: ny });
-                    } else {
-                        win.draftShape.x1 = nx;
-                        win.draftShape.y1 = ny;
-                    }
-                    drawCanvas.requestPaint();
-                }
-
-                onReleased: {
-                    if (!win.drawing || !win.draftShape) return;
-                    win.drawing = false;
-                    const s = win.draftShape;
-                    win.draftShape = null;
-                    if (s.kind === "pen" || s.kind === "highlighter") {
-                        if (s.points.length >= 2) {
-                            win.pushShape(s);
-                        } else {
-                            drawCanvas.requestPaint();
-                        }
-                    } else if (Math.abs(s.x1 - s.x0) > 0.005 || Math.abs(s.y1 - s.y0) > 0.005) {
-                        win.pushShape(s);
-                    } else {
-                        drawCanvas.requestPaint();
-                    }
-                }
+            onTextCancelled: {
+                win.typingText = false;
             }
         }
 
         // Slim flat bottom tip pill (no nested keycap boxes)
-        Rectangle {
+        AnnotateBottomDock {
             id: bottomDock
-            opacity: 0.0
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 14
-            height: 24
-            width: annDockRow.implicitWidth + 20
-            radius: Theme.radiusPill
-            color: Theme.alpha(Theme.glassPanel, 0.88)
-
-            Row {
-                id: annDockRow
-                anchors.centerIn: parent
-                spacing: 8
-
-                Row {
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 5
-
-                    Rectangle {
-                        visible: win.tool !== "blur"
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 6
-                        height: 6
-                        radius: 3
-                        color: win.activeColor
-                    }
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: win.toolLabel(win.tool)
-                        color: Theme.textPrimary
-                        font.family: Theme.fontUI
-                        font.pixelSize: 10
-                        font.weight: Font.DemiBold
-                    }
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Math.round(win.srcW) + "×" + Math.round(win.srcH)
-                        color: Theme.textSubtle
-                        font.family: Theme.fontMono
-                        font.pixelSize: 10
-                    }
-                }
-
-                Rectangle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 1
-                    height: 10
-                    color: Theme.alpha(Theme.textPrimary, 0.14)
-                }
-
-                Row {
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 7
-
-                    Repeater {
-                        model: [
-                            { key: "1–6",    label: "Tools" },
-                            { key: "[ ]",    label: "Size" },
-                            { key: "Ctrl+Z", label: "Undo" },
-                            { key: "Ctrl+S", label: "Save" },
-                            { key: "Esc",    label: "Close" }
-                        ]
-                        delegate: Row {
-                            id: annKeyEntry
-                            required property int index
-                            required property var modelData
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 4
-
-                            Text {
-                                visible: annKeyEntry.index > 0
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "·"
-                                color: Theme.textMuted
-                                font.family: Theme.fontUI
-                                font.pixelSize: 10
-                            }
-
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: annKeyEntry.modelData.key
-                                color: Theme.textPrimary
-                                font.family: Theme.fontMono
-                                font.pixelSize: 10
-                                font.weight: Font.DemiBold
-                            }
-
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: annKeyEntry.modelData.label
-                                color: Theme.textSubtle
-                                font.family: Theme.fontUI
-                                font.pixelSize: 10
-                            }
-                        }
-                    }
-                }
-            }
+            tool: win.tool
+            activeColor: win.activeColor
+            srcW: win.srcW
+            srcH: win.srcH
         }
     }
 }

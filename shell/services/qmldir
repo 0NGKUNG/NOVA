@@ -27,3 +27,8 @@ singleton SettingsDiagService 1.0 SettingsDiagService.qml
 singleton CaptureService 1.0 CaptureService.qml
 ShellCoordinator 1.0 ShellCoordinator.qml
 IslandIpc 1.0 IslandIpc.qml
+IpcSnapshotBuilder 1.0 IpcSnapshotBuilder.qml
+IpcSystemHandler 1.0 IpcSystemHandler.qml
+IpcCalendarHandler 1.0 IpcCalendarHandler.qml
+IpcMonitorHandler 1.0 IpcMonitorHandler.qml
+IpcUtilityHandler 1.0 IpcUtilityHandler.qml
