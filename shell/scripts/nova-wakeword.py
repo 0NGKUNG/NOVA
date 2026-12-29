@@ -23,11 +23,36 @@ import sys
 import time
 from pathlib import Path
 
+def load_voice_config() -> dict:
+    xdg_data = os.environ.get("XDG_DATA_HOME", "").strip()
+    base = Path(xdg_data) if xdg_data else (Path.home() / ".local" / "share")
+    cfg_path = base / "nova" / "voice_config.json"
+    try:
+        if cfg_path.is_file():
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+_VOICE_CFG = load_voice_config()
 SAMPLE_RATE = 16000
 CHUNK_SAMPLES = 1280  # 80 ms frame (native openWakeWord window)
 CHUNK_BYTES = CHUNK_SAMPLES * 2  # s16le mono
-THRESHOLD = float(os.environ.get("NOVA_WAKEWORD_THRESHOLD", "0.40"))
-COOLDOWN_SEC = float(os.environ.get("NOVA_WAKEWORD_COOLDOWN", "2.5"))
+THRESHOLD = float(
+    os.environ.get("NOVA_WAKEWORD_THRESHOLD")
+    or _VOICE_CFG.get("wakeWordThreshold")
+    or 0.40
+)
+COOLDOWN_SEC = float(
+    os.environ.get("NOVA_WAKEWORD_COOLDOWN")
+    or _VOICE_CFG.get("wakeWordCooldownSec")
+    or 2.5
+)
+VAD_THRESHOLD = float(os.environ.get("NOVA_WAKEWORD_VAD", "0.5"))
+VERIFIER_THRESHOLD = float(os.environ.get("NOVA_WAKEWORD_VERIFIER_THRESHOLD", "0.10"))
 
 
 def emit(payload: dict) -> None:
@@ -38,6 +63,9 @@ def pick_model(openwakeword_mod: object) -> tuple[str, str]:
     env_model = os.environ.get("NOVA_WAKEWORD_MODEL", "").strip()
     if env_model:
         return env_model, env_model
+    cfg_model = str(_VOICE_CFG.get("wakeWordModel", "") or "").strip()
+    if cfg_model:
+        return cfg_model, cfg_model
     custom = Path.home() / ".local" / "share" / "nova" / "wakeword" / "hey_nova.onnx"
     if custom.is_file():
         return str(custom), str(custom)
@@ -47,6 +75,20 @@ def pick_model(openwakeword_mod: object) -> tuple[str, str]:
         if bundled.is_file():
             return "hey_jarvis", str(bundled)
     return "hey_jarvis", "hey_jarvis"
+
+
+def pick_verifier(model_path: str) -> dict[str, str]:
+    env_ver = os.environ.get("NOVA_WAKEWORD_VERIFIER", "").strip()
+    if env_ver.lower() in ("0", "false", "none", "off"):
+        return {}
+    model_stem = Path(model_path).stem
+    if env_ver and Path(env_ver).is_file():
+        return {model_stem: env_ver}
+    if Path(model_path).is_file():
+        candidate = Path(model_path).with_name(f"{model_stem}_verifier.pkl")
+        if candidate.is_file():
+            return {model_stem: str(candidate)}
+    return {}
 
 
 def main() -> int:
@@ -67,11 +109,19 @@ def main() -> int:
         return 2
 
     model_label, model_path = pick_model(openwakeword)
+    verifier_models = pick_verifier(model_path)
+    model_kwargs: dict[str, object] = {}
+    if VAD_THRESHOLD > 0:
+        model_kwargs["vad_threshold"] = VAD_THRESHOLD
+    if verifier_models:
+        model_kwargs["custom_verifier_models"] = verifier_models
+        model_kwargs["custom_verifier_threshold"] = VERIFIER_THRESHOLD
+
     try:
         try:
-            oww = Model(wakeword_model_paths=[model_path])
+            oww = Model(wakeword_model_paths=[model_path], **model_kwargs)
         except TypeError:
-            oww = Model(wakeword_models=[model_path], inference_framework="onnx")
+            oww = Model(wakeword_models=[model_path], inference_framework="onnx", **model_kwargs)
     except Exception as exc:  # noqa: BLE001
         emit({"event": "error", "message": f"Failed to load model '{model_label}': {exc}"})
         return 3
@@ -109,7 +159,14 @@ def main() -> int:
         emit({"event": "error", "message": "pw-record not found (install pipewire)."})
         return 4
 
-    emit({"event": "ready", "model": model_label})
+    emit(
+        {
+            "event": "ready",
+            "model": model_label,
+            "verifier": bool(verifier_models),
+            "vad": VAD_THRESHOLD,
+        }
+    )
     last_wake = 0.0
     assert rec_proc.stdout is not None
 

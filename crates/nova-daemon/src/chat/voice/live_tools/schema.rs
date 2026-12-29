@@ -188,13 +188,13 @@ pub fn live_function_declarations() -> Vec<Value> {
         json!({
             "name": "notch_system",
             "behavior": "BLOCKING",
-            "description": "System controls: brightness, volume, mute, mic_mute, audio_sink, wifi, bluetooth, night_light, stay_awake, power_saver, charge_limit, auto_rotate, dnd, clear_notifs, display_mode, topbar, keyboard_layout, open_panel.",
+            "description": "System controls: brightness, volume, mute, mic_mute, audio_sink, wifi, bluetooth, night_light, stay_awake, power_saver, charge_limit, auto_rotate, dnd, clear_notifs, display_mode, topbar, keyboard_layout, open_panel, open_settings.",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
                     "action": {
                         "type": "STRING",
-                        "enum": ["brightness", "volume", "mute", "mic_mute", "audio_sink", "wifi", "bluetooth", "night_light", "stay_awake", "power_saver", "charge_limit", "auto_rotate", "dnd", "clear_notifs", "display_mode", "topbar", "keyboard_layout", "open_panel"]
+                        "enum": ["brightness", "volume", "mute", "mic_mute", "audio_sink", "wifi", "bluetooth", "night_light", "stay_awake", "power_saver", "charge_limit", "auto_rotate", "dnd", "clear_notifs", "display_mode", "topbar", "keyboard_layout", "open_panel", "open_settings"]
                     },
                     "value": { "type": "NUMBER", "description": "Brightness 5-100 or volume 0-150." },
                     "delta": { "type": "NUMBER" },
@@ -202,7 +202,8 @@ pub fn live_function_declarations() -> Vec<Value> {
                     "enabled": { "type": "BOOLEAN", "description": "Omit to toggle." },
                     "mode": { "type": "STRING", "enum": ["extend", "mirror", "external", "laptop"] },
                     "name": { "type": "STRING", "description": "Audio sink substring." },
-                    "panel": { "type": "STRING", "enum": ["wifi", "bluetooth", "sound", "display", "notifs", "close"] }
+                    "panel": { "type": "STRING", "enum": ["wifi", "bluetooth", "sound", "display", "notifs", "close"] },
+                    "page": { "type": "STRING", "enum": ["api", "voice", "system", "agents", "memory", "shortcuts", "diagnostics"], "description": "Settings page for action='open_settings'." }
                 },
                 "required": ["action"]
             }

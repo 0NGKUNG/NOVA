@@ -819,13 +819,18 @@ async fn run_audio_pipeline_inner(
                 .await
                 {
                     Ok(t) => {
+                        crate::chat::pool::mark_gemini_key_used(api_key);
                         eprintln!("[nova-voice] transcribe chunk {} tier={tier}", idx + 1);
                         part_res = Ok(t);
                         break;
                     }
-                    Err(e) if has_fb && is_gemini_quota_error(&e) => {
-                        eprintln!("[nova-voice] {tier} key quota hit on transcribe chunk {}, falling back to paid", idx + 1);
+                    Err(e) if is_gemini_quota_error(&e) => {
+                        crate::chat::pool::mark_gemini_key_quota_hit(api_key, &e);
                         part_res = Err(e);
+                        if !has_fb {
+                            break;
+                        }
+                        eprintln!("[nova-voice] {tier} key quota hit on transcribe chunk {}, falling back", idx + 1);
                     }
                     Err(e) => {
                         part_res = Err(e);
@@ -862,15 +867,18 @@ async fn run_audio_pipeline_inner(
             .await
             {
                 Ok(t) => {
+                    crate::chat::pool::mark_gemini_key_used(api_key);
                     eprintln!("[nova-voice] transcribe tier={tier}");
                     tr_res = Ok(t);
                     break;
                 }
-                Err(e) if has_fb && is_gemini_quota_error(&e) => {
-                    eprintln!(
-                        "[nova-voice] {tier} key quota hit on transcribe, falling back to paid"
-                    );
+                Err(e) if is_gemini_quota_error(&e) => {
+                    crate::chat::pool::mark_gemini_key_quota_hit(api_key, &e);
                     tr_res = Err(e);
+                    if !has_fb {
+                        break;
+                    }
+                    eprintln!("[nova-voice] {tier} key quota hit on transcribe, falling back");
                 }
                 Err(e) => {
                     tr_res = Err(e);
@@ -936,15 +944,18 @@ async fn run_audio_pipeline_inner(
             .await
             {
                 Ok(t) => {
+                    crate::chat::pool::mark_gemini_key_used(api_key);
                     eprintln!("[nova-voice] summarize tier={tier}");
                     sum_res = Ok(t);
                     break;
                 }
-                Err(e) if has_fb && is_gemini_quota_error(&e) => {
-                    eprintln!(
-                        "[nova-voice] {tier} key quota hit on summarize, falling back to paid"
-                    );
+                Err(e) if is_gemini_quota_error(&e) => {
+                    crate::chat::pool::mark_gemini_key_quota_hit(api_key, &e);
                     sum_res = Err(e);
+                    if !has_fb {
+                        break;
+                    }
+                    eprintln!("[nova-voice] {tier} key quota hit on summarize, falling back");
                 }
                 Err(e) => {
                     sum_res = Err(e);
@@ -1066,13 +1077,18 @@ pub async fn speak_text(core: &AppCore, req: TtsRequest) -> Result<Value, String
         .await
         {
             Ok(out) => {
+                crate::chat::pool::mark_gemini_key_used(api_key);
                 eprintln!("[nova-voice] tts tier={tier}");
                 tts_res = Ok(out);
                 break;
             }
-            Err(e) if has_fb && is_gemini_quota_error(&e) => {
-                eprintln!("[nova-voice] {tier} key quota hit on tts, falling back to paid");
+            Err(e) if is_gemini_quota_error(&e) => {
+                crate::chat::pool::mark_gemini_key_quota_hit(api_key, &e);
                 tts_res = Err(e);
+                if !has_fb {
+                    break;
+                }
+                eprintln!("[nova-voice] {tier} key quota hit on tts, falling back");
             }
             Err(e) => {
                 tts_res = Err(e);

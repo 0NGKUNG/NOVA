@@ -1,9 +1,11 @@
 pub mod memory;
+pub mod pool;
 mod providers;
 mod sse;
 mod storage;
 pub mod tools;
 pub mod voice;
+pub use pool::*;
 pub use providers::*;
 pub use sse::*;
 pub use storage::*;
