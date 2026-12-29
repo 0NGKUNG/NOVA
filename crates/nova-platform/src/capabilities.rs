@@ -22,6 +22,12 @@ pub struct HostCapabilities {
     pub hypr_config_mode: String, // "lua" | "conf"
     pub default_language_codes: Vec<String>,
     pub default_holiday_country: String,
+    pub wayland_screencopy: bool,
+    pub wayland_virtual_pointer: bool,
+    pub wayland_virtual_keyboard: bool,
+    pub screen_recorder: String, // "gpu-screen-recorder" | "wf-recorder" | "wl-screenrec" | "none"
+    pub annotator: String,       // "satty" | "swappy" | "none"
+    pub has_vaapi: bool,
 }
 
 fn dir_has_prefix(dir: &Path, prefix: &str) -> bool {
@@ -207,11 +213,22 @@ fn detect_internal_monitor() -> String {
     first_name
 }
 
+fn detect_first_bin(candidates: &[&str]) -> String {
+    for &bin in candidates {
+        let resolved = resolve_user_bin(bin);
+        if Path::new(&resolved).is_file() {
+            return bin.to_string();
+        }
+    }
+    "none".to_string()
+}
+
 pub fn probe_host_capabilities() -> HostCapabilities {
     let lang = std::env::var("LC_ALL")
         .or_else(|_| std::env::var("LANG"))
         .ok();
     let (charge_limit_backend, charge_limit_path) = detect_charge_limit_backend();
+    let wl = crate::wayland::probe_wayland_capabilities();
     HostCapabilities {
         has_battery: dir_has_prefix(Path::new("/sys/class/power_supply"), "BAT"),
         has_backlight: dir_non_empty(Path::new("/sys/class/backlight")),
@@ -225,6 +242,12 @@ pub fn probe_host_capabilities() -> HostCapabilities {
         hypr_config_mode: detect_hypr_config_mode().to_string(),
         default_language_codes: detect_language_codes_from_env(lang.as_deref()),
         default_holiday_country: detect_holiday_country_from_env(lang.as_deref()),
+        wayland_screencopy: wl.screencopy,
+        wayland_virtual_pointer: wl.virtual_pointer,
+        wayland_virtual_keyboard: wl.virtual_keyboard,
+        screen_recorder: detect_first_bin(&["gpu-screen-recorder", "wf-recorder", "wl-screenrec"]),
+        annotator: detect_first_bin(&["satty", "swappy"]),
+        has_vaapi: dir_has_prefix(Path::new("/dev/dri"), "renderD"),
     }
 }
 

@@ -719,11 +719,33 @@ fn compact_window_meta(win: &Value) -> Value {
     })
 }
 
+fn to_wayland_target(
+    target: &GrimTarget,
+) -> Result<nova_platform::wayland::capture::CaptureTarget, String> {
+    use nova_platform::wayland::capture::{parse_geometry_str, CaptureTarget};
+    match target {
+        GrimTarget::Output(name) => Ok(CaptureTarget::Output(name.clone())),
+        GrimTarget::Geometry(geom) => Ok(CaptureTarget::Region(parse_geometry_str(geom)?)),
+        GrimTarget::All => Ok(CaptureTarget::All),
+    }
+}
+
 pub(super) fn run_grim_jpeg(
     target: &GrimTarget,
     scale: &str,
     quality: &str,
 ) -> Result<Vec<u8>, String> {
+    if let Ok(wl_target) = to_wayland_target(target) {
+        let scale_f = scale.trim().parse::<f32>().unwrap_or(1.0);
+        let quality_u8 = quality.trim().parse::<u8>().unwrap_or(80).clamp(1, 100);
+        if let Ok(bytes) =
+            nova_platform::wayland::capture::capture_jpeg(&wl_target, scale_f, quality_u8)
+        {
+            if !bytes.is_empty() {
+                return Ok(bytes);
+            }
+        }
+    }
     let args = build_grim_args(target, scale, quality);
     let mut cmd = Command::new("grim");
     super::apply_session_env(&mut cmd);
@@ -746,6 +768,14 @@ pub(super) fn run_grim_jpeg(
 }
 
 pub(super) fn run_grim_ppm(target: &GrimTarget, scale: &str) -> Result<Vec<u8>, String> {
+    if let Ok(wl_target) = to_wayland_target(target) {
+        let scale_f = scale.trim().parse::<f32>().unwrap_or(1.0);
+        if let Ok(bytes) = nova_platform::wayland::capture::capture_ppm(&wl_target, scale_f) {
+            if !bytes.is_empty() {
+                return Ok(bytes);
+            }
+        }
+    }
     let mut args = vec![
         "-t".to_string(),
         "ppm".to_string(),

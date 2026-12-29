@@ -225,6 +225,7 @@ fn read_recent_audit(limit: usize) -> Vec<Value> {
 }
 
 pub fn computer_use_status_json() -> Value {
+    let wl = nova_platform::wayland::probe_wayland_capabilities();
     json!({
         "ok": true,
         "armed": is_computer_use_armed(),
@@ -232,6 +233,9 @@ pub fn computer_use_status_json() -> Value {
         "rateLimitRemaining": rate_limit_remaining(),
         "backends": {
             "hyprctl": command_exists("hyprctl"),
+            "waylandScreencopy": wl.screencopy,
+            "waylandVirtualPointer": wl.virtual_pointer,
+            "waylandVirtualKeyboard": wl.virtual_keyboard,
             "wtype": command_exists("wtype"),
             "ydotool": command_exists("ydotool"),
             "ydotooldSocket": ydotoold_socket_available(),
@@ -559,11 +563,13 @@ fn move_cursor_and_settle(x: i64, y: i64, for_click: bool) -> Result<(), String>
         let final_expr = build_cursor_move_lua(x, y)?;
         run_hypr_dispatch(&final_expr)?;
         std::thread::sleep(Duration::from_millis(25));
-        // Best-effort 1px uinput pointer nudge so Hyprland emits genuine wl_pointer.enter/motion/frame
+        // Best-effort 1px pointer nudge so Hyprland emits genuine wl_pointer.enter/motion/frame
         // events to Chromium, Electron, and QtWayland subsurfaces before clicking.
-        let _ = run_ydotool(&["mousemove".into(), "--".into(), "1".into(), "0".into()]);
-        std::thread::sleep(Duration::from_millis(10));
-        let _ = run_ydotool(&["mousemove".into(), "--".into(), "-1".into(), "0".into()]);
+        if nova_platform::wayland::input::pointer_nudge_1px().is_err() {
+            let _ = run_ydotool(&["mousemove".into(), "--".into(), "1".into(), "0".into()]);
+            std::thread::sleep(Duration::from_millis(10));
+            let _ = run_ydotool(&["mousemove".into(), "--".into(), "-1".into(), "0".into()]);
+        }
         std::thread::sleep(Duration::from_millis(25));
     } else {
         let expr = build_cursor_move_lua(x, y)?;
@@ -743,21 +749,52 @@ fn active_window_title_and_monitor() -> (String, Option<String>) {
     (title, mon)
 }
 
+fn run_pointer_click(action: &str) -> Result<&'static str, String> {
+    use nova_platform::wayland::input::{pointer_click, PointerButton};
+    let (btn, repeat, hold_ms, inter_ms) = match action {
+        "click" => (PointerButton::Left, 1, 50, 0),
+        "double_click" => (PointerButton::Left, 2, 50, 55),
+        "right_click" => (PointerButton::Right, 1, 50, 0),
+        "middle_click" => (PointerButton::Middle, 1, 50, 0),
+        other => return Err(format!("Unknown click action '{other}'.")),
+    };
+    if pointer_click(btn, repeat, hold_ms, inter_ms).is_ok() {
+        return Ok("wayland-virtual-pointer");
+    }
+    let args_vec = build_ydotool_click_args(action)?;
+    run_ydotool(&args_vec)?;
+    Ok("ydotool")
+}
+
+fn run_pointer_scroll(dx: i64, dy: i64) -> Result<&'static str, String> {
+    if nova_platform::wayland::input::pointer_scroll(dx, dy).is_ok() {
+        return Ok("wayland-virtual-pointer");
+    }
+    let args_vec = build_ydotool_scroll_args(dx, dy)?;
+    run_ydotool(&args_vec)?;
+    Ok("ydotool")
+}
+
 fn run_type_text(
     text: &str,
     target_class: &str,
     addr: Option<&str>,
 ) -> Result<&'static str, String> {
-    if text.is_ascii() && command_exists("wtype") {
-        let mut cmd = Command::new("wtype");
-        super::apply_session_env(&mut cmd);
-        let out = cmd
-            .arg("--")
-            .arg(text)
-            .output()
-            .map_err(|e| format!("Failed running wtype: {e}"))?;
-        if out.status.success() {
-            return Ok("wtype");
+    if text.is_ascii() {
+        if nova_platform::wayland::input::keyboard_type_ascii(text).is_ok() {
+            return Ok("wayland-virtual-keyboard");
+        }
+        if command_exists("wtype") {
+            let mut cmd = Command::new("wtype");
+            super::apply_session_env(&mut cmd);
+            let out = cmd
+                .arg("--")
+                .arg(text)
+                .output()
+                .map_err(|e| format!("Failed running wtype: {e}"))?;
+            if out.status.success() {
+                return Ok("wtype");
+            }
         }
     }
     // Fallback (and primary path for Thai / non-ASCII): wl-copy + paste shortcut
@@ -1362,9 +1399,8 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
                 Ok(())
             };
             maybe_move
-                .and_then(|_| build_ydotool_click_args(&action))
-                .and_then(|args_vec| run_ydotool(&args_vec))
-                .map(|_| {
+                .and_then(|_| run_pointer_click(&action))
+                .map(|backend| {
                     let (lx, ly, space) = resolved_xy
                         .map(|(x, y, s)| (Some(x), Some(y), Some(s)))
                         .unwrap_or((None, None, None));
@@ -1372,6 +1408,7 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
                         json!({
                             "ok": true,
                             "action": action,
+                            "backend": backend,
                             "window": target_class,
                             "logicalX": lx,
                             "logicalY": ly,
@@ -1420,11 +1457,10 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
                 Ok(())
             };
             maybe_move
-                .and_then(|_| build_ydotool_scroll_args(dx, dy))
-                .and_then(|args_vec| run_ydotool(&args_vec))
-                .map(|_| {
+                .and_then(|_| run_pointer_scroll(dx, dy))
+                .map(|backend| {
                     (
-                        json!({ "ok": true, "action": "scroll", "dx": dx, "dy": dy }),
+                        json!({ "ok": true, "action": "scroll", "backend": backend, "dx": dx, "dy": dy }),
                         format!("Scrolled ({dx}, {dy})"),
                     )
                 })
