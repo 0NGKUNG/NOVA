@@ -9,6 +9,7 @@ ExecStart=%h/.local/share/nova/bin/nova-daemon
 Environment="PATH=%h/.local/bin:%h/.gemini/antigravity-cli/bin:/usr/local/bin:/usr/bin"
 Restart=on-failure
 RestartSec=2
+TimeoutStopSec=5
 
 [Install]
 WantedBy=graphical-session.target
