@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.8.1` (`2026-12-29`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.8.2` (`2026-12-29`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -82,3 +82,7 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.8.1` (`2026-12-29`)
 ## `v0.8.1` — Bundled Wake-Word v2 Model (`Dec 29, 2026`)
 
 - **Bundled `"Hey Nova"` v2 Model** — Added `shell/assets/wakeword/hey_nova.onnx` (+ `.onnx.data`) directly to the repository, wired `nova-wakeword.py` to fall back to the bundled model while still picking up any personal `~/.local/share/nova/wakeword/hey_nova_verifier.pkl`, and updated `install.sh` to seed the wake-word model on fresh installs without overwriting user files.
+
+## `v0.8.2` — Visualizer & Recording Band Fixes (`Dec 29, 2026`)
+
+- **Music & Recording Visualizers (`96498b8`)** — Updated `MediaViz.qml` to prefer NOVA's venv `numpy` interpreter with a pure-stdlib Goertzel fallback in `nova-viz.py`, and allowed `recording` state level bands through `VoiceService.qml`.
