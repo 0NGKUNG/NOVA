@@ -27,7 +27,7 @@ impl AppCore {
                 let question_id = uuid::Uuid::new_v4().to_string();
                 let (q_tx, q_rx) = oneshot::channel::<HookRelayResponse>();
                 let target_conv_id = {
-                    let mut g = self.inner.lock().unwrap();
+                    let mut g = crate::lock_unpoisoned(&self.inner);
                     let resolved_cid = g
                         .sessions
                         .iter()
@@ -91,7 +91,7 @@ impl AppCore {
                     Ok(Ok(reply)) => reply,
                     _ => {
                         {
-                            let mut g = self.inner.lock().unwrap();
+                            let mut g = crate::lock_unpoisoned(&self.inner);
                             g.pending_questions.retain(|q| q.id != question_id);
                             g.question_waiters.remove(&question_id);
                             if let Some(sess) = g
@@ -300,7 +300,7 @@ impl AppCore {
         let (tx, rx) = oneshot::channel::<HookRelayResponse>();
 
         let target_conv_id = {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let resolved_cid = g
                 .sessions
                 .iter()
@@ -370,7 +370,7 @@ impl AppCore {
             _ => {
                 // Timed out or dropped -> clean up card and pass through to Antigravity policy
                 {
-                    let mut g = self.inner.lock().unwrap();
+                    let mut g = crate::lock_unpoisoned(&self.inner);
                     g.pending_approvals.retain(|p| p.id != approval_id);
                     g.approval_waiters.remove(&approval_id);
                     if let Some(sess) = g

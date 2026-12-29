@@ -109,7 +109,7 @@ fn reap_finished_player(rt: &mut VoiceRuntime) {
 }
 
 pub fn get_voice_status() -> Value {
-    let mut rt = runtime().lock().unwrap();
+    let mut rt = crate::lock_unpoisoned(runtime());
     reap_finished_player(&mut rt);
     let recording_elapsed_secs = rt
         .recording_started_at
@@ -139,7 +139,7 @@ pub fn set_active_voice_mode(core: &AppCore, mode_id: &str) -> Result<VoiceModeP
     let mode =
         find_voice_mode(mode_id).ok_or_else(|| format!("Unknown voice mode '{mode_id}'."))?;
     {
-        let mut rt = runtime().lock().unwrap();
+        let mut rt = crate::lock_unpoisoned(runtime());
         rt.active_mode_id = mode.id.clone();
         rt.last_error = None;
     }
@@ -149,7 +149,7 @@ pub fn set_active_voice_mode(core: &AppCore, mode_id: &str) -> Result<VoiceModeP
 
 pub fn set_auto_speak(core: &AppCore, enabled: bool) -> Value {
     {
-        let mut rt = runtime().lock().unwrap();
+        let mut rt = crate::lock_unpoisoned(runtime());
         rt.auto_speak = enabled;
     }
     emit_voice_state(core);
@@ -351,7 +351,7 @@ fn start_recording_inner(
     inherited_mic_auto_unmuted: Option<bool>,
 ) -> Result<Value, String> {
     let resolved_mode_id = {
-        let rt = runtime().lock().unwrap();
+        let rt = crate::lock_unpoisoned(runtime());
         req.mode_id
             .as_deref()
             .filter(|s| !s.trim().is_empty())
@@ -377,7 +377,7 @@ fn start_recording_inner(
     let path = recordings_dir().join(format!("{stamp}-{}.wav", mode.id));
 
     {
-        let mut rt = runtime().lock().unwrap();
+        let mut rt = crate::lock_unpoisoned(runtime());
         reap_finished_player(&mut rt);
         if rt.recorder_child.is_some() {
             return Err(
@@ -406,7 +406,7 @@ fn start_recording_inner(
         .map(|stdout| spawn_pcm_wav_tee(stdout, path.clone(), core.clone()));
 
     {
-        let mut rt = runtime().lock().unwrap();
+        let mut rt = crate::lock_unpoisoned(runtime());
         rt.state = VoiceStateKind::Recording;
         rt.active_mode_id = mode.id.clone();
         rt.recording_mode_id = Some(mode.id.clone());
@@ -437,7 +437,7 @@ fn start_recording_inner(
 pub fn cancel_active(core: &AppCore) -> Value {
     let mut cancelled = Vec::new();
     let (rec_child, rec_writer, rec_path, play_child, live_tx, mic_restore) = {
-        let mut rt = runtime().lock().unwrap();
+        let mut rt = crate::lock_unpoisoned(runtime());
         let rec = rt.recorder_child.take();
         let writer = rt.recording_writer.take();
         let path = rt.recording_path.take();
@@ -453,26 +453,37 @@ pub fn cancel_active(core: &AppCore) -> Value {
         (rec, writer, path, play, live, mic)
     };
 
-    if let Some(mut c) = rec_child {
-        stop_process_gracefully(&mut c);
-        if let Some(w) = rec_writer {
-            let _ = w.join();
-        }
-        if let Some(p) = rec_path {
-            let _ = std::fs::remove_file(p);
-        }
+    if rec_child.is_some() {
         cancelled.push("recording");
     }
-    if let Some(mut p) = play_child {
-        let _ = p.kill();
-        let _ = p.wait();
+    if play_child.is_some() {
         cancelled.push("tts");
     }
     if let Some(tx) = live_tx {
         let _ = tx.try_send(LiveControlMsg::Stop);
         cancelled.push("live");
     }
-    restore_mic_if_auto_unmuted(mic_restore);
+    let cleanup = move || {
+        if let Some(mut c) = rec_child {
+            stop_process_gracefully(&mut c);
+            if let Some(w) = rec_writer {
+                let _ = w.join();
+            }
+            if let Some(p) = rec_path {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+        if let Some(mut p) = play_child {
+            let _ = p.kill();
+            let _ = p.wait();
+        }
+        restore_mic_if_auto_unmuted(mic_restore);
+    };
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn_blocking(cleanup);
+    } else {
+        cleanup();
+    }
 
     emit_voice_state(core);
     json!({
@@ -497,7 +508,7 @@ pub async fn stop_and_process_recording(
         auto_speak,
         mic_restore,
     ) = {
-        let mut rt = runtime().lock().unwrap();
+        let mut rt = crate::lock_unpoisoned(runtime());
         let Some(c) = rt.recorder_child.take() else {
             return Err("No active recording to stop.".to_string());
         };
@@ -557,7 +568,7 @@ pub async fn stop_and_process_recording(
     }
     let job_id = format!("voicejob-{}", uuid::Uuid::new_v4().simple());
     {
-        let mut rt = runtime().lock().unwrap();
+        let mut rt = crate::lock_unpoisoned(runtime());
         rt.active_job_id = Some(job_id.clone());
         rt.last_error = None;
     }
@@ -621,7 +632,7 @@ pub async fn process_audio_file(
         return Err(format!("Audio file not found: {}", path.display()));
     }
     let mode_id = {
-        let rt = runtime().lock().unwrap();
+        let rt = crate::lock_unpoisoned(runtime());
         req.mode_id
             .as_deref()
             .filter(|s| !s.trim().is_empty())
@@ -634,7 +645,7 @@ pub async fn process_audio_file(
 
     let job_id = format!("voicejob-{}", uuid::Uuid::new_v4().simple());
     let auto_speak = {
-        let mut rt = runtime().lock().unwrap();
+        let mut rt = crate::lock_unpoisoned(runtime());
         rt.state = VoiceStateKind::Transcribing;
         rt.active_job_id = Some(job_id.clone());
         rt.last_error = None;
@@ -707,7 +718,7 @@ async fn run_audio_pipeline(
     match outcome {
         Ok(val) => {
             {
-                let mut rt = runtime().lock().unwrap();
+                let mut rt = crate::lock_unpoisoned(runtime());
                 if rt.active_job_id.as_deref() == Some(&job_id) {
                     rt.active_job_id = None;
                 }
@@ -723,7 +734,7 @@ async fn run_audio_pipeline(
         }
         Err(err) => {
             {
-                let mut rt = runtime().lock().unwrap();
+                let mut rt = crate::lock_unpoisoned(runtime());
                 if rt.active_job_id.as_deref() == Some(&job_id) {
                     rt.active_job_id = None;
                 }
@@ -762,8 +773,36 @@ async fn run_audio_pipeline_inner(
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))?;
 
-    let duration_secs = probe_audio_duration_secs(source_path);
-    let src_len = std::fs::metadata(source_path).map(|m| m.len()).unwrap_or(0);
+    let source_path_prep = source_path.to_path_buf();
+    let (duration_secs, src_len, upload_path, compressed_tmp) =
+        tokio::task::spawn_blocking(move || {
+            let duration_secs = probe_audio_duration_secs(&source_path_prep);
+            let src_len = std::fs::metadata(&source_path_prep)
+                .map(|m| m.len())
+                .unwrap_or(0);
+            let mut compressed_tmp = None;
+            let upload_path = if src_len > 8 * 1024 * 1024
+                && source_path_prep
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
+                && detect_audio_tools().ffmpeg
+            {
+                let mp3 = source_path_prep.with_extension("mp3");
+                match compress_audio_to_mp3(&source_path_prep, &mp3) {
+                    Ok(p) => {
+                        compressed_tmp = Some(p.clone());
+                        p
+                    }
+                    Err(_) => source_path_prep.clone(),
+                }
+            } else {
+                source_path_prep.clone()
+            };
+            (duration_secs, src_len, upload_path, compressed_tmp)
+        })
+        .await
+        .map_err(|e| format!("Audio preparation task failed: {e}"))?;
     if src_len == 0 {
         return Err("Recording is empty (0 bytes). Check your microphone input.".to_string());
     }
@@ -771,24 +810,9 @@ async fn run_audio_pipeline_inner(
     // Compress large WAVs into 48 kbps mono MP3 before upload to save bandwidth & upload time.
     let mut temp_files = Vec::<PathBuf>::new();
     let mut temp_dirs = Vec::<PathBuf>::new();
-    let upload_path = if src_len > 8 * 1024 * 1024
-        && source_path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
-        && detect_audio_tools().ffmpeg
-    {
-        let mp3 = source_path.with_extension("mp3");
-        match compress_audio_to_mp3(source_path, &mp3) {
-            Ok(p) => {
-                temp_files.push(p.clone());
-                p
-            }
-            Err(_) => source_path.to_path_buf(),
-        }
-    } else {
-        source_path.to_path_buf()
-    };
+    if let Some(p) = compressed_tmp {
+        temp_files.push(p);
+    }
     let mime = mime_type_for_audio_path(&upload_path);
 
     let transcript = if mode.diarization
@@ -798,10 +822,24 @@ async fn run_audio_pipeline_inner(
     {
         let chunk_dir = recordings_dir().join(format!("chunks-{job_id}"));
         temp_dirs.push(chunk_dir.clone());
-        let chunks = split_audio_into_chunks(&upload_path, DIARIZATION_CHUNK_SECS, &chunk_dir)?;
+        let upload_for_split = upload_path.clone();
+        let chunk_dir_for_split = chunk_dir.clone();
+        let chunks = tokio::task::spawn_blocking(move || {
+            split_audio_into_chunks(
+                &upload_for_split,
+                DIARIZATION_CHUNK_SECS,
+                &chunk_dir_for_split,
+            )
+        })
+        .await
+        .map_err(|e| format!("Audio split task failed: {e}"))??;
         let mut combined = Vec::new();
         for (idx, chunk) in chunks.iter().enumerate() {
-            let chunk_dur = probe_audio_duration_secs(chunk);
+            let chunk_for_probe = chunk.clone();
+            let chunk_dur =
+                tokio::task::spawn_blocking(move || probe_audio_duration_secs(&chunk_for_probe))
+                    .await
+                    .unwrap_or(None);
             let start_mark = format_duration_mmss((idx as u64 * DIARIZATION_CHUNK_SECS) as f64);
             let mut part_res = Err("No usable Gemini API key.".to_string());
             for (ci, (tier, api_key)) in candidates.iter().enumerate() {
@@ -903,7 +941,7 @@ async fn run_audio_pipeline_inner(
     }
 
     {
-        let mut rt = runtime().lock().unwrap();
+        let mut rt = crate::lock_unpoisoned(runtime());
         rt.last_transcript = Some(transcript.clone());
     }
 
@@ -922,7 +960,7 @@ async fn run_audio_pipeline_inner(
 
     let summary = if mode.kind == VoiceModeKind::TranscribeAndSummarize {
         {
-            let mut rt = runtime().lock().unwrap();
+            let mut rt = crate::lock_unpoisoned(runtime());
             rt.state = VoiceStateKind::Summarizing;
         }
         emit_voice_state(core);
@@ -983,18 +1021,27 @@ async fn run_audio_pipeline_inner(
             )
         });
 
-    let note_path = write_markdown_note(
-        &mode.id,
-        &title,
-        duration_secs,
-        summary.as_deref(),
-        &transcript,
-        Some(source_path),
-    )?;
+    let note_mode_id = mode.id.clone();
+    let note_title = title.clone();
+    let note_summary = summary.clone();
+    let note_transcript = transcript.clone();
+    let note_source_path = source_path.to_path_buf();
+    let note_path = tokio::task::spawn_blocking(move || {
+        write_markdown_note(
+            &note_mode_id,
+            &note_title,
+            duration_secs,
+            note_summary.as_deref(),
+            &note_transcript,
+            Some(&note_source_path),
+        )
+    })
+    .await
+    .map_err(|e| format!("Note write task failed: {e}"))??;
     let note_path_str = note_path.to_string_lossy().to_string();
 
     {
-        let mut rt = runtime().lock().unwrap();
+        let mut rt = crate::lock_unpoisoned(runtime());
         if let Some(ref s) = summary {
             rt.last_summary = Some(s.clone());
         }
@@ -1049,7 +1096,7 @@ pub async fn speak_text(core: &AppCore, req: TtsRequest) -> Result<Value, String
     let text = match req.text.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(t) => t.to_string(),
         None => {
-            let rt = runtime().lock().unwrap();
+            let rt = crate::lock_unpoisoned(runtime());
             rt.last_summary
                 .clone()
                 .or_else(|| rt.last_transcript.clone())
@@ -1109,16 +1156,21 @@ pub async fn speak_text(core: &AppCore, req: TtsRequest) -> Result<Value, String
 
     if req.play {
         let old_player = {
-            let mut rt = runtime().lock().unwrap();
+            let mut rt = crate::lock_unpoisoned(runtime());
             rt.player_child.take()
         };
-        if let Some(mut old) = old_player {
-            let _ = old.kill();
-            let _ = old.wait();
-        }
-        let child = spawn_audio_player(&out_path)?;
+        let out_path_for_play = out_path.clone();
+        let child = tokio::task::spawn_blocking(move || {
+            if let Some(mut old) = old_player {
+                let _ = old.kill();
+                let _ = old.wait();
+            }
+            spawn_audio_player(&out_path_for_play)
+        })
+        .await
+        .map_err(|e| format!("Audio player task failed: {e}"))??;
         {
-            let mut rt = runtime().lock().unwrap();
+            let mut rt = crate::lock_unpoisoned(runtime());
             rt.player_child = Some(child);
             rt.last_tts_path = Some(out_path_str.clone());
             if rt.recorder_child.is_none() && rt.live_handle.is_none() {
@@ -1127,7 +1179,7 @@ pub async fn speak_text(core: &AppCore, req: TtsRequest) -> Result<Value, String
             rt.last_error = None;
         }
     } else {
-        let mut rt = runtime().lock().unwrap();
+        let mut rt = crate::lock_unpoisoned(runtime());
         rt.last_tts_path = Some(out_path_str.clone());
         rt.last_error = None;
     }
@@ -1149,7 +1201,7 @@ pub async fn speak_text(core: &AppCore, req: TtsRequest) -> Result<Value, String
 
 pub fn stop_tts(core: &AppCore) -> bool {
     let old = {
-        let mut rt = runtime().lock().unwrap();
+        let mut rt = crate::lock_unpoisoned(runtime());
         let p = rt.player_child.take();
         if p.is_some() && rt.state == VoiceStateKind::Speaking {
             rt.state = VoiceStateKind::Idle;
@@ -1157,8 +1209,15 @@ pub fn stop_tts(core: &AppCore) -> bool {
         p
     };
     if let Some(mut c) = old {
-        let _ = c.kill();
-        let _ = c.wait();
+        let mut kill_fn = move || {
+            let _ = c.kill();
+            let _ = c.wait();
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn_blocking(kill_fn);
+        } else {
+            kill_fn();
+        }
         emit_voice_state(core);
         true
     } else {
@@ -1185,7 +1244,7 @@ pub fn start_live_session(core: &AppCore, req: LiveStartRequest) -> Result<Value
     }
 
     let stale_abort = {
-        let mut rt = runtime().lock().unwrap();
+        let mut rt = crate::lock_unpoisoned(runtime());
         reap_finished_player(&mut rt);
         if rt.recorder_child.is_some() {
             return Err("Stop the active recording before starting a live session.".to_string());
@@ -1202,7 +1261,7 @@ pub fn start_live_session(core: &AppCore, req: LiveStartRequest) -> Result<Value
     let _ = require_gemini_api_key()?;
     let auto_unmuted = auto_unmute_mic_for_session();
     {
-        let mut rt = runtime().lock().unwrap();
+        let mut rt = crate::lock_unpoisoned(runtime());
         rt.mic_auto_unmuted = auto_unmuted;
     }
 
@@ -1219,7 +1278,7 @@ pub fn start_live_session(core: &AppCore, req: LiveStartRequest) -> Result<Value
             move |fin_session_id, transcript, note_path, err, post_action| {
                 let transcript_for_mem = transcript.clone();
                 let (is_current, mic_restore) = {
-                    let mut rt = runtime().lock().unwrap();
+                    let mut rt = crate::lock_unpoisoned(runtime());
                     let is_current = rt
                         .live_handle
                         .as_ref()
@@ -1280,17 +1339,17 @@ pub fn start_live_session(core: &AppCore, req: LiveStartRequest) -> Result<Value
                                 "event": "error",
                                 "error": format!("Could not start recording: {e}"),
                             }));
-                            restore_mic_if_auto_unmuted(mic);
+                            restore_mic_if_auto_unmuted_bg(mic);
                             emit_voice_state(&core_fin);
                         }
                     } else {
                         if let Some(mic) = mic_restore {
-                            restore_mic_if_auto_unmuted(mic);
+                            restore_mic_if_auto_unmuted_bg(mic);
                         }
                         emit_voice_state(&core_fin);
                     }
                 } else if let Some(mic) = mic_restore {
-                    restore_mic_if_auto_unmuted(mic);
+                    restore_mic_if_auto_unmuted_bg(mic);
                     emit_voice_state(&core_fin);
                 }
 
@@ -1330,7 +1389,7 @@ pub fn start_live_session(core: &AppCore, req: LiveStartRequest) -> Result<Value
         Ok(h) => h,
         Err(e) => {
             let mic_restore = {
-                let mut rt = runtime().lock().unwrap();
+                let mut rt = crate::lock_unpoisoned(runtime());
                 std::mem::take(&mut rt.mic_auto_unmuted)
             };
             restore_mic_if_auto_unmuted(mic_restore);
@@ -1340,7 +1399,7 @@ pub fn start_live_session(core: &AppCore, req: LiveStartRequest) -> Result<Value
 
     let session_id = handle.session_id.clone();
     {
-        let mut rt = runtime().lock().unwrap();
+        let mut rt = crate::lock_unpoisoned(runtime());
         rt.active_mode_id = mode.id.clone();
         rt.state = if mode.kind == VoiceModeKind::LiveTranslate {
             VoiceStateKind::LiveTranslate
@@ -1367,7 +1426,7 @@ pub async fn send_live_text(text: &str) -> Result<(), String> {
         return Err("Text cannot be empty.".to_string());
     }
     let (tx, kind) = {
-        let rt = runtime().lock().unwrap();
+        let rt = crate::lock_unpoisoned(runtime());
         let Some(h) = rt.live_handle.as_ref() else {
             return Err("No active live session.".to_string());
         };
@@ -1385,7 +1444,7 @@ pub async fn send_live_text(text: &str) -> Result<(), String> {
 
 pub async fn toggle_live_session(core: AppCore, req: LiveStartRequest) -> Result<Value, String> {
     let (live_active, rec_active) = {
-        let rt = runtime().lock().unwrap();
+        let rt = crate::lock_unpoisoned(runtime());
         (rt.live_handle.is_some(), rt.recorder_child.is_some())
     };
     if live_active {
@@ -1419,7 +1478,7 @@ pub async fn toggle_live_session(core: AppCore, req: LiveStartRequest) -> Result
 
 pub fn stop_live_session(core: &AppCore) -> bool {
     let taken = {
-        let mut rt = runtime().lock().unwrap();
+        let mut rt = crate::lock_unpoisoned(runtime());
         rt.live_handle.take()
     };
     if let Some(handle) = taken {
@@ -1427,7 +1486,7 @@ pub fn stop_live_session(core: &AppCore) -> bool {
         let abort_handle = handle.abort_handle.clone();
         let stop_sid = handle.session_id.clone();
         {
-            let mut rt = runtime().lock().unwrap();
+            let mut rt = crate::lock_unpoisoned(runtime());
             rt.prev_live_abort = Some(handle.abort_handle);
             if rt.recorder_child.is_none() && rt.player_child.is_none() {
                 rt.state = VoiceStateKind::Idle;
@@ -1452,7 +1511,7 @@ pub fn stop_live_session(core: &AppCore) -> bool {
                     false
                 }
             };
-            restore_mic_if_auto_unmuted(mic_restore);
+            restore_mic_if_auto_unmuted_bg(mic_restore);
         });
         emit_voice_state(core);
         true
@@ -1494,7 +1553,7 @@ pub async fn toggle_recording(
     wait: bool,
 ) -> Result<Value, String> {
     let currently_recording = {
-        let rt = runtime().lock().unwrap();
+        let rt = crate::lock_unpoisoned(runtime());
         rt.recorder_child.is_some()
     };
     if currently_recording {
@@ -1518,6 +1577,17 @@ pub async fn toggle_recording(
                 diarize: None,
             },
         )
+    }
+}
+
+fn restore_mic_if_auto_unmuted_bg(auto_unmuted: bool) {
+    if !auto_unmuted {
+        return;
+    }
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn_blocking(move || restore_mic_if_auto_unmuted(auto_unmuted));
+    } else {
+        restore_mic_if_auto_unmuted(auto_unmuted);
     }
 }
 

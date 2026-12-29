@@ -119,15 +119,45 @@ impl ScreenAnalysis {
     }
 }
 
-fn run_async<F: Future>(fut: F) -> F::Output {
-    if let Ok(handle) = tokio::runtime::Handle::try_current() {
-        handle.block_on(fut)
-    } else {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("failed to create temporary tokio runtime for vision grounding");
-        rt.block_on(fut)
+fn vision_http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(VISION_TIMEOUT_SECS))
+                .build()
+                .map_err(|e| format!("Failed building vision HTTP client: {e}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+fn run_async<F: Future + Send>(fut: F) -> F::Output
+where
+    F::Output: Send,
+{
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(|| handle.block_on(fut))
+        }
+        Ok(_) => std::thread::scope(|s| {
+            s.spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("failed to create temporary tokio runtime for vision grounding");
+                rt.block_on(fut)
+            })
+            .join()
+            .expect("vision grounding thread panicked")
+        }),
+        Err(_) => {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("failed to create temporary tokio runtime for vision grounding");
+            rt.block_on(fut)
+        }
     }
 }
 
@@ -302,10 +332,7 @@ async fn call_vision_json_async(
     schema: Value,
 ) -> Result<(Value, String), String> {
     let candidates = gemini_pool_ready_candidates()?;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(VISION_TIMEOUT_SECS))
-        .build()
-        .map_err(|e| format!("Failed building vision HTTP client: {e}"))?;
+    let client = vision_http_client()?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(jpeg);
     let models = ordered_vision_models();
 
@@ -714,5 +741,32 @@ mod cooldown_tests {
             ordered_vision_models_from(&cd, later)[0],
             PRIMARY_VISION_MODEL
         );
+    }
+
+    #[test]
+    fn run_async_works_on_plain_thread() {
+        assert_eq!(run_async(async { 42 }), 42);
+    }
+
+    #[test]
+    fn run_async_works_on_multithread_spawn_blocking() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let val =
+            rt.block_on(async { tokio::task::spawn_blocking(|| run_async(async { 7 })).await });
+        assert_eq!(val.unwrap(), 7);
+    }
+
+    #[test]
+    fn run_async_works_on_current_thread_runtime() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let val = rt.block_on(async { run_async(async { 99 }) });
+        assert_eq!(val, 99);
     }
 }

@@ -32,7 +32,7 @@ impl AppCore {
         let mut sound_cue = None;
         let mut delivery_failed = false;
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let pos = g
                 .pending_approvals
                 .iter()
@@ -222,7 +222,7 @@ impl AppCore {
         };
 
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let pos = g
                 .pending_questions
                 .iter()
@@ -336,7 +336,7 @@ impl AppCore {
         let now_done = chrono::Utc::now().to_rfc3339();
 
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let resolved_cid = g
                 .pending_id_aliases
                 .get(conversation_id)
@@ -448,7 +448,7 @@ impl AppCore {
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(1600)).await;
                 let still_active = {
-                    let mut g = core_watch.inner.lock().unwrap();
+                    let mut g = crate::lock_unpoisoned(&core_watch.inner);
                     let stuck = g
                         .acp_workers
                         .get(&key)
@@ -489,7 +489,7 @@ impl AppCore {
         }
 
         if action_trimmed == "delete" || action_trimmed == "update" {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let resolved_cid = g
                 .pending_id_aliases
                 .get(cid_trimmed)
@@ -532,7 +532,7 @@ impl AppCore {
                 runtime_approval,
                 was_busy,
             ) = {
-                let mut g = self.inner.lock().unwrap();
+                let mut g = crate::lock_unpoisoned(&self.inner);
                 let resolved_cid = g
                     .pending_id_aliases
                     .get(cid_trimmed)
@@ -582,7 +582,7 @@ impl AppCore {
             if was_busy {
                 let _ = self.stop_agent_session(&canonical_cid);
                 {
-                    let mut g = self.inner.lock().unwrap();
+                    let mut g = crate::lock_unpoisoned(&self.inner);
                     if let Some(sess) = g
                         .sessions
                         .iter_mut()
@@ -603,7 +603,7 @@ impl AppCore {
                     let deadline = tokio::time::Instant::now() + Duration::from_millis(2200);
                     loop {
                         let still_turning = {
-                            let g = core_bg.inner.lock().unwrap();
+                            let g = crate::lock_unpoisoned(&core_bg.inner);
                             g.acp_workers.get(&cid_bg).is_some_and(|w| w.turn_active)
                                 || g.bg_pids.contains_key(&cid_bg)
                         };
@@ -642,7 +642,7 @@ impl AppCore {
                 });
             } else {
                 {
-                    let mut g = self.inner.lock().unwrap();
+                    let mut g = crate::lock_unpoisoned(&self.inner);
                     if let Some(sess) = g
                         .sessions
                         .iter_mut()
@@ -698,7 +698,7 @@ impl AppCore {
         file_path: &str,
     ) -> Result<String, String> {
         let (undo_target, undo_replacement) = {
-            let g = self.inner.lock().unwrap();
+            let g = crate::lock_unpoisoned(&self.inner);
             let sess = g
                 .sessions
                 .iter()
@@ -743,7 +743,7 @@ impl AppCore {
         fs::write(path, restored).map_err(|e| format!("Failed writing reverted file: {e}"))?;
 
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             if let Some(sess) = g
                 .sessions
                 .iter_mut()
@@ -783,7 +783,7 @@ impl AppCore {
         };
 
         let (matching_cids, active_cids) = {
-            let g = self.inner.lock().unwrap();
+            let g = crate::lock_unpoisoned(&self.inner);
             let mut all_ids = Vec::new();
             let mut active_ids = Vec::new();
             for s in &g.sessions {
@@ -802,7 +802,7 @@ impl AppCore {
         }
 
         let removed_count = {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let prev_len = g.sessions.len();
             let id_set: std::collections::HashSet<String> = matching_cids.into_iter().collect();
             g.sessions
@@ -898,7 +898,7 @@ impl AppCore {
             || norm_target.contains("/.gemini/antigravity-cli/brain/");
 
         let authorized = is_brain_artifact || {
-            let g = self.inner.lock().unwrap();
+            let g = crate::lock_unpoisoned(&self.inner);
             g.sessions.iter().any(|s| {
                 if let Some(cid) = conversation_id.filter(|c| !c.trim().is_empty()) {
                     if s.conversation_id != cid && s.cli_conversation_id.as_deref() != Some(cid) {
@@ -955,7 +955,7 @@ impl AppCore {
         let (tx, rx) = std::sync::mpsc::sync_channel::<bool>(1);
         let score = if risk_level == "high" { 80 } else { 55 };
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             g.pending_approvals.push(crate::models::PendingApproval {
                 id: approval_id.clone(),
                 conversation_id: "nova-computer-use".to_string(),
@@ -990,7 +990,7 @@ impl AppCore {
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Ok(false),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 {
-                    let mut g = self.inner.lock().unwrap();
+                    let mut g = crate::lock_unpoisoned(&self.inner);
                     g.pending_approvals.retain(|p| p.id != approval_id);
                     g.approval_waiters.remove(&approval_id);
                 }
@@ -1003,7 +1003,7 @@ impl AppCore {
     /// Cancels all pending local computer-use approvals immediately (kill switch).
     pub fn cancel_local_approvals(&self) -> usize {
         let count = {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let ids: Vec<String> = g
                 .pending_approvals
                 .iter()

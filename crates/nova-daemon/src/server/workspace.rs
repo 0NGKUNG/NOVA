@@ -81,7 +81,7 @@ pub(super) async fn api_focus_session(
     Json(req): Json<FocusSessionReq>,
 ) -> impl IntoResponse {
     let target = {
-        let g = core.inner.lock().unwrap();
+        let g = crate::lock_unpoisoned(&core.inner);
         g.sessions
             .iter()
             .find(|s| s.conversation_id == req.conversation_id)

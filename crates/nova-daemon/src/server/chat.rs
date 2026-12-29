@@ -94,7 +94,7 @@ pub(super) async fn api_chat_test(
     State(core): State<AppCore>,
     Json(req): Json<ChatTestReq>,
 ) -> impl IntoResponse {
-    let settings = core.inner.lock().unwrap().settings.clone();
+    let settings = crate::lock_unpoisoned(&core.inner).settings.clone();
     match test_chat_provider(
         &req.provider,
         req.model.as_deref(),
@@ -122,7 +122,7 @@ pub(super) async fn api_chat_local_models(
     State(core): State<AppCore>,
     Json(req): Json<ChatLocalModelsReq>,
 ) -> impl IntoResponse {
-    let settings = core.inner.lock().unwrap().settings.clone();
+    let settings = crate::lock_unpoisoned(&core.inner).settings.clone();
     match list_local_models(req.base_url.as_deref(), &settings).await {
         Ok(models) => (
             StatusCode::OK,

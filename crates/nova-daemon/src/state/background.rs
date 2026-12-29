@@ -22,7 +22,7 @@ impl AppCore {
             loop {
                 interval.tick().await;
                 let stale: Vec<(Arc<crate::agents::acp::AcpClient>, String)> = {
-                    let mut g = acp_reaper_core.inner.lock().unwrap();
+                    let mut g = crate::lock_unpoisoned(&acp_reaper_core.inner);
                     let expired_keys: Vec<String> = g
                         .acp_workers
                         .iter()
@@ -58,7 +58,7 @@ impl AppCore {
                 let now_str = now_utc.to_rfc3339();
                 let mut fixed_any = false;
                 {
-                    let mut g = orphan_core.inner.lock().unwrap();
+                    let mut g = crate::lock_unpoisoned(&orphan_core.inner);
                     let active_acp_ids: Vec<String> = g
                         .acp_workers
                         .iter()
@@ -123,7 +123,7 @@ impl AppCore {
             loop {
                 interval.tick().await;
                 let missing_tps: Vec<String> = {
-                    let g = tr_core.inner.lock().unwrap();
+                    let g = crate::lock_unpoisoned(&tr_core.inner);
                     g.sessions
                         .iter()
                         .take(6)
@@ -149,7 +149,7 @@ impl AppCore {
                         })
                         .collect();
                     if !discovered.is_empty() {
-                        let mut g = tr_core.inner.lock().unwrap();
+                        let mut g = crate::lock_unpoisoned(&tr_core.inner);
                         for (id, tp) in discovered {
                             if let Some(sess) = g.sessions.iter_mut().find(|s| {
                                 s.conversation_id == id
@@ -162,7 +162,7 @@ impl AppCore {
                 }
 
                 let targets: Vec<(String, String)> = {
-                    let g = tr_core.inner.lock().unwrap();
+                    let g = crate::lock_unpoisoned(&tr_core.inner);
                     g.sessions
                         .iter()
                         .take(6)
@@ -201,7 +201,7 @@ impl AppCore {
                 let mut any_changed = false;
                 {
                     let hooks_active = tr_core.cached_agy_hooks(false).nova_enabled;
-                    let mut g = tr_core.inner.lock().unwrap();
+                    let mut g = crate::lock_unpoisoned(&tr_core.inner);
                     for (cid, ins) in updates {
                         if let Some(sess) = g.sessions.iter_mut().find(|s| s.conversation_id == cid)
                         {

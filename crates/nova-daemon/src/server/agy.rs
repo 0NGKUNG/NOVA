@@ -32,7 +32,9 @@ pub(super) async fn api_apply_agy_hooks(
     State(core): State<AppCore>,
     Json(req): Json<HookActionReq>,
 ) -> impl IntoResponse {
-    let approve_in_island = core.inner.lock().unwrap().settings.agy_approve_in_island;
+    let approve_in_island = crate::lock_unpoisoned(&core.inner)
+        .settings
+        .agy_approve_in_island;
     match apply_antigravity_hooks(&req.action, approve_in_island) {
         Ok((status, backup_path)) => {
             core.invalidate_hooks_cache();

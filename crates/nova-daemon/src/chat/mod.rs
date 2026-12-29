@@ -90,14 +90,14 @@ pub struct ChatSendStarted {
 
 pub fn stop_chat_run(run_id: &str) -> bool {
     let handle = {
-        let mut guard = active_chat_runs().lock().unwrap();
+        let mut guard = crate::lock_unpoisoned(active_chat_runs());
         guard.remove(run_id.trim())
     };
     let Some(h) = handle else {
         return false;
     };
     h.abort_handle.abort();
-    if let Some(pid) = *h.child_pid.lock().unwrap() {
+    if let Some(pid) = *crate::lock_unpoisoned(&h.child_pid) {
         let _ = kill_owned_child_tree(pid);
     }
     true
@@ -212,7 +212,7 @@ pub fn start_chat_turn(core: AppCore, req: ChatSendRequest) -> Result<ChatSendSt
         return Err("Enter a message or attach a file first.".to_string());
     }
 
-    let settings = core.inner.lock().unwrap().settings.clone();
+    let settings = crate::lock_unpoisoned(&core.inner).settings.clone();
     let model = resolve_provider_model(&provider, req.model.as_deref(), &settings);
     let system_prompt = resolve_effective_system_prompt(&settings, req.persona_id.as_deref());
     let temperature = settings.chat.temperature.clamp(0.0, 2.0);
@@ -285,7 +285,7 @@ pub fn start_chat_turn(core: AppCore, req: ChatSendRequest) -> Result<ChatSendSt
         let result = run_chat_provider_turn(&params).await;
 
         {
-            let mut guard = active_chat_runs().lock().unwrap();
+            let mut guard = crate::lock_unpoisoned(active_chat_runs());
             guard.remove(&run_id_task);
         }
 
@@ -323,7 +323,7 @@ pub fn start_chat_turn(core: AppCore, req: ChatSendRequest) -> Result<ChatSendSt
     });
 
     {
-        let mut guard = active_chat_runs().lock().unwrap();
+        let mut guard = crate::lock_unpoisoned(active_chat_runs());
         guard.insert(
             run_id.clone(),
             ChatRunHandle {
@@ -471,7 +471,7 @@ async fn run_cli_relay_turn(params: &ProviderTurnParams<'_>) -> CliRelayOutcome 
     )?;
 
     let pid = child.id();
-    *child_pid.lock().unwrap() = Some(pid);
+    *crate::lock_unpoisoned(child_pid) = Some(pid);
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();

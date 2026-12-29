@@ -601,7 +601,7 @@ impl AppCore {
         conversation_id: &str,
         turn_index: usize,
     ) -> Result<SessionRewindPreview, String> {
-        let g = self.inner.lock().unwrap();
+        let g = crate::lock_unpoisoned(&self.inner);
         let plan = compute_rewind_plan_locked(&g.sessions, conversation_id, turn_index)?;
         Ok(plan.preview)
     }
@@ -614,7 +614,7 @@ impl AppCore {
     ) -> Result<SessionRewindResult, String> {
         // 1. Snapshot active logs and compute exact rewind plan under lock
         let (plan, undone_turns_snapshot, live_diffs_snapshot) = {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             if let Some(sess) = g.sessions.iter_mut().find(|s| {
                 s.conversation_id == conversation_id
                     || s.cli_conversation_id.as_deref() == Some(conversation_id)
@@ -664,7 +664,7 @@ impl AppCore {
         let mut pids_to_kill: Vec<u32> = Vec::new();
         let remaining_turns: usize;
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let mut keys_to_clean = vec![plan.canonical_cid.clone()];
             if let Some(sess) = g
                 .sessions

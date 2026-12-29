@@ -90,7 +90,7 @@ impl AppCore {
         let saved_orch_executor = saved_orch_executor.clone();
         let worktree_info = worktree_info.clone();
         let evicted_pids: Vec<u32> = if use_persistent_stream {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let mut evicted = Vec::new();
             while g.warm_workers.len() >= 4 {
                 let oldest_idle = g
@@ -169,7 +169,7 @@ impl AppCore {
         let child_stderr = child.stderr.take();
 
         let tracked_cid = {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let existing_cid = params
                 .conversation_id
                 .map(str::trim)
@@ -357,7 +357,7 @@ impl AppCore {
                     if trimmed.is_empty() {
                         continue;
                     }
-                    let mut buf = stderr_buf_clone.lock().unwrap();
+                    let mut buf = crate::lock_unpoisoned(&stderr_buf_clone);
                     if buf.len() < 64 {
                         buf.push(trimmed);
                     }
@@ -408,7 +408,7 @@ impl AppCore {
                             model: raw_model,
                         } => {
                             let init_model = raw_model.as_deref().and_then(humanize_model_name);
-                            let mut g = reaper_core.inner.lock().unwrap();
+                            let mut g = crate::lock_unpoisoned(&reaper_core.inner);
                             let pid_cid = g
                                 .bg_pids
                                 .iter()
@@ -471,7 +471,7 @@ impl AppCore {
                             }
                         }
                         AgentStreamEvent::UserInputAccepted => {
-                            let mut g = reaper_core.inner.lock().unwrap();
+                            let mut g = crate::lock_unpoisoned(&reaper_core.inner);
                             if let Some(sess) = g
                                 .sessions
                                 .iter_mut()
@@ -485,7 +485,7 @@ impl AppCore {
                         }
                         AgentStreamEvent::ResponseStarted => {
                             if streamed_text.is_empty() {
-                                let mut g = reaper_core.inner.lock().unwrap();
+                                let mut g = crate::lock_unpoisoned(&reaper_core.inner);
                                 if let Some(sess) = g
                                     .sessions
                                     .iter_mut()
@@ -502,7 +502,7 @@ impl AppCore {
                             if !delta.is_empty() {
                                 streamed_text.push_str(&delta);
                                 let truncated = truncate_chars(streamed_text.trim(), 8_500);
-                                let mut g = reaper_core.inner.lock().unwrap();
+                                let mut g = crate::lock_unpoisoned(&reaper_core.inner);
                                 if let Some(sess) = g
                                     .sessions
                                     .iter_mut()
@@ -523,7 +523,7 @@ impl AppCore {
                         }
                         AgentStreamEvent::Reasoning { text } => {
                             if !text.trim().is_empty() {
-                                let mut g = reaper_core.inner.lock().unwrap();
+                                let mut g = crate::lock_unpoisoned(&reaper_core.inner);
                                 if let Some(sess) = g
                                     .sessions
                                     .iter_mut()
@@ -548,7 +548,7 @@ impl AppCore {
                             verb,
                             file_path,
                         } => {
-                            let mut g = reaper_core.inner.lock().unwrap();
+                            let mut g = crate::lock_unpoisoned(&reaper_core.inner);
                             if let Some(sess) = g
                                 .sessions
                                 .iter_mut()
@@ -578,7 +578,7 @@ impl AppCore {
                             status,
                             file_path,
                         } => {
-                            let mut g = reaper_core.inner.lock().unwrap();
+                            let mut g = crate::lock_unpoisoned(&reaper_core.inner);
                             if let Some(sess) = g
                                 .sessions
                                 .iter_mut()
@@ -606,7 +606,7 @@ impl AppCore {
                             removed_lines,
                             unified_diff,
                         } => {
-                            let mut g = reaper_core.inner.lock().unwrap();
+                            let mut g = crate::lock_unpoisoned(&reaper_core.inner);
                             if let Some(sess) = g
                                 .sessions
                                 .iter_mut()
@@ -624,7 +624,7 @@ impl AppCore {
                             }
                         }
                         AgentStreamEvent::ErrorMessage { message } => {
-                            let mut g = reaper_core.inner.lock().unwrap();
+                            let mut g = crate::lock_unpoisoned(&reaper_core.inner);
                             if let Some(sess) = g
                                 .sessions
                                 .iter_mut()
@@ -642,7 +642,7 @@ impl AppCore {
                             window_tokens,
                             cost_usd,
                         } => {
-                            let mut g = reaper_core.inner.lock().unwrap();
+                            let mut g = crate::lock_unpoisoned(&reaper_core.inner);
                             if let Some(sess) = g
                                 .sessions
                                 .iter_mut()
@@ -684,7 +684,7 @@ impl AppCore {
                             let mut tp_to_backfill: Option<String> = None;
                             let mut warm_next_queued: Option<NextQueuedDispatch> = None;
                             {
-                                let mut g = reaper_core.inner.lock().unwrap();
+                                let mut g = crate::lock_unpoisoned(&reaper_core.inner);
                                 let pid_cid = g
                                     .bg_pids
                                     .iter()
@@ -774,7 +774,7 @@ impl AppCore {
                                         {
                                             let mut changed = false;
                                             {
-                                                let mut g = bf_core.inner.lock().unwrap();
+                                                let mut g = crate::lock_unpoisoned(&bf_core.inner);
                                                 if let Some(sess) =
                                                     g.sessions.iter_mut().find(|s| {
                                                         s.conversation_id == bf_cid
@@ -811,7 +811,7 @@ impl AppCore {
             let _ = stderr_handle.join();
 
             let captured_stderr_err = {
-                let buf = stderr_lines.lock().unwrap();
+                let buf = crate::lock_unpoisoned(&stderr_lines);
                 buf.iter()
                     .rev()
                     .find(|l| !l.to_ascii_lowercase().starts_with("warning:"))
@@ -823,7 +823,7 @@ impl AppCore {
             let now_done = chrono::Utc::now().to_rfc3339();
             let mut changed = false;
             {
-                let mut g = reaper_core.inner.lock().unwrap();
+                let mut g = crate::lock_unpoisoned(&reaper_core.inner);
                 let matching_cid = g
                     .bg_pids
                     .iter()

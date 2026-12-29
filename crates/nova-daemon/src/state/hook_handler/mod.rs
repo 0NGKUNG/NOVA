@@ -108,7 +108,7 @@ impl AppCore {
         // or double-prompting, while still honoring explicit custom NOVA Deny rules and
         // `ask_question` prompts if the ACP runtime delegates them through hooks.
         let (is_nova_acp_session, acp_deny_rule) = {
-            let g = self.inner.lock().unwrap();
+            let g = crate::lock_unpoisoned(&self.inner);
             let owned = g.acp_workers.contains_key(&env.conversation_id)
                 || g.acp_workers.values().any(|w| {
                     w.acp_session_id == env.conversation_id

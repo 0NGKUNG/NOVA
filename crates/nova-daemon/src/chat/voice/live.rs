@@ -1,5 +1,6 @@
 use super::audio_io::{
-    resolve_live_mic_target, spawn_live_pcm_player, spawn_live_pcm_recorder, write_markdown_note,
+    resolve_echo_cancel_sink, resolve_live_mic_target, spawn_live_pcm_player_with_sink,
+    spawn_live_pcm_recorder_with_target, write_markdown_note,
 };
 use super::gemini_audio::{
     build_live_setup_object, gemini_api_key_candidates, is_gemini_quota_error,
@@ -557,9 +558,17 @@ pub fn spawn_live_session(
         const USER_VIS_BYTES: usize = 1056; // 33 ms at 16 kHz s16 mono
         const NOVA_VIS_BYTES: usize = 1584; // 33 ms at 24 kHz s16 mono
 
+        // Resolve PipeWire targets once on the blocking pool so neither startup nor
+        // mid-sentence barge-in shells out to `pactl` on a Tokio worker thread.
+        let (live_mic_target, echo_cancel_sink) =
+            tokio::task::spawn_blocking(|| (resolve_live_mic_target(), resolve_echo_cancel_sink()))
+                .await
+                .unwrap_or((None, None));
+        let echo_cancel_active = live_mic_target.as_deref() == Some("nova_voice_clean");
+
         // Start PipeWire mic/speaker in parallel with the Gemini WebSocket handshake so audio
         // hardware wakes up immediately and early speech isn't lost during the ~1.5-2.5s connect.
-        let mut recorder = match spawn_live_pcm_recorder() {
+        let mut recorder = match spawn_live_pcm_recorder_with_target(live_mic_target.as_deref()) {
             Ok(c) => c,
             Err(e) => {
                 on_finish(session_id, None, None, Some(e), None);
@@ -568,7 +577,7 @@ pub fn spawn_live_session(
         };
         let mut rec_stdout = recorder.stdout.take();
 
-        let mut player = match spawn_live_pcm_player() {
+        let mut player = match spawn_live_pcm_player_with_sink(echo_cancel_sink.as_deref()) {
             Ok(c) => Some(c),
             Err(e) => {
                 let _ = recorder.kill().await;
@@ -700,9 +709,6 @@ pub fn spawn_live_session(
                 }
             }
         };
-        // Full-duplex barge-in enabled whenever PipeWire WebRTC AEC (`nova_voice_clean`) is active
-        // (works in both `monitor.mode = true` and legacy virtual-sink `nova_voice_echo_ref` setups).
-        let echo_cancel_active = resolve_live_mic_target().as_deref() == Some("nova_voice_clean");
         let connect_ms = started_at.elapsed().as_millis();
         let buffered_count = startup_chunks.len();
         eprintln!(
@@ -1025,7 +1031,7 @@ pub fn spawn_live_session(
                                     if let Some(mut old_p) = player.take() {
                                         let _ = old_p.kill().await;
                                     }
-                                    if let Ok(mut new_p) = spawn_live_pcm_player() {
+                                    if let Ok(mut new_p) = spawn_live_pcm_player_with_sink(echo_cancel_sink.as_deref()) {
                                         play_stdin = new_p.stdin.take();
                                         player = Some(new_p);
                                     }
@@ -1274,7 +1280,7 @@ pub fn spawn_live_session(
                                         if let Some(mut old_p) = player.take() {
                                             let _ = old_p.kill().await;
                                         }
-                                        if let Ok(mut new_p) = spawn_live_pcm_player() {
+                                        if let Ok(mut new_p) = spawn_live_pcm_player_with_sink(echo_cancel_sink.as_deref()) {
                                             play_stdin = new_p.stdin.take();
                                             player = Some(new_p);
                                         }
@@ -1533,22 +1539,24 @@ pub fn spawn_live_session(
 
         flush_buffers(&mut cur_user_buf, &mut cur_model_buf, &mut transcript_log);
         let full_transcript = (!transcript_log.is_empty()).then(|| transcript_log.join("\n\n"));
-        let note_path = full_transcript.as_deref().and_then(|t| {
-            let title = match topic.as_deref().filter(|s| !s.trim().is_empty()) {
-                Some(tp) => format!("{} — {tp}", mode.name),
-                None => mode.name.clone(),
-            };
-            write_markdown_note(
-                &mode.id,
-                &title,
-                Some(started_at.elapsed().as_secs_f64()),
-                None,
-                t,
-                None,
-            )
-            .ok()
-            .map(|p| p.to_string_lossy().to_string())
-        });
+        let note_path = match full_transcript.clone() {
+            Some(t) => {
+                let mode_id_note = mode.id.clone();
+                let title = match topic.as_deref().filter(|s| !s.trim().is_empty()) {
+                    Some(tp) => format!("{} — {tp}", mode.name),
+                    None => mode.name.clone(),
+                };
+                let dur = started_at.elapsed().as_secs_f64();
+                tokio::task::spawn_blocking(move || {
+                    write_markdown_note(&mode_id_note, &title, Some(dur), None, &t, None)
+                        .ok()
+                        .map(|p| p.to_string_lossy().to_string())
+                })
+                .await
+                .unwrap_or(None)
+            }
+            None => None,
+        };
 
         let elapsed_secs = started_at.elapsed().as_secs_f64();
         eprintln!(

@@ -472,7 +472,9 @@ pub fn spawn_audio_player(path: &Path) -> Result<Child, String> {
     Err("No audio player found (install PipeWire 'pw-play' or 'mpv').".to_string())
 }
 
-pub fn spawn_live_pcm_recorder() -> Result<tokio::process::Child, String> {
+pub fn spawn_live_pcm_recorder_with_target(
+    target: Option<&str>,
+) -> Result<tokio::process::Child, String> {
     if !command_exists("pw-record") {
         return Err("PipeWire recorder 'pw-record' not found in PATH.".to_string());
     }
@@ -488,7 +490,7 @@ pub fn spawn_live_pcm_recorder() -> Result<tokio::process::Child, String> {
         "--format",
         "s16",
     ]);
-    if let Some(target) = resolve_live_mic_target() {
+    if let Some(target) = target {
         cmd.arg("--target").arg(target);
     }
     cmd.arg("-")
@@ -500,7 +502,14 @@ pub fn spawn_live_pcm_recorder() -> Result<tokio::process::Child, String> {
         .map_err(|e| format!("Failed starting live pw-record: {e}"))
 }
 
-pub fn spawn_live_pcm_player() -> Result<tokio::process::Child, String> {
+pub fn spawn_live_pcm_recorder() -> Result<tokio::process::Child, String> {
+    let target = resolve_live_mic_target();
+    spawn_live_pcm_recorder_with_target(target.as_deref())
+}
+
+pub fn spawn_live_pcm_player_with_sink(
+    sink: Option<&str>,
+) -> Result<tokio::process::Child, String> {
     if !command_exists("pw-play") {
         return Err("PipeWire player 'pw-play' not found in PATH.".to_string());
     }
@@ -516,7 +525,7 @@ pub fn spawn_live_pcm_player() -> Result<tokio::process::Child, String> {
         "--format",
         "s16",
     ]);
-    if let Some(sink) = resolve_echo_cancel_sink() {
+    if let Some(sink) = sink {
         cmd.arg("--target").arg(sink);
     }
     cmd.arg("-")
@@ -526,6 +535,11 @@ pub fn spawn_live_pcm_player() -> Result<tokio::process::Child, String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("Failed starting live pw-play: {e}"))
+}
+
+pub fn spawn_live_pcm_player() -> Result<tokio::process::Child, String> {
+    let sink = resolve_echo_cancel_sink();
+    spawn_live_pcm_player_with_sink(sink.as_deref())
 }
 
 pub fn format_duration_mmss(secs: f64) -> String {

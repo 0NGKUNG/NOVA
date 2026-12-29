@@ -264,7 +264,7 @@ impl AppCore {
             saved_orch_planner,
             saved_orch_executor,
         ) = {
-            let g = self.inner.lock().unwrap();
+            let g = crate::lock_unpoisoned(&self.inner);
             let existing = params.conversation_id.and_then(|cid| {
                 g.sessions.iter().find(|s| {
                     s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid)
@@ -355,7 +355,7 @@ impl AppCore {
                 QueuedTurn,
             }
             let action = {
-                let mut g = self.inner.lock().unwrap();
+                let mut g = crate::lock_unpoisoned(&self.inner);
                 if let Some(sess) = g.sessions.iter_mut().find(|s| {
                     s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid)
                 }) {
@@ -393,7 +393,7 @@ impl AppCore {
 
         // Resolve provider-scoped permission preset cleanly (per-request > per-session > Settings -> Agents > adapter default).
         let agent_cfg_default_preset = {
-            let g = self.inner.lock().unwrap();
+            let g = crate::lock_unpoisoned(&self.inner);
             g.settings.agent_configs.get(adapter.id()).and_then(|cfg| {
                 cfg.default_permission
                     .as_deref()
@@ -422,7 +422,7 @@ impl AppCore {
         let (runtime_sandbox, runtime_approval): (Option<String>, Option<String>) = (None, None);
 
         let resolved_ws = {
-            let g = self.inner.lock().unwrap();
+            let g = crate::lock_unpoisoned(&self.inner);
             if !params.workspace_path.trim().is_empty() {
                 params.workspace_path.trim().to_string()
             } else if let Some(cid) = params.conversation_id {
@@ -471,7 +471,7 @@ impl AppCore {
         };
 
         let (resume_cli_cid, ide_handoff_context, should_fork_session) = {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let target_idx = params.conversation_id.and_then(|cid| {
                 g.sessions.iter().position(|s| {
                     s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid)
@@ -534,7 +534,7 @@ impl AppCore {
             resolved_orch_planner,
             resolved_orch_executor,
         ) = if runtime_provider == AgentProvider::Agy {
-            let g = self.inner.lock().unwrap();
+            let g = crate::lock_unpoisoned(&self.inner);
             let existing = params.conversation_id.and_then(|cid| {
                 g.sessions.iter().find(|s| {
                     s.conversation_id == cid || s.cli_conversation_id.as_deref() == Some(cid)
@@ -635,7 +635,7 @@ impl AppCore {
 
         // Remember last-used provider & per-agent choices for Settings -> Agents "Remember Last Used"
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let provider_key = adapter.id().to_string();
             g.settings.last_used_agent_provider = Some(provider_key.clone());
             let cfg = g.settings.agent_configs.entry(provider_key).or_default();

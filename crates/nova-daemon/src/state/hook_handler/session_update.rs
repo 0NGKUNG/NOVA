@@ -47,7 +47,7 @@ impl AppCore {
             is_nova_owned_cli,
             risk,
         ) = {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let diff_key = env
                 .tool_call_id
                 .clone()
@@ -909,7 +909,7 @@ impl AppCore {
 
         if is_stop {
             let (has_warm_worker, app_completion_sound_enabled) = {
-                let g = self.inner.lock().unwrap();
+                let g = crate::lock_unpoisoned(&self.inner);
                 let warm = g.warm_workers.contains_key(&env.conversation_id)
                     || g.sessions.iter().any(|s| {
                         (s.conversation_id == env.conversation_id
@@ -933,7 +933,7 @@ impl AppCore {
                         {
                             let mut changed = false;
                             {
-                                let mut g = stop_core.inner.lock().unwrap();
+                                let mut g = crate::lock_unpoisoned(&stop_core.inner);
                                 if let Some(sess) = g.sessions.iter_mut().find(|s| {
                                     s.conversation_id == stop_cid
                                         || s.cli_conversation_id.as_deref()

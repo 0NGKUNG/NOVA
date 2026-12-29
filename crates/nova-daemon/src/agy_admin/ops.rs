@@ -326,7 +326,7 @@ pub(super) fn managed_mic_serve_store() -> &'static Mutex<Option<ManagedMicServe
 }
 
 pub fn get_agy_mic_serve_status() -> AgyMicServeStatus {
-    let mut guard = managed_mic_serve_store().lock().unwrap();
+    let mut guard = crate::lock_unpoisoned(managed_mic_serve_store());
     if let Some(ref mut proc_entry) = *guard {
         match proc_entry.child.try_wait() {
             Ok(None) => {
@@ -353,7 +353,7 @@ pub fn start_agy_mic_serve(addr: Option<&str>) -> Result<AgyMicServeStatus, Stri
     let cli =
         agy::resolve_cli_path().ok_or_else(|| "Antigravity CLI (agy.exe) not found".to_string())?;
 
-    let mut guard = managed_mic_serve_store().lock().unwrap();
+    let mut guard = crate::lock_unpoisoned(managed_mic_serve_store());
     if let Some(ref mut existing) = *guard {
         if existing.child.try_wait().ok().flatten().is_none() {
             if existing.addr == clean_addr {
@@ -393,7 +393,7 @@ pub fn start_agy_mic_serve(addr: Option<&str>) -> Result<AgyMicServeStatus, Stri
 
 pub fn stop_agy_mic_serve() -> AgyMicServeStatus {
     let entry = {
-        let mut guard = managed_mic_serve_store().lock().unwrap();
+        let mut guard = crate::lock_unpoisoned(managed_mic_serve_store());
         guard.take()
     };
     if let Some(mut proc_entry) = entry {
