@@ -19,6 +19,7 @@ Item {
     property real clockProg: 0.0
     property real authProg: 0.0
     property real chromeProg: 0.0
+    property bool _enterStarted: false
 
     readonly property var activePlayer: MediaViz.activePlayer
     readonly property string trackArt: {
@@ -50,13 +51,33 @@ Item {
         }
     }
 
+    function startEnterWhenReady() {
+        if (root._enterStarted) return;
+        root._enterStarted = true;
+        enterFallbackTimer.stop();
+        enterAnim.restart();
+    }
+
+    Timer {
+        id: enterFallbackTimer
+        interval: 120
+        repeat: false
+        onTriggered: root.startEnterWhenReady()
+    }
+
     Component.onCompleted: {
         root.syncDots(LockService.passwordText.length);
-        enterAnim.restart();
+        if (WallpaperService.effectiveSolidBlack
+            || WallpaperService.effectiveUrl.length === 0
+            || bgCrisp.status === Image.Ready) {
+            root.startEnterWhenReady();
+        } else {
+            enterFallbackTimer.restart();
+        }
         Qt.callLater(() => pwdInput.forceActiveFocus());
     }
 
-    // Choreographed expo-out entrance
+    // Silky unhurried expo-out entrance (120fps alpha-blended cached blur)
     ParallelAnimation {
         id: enterAnim
 
@@ -65,61 +86,61 @@ Item {
             property: "backdropProg"
             from: 0.0
             to: 1.0
-            duration: 380
+            duration: 480
             easing.type: Easing.BezierSpline
             easing.bezierCurve: [0.16, 1.0, 0.30, 1.0, 1.0, 1.0]
         }
 
         SequentialAnimation {
-            PauseAnimation { duration: 30 }
+            PauseAnimation { duration: 40 }
             NumberAnimation {
                 target: root
                 property: "clockProg"
                 from: 0.0
                 to: 1.0
-                duration: 320
+                duration: 420
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: [0.16, 1.0, 0.30, 1.0, 1.0, 1.0]
             }
         }
 
         SequentialAnimation {
-            PauseAnimation { duration: 65 }
+            PauseAnimation { duration: 90 }
             NumberAnimation {
                 target: root
                 property: "authProg"
                 from: 0.0
                 to: 1.0
-                duration: 320
+                duration: 400
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: [0.16, 1.0, 0.30, 1.0, 1.0, 1.0]
             }
         }
 
         SequentialAnimation {
-            PauseAnimation { duration: 100 }
+            PauseAnimation { duration: 140 }
             NumberAnimation {
                 target: root
                 property: "chromeProg"
                 from: 0.0
                 to: 1.0
-                duration: 280
+                duration: 360
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: [0.16, 1.0, 0.30, 1.0, 1.0, 1.0]
             }
         }
     }
 
-    // Brief green confirmation beat (70 ms), then smooth unblur into live desktop (220 ms)
+    // Brief green confirmation beat (60 ms), then smooth unblur & unzoom into live desktop (340 ms)
     SequentialAnimation {
         id: unlockExitAnim
-        PauseAnimation { duration: 70 }
+        PauseAnimation { duration: 60 }
         ParallelAnimation {
             NumberAnimation {
                 target: root
                 property: "chromeProg"
                 to: 0.0
-                duration: 180
+                duration: 220
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: [0.4, 0.0, 0.2, 1.0, 1.0, 1.0]
             }
@@ -127,7 +148,7 @@ Item {
                 target: root
                 property: "authProg"
                 to: 0.0
-                duration: 200
+                duration: 250
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: [0.4, 0.0, 0.2, 1.0, 1.0, 1.0]
             }
@@ -135,7 +156,7 @@ Item {
                 target: root
                 property: "clockProg"
                 to: 0.0
-                duration: 200
+                duration: 260
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: [0.4, 0.0, 0.2, 1.0, 1.0, 1.0]
             }
@@ -143,9 +164,9 @@ Item {
                 target: root
                 property: "backdropProg"
                 to: 0.0
-                duration: 220
+                duration: 340
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: [0.4, 0.0, 0.2, 1.0, 1.0, 1.0]
+                easing.bezierCurve: [0.16, 1.0, 0.30, 1.0, 1.0, 1.0]
             }
         }
     }
@@ -186,11 +207,12 @@ Item {
         }
     }
 
-    // Background canvas: pure black base + blurred zoomed active wallpaper + neutral dark scrim
+    // Background canvas: pure black base + cached crisp wallpaper + static GPU-cached blur crossfade
+    // Animating opacity instead of MultiEffect.blur avoids per-frame shader re-convolution (locked 120fps).
     Rectangle {
         anchors.fill: parent
         color: Theme.wallpaperBlack
-        opacity: WallpaperService.effectiveSolidBlack ? (0.4 + 0.6 * root.backdropProg) : root.backdropProg
+        opacity: WallpaperService.effectiveSolidBlack ? (0.4 + 0.6 * root.backdropProg) : 1.0
     }
 
     Item {
@@ -198,23 +220,43 @@ Item {
         visible: !WallpaperService.effectiveSolidBlack && WallpaperService.effectiveUrl.length > 0
 
         Image {
-            id: bgImage
+            id: bgCrisp
             anchors.fill: parent
             source: WallpaperService.effectiveUrl
+            sourceSize: Qt.size(Math.max(1, Math.round(root.width)), Math.max(1, Math.round(root.height)))
             fillMode: root.wallFillMode
             asynchronous: true
-            cache: false
+            cache: true
+            scale: 1.0 + 0.025 * root.backdropProg
+            transformOrigin: Item.Center
+            onStatusChanged: {
+                if (status === Image.Ready && !root._enterStarted) {
+                    root.startEnterWhenReady();
+                }
+            }
+        }
+
+        Image {
+            id: bgBlurSource
+            anchors.fill: parent
+            source: WallpaperService.effectiveUrl
+            sourceSize: Qt.size(Math.max(1, Math.round(root.width * 0.45)), Math.max(1, Math.round(root.height * 0.45)))
+            fillMode: root.wallFillMode
+            asynchronous: true
+            cache: true
             visible: false
         }
 
         MultiEffect {
+            id: bgBlurLayer
             anchors.fill: parent
-            source: bgImage
+            source: bgBlurSource
             blurEnabled: true
-            blur: 0.48 * root.backdropProg
-            blurMax: 38
+            blur: 0.85
+            blurMax: 36
             autoPaddingEnabled: false
-            scale: 1.0 + 0.03 * root.backdropProg
+            opacity: root.backdropProg
+            scale: 1.0 + 0.025 * root.backdropProg
             transformOrigin: Item.Center
         }
 
@@ -300,7 +342,7 @@ Item {
         opacity: root.clockProg
         scale: 0.97 + 0.03 * root.clockProg
         transformOrigin: Item.Center
-        transform: Translate { y: (1.0 - root.clockProg) * -14 }
+        transform: Translate { y: (1.0 - root.clockProg) * (LockService.unlocking ? -18 : -16) }
 
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
@@ -328,9 +370,9 @@ Item {
         anchors.verticalCenterOffset: 28
         spacing: 12
         opacity: root.authProg
-        scale: 0.97 + 0.03 * root.authProg
+        scale: (LockService.unlocking ? 0.96 : 0.97) + (LockService.unlocking ? 0.04 : 0.03) * root.authProg
         transformOrigin: Item.Center
-        transform: Translate { y: (1.0 - root.authProg) * 14 }
+        transform: Translate { y: (1.0 - root.authProg) * 16 }
 
         // Clean inline lock glyph + username
         Row {
