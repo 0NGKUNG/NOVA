@@ -83,9 +83,12 @@ pub(crate) fn validate_wallpaper_path_in_home(raw: &str, home: &Path) -> Result<
         return Err("Wallpaper must be inside your home directory.".to_string());
     }
     if !has_allowed_ext(&canon) {
-        return Err("Unsupported wallpaper extension. Use png, jpg, jpeg, webp, or bmp.".to_string());
+        return Err(
+            "Unsupported wallpaper extension. Use png, jpg, jpeg, webp, or bmp.".to_string(),
+        );
     }
-    let meta = fs::metadata(&canon).map_err(|e| format!("Failed reading wallpaper metadata: {e}"))?;
+    let meta =
+        fs::metadata(&canon).map_err(|e| format!("Failed reading wallpaper metadata: {e}"))?;
     if !meta.is_file() {
         return Err("Wallpaper path is not a regular file.".to_string());
     }
@@ -95,7 +98,12 @@ pub(crate) fn validate_wallpaper_path_in_home(raw: &str, home: &Path) -> Result<
     Ok(canon)
 }
 
-fn scan_dir_depth2(dir: &Path, depth: usize, seen: &mut HashSet<PathBuf>, out: &mut Vec<WallpaperItem>) {
+fn scan_dir_depth2(
+    dir: &Path,
+    depth: usize,
+    seen: &mut HashSet<PathBuf>,
+    out: &mut Vec<WallpaperItem>,
+) {
     let Ok(rd) = fs::read_dir(dir) else {
         return;
     };
@@ -164,7 +172,11 @@ pub fn list_wallpapers(extra_dirs: &[String]) -> Vec<WallpaperItem> {
             scan_dir_depth2(&dir, 0, &mut seen, &mut items);
         }
     }
-    items.sort_by(|a, b| b.modified_unix.cmp(&a.modified_unix).then_with(|| a.name.cmp(&b.name)));
+    items.sort_by(|a, b| {
+        b.modified_unix
+            .cmp(&a.modified_unix)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     items
 }
 
@@ -179,7 +191,12 @@ pub fn parse_hyprpaper_conf_path(txt: &str, home: &Path) -> Option<String> {
             if let Some(val) = rest.trim_start().strip_prefix('=') {
                 let p = expand_tilde(val.trim(), home);
                 if p.is_file() && has_allowed_ext(&p) {
-                    return Some(fs::canonicalize(&p).unwrap_or(p).to_string_lossy().to_string());
+                    return Some(
+                        fs::canonicalize(&p)
+                            .unwrap_or(p)
+                            .to_string_lossy()
+                            .to_string(),
+                    );
                 }
             }
         }
@@ -189,7 +206,10 @@ pub fn parse_hyprpaper_conf_path(txt: &str, home: &Path) -> Option<String> {
                     let p = expand_tilde(path_part.trim(), home);
                     if p.is_file() && has_allowed_ext(&p) {
                         return Some(
-                            fs::canonicalize(&p).unwrap_or(p).to_string_lossy().to_string(),
+                            fs::canonicalize(&p)
+                                .unwrap_or(p)
+                                .to_string_lossy()
+                                .to_string(),
                         );
                     }
                 }
@@ -282,11 +302,7 @@ fn hsl_to_hex(h: f64, s: f64, l: f64) -> String {
 
 fn normalize_for_dark_ui(rgb: [f64; 3]) -> (String, f64) {
     let (h, s, l) = rgb_to_hsl(rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0);
-    let ns = if s < 0.08 {
-        0.35
-    } else {
-        s.clamp(0.48, 0.88)
-    };
+    let ns = if s < 0.08 { 0.35 } else { s.clamp(0.48, 0.88) };
     let nl = l.clamp(0.62, 0.78);
     (hsl_to_hex(h, ns, nl), h)
 }
@@ -372,11 +388,9 @@ fn extract_palette_from_rgb_samples(samples: &[[f64; 3]]) -> WallpaperPalette {
     for (_sc, rgb) in &scored {
         let (hex, h) = normalize_for_dark_ui(*rgb);
         let distinct = hues.iter().all(|&eh| hue_distance(eh, h) >= 0.07);
-        if distinct || swatches.is_empty() {
-            if !swatches.contains(&hex) {
-                swatches.push(hex);
-                hues.push(h);
-            }
+        if (distinct || swatches.is_empty()) && !swatches.contains(&hex) {
+            swatches.push(hex);
+            hues.push(h);
         }
         if swatches.len() >= 5 {
             break;
@@ -423,9 +437,7 @@ pub fn extract_wallpaper_palette(path: &Path) -> Result<WallpaperPalette, String
     let scale = (96.0 / ow.max(oh) as f32).min(1.0);
     let sw = 16u32.max((ow as f32 * scale).round() as u32);
     let sh = 16u32.max((oh as f32 * scale).round() as u32);
-    let small = decoded
-        .resize_exact(sw, sh, FilterType::Triangle)
-        .to_rgb8();
+    let small = decoded.resize_exact(sw, sh, FilterType::Triangle).to_rgb8();
 
     let samples: Vec<[f64; 3]> = small
         .pixels()
@@ -459,7 +471,11 @@ mod tests {
         let r = u8::from_str_radix(&pal.accent[1..3], 16).unwrap();
         let g = u8::from_str_radix(&pal.accent[3..5], 16).unwrap();
         let b = u8::from_str_radix(&pal.accent[5..7], 16).unwrap();
-        assert!(r > b && g > b, "peach/orange dominant image should yield warm accent, got {}", pal.accent);
+        assert!(
+            r > b && g > b,
+            "peach/orange dominant image should yield warm accent, got {}",
+            pal.accent
+        );
         assert!(!pal.swatches.is_empty() && pal.swatches.len() <= 5);
     }
 
@@ -472,7 +488,10 @@ mod tests {
             .save_with_format(&img, ImageFormat::Png)
             .unwrap();
 
-        let modern = format!("wallpaper {{\n    monitor =\n    path = {}\n}}\n", img.display());
+        let modern = format!(
+            "wallpaper {{\n    monitor =\n    path = {}\n}}\n",
+            img.display()
+        );
         assert_eq!(
             parse_hyprpaper_conf_path(&modern, &dir).as_deref(),
             Some(fs::canonicalize(&img).unwrap().to_string_lossy().as_ref())
@@ -494,7 +513,8 @@ mod tests {
         let good = wdir.join("sky.png");
         let hidden = wdir.join(".hidden.png");
         let bad = wdir.join("notes.txt");
-        let outside = std::env::temp_dir().join(format!("nova-outside-{}.png", uuid::Uuid::new_v4()));
+        let outside =
+            std::env::temp_dir().join(format!("nova-outside-{}.png", uuid::Uuid::new_v4()));
 
         RgbImage::from_pixel(8, 8, Rgb([50, 120, 220]))
             .save_with_format(&good, ImageFormat::Png)

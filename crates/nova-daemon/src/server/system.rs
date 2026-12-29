@@ -976,8 +976,9 @@ pub(super) async fn api_wallpaper_set(
 pub(super) async fn api_wallpaper_rescan(State(core): State<AppCore>) -> Response {
     let state = core.wallpaper_prefs();
     let folders = state.folders.clone();
-    let res = tokio::task::spawn_blocking(move || nova_platform::wallpaper::list_wallpapers(&folders))
-        .await;
+    let res =
+        tokio::task::spawn_blocking(move || nova_platform::wallpaper::list_wallpapers(&folders))
+            .await;
     match res {
         Ok(items) => (
             StatusCode::OK,
