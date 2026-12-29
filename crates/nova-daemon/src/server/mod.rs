@@ -372,7 +372,7 @@ pub(crate) fn build_http_router(core: AppCore) -> Router {
         .with_state(core)
 }
 
-async fn shutdown_signal() {
+async fn shutdown_signal(events_tx: tokio::sync::broadcast::Sender<Value>) {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
     };
@@ -392,19 +392,22 @@ async fn shutdown_signal() {
         _ = ctrl_c => {}
         _ = terminate => {}
     }
+    // Wake permanent /api/events and /ws streams so axum graceful shutdown completes immediately.
+    let _ = events_tx.send(json!({ "type": "_shutdown" }));
 }
 
 pub async fn start_core_http_server(
     core: AppCore,
     prebound_listener: Option<std::net::TcpListener>,
 ) {
+    let events_tx = core.events_tx.clone();
     let app = build_http_router(core);
 
     if let Some(std_listener) = prebound_listener {
         let _ = std_listener.set_nonblocking(true);
         if let Ok(listener) = tokio::net::TcpListener::from_std(std_listener) {
             let _ = axum::serve(listener, app)
-                .with_graceful_shutdown(shutdown_signal())
+                .with_graceful_shutdown(shutdown_signal(events_tx))
                 .await;
             return;
         }
@@ -413,7 +416,7 @@ pub async fn start_core_http_server(
     let addr = SocketAddr::from(([127, 0, 0, 1], CORE_PORT));
     if let Ok(listener) = tokio::net::TcpListener::bind(addr).await {
         let _ = axum::serve(listener, app)
-            .with_graceful_shutdown(shutdown_signal())
+            .with_graceful_shutdown(shutdown_signal(events_tx))
             .await;
     }
 }
@@ -576,8 +579,12 @@ async fn handle_ws_client(socket: WebSocket, core: AppCore) {
         let _ = sender.send(Message::Text(txt)).await;
     }
 
-    let send_task = tokio::spawn(async move {
+    let mut send_task = tokio::spawn(async move {
         while let Ok(ev) = rx.recv().await {
+            if ev.get("type").and_then(Value::as_str) == Some("_shutdown") {
+                let _ = sender.send(Message::Close(None)).await;
+                return;
+            }
             let frames = expand_broadcast_event(&core, ev, false);
             for frame in frames {
                 if let Ok(txt) = serde_json::to_string(&frame) {
@@ -589,9 +596,16 @@ async fn handle_ws_client(socket: WebSocket, core: AppCore) {
         }
     });
 
-    while let Some(Ok(msg)) = receiver.next().await {
-        if matches!(msg, Message::Close(_)) {
-            break;
+    loop {
+        tokio::select! {
+            _ = &mut send_task => break,
+            msg = receiver.next() => {
+                match msg {
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) => break,
+                }
+            }
         }
     }
 
@@ -806,10 +820,16 @@ async fn api_events_stream(
 
             match tokio::time::timeout(std::time::Duration::from_secs(25), rx.recv()).await {
                 Ok(Ok(mut ev)) => {
+                    if ev.get("type").and_then(Value::as_str) == Some("_shutdown") {
+                        return None;
+                    }
                     // Coalesce back-to-back snapshot triggers into one fresh build
                     if ev.get("type").and_then(Value::as_str) == Some("_snapshot_dirty") {
                         let mut sound = ev.get("sound").cloned().unwrap_or(Value::Null);
                         while let Ok(next_ev) = rx.try_recv() {
+                            if next_ev.get("type").and_then(Value::as_str) == Some("_shutdown") {
+                                return None;
+                            }
                             if next_ev.get("type").and_then(Value::as_str)
                                 == Some("_snapshot_dirty")
                             {
@@ -877,10 +897,42 @@ async fn api_events_stream(
         .into_response()
 }
 
+const CAPABILITIES_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn capabilities_cache() -> &'static std::sync::Mutex<
+    Option<(
+        std::time::Instant,
+        nova_platform::capabilities::HostCapabilities,
+    )>,
+> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<
+            Option<(
+                std::time::Instant,
+                nova_platform::capabilities::HostCapabilities,
+            )>,
+        >,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
 async fn api_system_capabilities() -> Response {
+    if let Some((ts, cached)) = crate::lock_unpoisoned(capabilities_cache()).as_ref() {
+        if ts.elapsed() < CAPABILITIES_CACHE_TTL {
+            return (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "capabilities": cached,
+                })),
+            )
+                .into_response();
+        }
+    }
     let caps = tokio::task::spawn_blocking(nova_platform::capabilities::probe_host_capabilities)
         .await
         .unwrap_or_else(|_| nova_platform::capabilities::probe_host_capabilities());
+    *crate::lock_unpoisoned(capabilities_cache()) = Some((std::time::Instant::now(), caps.clone()));
     (
         StatusCode::OK,
         Json(json!({

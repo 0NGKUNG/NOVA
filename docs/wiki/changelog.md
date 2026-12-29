@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.5` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.6` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -135,3 +135,9 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.5` (`2026-12-30`
 - **Dead Code & Legacy Pruning** — Deleted 7 unused QML components from `shell/components/` (and `qmldir`), removed orphaned `shell/utils/TaskChartUtils.js`, removed 4 dead Live tool handlers (`set_volume`, `media_control`, `open_url`, `close_tab`) + stale `#[allow(unused_imports)]` re-exports, deleted uncompilable `#[cfg(windows)]` blocks across `nova-daemon`, and removed stale `tauri` CORS origins from `server/mod.rs`.
 - **Borderless UI Gate (`AGENTS.md`)** — Removed all 14 decorative `border.width` violations across `ClipboardTab`, `ApprovalCard`, `QuestionCard`, `AgentRewindDrawer`, `AgentUtilityCard`, `NotificationsInbox`, and `CalendarDayTimeline`; converted `CalendarSpecialEditor` color swatches to concentric even-integer rings (no subpixel `scale`); changed `CaptureOverlayWindow` spatial frames from `1.5` to integer `1`.
 - **Deduplication & Shared Helpers** — Unified `shell/utils/Formatters.js` across `TaskModelBuilder.js`, `AgentThemeUtils.js`, `AgentMarkdownHtml.js`, and `ChatHistoryDrawer.qml` with dual-runtime `.import` support in `tests/js/run_node.js` and new `Formatters` unit tests; centralized `StateUtils.iconPathForClass(cls)` (removing duplicate `_iconCache` in `WorkspaceOverviewWindow` and `AppsTab`); routed clipboard copy in `SettingsDiagService`, `AgentsTab`, `AgentUtilityCard`, and `AgentMarkdownView` through `ClipboardService.copyText()`; added `shared_gemini_http_client()` + `with_gemini_pool_retry()` across `voice/mod.rs`, `providers.rs`, and `memory.rs`; reused `nova_platform::wayland::discover_wayland_socket`; added `LiveToolOutcome::ok/err`; and shared `nova_core::models` hook structs with `nova-hook`.
+
+## `v0.11.6` — Instant Shutdown, Caps Cache & Live Log (`Dec 30, 2026`)
+
+- **Instant Graceful Shutdown** — Broadcast `_shutdown` from `shutdown_signal()` so open `/api/events` NDJSON streams and `/ws` sockets close immediately on `SIGTERM`/`SIGINT` (eliminating the 90 s `stop-sigterm` hang and ensuring `shutdown_cleanup(&core)` always runs), plus `TimeoutStopSec=5` in `systemd/nova-daemon.service` and an async shutdown test.
+- **Capabilities Cache** — Added a 30 s TTL `OnceLock<Mutex<...>>` cache to `GET /api/system/capabilities` so repeated queries avoid re-probing host binaries on every request.
+- **Live Voice Diagnostics & Reload Guard** — Logged effective `barge_rms` and `barge_frames` on `[nova-live] session started` and guarded `CaptureNotchBar.qml` `previewDismissMs || 3500` against transient hot-reload `[undefined]` warnings.

@@ -613,7 +613,7 @@ Item {
             property: "progress"
             from: 1.0
             to: 0.0
-            duration: CaptureService.previewDismissMs
+            duration: CaptureService.previewDismissMs || 3500
             easing.type: Easing.Linear
         }
 

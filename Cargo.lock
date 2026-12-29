@@ -890,7 +890,7 @@ dependencies = [
 
 [[package]]
 name = "nova"
-version = "0.11.5"
+version = "0.11.6"
 dependencies = [
  "arboard",
  "axum",
@@ -911,7 +911,7 @@ dependencies = [
 
 [[package]]
 name = "nova-core"
-version = "0.11.5"
+version = "0.11.6"
 dependencies = [
  "chrono",
  "serde",
@@ -921,7 +921,7 @@ dependencies = [
 
 [[package]]
 name = "nova-hook"
-version = "0.11.5"
+version = "0.11.6"
 dependencies = [
  "nova-core",
  "serde",
@@ -931,7 +931,7 @@ dependencies = [
 
 [[package]]
 name = "nova-platform"
-version = "0.11.5"
+version = "0.11.6"
 dependencies = [
  "image",
  "memmap2",
@@ -947,7 +947,7 @@ dependencies = [
 
 [[package]]
 name = "nova-voice"
-version = "0.11.5"
+version = "0.11.6"
 dependencies = [
  "chrono",
  "nova-core",

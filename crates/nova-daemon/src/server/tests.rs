@@ -257,6 +257,14 @@ async fn ndjson_events_stream_compacts_and_pushes_live_snapshots() {
     assert_eq!(second["type"], "snapshot");
     assert_eq!(second["data"]["sessions"].as_array().unwrap().len(), 2);
 
+    // Broadcasting `_shutdown` terminates the active NDJSON stream promptly.
+    let _ = core.events_tx.send(json!({ "type": "_shutdown" }));
+    let eof = tokio::time::timeout(std::time::Duration::from_secs(1), resp.chunk())
+        .await
+        .expect("events stream should terminate promptly on _shutdown")
+        .expect("chunk read ok");
+    assert!(eof.is_none(), "expected EOF after _shutdown broadcast");
+
     server.abort();
 }
 

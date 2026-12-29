@@ -712,7 +712,7 @@ pub fn spawn_live_session(
         let connect_ms = started_at.elapsed().as_millis();
         let buffered_count = startup_chunks.len();
         eprintln!(
-            "[nova-live] session started mode={} tier={key_tier} connect_ms={connect_ms} buffered_chunks={buffered_count} echo_cancel={echo_cancel_active}",
+            "[nova-live] session started mode={} tier={key_tier} connect_ms={connect_ms} buffered_chunks={buffered_count} echo_cancel={echo_cancel_active} barge_rms={barge_in_rms:.3} barge_frames={barge_in_frames_needed}",
             mode.id
         );
 
