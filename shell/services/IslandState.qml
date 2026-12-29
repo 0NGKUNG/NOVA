@@ -8,6 +8,21 @@ Singleton {
     id: root
 
     property bool open: false
+    property bool settingsOpen: false
+    property string settingsPage: "api" // "api" | "voice" | "system" | "agents" | "memory" | "shortcuts" | "diagnostics"
+
+    function openSettings(page) {
+        if (page && String(page).trim().length > 0) {
+            root.settingsPage = String(page).trim().toLowerCase();
+        }
+        root.close();
+        root.settingsOpen = true;
+    }
+
+    function closeSettings() {
+        root.settingsOpen = false;
+    }
+
     readonly property string mode: open ? "expanded" : "idle"
     readonly property bool interactive: open
     readonly property var tabOrder: ["search", "agents", "chat", "system", "apps", "focus", "clip"]

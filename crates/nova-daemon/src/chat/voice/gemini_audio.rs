@@ -3,7 +3,6 @@ use super::modes::{
     DEFAULT_TRANSCRIBE_MODEL, DEFAULT_TTS_MODEL, DEFAULT_TTS_VOICE,
 };
 use crate::chat::sse::extract_api_error_message;
-use crate::chat::storage::load_secrets_map;
 use base64::Engine;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -17,32 +16,10 @@ pub const DIARIZATION_CHUNK_SECS: u64 = 14 * 60;
 /// Use background execution + polling for recordings longer than 45 min.
 pub const BACKGROUND_TRANSCRIBE_SECS: f64 = 45.0 * 60.0;
 
-/// Returns configured Gemini API keys in priority order: Free Tier (`gemini_free`) first,
-/// then Paid Tier (`gemini`). Never logs key material.
-pub fn gemini_api_key_candidates() -> Result<Vec<(&'static str, String)>, String> {
-    let secrets = load_secrets_map();
-    let mut out = Vec::new();
-    if let Some(k) = secrets
-        .get("gemini_free")
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-    {
-        out.push(("free", k));
-    }
-    if let Some(k) = secrets
-        .get("gemini")
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-    {
-        out.push(("paid", k));
-    }
-    if out.is_empty() {
-        return Err(
-            "No Gemini API key configured. Save a Free key (provider: \"gemini_free\") or Paid key (provider: \"gemini\") via POST /api/chat/secrets."
-                .to_string(),
-        );
-    }
-    Ok(out)
+/// Returns configured enabled Gemini API keys in pool priority order (ready keys first,
+/// cooled-down keys last-resort fallback). Never logs key material.
+pub fn gemini_api_key_candidates() -> Result<Vec<(String, String)>, String> {
+    crate::chat::pool::gemini_pool_candidates()
 }
 
 /// True when an error string indicates a quota / rate-limit / Free-Tier rejection worth retrying on Paid.

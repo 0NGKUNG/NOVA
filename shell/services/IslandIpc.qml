@@ -604,6 +604,11 @@ QtObject {
             DesktopService.switchKeyboardLayout();
             return root._ok("system", action, "Switched keyboard layout", { keyboardLayout: String(DesktopService.keyboardLayout || "") });
         }
+        if (action === "open_settings") {
+            const pg = String(args.page || "api").trim().toLowerCase();
+            IslandState.openSettings(pg);
+            return root._ok("system", action, "Opened NOVA Settings (" + pg + ")", { page: pg });
+        }
         if (action === "open_panel") {
             const p = String(args.panel || "").trim().toLowerCase();
             if (["wifi", "bluetooth", "sound", "display", "notifs", "close"].indexOf(p) === -1) {
@@ -1516,6 +1521,11 @@ QtObject {
         function close(): string {
             IslandState.close();
             return "closed";
+        }
+
+        function openSettings(page: string): string {
+            IslandState.openSettings(page || "api");
+            return "open:" + IslandState.settingsPage;
         }
 
         function osd(kind: string): string {

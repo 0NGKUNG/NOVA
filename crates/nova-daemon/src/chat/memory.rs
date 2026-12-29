@@ -384,6 +384,7 @@ pub async fn extract_and_merge_session_memory(
             .map_err(|e| format!("Memory extract request failed: {e}"))?;
 
         if resp.status().is_success() {
+            crate::chat::pool::mark_gemini_key_used(api_key);
             eprintln!("[nova-memory] extract tier={tier}");
             let parsed: Value = resp
                 .json()
@@ -395,10 +396,13 @@ pub async fn extract_and_merge_session_memory(
         let st = resp.status().as_u16();
         let txt = resp.text().await.unwrap_or_default();
         let err = extract_api_error_message("Gemini Memory", st, &txt);
-        if has_fb && is_gemini_quota_error(&err) {
-            eprintln!("[nova-memory] {tier} key quota hit on memory extract, falling back to paid");
-            last_err = err;
-            continue;
+        if is_gemini_quota_error(&err) {
+            crate::chat::pool::mark_gemini_key_quota_hit(api_key, &err);
+            if has_fb {
+                eprintln!("[nova-memory] {tier} key quota hit on memory extract, falling back");
+                last_err = err;
+                continue;
+            }
         }
         return Err(err);
     }

@@ -23,6 +23,7 @@ Singleton {
     readonly property bool micMuted: micReady ? defaultSource.audio.muted : true
     readonly property bool micActive: micReady && !defaultSource.audio.muted
     readonly property int volumePercent: audioReady ? Math.round(defaultSink.audio.volume * 100) : 0
+    readonly property int micVolumePercent: micReady ? Math.round(defaultSource.audio.volume * 100) : 0
 
     // Suppress volume OSD until hydrated and briefly across default-sink switches
     property bool _hydrated: false
@@ -45,6 +46,7 @@ Singleton {
 
     Component.onCompleted: {
         refreshAudioSinks();
+        refreshAudioSources();
     }
 
     onVolumePercentChanged: {
@@ -82,6 +84,15 @@ Singleton {
         defaultSink.audio.volume = clamped / 100.0;
         if (clamped > 0 && defaultSink.audio.muted) {
             defaultSink.audio.muted = false;
+        }
+    }
+
+    function setMicVolumePercent(pct) {
+        if (!micReady) return;
+        const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+        defaultSource.audio.volume = clamped / 100.0;
+        if (clamped > 0 && defaultSource.audio.muted) {
+            defaultSource.audio.muted = false;
         }
     }
 
@@ -230,5 +241,139 @@ Singleton {
         root.defaultSinkName = clean;
         setDefaultSinkProc.command = ["pactl", "set-default-sink", clean];
         setDefaultSinkProc.running = true;
+    }
+
+    // ---- Audio Input / Microphone Switcher (serialized defaultSourceProc -> audioSourcesProc) ----
+    property var audioSources: []
+    property string defaultSourceName: ""
+    property string _audioSourcesBuf: ""
+
+    readonly property bool echoCancelAvailable: {
+        for (let i = 0; i < audioSources.length; i++) {
+            if (audioSources[i] && audioSources[i].isEchoCancel) return true;
+        }
+        return false;
+    }
+
+    readonly property bool echoCancelActive: {
+        const n = String(defaultSourceName || "").toLowerCase();
+        if (n === "nova_voice_clean" || n.indexOf("echo") !== -1) return true;
+        for (let i = 0; i < audioSources.length; i++) {
+            const s = audioSources[i];
+            if (s && s.name === defaultSourceName && s.isEchoCancel) return true;
+        }
+        return false;
+    }
+
+    function _shortSourceLabel(rawDesc, rawName) {
+        const d = String(rawDesc || "");
+        const n = String(rawName || "").toLowerCase();
+        if (n === "nova_voice_clean") return "NOVA Clean Mic";
+        if (n.indexOf("bluez_input") !== -1 || d.toLowerCase().indexOf("bluetooth") !== -1) return "Bluetooth Mic";
+        if (d.toLowerCase().indexOf("usb") !== -1 || n.indexOf("usb") !== -1) return "USB Mic";
+        if (d.toLowerCase().indexOf("headset") !== -1 || n.indexOf("headset") !== -1) return "Headset Mic";
+        if (d.toLowerCase().indexOf("digital microphone") !== -1) return "Internal Mic (Digital)";
+        if (d.toLowerCase().indexOf("stereo microphone") !== -1) return "Internal Mic (Stereo)";
+        const trimmed = d.replace(/^.*?(Controller|Audio)\s+/i, "").trim();
+        return trimmed.length > 0 ? trimmed : "Microphone";
+    }
+
+    function audioSourceIcon(src) {
+        if (!src) return "󰍬";
+        const n = String(src.name || "").toLowerCase();
+        const l = String(src.label || "").toLowerCase();
+        if (src.isEchoCancel) return "󰚩";
+        if (n.indexOf("bluez") !== -1 || l.indexOf("headset") !== -1) return "󰋎";
+        return "󰍬";
+    }
+
+    Process {
+        id: defaultSourceProc
+        command: ["pactl", "get-default-source"]
+        running: false
+        stdout: SplitParser {
+            onRead: data => {
+                const s = String(data || "").trim();
+                if (s.length > 0) root.defaultSourceName = s;
+            }
+        }
+        onExited: {
+            if (!audioSourcesProc.running) {
+                root._audioSourcesBuf = "";
+                audioSourcesProc.running = true;
+            }
+        }
+    }
+
+    Process {
+        id: audioSourcesProc
+        command: ["pactl", "-f", "json", "list", "sources"]
+        running: false
+        stdout: SplitParser {
+            onRead: data => {
+                root._audioSourcesBuf += String(data || "");
+            }
+        }
+        onExited: {
+            try {
+                const raw = JSON.parse(root._audioSourcesBuf || "[]");
+                const list = [];
+                for (let i = 0; i < raw.length; i++) {
+                    const s = raw[i];
+                    if (!s || !s.name) continue;
+                    const sName = String(s.name);
+                    if (sName.endsWith(".monitor") || (s.monitor_of !== undefined && s.monitor_of !== null)) continue;
+                    const desc = String(s.description || sName);
+                    const isEc = sName === "nova_voice_clean"
+                        || sName.toLowerCase().indexOf("echo") !== -1
+                        || desc.toLowerCase().indexOf("echo cancel") !== -1;
+                    list.push({
+                        name: sName,
+                        description: desc,
+                        label: root._shortSourceLabel(desc, sName),
+                        isDefault: sName === root.defaultSourceName,
+                        isEchoCancel: isEc
+                    });
+                }
+                root.audioSources = list;
+            } catch (e) {
+                // Keep previous list on parse hiccup
+            }
+            root._audioSourcesBuf = "";
+        }
+    }
+
+    Process {
+        id: setDefaultSourceProc
+        running: false
+        onExited: audioSourceRefreshTimer.restart()
+    }
+
+    Timer {
+        id: audioSourceRefreshTimer
+        interval: 250
+        repeat: false
+        onTriggered: root.refreshAudioSources()
+    }
+
+    onDefaultSourceChanged: {
+        audioSourceRefreshTimer.restart();
+    }
+
+    function refreshAudioSources() {
+        if (!defaultSourceProc.running) {
+            defaultSourceProc.running = true;
+        } else if (!audioSourcesProc.running) {
+            root._audioSourcesBuf = "";
+            audioSourcesProc.running = true;
+        }
+    }
+
+    function setDefaultAudioSource(sourceName) {
+        const clean = String(sourceName || "").trim();
+        if (!clean || setDefaultSourceProc.running) return;
+        root.defaultSourceName = clean;
+        setDefaultSourceProc.command = ["pactl", "set-default-source", clean];
+        setDefaultSourceProc.running = true;
     }
 }

@@ -21,6 +21,7 @@ const SYSTEM_ACTIONS: &[&str] = &[
     "topbar",
     "keyboard_layout",
     "open_panel",
+    "open_settings",
 ];
 
 const FOCUS_ACTIONS: &[&str] = &["start", "pause", "toggle", "reset", "set_mode", "status"];
@@ -126,7 +127,7 @@ pub fn build_notch_action_payload(tool_name: &str, args: &Value) -> Result<Value
                 args,
                 &mut payload,
                 &[
-                    "value", "delta", "deltaK", "enabled", "mode", "name", "panel",
+                    "value", "delta", "deltaK", "enabled", "mode", "name", "panel", "page",
                 ],
             );
             if raw_action == "open_panel" {

@@ -1,7 +1,10 @@
 use super::http::err_response;
 use crate::chat::{
-    get_chat_secrets_status, list_local_models, load_chat_threads, save_chat_threads,
-    set_chat_secret, start_chat_turn, stop_chat_run, test_chat_provider, ChatSendRequest,
+    add_gemini_pool_key, delete_gemini_pool_key, get_chat_secrets_status,
+    get_gemini_pool_status_json, list_local_models, load_chat_threads, load_voice_runtime_config,
+    move_gemini_pool_key, reset_all_gemini_cooldowns, save_chat_threads, save_voice_runtime_config,
+    set_chat_secret, start_chat_turn, stop_chat_run, test_chat_provider, test_gemini_pool_key,
+    update_gemini_pool_key, ChatSendRequest, VoiceRuntimeConfig,
 };
 use crate::models::ChatThread;
 use crate::state::AppCore;
@@ -126,5 +129,71 @@ pub(super) async fn api_chat_local_models(
             Json(json!({ "ok": true, "models": models })),
         ),
         Err(e) => err_response(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+pub(super) async fn api_get_gemini_pool() -> impl IntoResponse {
+    (StatusCode::OK, Json(get_gemini_pool_status_json()))
+}
+
+pub(super) async fn api_mutate_gemini_pool(Json(body): Json<Value>) -> impl IntoResponse {
+    let action = body
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let res = match action.as_str() {
+        "add" => {
+            let label = body.get("label").and_then(Value::as_str).unwrap_or("");
+            let tier = body.get("tier").and_then(Value::as_str).unwrap_or("free");
+            let key = body.get("key").and_then(Value::as_str).unwrap_or("");
+            add_gemini_pool_key(label, tier, key)
+        }
+        "update" => {
+            let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+            let label = body.get("label").and_then(Value::as_str);
+            let tier = body.get("tier").and_then(Value::as_str);
+            let enabled = body.get("enabled").and_then(Value::as_bool);
+            update_gemini_pool_key(id, label, tier, enabled)
+        }
+        "delete" => {
+            let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+            delete_gemini_pool_key(id)
+        }
+        "move" => {
+            let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+            let delta = body.get("delta").and_then(Value::as_i64).unwrap_or(0) as i32;
+            move_gemini_pool_key(id, delta)
+        }
+        "reset_cooldowns" => {
+            reset_all_gemini_cooldowns();
+            Ok(get_gemini_pool_status_json())
+        }
+        "test" => {
+            let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+            test_gemini_pool_key(id).await
+        }
+        other => Err(format!("Unsupported gemini pool action '{other}'.")),
+    };
+    match res {
+        Ok(val) => (StatusCode::OK, Json(val)),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+pub(super) async fn api_get_voice_config() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "config": load_voice_runtime_config() })),
+    )
+}
+
+pub(super) async fn api_save_voice_config(
+    Json(body): Json<VoiceRuntimeConfig>,
+) -> impl IntoResponse {
+    match save_voice_runtime_config(&body) {
+        Ok(cfg) => (StatusCode::OK, Json(json!({ "ok": true, "config": cfg }))),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }

@@ -217,6 +217,14 @@ pub(crate) fn build_http_router(core: AppCore) -> Router {
         .route("/rules/add", post(api_add_rule))
         .route("/rules/delete", post(api_delete_rule))
         .route("/settings", post(api_save_settings))
+        .route(
+            "/settings/gemini-pool",
+            get(chat::api_get_gemini_pool).post(chat::api_mutate_gemini_pool),
+        )
+        .route(
+            "/settings/voice-config",
+            get(chat::api_get_voice_config).post(chat::api_save_voice_config),
+        )
         .route("/monitor/ingest", post(monitor::api_monitor_ingest))
         .route("/knowledge", get(knowledge::api_knowledge))
         .route("/computer-use/status", get(api_computer_use_status))

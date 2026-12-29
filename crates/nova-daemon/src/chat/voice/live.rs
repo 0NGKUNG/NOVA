@@ -312,7 +312,7 @@ async fn connect_live_ws_with_setup(
     label: &str,
 ) -> Result<
     (
-        &'static str,
+        String,
         futures_util::stream::SplitSink<
             tokio_tungstenite::WebSocketStream<
                 tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
@@ -387,11 +387,17 @@ async fn connect_live_ws_with_setup(
         .await;
 
         match attempt {
-            Ok((ws_write, ws_read)) => return Ok((*tier, ws_write, ws_read)),
+            Ok((ws_write, ws_read)) => {
+                crate::chat::pool::mark_gemini_key_used(api_key);
+                return Ok((tier.clone(), ws_write, ws_read));
+            }
             Err(e) => {
+                if is_gemini_quota_error(&e) {
+                    crate::chat::pool::mark_gemini_key_quota_hit(api_key, &e);
+                }
                 if has_fallback && is_gemini_quota_error(&e) {
                     eprintln!(
-                        "[nova-live] {tier} key quota/limit hit ({e}), falling back to paid key"
+                        "[nova-live] {tier} key quota/limit hit ({e}), falling back to next pool key"
                     );
                     last_err = e;
                     continue;
@@ -536,13 +542,14 @@ pub fn spawn_live_session(
         let mut end_error: Option<String> = None;
         let started_at = std::time::Instant::now();
 
+        let voice_cfg = crate::chat::pool::load_voice_runtime_config();
+        let barge_in_rms = voice_cfg.barge_in_rms;
+        let barge_in_frames_needed = voice_cfg.barge_in_frames;
         const ECHO_TAIL_MS: u64 = 350;
-        const BARGE_IN_RMS: f64 = 0.048;
         const SPEECH_SEND_RMS: f64 = 0.012;
         const SILENCE_HANGOVER_MS: u64 = 650;
         const SILENCE_PREROLL_CHUNKS: usize = 3; // 300 ms pre-roll so word starts aren't clipped
         const STARTUP_MAX_CHUNKS: usize = 50; // max 5 s buffered during WS handshake
-        const BARGE_IN_FRAMES_NEEDED: u8 = 4; // ~80 ms sustained human speech over WebRTC AEC
         const BARGE_PREROLL_MAX_FRAMES: usize = 10; // ~200 ms pre-roll so first syllable isn't clipped
         const POST_START_GUARD_MS: u64 = 260;
         const USER_VIS_BYTES: usize = 1056; // 33 ms at 16 kHz s16 mono
@@ -958,7 +965,7 @@ pub fn spawn_live_session(
                                     && now >= barge_cooldown_until;
                                 if can_barge {
                                     let rms = compute_pcm16_rms(&pcm_buf[..n]);
-                                    if rms >= BARGE_IN_RMS {
+                                    if rms >= barge_in_rms {
                                         barge_loud_frames = barge_loud_frames.saturating_add(1);
                                     } else {
                                         barge_loud_frames = barge_loud_frames.saturating_sub(1);
@@ -967,7 +974,7 @@ pub fn spawn_live_session(
                                     barge_loud_frames = 0;
                                 }
 
-                                if barge_loud_frames < BARGE_IN_FRAMES_NEEDED {
+                                if barge_loud_frames < barge_in_frames_needed {
                                     if barge_preroll.len() >= BARGE_PREROLL_MAX_FRAMES {
                                         barge_preroll.pop_front();
                                     }

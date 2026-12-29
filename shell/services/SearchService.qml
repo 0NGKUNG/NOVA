@@ -30,6 +30,27 @@ Singleton {
 
     readonly property var commands: [
         {
+            title: "NOVA Settings",
+            subtitle: "Open standalone Settings (API pool, Voice, System, Agents)",
+            glyph: "󰒓",
+            badge: "SET",
+            cmd: "settings:api"
+        },
+        {
+            title: "API Keys & Gemini Failover",
+            subtitle: "Manage multi-key Gemini pool & providers",
+            glyph: "󰌆",
+            badge: "SET",
+            cmd: "settings:api"
+        },
+        {
+            title: "Voice & Wake Word Settings",
+            subtitle: "Tune barge-in threshold, wake word & Computer Use",
+            glyph: "󰍬",
+            badge: "SET",
+            cmd: "settings:voice"
+        },
+        {
             title: "Lock Screen",
             subtitle: "Lock session with hyprlock",
             glyph: "󰌾",
@@ -303,7 +324,9 @@ Singleton {
             if (item.payload) ClipboardService.copyText(String(item.payload));
         } else if (item.kind === "cmd") {
             if (item.payload === "powersaver") PowerDisplayService.togglePowerSaver();
-            else Quickshell.execDetached(item.payload);
+            else if (typeof item.payload === "string" && item.payload.indexOf("settings:") === 0) {
+                IslandState.openSettings(item.payload.slice(9));
+            } else Quickshell.execDetached(item.payload);
         }
     }
 }
