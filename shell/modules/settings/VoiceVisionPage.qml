@@ -127,8 +127,8 @@ Flickable {
 
     ColumnLayout {
         id: col
-        width: Math.min(page.width - 64, 780)
-        x: Math.max(32, Math.round((page.width - width) / 2))
+        width: Math.max(320, Math.min(page.width - 64, 880))
+        x: 32
         y: 24
         spacing: 24
 
@@ -170,6 +170,8 @@ Flickable {
         // Section 1: Offline Wake Word
         SettingsGroup {
             title: "Offline Wake Word"
+            icon: "󰍬"
+            iconTint: Theme.cyan
             badgeText: VoiceService.wakeWordError.length > 0
                 ? "Error"
                 : (VoiceService.wakeWordEnabled ? "Listening" : "Off")
@@ -191,6 +193,7 @@ Flickable {
 
                 SettingsToggle {
                     checked: VoiceService.wakeWordEnabled
+                    accentColor: Theme.cyan
                     onToggled: VoiceService.toggleWakeWord()
                 }
             }
@@ -203,6 +206,7 @@ Flickable {
                 stepSize: 0.05
                 value: page.wakeThreshold
                 valueText: page.wakeThreshold.toFixed(2)
+                accentColor: Theme.cyan
                 onValueEdited: v => {
                     page.wakeThreshold = v;
                     page.wakeDirty = true;
@@ -217,6 +221,7 @@ Flickable {
                 stepSize: 0.5
                 value: page.wakeCooldown
                 valueText: page.wakeCooldown.toFixed(1) + " s"
+                accentColor: Theme.cyan
                 onValueEdited: v => {
                     page.wakeCooldown = v;
                     page.wakeDirty = true;
@@ -313,6 +318,8 @@ Flickable {
         // Section 2: Live Voice Barge-In
         SettingsGroup {
             title: "Live Voice Barge-In"
+            icon: "󰕾"
+            iconTint: Theme.lavender
             subtitle: "Controls how loudly you must speak to interrupt NOVA mid-sentence (persisted to voice_config.json)."
 
             SettingsRow {
@@ -340,6 +347,7 @@ Flickable {
                 stepSize: 0.002
                 value: page.bargeInRms
                 valueText: page.bargeInRms.toFixed(3)
+                accentColor: Theme.lavender
                 onValueEdited: v => {
                     page.bargeInRms = v;
                     page.voiceDirty = true;
@@ -354,6 +362,7 @@ Flickable {
                 stepSize: 1
                 value: page.bargeInFrames
                 valueText: (page.bargeInFrames * 20) + " ms"
+                accentColor: Theme.lavender
                 onValueEdited: v => {
                     page.bargeInFrames = Math.round(v);
                     page.voiceDirty = true;
@@ -403,6 +412,8 @@ Flickable {
         // Section 3: Computer Use & Vision
         SettingsGroup {
             title: "Computer Use & Vision"
+            icon: "󰍹"
+            iconTint: Theme.mauve
             badgeText: page.cuArmed ? "Armed" : "Paused"
             badgeColor: page.cuArmed ? Theme.green : Theme.red
 
@@ -413,6 +424,7 @@ Flickable {
 
                 SettingsToggle {
                     checked: page.cuArmed
+                    accentColor: Theme.green
                     onToggled: page.toggleComputerUse()
                 }
             }
@@ -435,7 +447,7 @@ Flickable {
                             height: parent.height
                             radius: 3
                             width: parent.width * page.cuRatio
-                            color: page.cuRatio > 0.3 ? Theme.textPrimary : Theme.peach
+                            color: page.cuRatio > 0.3 ? Theme.alpha(Theme.green, 0.82) : Theme.peach
                             Behavior on width { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
                         }
                     }
@@ -466,6 +478,7 @@ Flickable {
 
                 SettingsToggle {
                     checked: page.preferAtspi
+                    accentColor: Theme.mauve
                     onToggled: {
                         page.preferAtspi = !page.preferAtspi;
                         page.saveConfig(false);

@@ -36,10 +36,10 @@ Flickable {
     }
 
     readonly property var otherProviders: [
-        { id: "openai",     label: "OpenAI" },
-        { id: "anthropic",  label: "Anthropic" },
-        { id: "groq",       label: "Groq" },
-        { id: "openrouter", label: "OpenRouter" }
+        { id: "openai",     label: "OpenAI",     tag: "OA", tint: Theme.teal },
+        { id: "anthropic",  label: "Anthropic",  tag: "AN", tint: Theme.peach },
+        { id: "groq",       label: "Groq",       tag: "GQ", tint: Theme.yellow },
+        { id: "openrouter", label: "OpenRouter", tag: "OR", tint: Theme.lavender }
     ]
 
     Timer {
@@ -131,8 +131,8 @@ Flickable {
 
     ColumnLayout {
         id: col
-        width: Math.min(page.width - 64, 780)
-        x: Math.max(32, Math.round((page.width - width) / 2))
+        width: Math.max(320, Math.min(page.width - 64, 880))
+        x: 32
         y: 24
         spacing: 24
 
@@ -174,6 +174,8 @@ Flickable {
         // Section 1: Gemini Failover Pool
         SettingsGroup {
             title: "Gemini API Failover Pool"
+            icon: "󰌆"
+            iconTint: Theme.yellow
             badgeText: page.readyCount + " / " + page.poolKeys.length + " ready"
             badgeColor: page.readyCount > 0 ? Theme.green : Theme.peach
             subtitle: "Tried in priority order across Live Voice, Chat, Memory & Transcribe. Keys hitting 429 quota cool down automatically for 15 min."
@@ -301,23 +303,21 @@ Flickable {
                                     Layout.maximumWidth: 260
                                 }
 
-                                // Tier pill (monochrome)
+                                // Tier pill (System-tab pastel tint)
                                 Rectangle {
                                     readonly property bool isPaid: keyRow.modelData.tier === "paid"
                                     implicitWidth: tierLbl.implicitWidth + 12
                                     implicitHeight: 18
                                     radius: 9
                                     color: isPaid
-                                        ? Theme.alpha(Theme.textPrimary, 0.14)
-                                        : Theme.alpha(Theme.textPrimary, 0.07)
-                                    border.width: isPaid ? 1 : 0
-                                    border.color: Theme.alpha(Theme.textPrimary, 0.18)
+                                        ? Theme.alpha(Theme.yellow, 0.15)
+                                        : Theme.alpha(Theme.cyan, 0.14)
 
                                     Text {
                                         id: tierLbl
                                         anchors.centerIn: parent
                                         text: parent.isPaid ? "Paid" : "Free"
-                                        color: parent.isPaid ? Theme.textPrimary : Theme.textSubtext0
+                                        color: parent.isPaid ? Theme.yellow : Theme.cyan
                                         font.family: Theme.fontUI
                                         font.pixelSize: 10
                                         font.weight: Font.DemiBold
@@ -569,12 +569,12 @@ Flickable {
                             }
                         }
 
-                        // Segmented Free / Paid tier control (monochrome)
+                        // Segmented Free / Paid tier control (System-tab pastel tint)
                         SettingsSegmented {
                             currentValue: page.newTier
                             model: [
-                                { id: "free", label: "Free" },
-                                { id: "paid", label: "Paid" }
+                                { id: "free", label: "Free", accent: Theme.cyan },
+                                { id: "paid", label: "Paid", accent: Theme.yellow }
                             ]
                             onSelected: id => page.newTier = id
                         }
@@ -661,6 +661,8 @@ Flickable {
         // Section 2: Other Chat Providers
         SettingsGroup {
             title: "Other Chat Providers"
+            icon: "󰒋"
+            iconTint: Theme.teal
             subtitle: "Optional API keys for switching models in the Chat tab. Keys are stored masked and never logged."
 
             Repeater {
@@ -706,7 +708,26 @@ Flickable {
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.leftMargin: 16
                             anchors.rightMargin: 16
-                            spacing: 16
+                            spacing: 12
+
+                            // Tinted provider monogram badge
+                            Rectangle {
+                                width: 28
+                                height: 28
+                                radius: 7
+                                color: Theme.alpha(provWrap.modelData.tint, 0.14)
+                                border.width: 1
+                                border.color: Theme.alpha(provWrap.modelData.tint, 0.22)
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: provWrap.modelData.tag
+                                    color: provWrap.modelData.tint
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 10
+                                    font.weight: Font.Bold
+                                }
+                            }
 
                             ColumnLayout {
                                 Layout.fillWidth: true

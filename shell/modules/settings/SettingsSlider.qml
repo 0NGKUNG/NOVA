@@ -107,15 +107,15 @@ Rectangle {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    height: 4
-                    radius: 2
+                    height: 5
+                    radius: 2.5
                     color: Theme.alpha(Theme.textPrimary, 0.14)
 
                     Rectangle {
                         height: parent.height
-                        radius: 2
-                        width: Math.max(4, parent.width * slider.normPos)
-                        color: Theme.alpha(slider.accentColor, 0.88)
+                        radius: 2.5
+                        width: Math.max(5, parent.width * slider.normPos)
+                        color: Theme.alpha(slider.accentColor, 0.82)
                     }
                 }
 

@@ -8,6 +8,8 @@ ColumnLayout {
 
     property string title: ""
     property string subtitle: ""
+    property string icon: ""
+    property color iconTint: Theme.textPrimary
     property string badgeText: ""
     property color badgeColor: Theme.textPrimary
     default property alias content: bodyCol.data
@@ -25,6 +27,22 @@ ColumnLayout {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
+
+            Rectangle {
+                visible: group.icon.length > 0
+                width: 22
+                height: 22
+                radius: 6
+                color: Theme.alpha(group.iconTint, 0.15)
+
+                Text {
+                    anchors.centerIn: parent
+                    text: group.icon
+                    color: group.iconTint
+                    font.family: Theme.fontIcon
+                    font.pixelSize: 12
+                }
+            }
 
             Text {
                 visible: group.title.length > 0
