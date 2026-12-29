@@ -110,7 +110,7 @@ Singleton {
 
     Timer {
         id: unlockAnimTimer
-        interval: 420
+        interval: 330
         repeat: false
         onTriggered: {
             root.locked = false;

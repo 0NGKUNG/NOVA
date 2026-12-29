@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.17.3` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.17.4` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -266,3 +266,8 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.17.3` (`2026-12-30`
 
 - **Static Blur Crossfade (`shell/modules/lock/LockScreenSurface.qml`)** — Replaced per-frame `MultiEffect.blur` shader re-convolution with a cached crisp base wallpaper + static half-resolution (`0.45×`) blurred `MultiEffect` crossfaded strictly by `opacity` at locked 120fps, plus a `120 ms` decode-ready guard eliminating the black flash on lock enter.
 - **Unhurried Unlock Exit (`LockService.qml`, `LockScreenSurface.qml`)** — Extended `unlockAnimTimer` (`300 → 420 ms`) with staggered expo-out entrance (`480 ms` backdrop, `420 ms` clock, `400 ms` auth, `360 ms` chrome) and smooth `60 ms` confirm + `340 ms` unblur-into-desktop unlock dissolve.
+
+## `v0.17.4` — Zero-Flash Dark Lock Transitions & Animated Dots (`Dec 30, 2026`)
+
+- **Zero-Flash Backdrop (`shell/modules/lock/LockScreenSurface.qml`, `shell/services/LockService.qml`)** — Removed the unscrimmed `bgCrisp` layer that flashed bright wallpaper areas on enter/exit; bound the cached half-res `MultiEffect` blur (`visible: bgBlurSource.status === Image.Ready`) and permanent `Theme.alpha(Theme.glassPanel, 0.54)` scrim inside one opacity-driven `bgStage` over a solid black base, with tighter enter/exit timings (`unlockAnimTimer: 330 ms`).
+- **Animated Dot Appear & Disappear (`LockScreenSurface.qml`, `tests/qml/test_lock_dots.qml`)** — Upgraded `dotsModel` to `{ uid, leaving }` entries inside a `spacing: 0` row so typing smoothly expands width (`0→14`), rises (`5→0`), fades in, and pops (`0→1.18→1.0`) with a subtle `pwdPill` pulse (`1.0→1.015→1.0`), while backspacing reverses smoothly before pruning only leaving entries; upgraded `test_lock_dots.qml` to cover exit lifecycle and rapid backspace + re-type.

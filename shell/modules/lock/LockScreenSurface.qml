@@ -7,8 +7,8 @@ import "../../services"
 
 // Pure monochrome frosted-glass native session lock surface:
 // - Zero blue/accent glow, zero radial gradients, zero borders.
-// - Incremental ListModel password dots so ONLY the newly typed dot animates (zero flicker).
-// - Smooth expo-out entrance and unblur-into-desktop unlock transition.
+// - Zero-flash dark backdrop: permanent black base + single opacity-driven blurred & scrimmed stage.
+// - Incremental ListModel password dots with smooth animated appear and disappear (zero rebuilds).
 Item {
     id: root
 
@@ -20,6 +20,8 @@ Item {
     property real authProg: 0.0
     property real chromeProg: 0.0
     property bool _enterStarted: false
+    property int _nextDotId: 1
+    property int _lastPwdLen: 0
 
     readonly property var activePlayer: MediaViz.activePlayer
     readonly property string trackArt: {
@@ -41,13 +43,37 @@ Item {
         id: dotsModel
     }
 
+    function activeDotCount() {
+        let count = 0;
+        for (let i = 0; i < dotsModel.count; i++) {
+            if (!dotsModel.get(i).leaving) count += 1;
+        }
+        return count;
+    }
+
+    function pruneDot(targetUid) {
+        for (let i = 0; i < dotsModel.count; i++) {
+            const row = dotsModel.get(i);
+            if (row.uid === targetUid && row.leaving) {
+                dotsModel.remove(i);
+                return;
+            }
+        }
+    }
+
     function syncDots(targetLen) {
         const want = Math.min(20, Math.max(0, targetLen));
-        while (dotsModel.count < want) {
-            dotsModel.append({});
+        let active = root.activeDotCount();
+        while (active < want) {
+            dotsModel.append({ uid: root._nextDotId, leaving: false });
+            root._nextDotId += 1;
+            active += 1;
         }
-        while (dotsModel.count > want) {
-            dotsModel.remove(dotsModel.count - 1);
+        for (let i = dotsModel.count - 1; i >= 0 && active > want; i--) {
+            if (!dotsModel.get(i).leaving) {
+                dotsModel.setProperty(i, "leaving", true);
+                active -= 1;
+            }
         }
     }
 
@@ -66,10 +92,11 @@ Item {
     }
 
     Component.onCompleted: {
-        root.syncDots(LockService.passwordText.length);
+        root._lastPwdLen = LockService.passwordText.length;
+        root.syncDots(root._lastPwdLen);
         if (WallpaperService.effectiveSolidBlack
             || WallpaperService.effectiveUrl.length === 0
-            || bgCrisp.status === Image.Ready) {
+            || bgBlurSource.status === Image.Ready) {
             root.startEnterWhenReady();
         } else {
             enterFallbackTimer.restart();
@@ -77,7 +104,7 @@ Item {
         Qt.callLater(() => pwdInput.forceActiveFocus());
     }
 
-    // Silky unhurried expo-out entrance (120fps alpha-blended cached blur)
+    // Crisp zero-flash expo-out entrance (permanent dark base + alpha-blended cached blur & scrim)
     ParallelAnimation {
         id: enterAnim
 
@@ -86,52 +113,52 @@ Item {
             property: "backdropProg"
             from: 0.0
             to: 1.0
-            duration: 480
+            duration: 380
             easing.type: Easing.BezierSpline
             easing.bezierCurve: [0.16, 1.0, 0.30, 1.0, 1.0, 1.0]
         }
 
         SequentialAnimation {
-            PauseAnimation { duration: 40 }
+            PauseAnimation { duration: 30 }
             NumberAnimation {
                 target: root
                 property: "clockProg"
                 from: 0.0
                 to: 1.0
-                duration: 420
+                duration: 340
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: [0.16, 1.0, 0.30, 1.0, 1.0, 1.0]
             }
         }
 
         SequentialAnimation {
-            PauseAnimation { duration: 90 }
+            PauseAnimation { duration: 75 }
             NumberAnimation {
                 target: root
                 property: "authProg"
                 from: 0.0
                 to: 1.0
-                duration: 400
+                duration: 330
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: [0.16, 1.0, 0.30, 1.0, 1.0, 1.0]
             }
         }
 
         SequentialAnimation {
-            PauseAnimation { duration: 140 }
+            PauseAnimation { duration: 115 }
             NumberAnimation {
                 target: root
                 property: "chromeProg"
                 from: 0.0
                 to: 1.0
-                duration: 360
+                duration: 300
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: [0.16, 1.0, 0.30, 1.0, 1.0, 1.0]
             }
         }
     }
 
-    // Brief green confirmation beat (60 ms), then smooth unblur & unzoom into live desktop (340 ms)
+    // Brief green confirmation beat (60 ms), then smooth zero-flash dark exit (250 ms)
     SequentialAnimation {
         id: unlockExitAnim
         PauseAnimation { duration: 60 }
@@ -140,7 +167,7 @@ Item {
                 target: root
                 property: "chromeProg"
                 to: 0.0
-                duration: 220
+                duration: 180
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: [0.4, 0.0, 0.2, 1.0, 1.0, 1.0]
             }
@@ -148,7 +175,7 @@ Item {
                 target: root
                 property: "authProg"
                 to: 0.0
-                duration: 250
+                duration: 210
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: [0.4, 0.0, 0.2, 1.0, 1.0, 1.0]
             }
@@ -156,7 +183,7 @@ Item {
                 target: root
                 property: "clockProg"
                 to: 0.0
-                duration: 260
+                duration: 220
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: [0.4, 0.0, 0.2, 1.0, 1.0, 1.0]
             }
@@ -164,9 +191,9 @@ Item {
                 target: root
                 property: "backdropProg"
                 to: 0.0
-                duration: 340
+                duration: 250
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: [0.16, 1.0, 0.30, 1.0, 1.0, 1.0]
+                easing.bezierCurve: [0.4, 0.0, 0.2, 1.0, 1.0, 1.0]
             }
         }
     }
@@ -185,10 +212,22 @@ Item {
         NumberAnimation { target: pwdTranslate; property: "x"; to:   0; duration: 50; easing.type: Easing.OutQuad }
     }
 
+    SequentialAnimation {
+        id: pillPulseAnim
+        NumberAnimation { target: pwdPill; property: "scale"; to: 1.015; duration: 45; easing.type: Easing.OutQuad }
+        NumberAnimation { target: pwdPill; property: "scale"; to: 1.0; duration: 65; easing.type: Easing.OutCubic }
+    }
+
     Connections {
         target: LockService
+        function onAuthenticatingChanged() {
+            if (LockService.authenticating) {
+                dotsModel.clear();
+            }
+        }
         function onUnlockingChanged() {
             if (LockService.unlocking) {
+                dotsModel.clear();
                 enterAnim.stop();
                 unlockExitAnim.restart();
             }
@@ -200,41 +239,36 @@ Item {
             Qt.callLater(() => pwdInput.forceActiveFocus());
         }
         function onPasswordTextChanged() {
-            root.syncDots(LockService.passwordText.length);
+            const curLen = LockService.passwordText.length;
+            const prevLen = root._lastPwdLen;
+            root._lastPwdLen = curLen;
+            root.syncDots(curLen);
+            if (curLen > prevLen && !LockService.authenticating && !LockService.unlocking) {
+                pillPulseAnim.restart();
+            }
             if (pwdInput.text !== LockService.passwordText) {
                 pwdInput.text = LockService.passwordText;
             }
         }
     }
 
-    // Background canvas: pure black base + cached crisp wallpaper + static GPU-cached blur crossfade
-    // Animating opacity instead of MultiEffect.blur avoids per-frame shader re-convolution (locked 120fps).
+    // Permanent solid black base prevents any unscrimmed bright-wallpaper flash on frame 0 or exit.
     Rectangle {
         anchors.fill: parent
         color: Theme.wallpaperBlack
-        opacity: WallpaperService.effectiveSolidBlack ? (0.4 + 0.6 * root.backdropProg) : 1.0
+        opacity: 1.0
     }
 
+    // Single opacity-driven backdrop stage: cached half-res blur + permanent dark scrim always bound together.
     Item {
+        id: bgStage
         anchors.fill: parent
         visible: !WallpaperService.effectiveSolidBlack && WallpaperService.effectiveUrl.length > 0
-
-        Image {
-            id: bgCrisp
-            anchors.fill: parent
-            source: WallpaperService.effectiveUrl
-            sourceSize: Qt.size(Math.max(1, Math.round(root.width)), Math.max(1, Math.round(root.height)))
-            fillMode: root.wallFillMode
-            asynchronous: true
-            cache: true
-            scale: 1.0 + 0.025 * root.backdropProg
-            transformOrigin: Item.Center
-            onStatusChanged: {
-                if (status === Image.Ready && !root._enterStarted) {
-                    root.startEnterWhenReady();
-                }
-            }
-        }
+        opacity: root.backdropProg
+        scale: LockService.unlocking
+            ? (0.985 + 0.015 * root.backdropProg)
+            : (1.03 - 0.03 * root.backdropProg)
+        transformOrigin: Item.Center
 
         Image {
             id: bgBlurSource
@@ -245,24 +279,27 @@ Item {
             asynchronous: true
             cache: true
             visible: false
+            onStatusChanged: {
+                if (status === Image.Ready && !root._enterStarted) {
+                    root.startEnterWhenReady();
+                }
+            }
         }
 
         MultiEffect {
             id: bgBlurLayer
             anchors.fill: parent
             source: bgBlurSource
+            visible: bgBlurSource.status === Image.Ready
             blurEnabled: true
             blur: 0.85
             blurMax: 36
             autoPaddingEnabled: false
-            opacity: root.backdropProg
-            scale: 1.0 + 0.025 * root.backdropProg
-            transformOrigin: Item.Center
         }
 
         Rectangle {
             anchors.fill: parent
-            color: Theme.alpha(Theme.glassPanel, 0.42 * root.backdropProg)
+            color: Theme.alpha(Theme.glassPanel, 0.54)
         }
     }
 
@@ -472,36 +509,58 @@ Item {
                 Row {
                     id: dotsRow
                     anchors.centerIn: parent
-                    spacing: 7
-
-                    move: Transition {
-                        NumberAnimation {
-                            properties: "x"
-                            duration: 120
-                            easing.type: Easing.OutCubic
-                        }
-                    }
+                    spacing: 0
 
                     Repeater {
                         model: dotsModel
-                        delegate: Rectangle {
-                            id: pwdDot
-                            width: 7
-                            height: 7
-                            radius: 4
-                            color: Theme.textPrimary
-                            scale: 0.0
-                            opacity: 0.0
-                            Component.onCompleted: dotIn.start()
+                        delegate: Item {
+                            id: dotSlot
+                            required property int uid
+                            required property bool leaving
+                            width: 0
+                            height: 18
+                            property real dotY: 5
+
+                            Component.onCompleted: {
+                                if (!leaving) dotIn.start();
+                            }
+
+                            onLeavingChanged: {
+                                if (leaving) {
+                                    dotIn.stop();
+                                    dotOut.restart();
+                                }
+                            }
+
+                            Rectangle {
+                                id: pwdDot
+                                anchors.centerIn: parent
+                                width: 7
+                                height: 7
+                                radius: 4
+                                color: Theme.textPrimary
+                                scale: 0.0
+                                opacity: 0.0
+                                transform: Translate { y: dotSlot.dotY }
+                            }
 
                             ParallelAnimation {
                                 id: dotIn
                                 NumberAnimation {
-                                    target: pwdDot
-                                    property: "scale"
-                                    from: 0.0
-                                    to: 1.0
+                                    target: dotSlot
+                                    property: "width"
+                                    from: 0
+                                    to: 14
                                     duration: 140
+                                    easing.type: Easing.BezierSpline
+                                    easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+                                }
+                                NumberAnimation {
+                                    target: dotSlot
+                                    property: "dotY"
+                                    from: 5
+                                    to: 0
+                                    duration: 150
                                     easing.type: Easing.BezierSpline
                                     easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
                                 }
@@ -513,6 +572,58 @@ Item {
                                     duration: 110
                                     easing.type: Easing.OutCubic
                                 }
+                                SequentialAnimation {
+                                    NumberAnimation {
+                                        target: pwdDot
+                                        property: "scale"
+                                        from: 0.0
+                                        to: 1.18
+                                        duration: 95
+                                        easing.type: Easing.OutCubic
+                                    }
+                                    NumberAnimation {
+                                        target: pwdDot
+                                        property: "scale"
+                                        to: 1.0
+                                        duration: 75
+                                        easing.type: Easing.OutCubic
+                                    }
+                                }
+                            }
+
+                            ParallelAnimation {
+                                id: dotOut
+                                onStopped: {
+                                    if (dotSlot.leaving) root.pruneDot(dotSlot.uid);
+                                }
+                                NumberAnimation {
+                                    target: dotSlot
+                                    property: "width"
+                                    to: 0
+                                    duration: 120
+                                    easing.type: Easing.InCubic
+                                }
+                                NumberAnimation {
+                                    target: dotSlot
+                                    property: "dotY"
+                                    to: 5
+                                    duration: 120
+                                    easing.type: Easing.InCubic
+                                }
+                                NumberAnimation {
+                                    target: pwdDot
+                                    property: "scale"
+                                    to: 0.0
+                                    duration: 110
+                                    easing.type: Easing.InCubic
+                                }
+                                NumberAnimation {
+                                    target: pwdDot
+                                    property: "opacity"
+                                    to: 0.0
+                                    duration: 95
+                                    easing.type: Easing.InCubic
+                                }
                             }
                         }
                     }
@@ -520,6 +631,7 @@ Item {
                     Text {
                         visible: LockService.passwordText.length > 20
                         anchors.verticalCenter: parent.verticalCenter
+                        leftPadding: 4
                         text: "+" + (LockService.passwordText.length - 20)
                         color: Theme.textMuted
                         font.family: Theme.fontUI
