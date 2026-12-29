@@ -239,6 +239,7 @@ import json, sys
 lk = json.loads(sys.argv[1])
 sr = json.loads(sys.argv[2])
 assert lk.get("locked") is False, lk
+assert lk.get("unlocking") is False, lk
 assert lk.get("authenticating") is False, lk
 assert len(str(lk.get("currentUser", ""))) > 0, lk
 assert "password" not in json.dumps(lk).lower(), f"password field leaked in debug_lock_state: {lk}"
