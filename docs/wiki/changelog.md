@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.6` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.7` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -141,3 +141,9 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.6` (`2026-12-30`
 - **Instant Graceful Shutdown** — Broadcast `_shutdown` from `shutdown_signal()` so open `/api/events` NDJSON streams and `/ws` sockets close immediately on `SIGTERM`/`SIGINT` (eliminating the 90 s `stop-sigterm` hang and ensuring `shutdown_cleanup(&core)` always runs), plus `TimeoutStopSec=5` in `systemd/nova-daemon.service` and an async shutdown test.
 - **Capabilities Cache** — Added a 30 s TTL `OnceLock<Mutex<...>>` cache to `GET /api/system/capabilities` so repeated queries avoid re-probing host binaries on every request.
 - **Live Voice Diagnostics & Reload Guard** — Logged effective `barge_rms` and `barge_frames` on `[nova-live] session started` and guarded `CaptureNotchBar.qml` `previewDismissMs || 3500` against transient hot-reload `[undefined]` warnings.
+
+## `v0.11.7` — Project Structure Map & Impact Gate (`Dec 30, 2026`)
+
+- **Project Structure & Dependency Map** — Added `docs/wiki/project-structure.md` cataloging all 5 Rust crates, `native/nova-sysmon/`, Quickshell config/components/services/modules/utils/scripts, tests, packaging, and 7 cross-boundary contract matrices ("If You Change X → Check Y").
+- **Automated Change-Impact Checker** — Added `scripts/nova-impact.py` and `make impact` (`BASE=...` / `--files ...`) to detect reverse dependents across Rust, QML, JS, Python, and HTTP routes, warn on linked runtime configs (`voice.json`, `shell.json`, PipeWire AEC, systemd), and emit tailored verification commands.
+- **Borderless Lint Gate & Anti-Regression Protocol** — Added a 5th strict `make lint` gate enforcing `AGENTS.md` borderless `border.width` rules (only the 3 spatial/swatch files with integer widths allowed), checked `scripts/nova-impact.py` syntax/paths in `make lint`, and added the mandatory Change-Impact & Regression Protocol to `AGENTS.md`.
