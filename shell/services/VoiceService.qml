@@ -159,8 +159,9 @@ Singleton {
             const title = label + " · " + months[d.getMonth()] + " " + d.getDate() + " " + hh + ":" + mm;
             root.liveThreadCreateRequested(title, String(ev.modeId || "live"), root.voiceLiveModelName);
         } else if (lkind === "level") {
-            if (root.voiceState !== "live_talk" && root.voiceState !== "live_translate") return;
-            if (root._activeLiveSessionId && evSid && evSid !== root._activeLiveSessionId) return;
+            const isRecording = root.voiceState === "recording";
+            if (!isRecording && root.voiceState !== "live_talk" && root.voiceState !== "live_translate") return;
+            if (!isRecording && root._activeLiveSessionId && evSid && evSid !== root._activeLiveSessionId) return;
             if (ev.speaker) root.voiceLiveSpeaker = String(ev.speaker);
             const level = Math.max(0.0, Math.min(1.0, Number(ev.level || 0)));
             if (Array.isArray(ev.bands) && ev.bands.length === 18) {

@@ -139,7 +139,10 @@ Singleton {
     Process {
         id: vizProc
         running: false
-        command: ["python3", Quickshell.env("HOME") + "/.config/quickshell/nova/scripts/nova-viz.py"]
+        command: [
+            "sh", "-c",
+            "PY=\"$HOME/.local/share/nova/wakeword-venv/bin/python3\"; [ -x \"$PY\" ] || PY=python3; exec \"$PY\" \"$HOME/.config/quickshell/nova/scripts/nova-viz.py\""
+        ]
         onExited: (code, status) => {
             if (root.wanted && root._restartAttempts < 5) {
                 root._restartAttempts += 1;
