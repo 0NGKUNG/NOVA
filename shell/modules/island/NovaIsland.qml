@@ -36,9 +36,41 @@ Rectangle {
     property int lastTabIndex: 0
     property var lastTabSize: ({})
     property bool isTabSwitching: false
+    property var _precompiledTabs: []
+    property int _prewarmIdx: 0
+    readonly property var _prewarmOrder: ["search", "system", "apps", "chat", "agents", "focus", "clip"]
     readonly property var activeLoader: tabSlots.itemAt(activeTabIndex)
     readonly property int activeTabIndex: tabIndexFor(IslandState.activeTab)
     readonly property var displayedLoader: tabSlots.itemAt(tabIndexFor(root.displayedTab))
+
+    // Staggered background QML pre-compiler (compiles bytecode only; zero UI instantiation or onCompleted side effects)
+    Timer {
+        id: prewarmTimer
+        interval: 500
+        running: true
+        repeat: false
+        onTriggered: {
+            if (root._prewarmIdx >= root._prewarmOrder.length) return;
+            if (root.expanded) {
+                prewarmTimer.interval = 300;
+                prewarmTimer.restart();
+                return;
+            }
+            const tabId = root._prewarmOrder[root._prewarmIdx];
+            const meta = root.tabMeta[root.tabIndexFor(tabId)];
+            if (meta && meta.src) {
+                const comp = Qt.createComponent(Qt.resolvedUrl(meta.src), Component.Asynchronous);
+                const next = root._precompiledTabs.slice();
+                next.push(comp);
+                root._precompiledTabs = next;
+            }
+            root._prewarmIdx += 1;
+            if (root._prewarmIdx < root._prewarmOrder.length) {
+                prewarmTimer.interval = 140;
+                prewarmTimer.restart();
+            }
+        }
+    }
 
     function recordTabSize(tabId, item) {
         if (!tabId || !item) return;
@@ -61,7 +93,6 @@ Rectangle {
 
     function switchToActiveTab(newTab) {
         root.lastTabIndex = tabIndexFor(newTab);
-        root.displayedTab = newTab;
         root.isTabSwitching = true;
         tabSwitchSizingTimer.restart();
 
@@ -69,6 +100,7 @@ Rectangle {
         if (!targetLoader) return;
         if (!targetLoader.active) targetLoader.active = true;
         if (targetLoader.status === Loader.Ready) {
+            root.displayedTab = newTab;
             Qt.callLater(() => root.handleSlotLoaded(targetLoader));
         }
     }
@@ -101,8 +133,11 @@ Rectangle {
             revealSafetyTimer.stop();
             root.pendingExpandReveal = false;
             root.displayedTab = IslandState.activeTab;
-            expandedEnterAnim.start();
-            Qt.callLater(() => { if (root.expanded) root.handleSlotLoaded(root.activeLoader); });
+            Qt.callLater(() => {
+                if (!root.expanded) return;
+                expandedEnterAnim.start();
+                root.handleSlotLoaded(root.activeLoader);
+            });
         }
     }
 
@@ -117,7 +152,7 @@ Rectangle {
 
     Timer {
         id: revealSafetyTimer
-        interval: Math.round(260 * root.animSlowMo)
+        interval: Math.round(650 * root.animSlowMo)
         repeat: false
         onTriggered: {
             if (!root.expanded || !root.pendingExpandReveal) return;
@@ -209,7 +244,7 @@ Rectangle {
         if (tab === "apps") return 540;
         if (tab === "system") return 370;
         if (tab === "clip") return 470;
-        if (tab === "focus") return 200;
+        if (tab === "focus") return 182;
         return 398;
     }
 
@@ -658,7 +693,10 @@ Rectangle {
                     enabled: isDisplayed && root.expanded
 
                     Behavior on opacity {
-                        NumberAnimation { duration: root.isTabSwitching ? 120 : 0; easing.type: Easing.OutCubic }
+                        NumberAnimation {
+                            duration: (root.expanded && expandedBody.opacity > 0.05) ? 130 : 0
+                            easing.type: Easing.OutCubic
+                        }
                     }
 
                     onStatusChanged: {
