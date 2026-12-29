@@ -8,6 +8,7 @@ QtObject {
     id: root
 
     property bool locked: false
+    property bool unlocking: false
     property bool authenticating: false
     property string passwordText: ""
     property string _pendingPassword: ""
@@ -34,11 +35,12 @@ QtObject {
         root.statusMessage = "";
         root.errorFlash = false;
         root.authenticating = false;
+        root.unlocking = false;
         root.locked = true;
     }
 
     function submitPassword(canStart) {
-        if (!root.locked || root.authenticating) return;
+        if (!root.locked || root.authenticating || root.unlocking) return;
         if (root.passwordText.length === 0) {
             root.statusMessage = "Enter password";
             root.triggerErrorFlash();
@@ -73,7 +75,7 @@ QtObject {
             root.statusMessage = "";
             root.failedAttempts = 0;
             root.errorFlash = false;
-            root.locked = false;
+            root.unlocking = true;
         } else if (result === root.resMaxTries) {
             root.passwordText = "";
             root.failedAttempts += 1;
@@ -102,6 +104,11 @@ QtObject {
         root.authenticating = false;
         root.statusMessage = "Authentication timed out";
         root.triggerErrorFlash();
+    }
+
+    function simulateUnlockAnimDone() {
+        root.locked = false;
+        root.unlocking = false;
     }
 
     function clearInput() {
@@ -168,12 +175,18 @@ QtObject {
         root.clearInput();
         check(root.passwordText === "" && root.statusMessage === "" && root.errorFlash === false, "escape clears input");
 
-        // 9. PamResult.Success unlocks and resets counters
+        // 9. PamResult.Success starts two-stage unlocking, ignores submits, then completes cleanly
         root.passwordText = "correct";
         root.submitPassword(true);
         root.simulatePamRespond();
         root.simulatePamComplete(root.resSuccess);
-        check(root.locked === false && root.failedAttempts === 0 && root.statusMessage === "" && root.errorFlash === false, "success unlocks and resets state");
+        check(root.unlocking === true && root.locked === true && root.failedAttempts === 0, "success enters unlocking transition before dropping session lock");
+        const prevStarts = root.pamStartCount;
+        root.passwordText = "ignored";
+        root.submitPassword(true);
+        check(root.pamStartCount === prevStarts, "submitPassword ignored while unlocking");
+        root.simulateUnlockAnimDone();
+        check(root.locked === false && root.unlocking === false && root.statusMessage === "" && root.errorFlash === false, "unlock transition completes cleanly");
 
         console.log("QML test_lock_service: " + passed + " passed, " + failed + " failed");
         Qt.exit(failed > 0 ? 1 : 0);

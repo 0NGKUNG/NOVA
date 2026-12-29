@@ -11,6 +11,7 @@ Singleton {
     id: root
 
     property bool locked: false
+    property bool unlocking: false
     property bool secure: false
     property bool authenticating: false
     property string passwordText: ""
@@ -41,18 +42,20 @@ Singleton {
             CaptureService.cancel();
         }
         pamTimeoutTimer.stop();
+        unlockAnimTimer.stop();
         errorFlashTimer.stop();
         root.passwordText = "";
         root._pendingPassword = "";
         root.statusMessage = "";
         root.errorFlash = false;
         root.authenticating = false;
+        root.unlocking = false;
         root.locked = true;
         Qt.callLater(() => root.focusPasswordRequested());
     }
 
     function submitPassword() {
-        if (!root.locked || root.authenticating) return;
+        if (!root.locked || root.authenticating || root.unlocking) return;
         if (root.passwordText.length === 0) {
             root.statusMessage = "Enter password";
             root.triggerErrorFlash();
@@ -96,12 +99,23 @@ Singleton {
     function debugState() {
         return {
             locked: !!root.locked,
+            unlocking: !!root.unlocking,
             secure: !!root.secure,
             authenticating: !!root.authenticating,
             failedAttempts: Number(root.failedAttempts || 0),
             currentUser: root.currentUser,
             hasStatusMessage: root.statusMessage.length > 0
         };
+    }
+
+    Timer {
+        id: unlockAnimTimer
+        interval: 280
+        repeat: false
+        onTriggered: {
+            root.locked = false;
+            root.unlocking = false;
+        }
     }
 
     Timer {
@@ -149,7 +163,8 @@ Singleton {
                 root.statusMessage = "";
                 root.failedAttempts = 0;
                 root.errorFlash = false;
-                root.locked = false;
+                root.unlocking = true;
+                unlockAnimTimer.restart();
             } else if (result === PamResult.MaxTries) {
                 root.passwordText = "";
                 root.failedAttempts += 1;
