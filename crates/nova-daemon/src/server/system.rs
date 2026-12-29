@@ -840,7 +840,7 @@ pub(super) async fn api_wallpaper_get(State(core): State<AppCore>) -> Response {
     let mut state = core.wallpaper_prefs();
     let folders = state.folders.clone();
     let res = tokio::task::spawn_blocking(move || {
-        if !state.path.is_empty() && state.dynamic_accent.is_empty() {
+        if !state.solid_black && !state.path.is_empty() && state.dynamic_accent.is_empty() {
             let p = std::path::PathBuf::from(&state.path);
             if let Ok(pal) = nova_platform::wallpaper::extract_wallpaper_palette(&p) {
                 state.dynamic_accent = pal.accent;
@@ -876,6 +876,8 @@ pub(super) struct WallpaperSetReq {
     #[serde(default)]
     path: Option<String>,
     #[serde(default)]
+    solid_black: Option<bool>,
+    #[serde(default)]
     fit_mode: Option<String>,
     #[serde(default)]
     accent_mode: Option<String>,
@@ -890,7 +892,11 @@ pub(super) async fn api_wallpaper_set(
     let mut next = core.wallpaper_prefs();
     let mut path_changed = false;
 
-    if let Some(raw_path) = req.path {
+    if req.solid_black == Some(true) {
+        next.solid_black = true;
+        next.path.clear();
+        path_changed = true;
+    } else if let Some(raw_path) = req.path {
         let p_res = tokio::task::spawn_blocking(move || {
             let canon = nova_platform::wallpaper::validate_wallpaper_path(&raw_path)?;
             let pal = nova_platform::wallpaper::extract_wallpaper_palette(&canon)?;
@@ -900,6 +906,7 @@ pub(super) async fn api_wallpaper_set(
         match p_res {
             Ok(Ok((canon_str, pal))) => {
                 next.path = canon_str;
+                next.solid_black = false;
                 next.dynamic_accent = pal.accent;
                 next.swatches = pal.swatches;
                 path_changed = true;
@@ -919,6 +926,8 @@ pub(super) async fn api_wallpaper_set(
                     .into_response();
             }
         }
+    } else if req.solid_black == Some(false) {
+        next.solid_black = false;
     }
 
     if let Some(fit) = req.fit_mode.as_deref().map(str::trim) {
@@ -957,7 +966,8 @@ pub(super) async fn api_wallpaper_set(
         next.accent_preset = low;
     }
 
-    if !path_changed && !next.path.is_empty() && next.dynamic_accent.is_empty() {
+    if !next.solid_black && !path_changed && !next.path.is_empty() && next.dynamic_accent.is_empty()
+    {
         let p = std::path::PathBuf::from(&next.path);
         if let Ok(Ok(pal)) = tokio::task::spawn_blocking(move || {
             nova_platform::wallpaper::extract_wallpaper_palette(&p)
@@ -983,6 +993,99 @@ pub(super) async fn api_wallpaper_rescan(State(core): State<AppCore>) -> Respons
         Ok(items) => (
             StatusCode::OK,
             Json(json!({ "ok": true, "state": state, "items": items })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct WallpaperImportReq {
+    #[serde(default)]
+    path: Option<String>,
+}
+
+pub(super) async fn api_wallpaper_import(
+    State(core): State<AppCore>,
+    payload: Option<Json<WallpaperImportReq>>,
+) -> Response {
+    let raw_opt = payload
+        .and_then(|Json(req)| req.path)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let src_path = if let Some(raw) = raw_opt {
+        if let Some(rest) = raw.strip_prefix("~/") {
+            match nova_core::fs_utils::user_home_dir() {
+                Some(h) => h.join(rest),
+                None => {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({ "ok": false, "error": "Could not determine user home directory." })),
+                    )
+                        .into_response();
+                }
+            }
+        } else {
+            std::path::PathBuf::from(raw)
+        }
+    } else {
+        match nova_platform::dbus::portal::pick_wallpaper_file().await {
+            Ok(Some(p)) => p,
+            Ok(None) => {
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "ok": true, "cancelled": true, "state": core.wallpaper_prefs() })),
+                )
+                    .into_response();
+            }
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "ok": false, "error": e })),
+                )
+                    .into_response();
+            }
+        }
+    };
+
+    let folders = core.wallpaper_prefs().folders;
+    let res = tokio::task::spawn_blocking(move || {
+        let dest = nova_platform::wallpaper::import_wallpaper_file(&src_path)?;
+        let pal = nova_platform::wallpaper::extract_wallpaper_palette(&dest)?;
+        let items = nova_platform::wallpaper::list_wallpapers(&folders);
+        Ok::<_, String>((dest.to_string_lossy().to_string(), pal, items))
+    })
+    .await;
+
+    match res {
+        Ok(Ok((dest_str, pal, items))) => {
+            let mut next = core.wallpaper_prefs();
+            next.path = dest_str;
+            next.solid_black = false;
+            next.dynamic_accent = pal.accent;
+            next.swatches = pal.swatches;
+            core.update_wallpaper_prefs(next.clone());
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "cancelled": false,
+                    "importedPath": next.path,
+                    "state": next,
+                    "items": items
+                })),
+            )
+                .into_response()
+        }
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
         )
             .into_response(),
         Err(e) => (

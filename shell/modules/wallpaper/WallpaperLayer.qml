@@ -4,8 +4,8 @@ import Quickshell.Wayland
 import "../../config"
 import "../../services"
 
-// Native WlrLayer.Background multi-monitor wallpaper renderer with 320 ms crossfade
-// and automatic inactive-texture release to keep GPU/RAM usage lean.
+// Native WlrLayer.Background multi-monitor wallpaper renderer with 320 ms crossfade,
+// Solid Black mode, live preview support, and automatic inactive-texture release.
 PanelWindow {
     id: win
 
@@ -21,9 +21,8 @@ PanelWindow {
         right: true
     }
 
-    color: Theme.glassPanel
-
-    readonly property string targetUrl: WallpaperService.wallpaperUrl
+    readonly property string targetUrl: WallpaperService.effectiveUrl
+    readonly property bool isSolidBlack: WallpaperService.effectiveSolidBlack
     readonly property int targetFillMode: {
         const m = WallpaperService.fitMode;
         if (m === "contain") return Image.PreserveAspectFit;
@@ -36,28 +35,42 @@ PanelWindow {
     )
 
     property bool showA: true
+    property bool hasImage: false
 
-    function applyUrl(nextUrl) {
+    color: win.isSolidBlack ? Theme.wallpaperBlack : Theme.glassPanel
+    Behavior on color {
+        ColorAnimation { duration: 280; easing.type: Easing.OutCubic }
+    }
+
+    function applyState() {
+        const nextUrl = win.isSolidBlack ? "" : win.targetUrl;
         if (!nextUrl) {
-            imgA.source = "";
-            imgB.source = "";
+            win.hasImage = false;
+            releaseTimer.restart();
             return;
         }
         const activeImg = win.showA ? imgA : imgB;
         const inactiveImg = win.showA ? imgB : imgA;
-        if (String(activeImg.source) === nextUrl) return;
+        if (String(activeImg.source) === nextUrl && activeImg.status === Image.Ready) {
+            win.hasImage = true;
+            releaseTimer.restart();
+            return;
+        }
         inactiveImg.source = nextUrl;
         if (inactiveImg.status === Image.Ready) {
             win.showA = !win.showA;
+            win.hasImage = true;
             releaseTimer.restart();
         }
     }
 
-    onTargetUrlChanged: win.applyUrl(win.targetUrl)
+    onTargetUrlChanged: win.applyState()
+    onIsSolidBlackChanged: win.applyState()
     Component.onCompleted: {
-        if (win.targetUrl.length > 0) {
+        if (!win.isSolidBlack && win.targetUrl.length > 0) {
             imgA.source = win.targetUrl;
             win.showA = true;
+            win.hasImage = true;
         }
     }
 
@@ -66,8 +79,14 @@ PanelWindow {
         interval: 380
         repeat: false
         onTriggered: {
-            if (win.showA) imgB.source = "";
-            else imgA.source = "";
+            if (!win.hasImage) {
+                imgA.source = "";
+                imgB.source = "";
+            } else if (win.showA) {
+                imgB.source = "";
+            } else {
+                imgA.source = "";
+            }
         }
     }
 
@@ -78,11 +97,12 @@ PanelWindow {
         cache: false
         fillMode: win.targetFillMode
         sourceSize: win.targetSourceSize
-        opacity: win.showA ? 1.0 : 0.0
+        opacity: (win.hasImage && win.showA) ? 1.0 : 0.0
         visible: opacity > 0.005 || String(source).length > 0
         onStatusChanged: {
-            if (status === Image.Ready && !win.showA && String(source) === win.targetUrl && win.targetUrl.length > 0) {
+            if (status === Image.Ready && !win.isSolidBlack && String(source) === win.targetUrl && win.targetUrl.length > 0) {
                 win.showA = true;
+                win.hasImage = true;
                 releaseTimer.restart();
             }
         }
@@ -98,11 +118,12 @@ PanelWindow {
         cache: false
         fillMode: win.targetFillMode
         sourceSize: win.targetSourceSize
-        opacity: !win.showA ? 1.0 : 0.0
+        opacity: (win.hasImage && !win.showA) ? 1.0 : 0.0
         visible: opacity > 0.005 || String(source).length > 0
         onStatusChanged: {
-            if (status === Image.Ready && win.showA && String(source) === win.targetUrl && win.targetUrl.length > 0) {
+            if (status === Image.Ready && !win.isSolidBlack && String(source) === win.targetUrl && win.targetUrl.length > 0) {
                 win.showA = false;
+                win.hasImage = true;
                 releaseTimer.restart();
             }
         }

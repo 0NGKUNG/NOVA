@@ -145,6 +145,31 @@ Item {
             height: 24
             radius: Theme.radiusSm
             anchors.verticalCenter: parent.verticalCenter
+            color: wpMouse.containsMouse ? Theme.glassPillHover : "transparent"
+            Behavior on color { ColorAnimation { duration: 140 } }
+
+            Text {
+                anchors.centerIn: parent
+                text: "󰸉"
+                color: wpMouse.containsMouse ? Theme.textPrimary : Theme.textMuted
+                font.family: Theme.fontIcon
+                font.pixelSize: 12
+            }
+
+            MouseArea {
+                id: wpMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: WallpaperService.openPicker()
+            }
+        }
+
+        Rectangle {
+            width: 24
+            height: 24
+            radius: Theme.radiusSm
+            anchors.verticalCenter: parent.verticalCenter
             color: gearMouse.containsMouse ? Theme.glassPillHover : "transparent"
             Behavior on color { ColorAnimation { duration: 140 } }
 

@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.16.0` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.16.1` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -211,3 +211,9 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.16.0` (`2026-12-30`
 - **Wallpaper Scanner & k-means Palette (`nova-platform/src/wallpaper.rs`)** — Scans `~/Pictures/wallpapers` / `~/Wallpapers`, validates home-contained image files, bootstraps once from legacy `hyprpaper.conf` if present, and extracts dark-UI-readable Catppuccin-style accent swatches via pure-Rust 6-cluster k-means (cached in memory).
 - **Daemon State & APIs (`nova-daemon`)** — Persisted `WallpaperPrefs` (`path`, `fitMode`, `accentMode`, `accentPreset`, `dynamicAccent`, `swatches`, `folders`) in `state.json`, exposed `GET /api/system/wallpaper`, `POST /api/system/wallpaper/set`, and `POST /api/system/wallpaper/rescan`, and pushed `wallpaper_changed` over `/api/events`.
 - **Native Shell Renderer, Picker & Dynamic Theme (`shell`)** — Added `WallpaperService.qml` (0 `Process {}` objects), `WlrLayer.Background` multi-monitor `WallpaperLayer.qml` (320 ms crossfade, inactive texture release), lazy borderless `WallpaperPickerWindow.qml` (`HyprlandFocusController`, fit mode pills, 3-column thumbnail grid, `Auto from Wallpaper` + 10 Catppuccin presets), `AppearanceSubPage.qml` in Settings, `wallpaper` IPC command, and retired `hyprpaper`/`swww`/`awww` probes from `HyprlandService.qml`.
+
+## `v0.16.1` — Horizontal Wallpaper Carousel, Live Preview, Solid Black & Portal Import (`Dec 30, 2026`)
+
+- **Native XDG Desktop Portal Import (`nova-platform/src/dbus/portal.rs`, `wallpaper.rs`)** — Pure-Rust `zbus` `org.freedesktop.portal.FileChooser.OpenFile` client (`Response` signal subscribed before invocation, percent-decoding spaces and UTF-8/Thai URIs) plus atomic `import_wallpaper_file` into `~/Pictures/wallpapers/` with image header validation, dedup, and filename collision suffixing.
+- **Solid Black Mode & Import API (`nova-daemon`)** — Added `solidBlack` to `WallpaperPrefs` (skipping `hyprpaper.conf` bootstrap when enabled), supported `solidBlack` in `POST /api/system/wallpaper/set`, and exposed `POST /api/system/wallpaper/import` (dialog or explicit `{ path }`) with palette extraction and `wallpaper_changed` broadcast.
+- **Bottom Horizontal Carousel & Quick Entry (`shell`)** — Redesigned `WallpaperPickerWindow.qml` as a borderless bottom-docked horizontal `ListView` with clear live desktop background preview, mouse-wheel + arrow-key stepping, `Enter` to apply, `Esc` to cancel and restore, dedicated `Solid Black` card, dark `+ Import` card, and quick entry buttons in `IslandHeaderTabs.qml`, `DisplayOverlay.qml`, and `AppearanceSubPage.qml`.

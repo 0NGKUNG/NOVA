@@ -11,7 +11,7 @@ Singleton {
 
     property string lastActiveWindowAddr: ""
     property int lastActiveWorkspaceId: 0
-    readonly property string wallpaperPath: WallpaperService.wallpaperPath
+    readonly property string wallpaperPath: WallpaperService.effectiveSolidBlack ? "" : WallpaperService.wallpaperPath
     property string _followUpFocusAddr: ""
     property int _followUpFocusWsId: 0
 
