@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.5.1` (`2026-12-29`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.6.0` (`2026-12-29`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -58,4 +58,10 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.5.1` (`2026-12-29`)
 ## `v0.5.1` — Universal Browser & Live Session Fixes (`Dec 29, 2026`)
 
 - **Universal Browser Control (`1bb6610`)** — Auto-detects active browser across Zen, Chromium, Brave, Chrome, Firefox, Vivaldi, Edge, Opera, and LibreWolf; uses engine-aware tab switching (`CTRL+1..9` Chromium-family, `ALT+1..9` Zen/Firefox) and adds `address_bar`, `back`, `forward`, `find`, and `new_window`.
+
+## `v0.6.0` — Precision Click & Standalone NOVA Settings (`Dec 29, 2026`)
+
+- **Precision Click (`cc7e931`)** — Added 2-stage zoom crop, click crosshair overlay, fine coordinate grid, and AT-SPI Set-of-Mark targeting for more reliable Wayland computer use.
+- **Multi-Key Gemini Failover & Live Voice Config (`85221fd`)** — Added multi-key Gemini API pool with automatic failover and live-reloaded `voice_config.json`.
+- **Standalone NOVA Settings (`c6f84e4`..`cbfd017`)** — Built a lazy-loaded, borderless, full-width dark-glass Settings window (`Ctrl+K` deep sub-page search, collapsible `236px ↔ 64px` sidebar with `Ctrl+B`, Windows 11 Hub → Breadcrumb drill-down + Related Settings, viewport-pinned draggable `SettingsScrollBar`) covering all 7 live pages: **API & Providers**, **Voice & Vision**, **System & Hardware** (Display with `~/.config/hypr/monitors.lua` persistence, Sound/PipeWire routing, Network, Bluetooth, Power), **Agents & Sessions** (provider-aware hub + Account/Models/Extensions/Sessions), **Memory & Privacy**, **Shortcuts** (searchable live `hyprland.lua` binds), and **Diagnostics** (RAM/PID/PipeWire xruns/logs/report export), backed by `SettingsPageShell`, `SettingsRegistry.js`, `SettingsDiagService`, and lazy sub-pages.
 - **Live Session Fixes (`0cc606d`)** — Queued `brightSetProc` to stop brightness UI desync + auto-inhibit `hypridle` during Live Voice; fixed Chat feed bottom scrolling via `positionViewAtEnd()`; guarded Zen-only tab listing/history/bookmarks on Chromium and added atomic `close_tab(tab_index)`; added `close_window` `address` and `all=true`; forced Thai/Unicode `type_text` through `wl-copy` paste and clamped scroll deltas; added `count` (1–10) for multi-track `media_action` skips.
