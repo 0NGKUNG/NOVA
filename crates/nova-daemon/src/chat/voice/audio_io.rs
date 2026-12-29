@@ -463,6 +463,7 @@ pub fn spawn_live_pcm_recorder() -> Result<tokio::process::Child, String> {
         cmd.arg("--target").arg(target);
     }
     cmd.arg("-")
+        .kill_on_drop(true)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -476,6 +477,8 @@ pub fn spawn_live_pcm_player() -> Result<tokio::process::Child, String> {
     }
     let mut cmd = tokio::process::Command::new("pw-play");
     cmd.args([
+        "--latency",
+        "60ms",
         "--raw",
         "--rate",
         "24000",
@@ -488,6 +491,7 @@ pub fn spawn_live_pcm_player() -> Result<tokio::process::Child, String> {
         cmd.arg("--target").arg(sink);
     }
     cmd.arg("-")
+        .kill_on_drop(true)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

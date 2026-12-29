@@ -27,6 +27,7 @@ Singleton {
     property string _voiceLiveUserLine: ""
     property string _voiceLiveModelLine: ""
     property string _voiceLiveThreadId: ""
+    property string _activeLiveSessionId: ""
 
     readonly property string voiceElapsedText: {
         const total = Math.max(0, Math.floor(voiceRecordingElapsed));
@@ -65,6 +66,7 @@ Singleton {
             root.voiceLiveBands = root._zeroBands();
             root.voiceLiveSpeaker = "listening";
             root._voiceLiveThreadId = "";
+            root._activeLiveSessionId = "";
             root._voiceLiveUserLine = "";
             root._voiceLiveModelLine = "";
         }
@@ -90,6 +92,7 @@ Singleton {
         } else {
             root.voiceRecordingElapsed = 0;
             if (nextState !== "live_talk" && nextState !== "live_translate") {
+                root._activeLiveSessionId = "";
                 root.voiceLiveBands = root._zeroBands();
                 root.voiceLiveSpeaker = "listening";
             }
@@ -141,7 +144,9 @@ Singleton {
 
     function _handleVoiceLive(ev) {
         const lkind = ev.event || "";
+        const evSid = String(ev.sessionId || "");
         if (lkind === "ready") {
+            root._activeLiveSessionId = evSid;
             root._voiceLiveUserLine = "";
             root._voiceLiveModelLine = "";
             root.voiceLiveSpeaker = "listening";
@@ -154,6 +159,8 @@ Singleton {
             const title = label + " · " + months[d.getMonth()] + " " + d.getDate() + " " + hh + ":" + mm;
             root.liveThreadCreateRequested(title, String(ev.modeId || "live"), root.voiceLiveModelName);
         } else if (lkind === "level") {
+            if (root.voiceState !== "live_talk" && root.voiceState !== "live_translate") return;
+            if (root._activeLiveSessionId && evSid && evSid !== root._activeLiveSessionId) return;
             if (ev.speaker) root.voiceLiveSpeaker = String(ev.speaker);
             const level = Math.max(0.0, Math.min(1.0, Number(ev.level || 0)));
             if (Array.isArray(ev.bands) && ev.bands.length === 18) {
@@ -162,16 +169,20 @@ Singleton {
                 root.voiceLiveBands = root._zeroBands();
             }
         } else if (lkind === "input_transcript") {
+            if (root._activeLiveSessionId && evSid && evSid !== root._activeLiveSessionId) return;
             root._voiceLiveUserLine += String(ev.text || "");
         } else if (lkind === "output_transcript") {
+            if (root._activeLiveSessionId && evSid && evSid !== root._activeLiveSessionId) return;
             if (root._voiceLiveUserLine.trim().length > 0) {
                 root.liveTurnMessageReady(root._voiceLiveThreadId, "user", root._voiceLiveUserLine.trim(), root.voiceLiveModelName);
                 root._voiceLiveUserLine = "";
             }
             root._voiceLiveModelLine += String(ev.text || "");
         } else if (lkind === "turn_complete") {
+            if (root._activeLiveSessionId && evSid && evSid !== root._activeLiveSessionId) return;
             root._flushLiveTurnBuffers();
         } else if (lkind === "interrupted") {
+            if (root._activeLiveSessionId && evSid && evSid !== root._activeLiveSessionId) return;
             if (root._voiceLiveModelLine.trim().length > 0) {
                 root.liveTurnMessageReady(root._voiceLiveThreadId, "assistant", root._voiceLiveModelLine.trim(), root.voiceLiveModelName);
             }
@@ -181,6 +192,8 @@ Singleton {
         } else if (lkind === "error") {
             root.voiceError(String(ev.error || "Live voice session error"));
         } else if (lkind === "closed") {
+            if (root._activeLiveSessionId && evSid && evSid !== root._activeLiveSessionId) return;
+            root._activeLiveSessionId = "";
             root._flushLiveTurnBuffers();
             root.voiceLiveBands = root._zeroBands();
             root.voiceLiveSpeaker = "listening";

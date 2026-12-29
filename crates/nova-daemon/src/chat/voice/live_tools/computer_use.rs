@@ -1,9 +1,12 @@
 use super::hypr::{find_target_window, is_safe_hypr_address, run_hypr_dispatch, run_hypr_json};
 use super::schema::{LiveFunctionCall, LiveToolOutcome};
 use super::screen::{
-    capture_verification_image, find_last_mark, last_capture_context, last_capture_region,
-    monitor_logical_region, validate_capture_freshness, CaptureContext, CaptureRegion, ScreenMark,
+    capture_fresh_grounding_image, capture_verification_image, find_last_mark,
+    last_capture_context, last_capture_region, monitor_logical_region, record_capture_context,
+    run_grim_ppm, validate_capture_freshness, CaptureContext, CaptureRegion, GrimTarget,
+    ScreenMark,
 };
+use super::vision_grounder::{compute_ppm_diff_pct, ground_ui_target, GroundedTarget};
 use crate::fs_utils::nova_data_dir;
 use crate::state::AppCore;
 use chrono::Utc;
@@ -306,11 +309,67 @@ fn normalize_mods(raw: Option<&str>) -> Result<String, String> {
     Ok(parts.join(" "))
 }
 
-pub fn classify_computer_use_risk(
+pub fn is_destructive_target_label(label: &str) -> bool {
+    let low = label.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    const DESTRUCTIVE_KEYWORDS: &[&str] = &[
+        "delete",
+        "remove",
+        "trash",
+        "discard",
+        "send",
+        "submit",
+        "post",
+        "publish",
+        "pay",
+        "buy",
+        "purchase",
+        "checkout",
+        "place order",
+        "confirm order",
+        "logout",
+        "log out",
+        "sign out",
+        "uninstall",
+        "format",
+        "erase",
+        "wipe",
+        "reset",
+        "shutdown",
+        "shut down",
+        "reboot",
+        "restart",
+        "power off",
+        "end task",
+        "kill",
+        "terminate",
+        "approve",
+        "grant",
+        "ลบ",
+        "ส่ง",
+        "โพสต์",
+        "จ่าย",
+        "ชำระ",
+        "ซื้อ",
+        "สั่งซื้อ",
+        "ออกจากระบบ",
+        "ปิดเครื่อง",
+        "รีสตาร์ท",
+        "ถอนการติดตั้ง",
+    ];
+    DESTRUCTIVE_KEYWORDS.iter().any(|kw| low.contains(kw))
+}
+
+pub fn classify_computer_use_risk_smart(
     action: &str,
     mods: Option<&str>,
     key: Option<&str>,
     target_class: &str,
+    target_label: Option<&str>,
+    model_destructive: bool,
+    require_click_confirm: bool,
 ) -> (&'static str, bool, String) {
     if is_terminal_window(target_class) && action != "move_cursor" {
         return (
@@ -359,10 +418,36 @@ pub fn classify_computer_use_risk(
             "Confirm typing text into active window".to_string(),
         ),
         "click" | "double_click" | "right_click" | "middle_click" => {
-            ("medium", true, "Confirm mouse click action".to_string())
+            if require_click_confirm {
+                ("medium", true, "Confirm mouse click action".to_string())
+            } else if model_destructive || target_label.is_some_and(is_destructive_target_label) {
+                (
+                    "high",
+                    true,
+                    "Confirm potentially destructive click".to_string(),
+                )
+            } else if target_label.is_none() {
+                (
+                    "medium",
+                    true,
+                    "Confirm unlabeled coordinate click".to_string(),
+                )
+            } else {
+                ("low", false, "Safe UI click".to_string())
+            }
         }
         _ => ("high", true, "Confirm computer-use action".to_string()),
     }
+}
+
+#[allow(dead_code)]
+pub fn classify_computer_use_risk(
+    action: &str,
+    mods: Option<&str>,
+    key: Option<&str>,
+    target_class: &str,
+) -> (&'static str, bool, String) {
+    classify_computer_use_risk_smart(action, mods, key, target_class, None, false, true)
 }
 
 pub fn build_computer_use_hotkey_lua(
@@ -487,7 +572,7 @@ pub fn build_ydotool_click_args(action: &str) -> Result<Vec<String>, String> {
         "click" => Ok(vec![
             "click".to_string(),
             "--next-delay".to_string(),
-            "15".to_string(),
+            "35".to_string(),
             "0xC0".to_string(),
         ]),
         "double_click" => Ok(vec![
@@ -495,19 +580,19 @@ pub fn build_ydotool_click_args(action: &str) -> Result<Vec<String>, String> {
             "--repeat".to_string(),
             "2".to_string(),
             "--next-delay".to_string(),
-            "35".to_string(),
+            "45".to_string(),
             "0xC0".to_string(),
         ]),
         "right_click" => Ok(vec![
             "click".to_string(),
             "--next-delay".to_string(),
-            "15".to_string(),
+            "35".to_string(),
             "0xC1".to_string(),
         ]),
         "middle_click" => Ok(vec![
             "click".to_string(),
             "--next-delay".to_string(),
-            "15".to_string(),
+            "35".to_string(),
             "0xC2".to_string(),
         ]),
         other => Err(format!("Unknown click action '{other}'.")),
@@ -540,7 +625,14 @@ fn run_ydotool(args: &[String]) -> Result<(), String> {
                 .to_string(),
         );
     }
-    let out = Command::new("ydotool")
+    let mut cmd = Command::new("ydotool");
+    super::apply_session_env(&mut cmd);
+    if std::env::var_os("YDOTOOL_SOCKET").is_none_or(|v| v.is_empty()) {
+        if let Some(sock) = ydotoold_socket_path() {
+            cmd.env("YDOTOOL_SOCKET", sock);
+        }
+    }
+    let out = cmd
         .args(args)
         .output()
         .map_err(|e| format!("Failed running ydotool: {e}"))?;
@@ -554,6 +646,95 @@ fn run_ydotool(args: &[String]) -> Result<(), String> {
             stderr
         })
     }
+}
+
+fn find_window_at_point(lx: i64, ly: i64) -> Option<(String, String, String)> {
+    let mons_val = run_hypr_json(&["monitors", "-j"]).ok()?;
+    let active_ws: Vec<i64> = mons_val
+        .as_array()?
+        .iter()
+        .filter(|m| !m.get("disabled").and_then(Value::as_bool).unwrap_or(false))
+        .filter_map(|m| {
+            m.get("activeWorkspace")
+                .and_then(|w| w.get("id"))
+                .and_then(Value::as_i64)
+        })
+        .collect();
+    let clients_val = run_hypr_json(&["clients", "-j"]).ok()?;
+    let mut best: Option<(bool, String, String, String)> = None;
+    for c in clients_val.as_array()? {
+        if c.get("hidden").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
+        let ws_id = c
+            .get("workspace")
+            .and_then(|w| w.get("id"))
+            .and_then(Value::as_i64)?;
+        if !active_ws.contains(&ws_id) {
+            continue;
+        }
+        let at = c.get("at")?.as_array()?;
+        let sz = c.get("size")?.as_array()?;
+        let x = at.first()?.as_i64()?;
+        let y = at.get(1)?.as_i64()?;
+        let w = sz.first()?.as_i64()?;
+        let h = sz.get(1)?.as_i64()?;
+        if lx < x || lx >= x + w || ly < y || ly >= y + h {
+            continue;
+        }
+        let addr = c
+            .get("address")
+            .and_then(Value::as_str)
+            .filter(|a| is_safe_hypr_address(a))?
+            .to_string();
+        let cls = c
+            .get("class")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let title = c
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let floating = c.get("floating").and_then(Value::as_bool).unwrap_or(false);
+        let replace = match &best {
+            None => true,
+            Some((bf, _, _, _)) => floating && !*bf,
+        };
+        if replace {
+            best = Some((floating, addr, cls, title));
+        }
+    }
+    best.map(|(_, addr, cls, title)| (addr, cls, title))
+}
+
+fn focus_window_at_point(lx: i64, ly: i64) -> Option<(String, String)> {
+    let (addr, cls, title) = find_window_at_point(lx, ly)?;
+    let active_addr = run_hypr_json(&["activewindow", "-j"])
+        .ok()
+        .and_then(|w| w.get("address").and_then(Value::as_str).map(str::to_string));
+    if active_addr.as_deref() != Some(addr.as_str()) {
+        let _ = run_hypr_dispatch(&format!("hl.dsp.focus({{ window = \"address:{addr}\" }})"));
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    Some((cls, title))
+}
+
+fn active_window_title_and_monitor() -> (String, Option<String>) {
+    let title = run_hypr_json(&["activewindow", "-j"])
+        .ok()
+        .and_then(|w| w.get("title").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default();
+    let mon = run_hypr_json(&["monitors", "-j"]).ok().and_then(|mv| {
+        mv.as_array().and_then(|arr| {
+            arr.iter()
+                .find(|m| m.get("focused").and_then(Value::as_bool).unwrap_or(false))
+                .or_else(|| arr.first())
+                .and_then(|m| m.get("name").and_then(Value::as_str).map(str::to_string))
+        })
+    });
+    (title, mon)
 }
 
 fn run_type_text(
@@ -782,15 +963,23 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
         .unwrap_or(false);
 
     // Capture context used both for stale-region guard and post-action verification.
-    let capture_ctx = last_capture_context();
+    let mut capture_ctx = last_capture_context();
+    let mut target_class = target_class;
+    let target_desc = call
+        .args
+        .get("target")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let element_id_arg = call
         .args
         .get("element_id")
         .and_then(Value::as_u64)
         .map(|v| v as u32);
     let mut resolved_mark: Option<ScreenMark> = None;
+    let mut grounded_info: Option<GroundedTarget> = None;
 
-    // Resolve optional pointer coordinates against the last see_screen capture region (or Set-of-Mark ID).
+    // Resolve pointer coordinates: (1) semantic vision target -> (2) AT-SPI mark ID -> (3) raw x,y.
     let raw_xy = match (
         call.args.get("x").and_then(Value::as_i64),
         call.args.get("y").and_then(Value::as_i64),
@@ -798,11 +987,89 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
         (Some(rx), Some(ry)) => Some((rx, ry)),
         _ => None,
     };
+    let explicit_target_window = call
+        .args
+        .get("address")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty())
+        || call
+            .args
+            .get("app")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+
     let resolved_xy: Option<(i64, i64, &'static str)> = if matches!(
         action.as_str(),
         "move_cursor" | "click" | "double_click" | "right_click" | "middle_click" | "scroll"
     ) {
-        if let (Some(eid), None) = (element_id_arg, raw_xy) {
+        if let Some(desc) = target_desc {
+            // Focus explicit target window before capturing if requested.
+            let mut win_region = None;
+            if explicit_target_window {
+                if let Some(ref addr) = target_addr {
+                    let _ = run_hypr_dispatch(&format!(
+                        "hl.dsp.focus({{ window = \"address:{addr}\" }})"
+                    ));
+                    std::thread::sleep(Duration::from_millis(60));
+                    win_region = current_region_for_context(&CaptureContext {
+                        region: CaptureRegion {
+                            origin_x: 0,
+                            origin_y: 0,
+                            width: 1,
+                            height: 1,
+                        },
+                        target_kind: "window".to_string(),
+                        monitor_name: None,
+                        window_address: Some(addr.clone()),
+                        marks: Vec::new(),
+                    });
+                }
+            }
+            let (jpeg, reg, mon_name) = match capture_fresh_grounding_image(None, win_region) {
+                Ok(res) => res,
+                Err(e) => return err_outcome(e.clone(), e),
+            };
+            let grounded = match ground_ui_target(&jpeg, reg, desc, &target_class, &target_title) {
+                Ok(g) => g,
+                Err(e) => return err_outcome(e.clone(), e),
+            };
+            if !grounded.found {
+                append_audit_entry(&action, &target_class, false, false, "target-not-found");
+                return LiveToolOutcome {
+                    response: json!({
+                        "ok": false,
+                        "found": false,
+                        "target": desc,
+                        "reason": grounded.reason,
+                        "visionModel": grounded.model,
+                        "error": format!("Could not find '{desc}' on screen: {}", grounded.reason),
+                    }),
+                    post_action: None,
+                    summary: format!("Target not found: {desc}"),
+                    inline_image: None,
+                };
+            }
+            let new_ctx = CaptureContext {
+                region: reg,
+                target_kind: if win_region.is_some() {
+                    "window".to_string()
+                } else {
+                    "screen".to_string()
+                },
+                monitor_name: mon_name,
+                window_address: if win_region.is_some() {
+                    target_addr.clone()
+                } else {
+                    None
+                },
+                marks: Vec::new(),
+            };
+            record_capture_context(new_ctx.clone());
+            capture_ctx = Some(new_ctx);
+            let coords = (grounded.logical_x, grounded.logical_y, "vision");
+            grounded_info = Some(grounded);
+            Some(coords)
+        } else if let (Some(eid), None) = (element_id_arg, raw_xy) {
             let Some(mark) = find_last_mark(eid) else {
                 let msg = format!(
                     "Element #{eid} not found in last capture. Call see_screen(marks=true) first."
@@ -879,11 +1146,26 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
         None
     };
 
+    // Block sensitive windows even when resolved by coordinates/vision onto another window.
+    if let Some((lx, ly, _)) = resolved_xy {
+        if let Some((_, under_cls, under_title)) = find_window_at_point(lx, ly) {
+            if is_blocked_window_target(&under_cls, &under_title) {
+                let msg = format!("Blocked computer-use input on sensitive window '{under_cls}'.");
+                append_audit_entry(&action, &under_cls, false, false, "blocked-sensitive");
+                return err_outcome(msg.clone(), msg);
+            }
+            if !under_cls.is_empty() {
+                target_class = under_cls;
+            }
+        }
+    }
+
     // Pre-validate action arguments before requesting voice confirmation or counting rate limit.
     let approval_cmd_label = match action.as_str() {
         "move_cursor" => {
             let Some((lx, ly, space)) = resolved_xy else {
-                let msg = "Provide integer x and y coordinates for move_cursor.".to_string();
+                let msg =
+                    "Provide target or integer x and y coordinates for move_cursor.".to_string();
                 return err_outcome(msg.clone(), msg);
             };
             if let Err(e) = build_cursor_move_lua(lx, ly) {
@@ -892,7 +1174,18 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
             format!("move_cursor ({lx}, {ly} {space})")
         }
         "click" | "double_click" | "right_click" | "middle_click" => {
-            if let Some(ref m) = resolved_mark {
+            if let Some(ref g) = grounded_info {
+                let (lx, ly, _) = resolved_xy.unwrap_or((0, 0, "vision"));
+                if let Err(e) = build_cursor_move_lua(lx, ly) {
+                    return err_outcome(e.clone(), e);
+                }
+                let shown = if g.label.is_empty() {
+                    target_desc.unwrap_or("target")
+                } else {
+                    g.label.as_str()
+                };
+                format!("{action} \"{shown}\" ({lx}, {ly}) in {target_class}")
+            } else if let Some(ref m) = resolved_mark {
                 let (lx, ly, _) = resolved_xy.unwrap_or((0, 0, "element"));
                 if let Err(e) = build_cursor_move_lua(lx, ly) {
                     return err_outcome(e.clone(), e);
@@ -968,8 +1261,23 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
     };
 
     // Classify risk BEFORE rate limit so asking verbal voice confirmation does not burn a slot.
-    let (risk_level, needs_approval, reason) =
-        classify_computer_use_risk(&action, mods_arg, key_arg, &target_class);
+    let require_click_confirm =
+        crate::chat::pool::load_voice_runtime_config().require_click_confirm;
+    let label_for_risk = grounded_info
+        .as_ref()
+        .map(|g| g.label.as_str())
+        .filter(|s| !s.is_empty())
+        .or(target_desc);
+    let model_destructive = grounded_info.as_ref().is_some_and(|g| g.destructive);
+    let (risk_level, needs_approval, reason) = classify_computer_use_risk_smart(
+        &action,
+        mods_arg,
+        key_arg,
+        &target_class,
+        label_for_risk,
+        model_destructive,
+        require_click_confirm,
+    );
     let approved = !needs_approval || confirmed;
     if needs_approval && !confirmed {
         append_audit_entry(
@@ -1003,22 +1311,28 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
     if matches!(
         action.as_str(),
         "click" | "double_click" | "right_click" | "middle_click" | "scroll" | "type_text"
-    ) && (call
-        .args
-        .get("address")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty())
-        || call
-            .args
-            .get("app")
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.trim().is_empty()))
+    ) && explicit_target_window
     {
         if let Some(ref addr) = target_addr {
             let _ = run_hypr_dispatch(&format!("hl.dsp.focus({{ window = \"address:{addr}\" }})"));
             std::thread::sleep(Duration::from_millis(25));
         }
     }
+
+    // Track lightweight visual/title state around clicks to report honestly if a click missed.
+    let is_click_action = matches!(action.as_str(), "click" | "double_click" | "right_click");
+    let (before_title, active_mon_name) = if is_click_action {
+        active_window_title_and_monitor()
+    } else {
+        (String::new(), None)
+    };
+    let before_ppm = if is_click_action {
+        active_mon_name
+            .as_deref()
+            .and_then(|m| run_grim_ppm(&GrimTarget::Output(m.to_string()), "0.1").ok())
+    } else {
+        None
+    };
 
     let exec_res: Result<(Value, String), String> = match action.as_str() {
         "move_cursor" => {
@@ -1033,6 +1347,9 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
                 })
         }
         "click" | "double_click" | "right_click" | "middle_click" => {
+            if let Some((lx, ly, _)) = resolved_xy {
+                focus_window_at_point(lx, ly);
+            }
             let maybe_move = if let Some((lx, ly, _)) = resolved_xy {
                 move_cursor_and_settle(lx, ly, true)
             } else {
@@ -1077,6 +1394,22 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
                 .clamp(-30, 30);
             let maybe_move = if let Some((lx, ly, _)) = resolved_xy {
                 move_cursor_and_settle(lx, ly, false)
+            } else if let Some((sx, sy)) =
+                run_hypr_json(&["activewindow", "-j"]).ok().and_then(|w| {
+                    let at = w.get("at")?.as_array()?;
+                    let sz = w.get("size")?.as_array()?;
+                    let x = at.first()?.as_i64()?;
+                    let y = at.get(1)?.as_i64()?;
+                    let ww = sz.first()?.as_i64()?;
+                    let wh = sz.get(1)?.as_i64()?;
+                    if ww <= 0 || wh <= 0 {
+                        return None;
+                    }
+                    // Default to center-right (60% X, 50% Y) so scrolling hits main content, not left sidebars.
+                    Some((x + (ww * 60) / 100, y + wh / 2))
+                })
+            {
+                move_cursor_and_settle(sx, sy, false)
             } else {
                 Ok(())
             };
@@ -1123,6 +1456,14 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
                 approval_cmd_label
             };
             let mut inline_image = None;
+            if let Some(ref g) = grounded_info {
+                if let Some(obj) = resp.as_object_mut() {
+                    obj.insert("clickedLabel".to_string(), json!(g.label));
+                    obj.insert("clickedAt".to_string(), json!([g.logical_x, g.logical_y]));
+                    obj.insert("zoomed".to_string(), json!(g.zoomed));
+                    obj.insert("visionModel".to_string(), json!(g.model));
+                }
+            }
             if let Some(ref m) = resolved_mark {
                 if let Some(obj) = resp.as_object_mut() {
                     obj.insert("elementId".to_string(), json!(m.id));
@@ -1130,8 +1471,41 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
                     obj.insert("elementRole".to_string(), json!(m.role));
                 }
             }
+            if is_click_action {
+                let wait_ms = if verify { settle_ms.max(120) } else { 350 };
+                if wait_ms > 0 {
+                    std::thread::sleep(Duration::from_millis(wait_ms));
+                }
+                let (after_title, _) = active_window_title_and_monitor();
+                let title_changed = !before_title.is_empty() && before_title != after_title;
+                let after_ppm = active_mon_name
+                    .as_deref()
+                    .and_then(|m| run_grim_ppm(&GrimTarget::Output(m.to_string()), "0.1").ok());
+                let visual_diff_pct = match (before_ppm.as_deref(), after_ppm.as_deref()) {
+                    (Some(b), Some(a)) => {
+                        compute_ppm_diff_pct(b, a).map(|d| (d * 100.0).round() / 100.0)
+                    }
+                    _ => None,
+                };
+                let screen_changed = title_changed || visual_diff_pct.is_some_and(|d| d >= 0.35);
+                if let Some(obj) = resp.as_object_mut() {
+                    obj.insert("screenChanged".to_string(), json!(screen_changed));
+                    obj.insert("titleChanged".to_string(), json!(title_changed));
+                    obj.insert("visualDiffPct".to_string(), json!(visual_diff_pct));
+                    obj.insert("afterTitle".to_string(), json!(after_title));
+                    if !screen_changed {
+                        obj.insert(
+                            "warning".to_string(),
+                            json!("Screen did not change after clicking. The click may have missed or hit a non-clickable area. Do NOT claim success — tell the user honestly or retry with a clearer target."),
+                        );
+                    }
+                }
+                if !screen_changed {
+                    summary = format!("{summary} (no screen change)");
+                }
+            }
             if verify {
-                if settle_ms > 0 {
+                if !is_click_action && settle_ms > 0 {
                     std::thread::sleep(Duration::from_millis(settle_ms));
                 }
                 let clicked_marker = if matches!(

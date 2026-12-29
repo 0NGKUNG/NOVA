@@ -140,6 +140,56 @@ pub fn gemini_pool_candidates() -> Result<Vec<(String, String)>, String> {
     gemini_pool_candidates_from(&entries, &map, now)
 }
 
+fn gemini_pool_ready_candidates_from(
+    entries: &[GeminiKeyEntry],
+    cooldowns: &HashMap<String, KeyCooldownState>,
+    now: Instant,
+) -> Result<Vec<(String, String)>, String> {
+    let mut ready = Vec::new();
+    let mut cooled = Vec::new();
+    for entry in entries {
+        if !entry.enabled {
+            continue;
+        }
+        let key = entry.key.trim();
+        if key.is_empty() {
+            continue;
+        }
+        let label = format!("{}:{}", normalize_tier(&entry.tier), entry.label);
+        let in_cooldown = cooldowns
+            .get(&entry.id)
+            .and_then(|s| s.cooldown_until)
+            .is_some_and(|until| until > now);
+        if in_cooldown {
+            cooled.push((label, key.to_string()));
+        } else {
+            ready.push((label, key.to_string()));
+        }
+    }
+    if !ready.is_empty() {
+        return Ok(ready);
+    }
+    if !cooled.is_empty() {
+        return Ok(cooled);
+    }
+    Err(
+        "No enabled Gemini API key configured. Add a key in NOVA Settings → API & Providers."
+            .to_string(),
+    )
+}
+
+/// Returns only non-cooled enabled Gemini keys when at least one is ready (falling back to cooled
+/// keys only if every enabled key is currently in cooldown).
+pub fn gemini_pool_ready_candidates() -> Result<Vec<(String, String)>, String> {
+    let entries = load_gemini_pool();
+    let now = Instant::now();
+    let map = cooldown_store()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    gemini_pool_ready_candidates_from(&entries, &map, now)
+}
+
 pub fn mark_gemini_key_quota_hit(api_key: &str, err: &str) {
     let trimmed = api_key.trim();
     if trimmed.is_empty() {
@@ -154,6 +204,41 @@ pub fn mark_gemini_key_quota_hit(api_key: &str, err: &str) {
         let st = g.entry(entry.id.clone()).or_default();
         st.cooldown_until = Some(Instant::now() + Duration::from_secs(GEMINI_COOLDOWN_SECS));
         st.last_error = Some(short_err);
+    }
+}
+
+pub fn mark_gemini_key_error(api_key: &str, err: &str) {
+    let trimmed = api_key.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let entries = load_gemini_pool();
+    let Some(entry) = entries.iter().find(|e| e.key.trim() == trimmed) else {
+        return;
+    };
+    let short_err: String = err.trim().chars().take(160).collect();
+    if let Ok(mut g) = cooldown_store().lock() {
+        let st = g.entry(entry.id.clone()).or_default();
+        st.cooldown_until = None;
+        st.last_error = Some(short_err);
+    }
+}
+
+pub fn clear_gemini_key_state(api_key: &str) {
+    let trimmed = api_key.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let entries = load_gemini_pool();
+    let Some(entry) = entries.iter().find(|e| e.key.trim() == trimmed) else {
+        return;
+    };
+    let epoch_ms = chrono::Utc::now().timestamp_millis();
+    if let Ok(mut g) = cooldown_store().lock() {
+        let st = g.entry(entry.id.clone()).or_default();
+        st.cooldown_until = None;
+        st.last_error = None;
+        st.last_used_epoch_ms = Some(epoch_ms);
     }
 }
 
@@ -203,6 +288,16 @@ pub fn get_gemini_pool_status_json() -> Value {
                 .filter(|u| *u > now)
                 .map(|u| u.duration_since(now).as_secs())
                 .unwrap_or(0);
+            let last_err = st.and_then(|s| s.last_error.clone());
+            let quota_status = if !e.enabled {
+                "disabled"
+            } else if rem_sec > 0 {
+                "cooldown"
+            } else if last_err.is_some() {
+                "error"
+            } else {
+                "ready"
+            };
             json!({
                 "id": e.id,
                 "label": e.label,
@@ -210,7 +305,8 @@ pub fn get_gemini_pool_status_json() -> Value {
                 "enabled": e.enabled,
                 "masked": mask_api_key(&e.key),
                 "cooldownRemainingSec": rem_sec,
-                "lastError": st.and_then(|s| s.last_error.clone()),
+                "quotaStatus": quota_status,
+                "lastError": last_err,
                 "lastUsedMs": st.and_then(|s| s.last_used_epoch_ms),
             })
         })
@@ -308,14 +404,24 @@ pub async fn test_gemini_pool_key(id: &str) -> Result<Value, String> {
     let Some(entry) = entries.iter().find(|e| e.id == id) else {
         return Err(format!("Gemini key '{id}' not found."));
     };
+    const PROBE_MODEL: &str = "gemini-3.5-flash-lite";
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(12))
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))?;
     let started = Instant::now();
+    let body = json!({
+        "model": PROBE_MODEL,
+        "store": false,
+        "input": "ping",
+        "generation_config": {
+            "max_output_tokens": 1
+        }
+    });
     let resp = client
-        .get("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1")
+        .post("https://generativelanguage.googleapis.com/v1beta/interactions")
         .header("x-goog-api-key", entry.key.trim())
+        .json(&body)
         .send()
         .await;
     let latency_ms = started.elapsed().as_millis() as u64;
@@ -323,35 +429,51 @@ pub async fn test_gemini_pool_key(id: &str) -> Result<Value, String> {
         Ok(r) => {
             let status = r.status().as_u16();
             if r.status().is_success() {
-                mark_gemini_key_used(&entry.key);
+                clear_gemini_key_state(&entry.key);
                 Ok(json!({
                     "ok": true,
                     "id": id,
                     "status": status,
                     "latencyMs": latency_ms,
+                    "quotaStatus": "ready",
+                    "model": PROBE_MODEL,
                 }))
             } else {
-                let body = r.text().await.unwrap_or_default();
-                let msg = super::sse::extract_api_error_message("Gemini", status, &body);
-                if status == 429 {
+                let err_body = r.text().await.unwrap_or_default();
+                let msg = super::sse::extract_api_error_message("Gemini", status, &err_body);
+                let low = msg.to_ascii_lowercase();
+                let is_quota_or_cap = status == 429
+                    || crate::chat::voice::gemini_audio::is_gemini_quota_error(&msg)
+                    || ["spending", "billing", "cap", "exhausted", "limit"]
+                        .iter()
+                        .any(|kw| low.contains(kw));
+                if is_quota_or_cap {
                     mark_gemini_key_quota_hit(&entry.key, &msg);
+                } else {
+                    mark_gemini_key_error(&entry.key, &msg);
                 }
                 Ok(json!({
                     "ok": false,
                     "id": id,
                     "status": status,
                     "latencyMs": latency_ms,
+                    "quotaStatus": if is_quota_or_cap { "cooldown" } else { "error" },
                     "error": msg,
                 }))
             }
         }
-        Err(e) => Ok(json!({
-            "ok": false,
-            "id": id,
-            "status": 0,
-            "latencyMs": latency_ms,
-            "error": format!("Request failed: {e}"),
-        })),
+        Err(e) => {
+            let msg = format!("Request failed: {e}");
+            mark_gemini_key_error(&entry.key, &msg);
+            Ok(json!({
+                "ok": false,
+                "id": id,
+                "status": 0,
+                "latencyMs": latency_ms,
+                "quotaStatus": "error",
+                "error": msg,
+            }))
+        }
     }
 }
 
@@ -366,17 +488,19 @@ pub struct VoiceRuntimeConfig {
     pub wake_word_cooldown_sec: f64,
     pub wake_word_model: String,
     pub prefer_atspi_marks: bool,
+    pub require_click_confirm: bool,
 }
 
 impl Default for VoiceRuntimeConfig {
     fn default() -> Self {
         Self {
-            barge_in_rms: 0.048,
-            barge_in_frames: 4,
+            barge_in_rms: 0.056,
+            barge_in_frames: 5,
             wake_word_threshold: 0.40,
             wake_word_cooldown_sec: 2.5,
             wake_word_model: String::new(),
             prefer_atspi_marks: false,
+            require_click_confirm: false,
         }
     }
 }
@@ -490,6 +614,20 @@ mod tests {
         // All disabled -> error
         let none_enabled = vec![entries[1].clone()];
         assert!(gemini_pool_candidates_from(&none_enabled, &empty, now).is_err());
+
+        // Ready-only helper skips cooled keys when at least one ready key exists
+        let ready_only = gemini_pool_ready_candidates_from(&entries, &cd, now).unwrap();
+        let ready_keys: Vec<&str> = ready_only.iter().map(|(_, k)| k.as_str()).collect();
+        assert_eq!(
+            ready_keys,
+            vec!["AIza-second-key-0003", "AIza-paid-key-0004"]
+        );
+
+        // When every enabled key is cooled, ready-only helper falls back to cooled keys
+        let only_k1 = vec![entries[0].clone()];
+        let fallback = gemini_pool_ready_candidates_from(&only_k1, &cd, now).unwrap();
+        assert_eq!(fallback.len(), 1);
+        assert_eq!(fallback[0].1, "AIza-first-key-0001");
     }
 
     #[test]
@@ -501,6 +639,7 @@ mod tests {
             wake_word_cooldown_sec: 50.0,
             wake_word_model: "  /tmp/hey_nova.onnx  ".into(),
             prefer_atspi_marks: true,
+            require_click_confirm: true,
         }
         .clamped();
         assert_eq!(cfg.barge_in_rms, 0.120);
@@ -509,5 +648,6 @@ mod tests {
         assert_eq!(cfg.wake_word_cooldown_sec, 10.0);
         assert_eq!(cfg.wake_word_model, "/tmp/hey_nova.onnx");
         assert!(cfg.prefer_atspi_marks);
+        assert!(cfg.require_click_confirm);
     }
 }

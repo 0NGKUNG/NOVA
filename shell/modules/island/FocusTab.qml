@@ -2,13 +2,19 @@ import QtQuick
 import QtQuick.Layouts
 import "../../config"
 import "../../services"
+import "../../utils/CalendarLogic.js" as CalLogic
 
 // Focus Pomodoro Timer & Quick Today Schedule / Tasks (backed by FocusService & CalendarService)
 Item {
     id: root
 
     readonly property int preferredWidth: 620
-    readonly property int taskCount: CalendarService.calendarItems ? CalendarService.calendarItems.length : 0
+    readonly property var todayTasks: {
+        const today = CalendarService.todayDateString();
+        const occ = CalLogic.occurrencesForDate(CalendarService.calendarItems, today, today);
+        return occ.schedule.concat(occ.todos);
+    }
+    readonly property int taskCount: root.todayTasks.length
     readonly property int tasksAreaHeight: taskCount === 0 ? 34 : Math.min(248, taskCount * 43 - 5)
     readonly property int preferredHeight: 8 + 76 + 8 + 36 + 8 + tasksAreaHeight + 12
 
@@ -343,13 +349,12 @@ Item {
             spacing: 5
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            model: CalendarService.calendarItems
+            model: root.todayTasks
 
             delegate: Rectangle {
                 id: taskRow
                 required property var modelData
-                readonly property string todayStr: CalendarService.todayDateString()
-                readonly property bool isDone: !!(modelData.doneDates && modelData.doneDates[todayStr])
+                readonly property bool isDone: !!modelData.done
 
                 width: tasksList.width
                 height: 38
@@ -361,7 +366,7 @@ Item {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: CalendarService.toggleCalendarDone(taskRow.modelData.id)
+                    onClicked: CalendarService.toggleCalendarDoneKey(taskRow.modelData.item.id, taskRow.modelData.doneKey)
                 }
 
                 RowLayout {
@@ -410,7 +415,7 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         Layout.alignment: Qt.AlignVCenter
-                        text: taskRow.modelData.title || ""
+                        text: (taskRow.modelData.item && taskRow.modelData.item.title) ? taskRow.modelData.item.title : ""
                         color: taskRow.isDone ? Theme.textMuted : Theme.textPrimary
                         font.family: Theme.fontUI
                         font.pixelSize: 12
@@ -419,6 +424,7 @@ Item {
                     }
 
                     Rectangle {
+                        visible: !taskRow.modelData.isRep
                         Layout.alignment: Qt.AlignVCenter
                         implicitWidth: 22
                         implicitHeight: 22
@@ -438,7 +444,7 @@ Item {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: CalendarService.deleteCalendarItem(taskRow.modelData.id)
+                            onClicked: CalendarService.deleteCalendarItem(taskRow.modelData.item.id)
                         }
                     }
                 }
@@ -447,8 +453,8 @@ Item {
 
         Text {
             anchors.centerIn: parent
-            visible: CalendarService.calendarItems.length === 0
-            text: "No tasks or schedule items yet"
+            visible: root.todayTasks.length === 0
+            text: "No tasks or classes for today"
             color: Theme.textMuted
             font.family: Theme.fontUI
             font.pixelSize: 12

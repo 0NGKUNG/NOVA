@@ -749,6 +749,18 @@ fn exec_hypr_window(args: &Value) -> LiveToolOutcome {
                     Err(e) => return err_outcome(e.clone(), e),
                 }
             } else {
+                let has_active = run_hypr_json(&["activewindow", "-j"])
+                    .ok()
+                    .and_then(|v| {
+                        v.get("address")
+                            .and_then(Value::as_str)
+                            .map(|s| !s.trim().is_empty())
+                    })
+                    .unwrap_or(false);
+                if !has_active {
+                    let e = "No focused window on the current workspace to move. Pass app='<name>' (e.g. app='chromium') to move a window from another workspace.".to_string();
+                    return err_outcome(e.clone(), e);
+                }
                 None
             };
             let addr_opt = target.as_ref().map(|(a, _)| a.as_str());

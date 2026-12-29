@@ -719,7 +719,11 @@ fn compact_window_meta(win: &Value) -> Value {
     })
 }
 
-fn run_grim_jpeg(target: &GrimTarget, scale: &str, quality: &str) -> Result<Vec<u8>, String> {
+pub(super) fn run_grim_jpeg(
+    target: &GrimTarget,
+    scale: &str,
+    quality: &str,
+) -> Result<Vec<u8>, String> {
     let args = build_grim_args(target, scale, quality);
     let mut cmd = Command::new("grim");
     super::apply_session_env(&mut cmd);
@@ -739,6 +743,78 @@ fn run_grim_jpeg(target: &GrimTarget, scale: &str, quality: &str) -> Result<Vec<
         return Err("grim returned an empty image.".to_string());
     }
     Ok(out.stdout)
+}
+
+pub(super) fn run_grim_ppm(target: &GrimTarget, scale: &str) -> Result<Vec<u8>, String> {
+    let mut args = vec![
+        "-t".to_string(),
+        "ppm".to_string(),
+        "-s".to_string(),
+        scale.to_string(),
+    ];
+    match target {
+        GrimTarget::Output(name) => {
+            args.push("-o".to_string());
+            args.push(name.clone());
+        }
+        GrimTarget::Geometry(geom) => {
+            args.push("-g".to_string());
+            args.push(geom.clone());
+        }
+        GrimTarget::All => {}
+    }
+    args.push("-".to_string());
+    let mut cmd = Command::new("grim");
+    super::apply_session_env(&mut cmd);
+    let out = cmd
+        .args(&args)
+        .output()
+        .map_err(|e| format!("Failed running grim (ppm): {e}"))?;
+    if !out.status.success() || out.stdout.is_empty() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "grim ppm capture returned empty output.".to_string()
+        } else {
+            format!("grim ppm failed: {stderr}")
+        });
+    }
+    Ok(out.stdout)
+}
+
+pub(super) fn capture_fresh_grounding_image(
+    monitor_name: Option<&str>,
+    target_window_region: Option<CaptureRegion>,
+) -> Result<(Vec<u8>, CaptureRegion, Option<String>), String> {
+    if let Some(reg) = target_window_region {
+        let geom = build_grim_geometry(reg.origin_x, reg.origin_y, reg.width, reg.height)?;
+        let jpeg = run_grim_jpeg(&GrimTarget::Geometry(geom), "0.75", "75")?;
+        return Ok((jpeg, reg, monitor_name.map(str::to_string)));
+    }
+    let monitors_val = run_hypr_json(&["monitors", "-j"])?;
+    let monitors = monitors_val.as_array().cloned().unwrap_or_default();
+    let mon_obj = if let Some(m) = monitor_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && is_safe_monitor_name(s))
+    {
+        monitors
+            .iter()
+            .find(|obj| obj.get("name").and_then(Value::as_str) == Some(m))
+    } else {
+        monitors
+            .iter()
+            .find(|m| m.get("focused").and_then(Value::as_bool).unwrap_or(false))
+            .or_else(|| monitors.first())
+    };
+    let mon_name = mon_obj
+        .and_then(|m| m.get("name"))
+        .and_then(Value::as_str)
+        .filter(|n| is_safe_monitor_name(n))
+        .ok_or_else(|| "Could not determine active monitor for vision grounding.".to_string())?;
+    let reg = mon_obj.and_then(monitor_logical_region).ok_or_else(|| {
+        "Could not determine monitor dimensions for vision grounding.".to_string()
+    })?;
+    let jpeg = run_grim_jpeg(&GrimTarget::Output(mon_name.to_string()), "0.75", "75")?;
+    Ok((jpeg, reg, Some(mon_name.to_string())))
 }
 
 fn find_visible_window_for_capture(
@@ -1186,6 +1262,18 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
             }
         };
 
+    let question = call
+        .args
+        .get("question")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let analyze_requested = call
+        .args
+        .get("analyze")
+        .and_then(Value::as_bool)
+        .unwrap_or(target_kind != "zoom");
+
     let mut jpeg = match run_grim_jpeg(&grim_target, scale, quality) {
         Ok(b) => b,
         Err(e) => {
@@ -1210,6 +1298,27 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
             downscaled = true;
         }
     }
+
+    // Run dedicated vision analysis on clean (pre-grid) JPEG bytes so overlays never obscure text.
+    let vision_analysis = if analyze_requested {
+        let app_cls = active_meta
+            .get("class")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let app_title = active_meta
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        match super::vision_grounder::analyze_screen(&jpeg, question, app_cls, app_title) {
+            Ok(a) => Some(a),
+            Err(e) => {
+                eprintln!("[nova-live] see_screen vision analysis skipped: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
 
     let mut marks_vec: Vec<ScreenMark> = Vec::new();
     let mut marks_applied = false;
@@ -1302,7 +1411,12 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
     let base64_data = base64::engine::general_purpose::STANDARD.encode(&jpeg);
     let kb = bytes.div_ceil(1024);
     let summary = format!(
-        "Captured {label}{}{} ({kb} KB)",
+        "Captured {label}{}{}{} ({kb} KB)",
+        if vision_analysis.is_some() {
+            " + vision"
+        } else {
+            ""
+        },
         if marks_applied {
             format!(" + {marks_count} marks")
         } else {
@@ -1327,7 +1441,9 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
         "bytes": bytes,
         "downscaled": downscaled,
         "mimeType": "image/jpeg",
-        "note": if marks_applied {
+        "note": if vision_analysis.is_some() {
+            "Structured vision analysis attached in 'analysis' (trust analysis.items order left-to-right, top-to-bottom). To click an item, prefer computer_use(action='click', target='<description>')."
+        } else if marks_applied {
             "Numbered Set-of-Mark tags attached. Prefer computer_use(action='click', element_id=N) for exact pixel clicks."
         } else if target_kind == "zoom" {
             "Zoomed capture attached. Pass normalized x,y in 0..1000 relative to THIS zoomed image directly to computer_use."
@@ -1336,6 +1452,9 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
         }
     });
     if let Some(obj) = resp.as_object_mut() {
+        if let Some(ref a) = vision_analysis {
+            obj.insert("analysis".to_string(), a.to_json());
+        }
         if marks_applied {
             obj.insert("elements".to_string(), json!(elements_json));
         }

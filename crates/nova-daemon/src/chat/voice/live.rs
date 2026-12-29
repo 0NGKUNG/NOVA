@@ -1,6 +1,5 @@
 use super::audio_io::{
-    resolve_clean_mic_target, resolve_echo_cancel_sink, spawn_live_pcm_player,
-    spawn_live_pcm_recorder, write_markdown_note,
+    resolve_clean_mic_target, spawn_live_pcm_player, spawn_live_pcm_recorder, write_markdown_note,
 };
 use super::gemini_audio::{
     build_live_setup_object, gemini_api_key_candidates, is_gemini_quota_error,
@@ -33,6 +32,7 @@ pub struct LiveSessionHandle {
     pub mode_id: String,
     pub mode_kind: VoiceModeKind,
     pub tx: mpsc::Sender<LiveControlMsg>,
+    pub abort_handle: tokio::task::AbortHandle,
 }
 
 #[derive(Debug, PartialEq)]
@@ -504,7 +504,7 @@ fn emit_live_event(core: &AppCore, payload: Value) {
 }
 
 type LiveFinishCallback = Box<
-    dyn FnOnce(Option<String>, Option<String>, Option<String>, Option<LivePostAction>)
+    dyn FnOnce(String, Option<String>, Option<String>, Option<String>, Option<LivePostAction>)
         + Send
         + 'static,
 >;
@@ -526,16 +526,12 @@ pub fn spawn_live_session(
         voice.as_deref(),
     )?;
     let session_id = format!("live-{}", uuid::Uuid::new_v4().simple());
+    let handle_session_id = session_id.clone();
+    let handle_mode_id = mode.id.clone();
+    let handle_mode_kind = mode.kind;
     let (tx, mut rx) = mpsc::channel::<LiveControlMsg>(32);
 
-    let handle = LiveSessionHandle {
-        session_id: session_id.clone(),
-        mode_id: mode.id.clone(),
-        mode_kind: mode.kind,
-        tx,
-    };
-
-    tokio::spawn(async move {
+    let join = tokio::spawn(async move {
         let mut transcript_log = Vec::<String>::new();
         let mut cur_user_buf = String::new();
         let mut cur_model_buf = String::new();
@@ -551,7 +547,7 @@ pub fn spawn_live_session(
         const SILENCE_PREROLL_CHUNKS: usize = 3; // 300 ms pre-roll so word starts aren't clipped
         const STARTUP_MAX_CHUNKS: usize = 50; // max 5 s buffered during WS handshake
         const BARGE_PREROLL_MAX_FRAMES: usize = 10; // ~200 ms pre-roll so first syllable isn't clipped
-        const POST_START_GUARD_MS: u64 = 260;
+        const POST_START_GUARD_MS: u64 = 380;
         const USER_VIS_BYTES: usize = 1056; // 33 ms at 16 kHz s16 mono
         const NOVA_VIS_BYTES: usize = 1584; // 33 ms at 24 kHz s16 mono
 
@@ -560,7 +556,7 @@ pub fn spawn_live_session(
         let mut recorder = match spawn_live_pcm_recorder() {
             Ok(c) => c,
             Err(e) => {
-                on_finish(None, None, Some(e), None);
+                on_finish(session_id, None, None, Some(e), None);
                 return;
             }
         };
@@ -570,7 +566,7 @@ pub fn spawn_live_session(
             Ok(c) => Some(c),
             Err(e) => {
                 let _ = recorder.kill().await;
-                on_finish(None, None, Some(e), None);
+                on_finish(session_id, None, None, Some(e), None);
                 return;
             }
         };
@@ -615,7 +611,7 @@ pub fn spawn_live_session(
                                     "error": msg,
                                 }),
                             );
-                            on_finish(None, None, Some(msg), None);
+                            on_finish(session_id, None, None, Some(msg), None);
                             return;
                         }
                     }
@@ -628,7 +624,7 @@ pub fn spawn_live_session(
                         if let Some(mut p) = player.take() {
                             let _ = p.kill().await;
                         }
-                        on_finish(None, None, None, None);
+                        on_finish(session_id, None, None, None, None);
                         return;
                     }
                 }
@@ -693,10 +689,13 @@ pub fn spawn_live_session(
                 }
             }
         };
+        // Full-duplex barge-in enabled whenever PipeWire WebRTC AEC (`nova_voice_clean`) is active
+        // (works in both `monitor.mode = true` and legacy virtual-sink `nova_voice_echo_ref` setups).
+        let echo_cancel_active = resolve_clean_mic_target().as_deref() == Some("nova_voice_clean");
         let connect_ms = started_at.elapsed().as_millis();
         let buffered_count = startup_chunks.len();
         eprintln!(
-            "[nova-live] session started mode={} tier={key_tier} connect_ms={connect_ms} buffered_chunks={buffered_count}",
+            "[nova-live] session started mode={} tier={key_tier} connect_ms={connect_ms} buffered_chunks={buffered_count} echo_cancel={echo_cancel_active}",
             mode.id
         );
 
@@ -718,9 +717,7 @@ pub fn spawn_live_session(
         let mut pending_post_action: Option<LivePostAction> = None;
         let mut post_action_deadline: Option<std::time::Instant> = None;
         let mut post_action_turn_done = false;
-        // Full-duplex voice barge-in enabled only when PipeWire WebRTC AEC is actively wired.
-        let echo_cancel_active = resolve_clean_mic_target().as_deref() == Some("nova_voice_clean")
-            && resolve_echo_cancel_sink().is_some();
+        // Full-duplex voice barge-in enabled whenever `nova_voice_clean` is active (already computed above).
         let mut barge_preroll = VecDeque::<Vec<u8>>::new();
         let mut barge_loud_frames: u8 = 0;
         let mut barge_cooldown_until = std::time::Instant::now();
@@ -800,8 +797,31 @@ pub fn spawn_live_session(
             }
         };
 
+        let (tool_done_tx, mut tool_done_rx) =
+            mpsc::unbounded_channel::<(Vec<Value>, Option<LivePostAction>)>();
+        let mut in_flight_tools: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+
         loop {
             tokio::select! {
+                Some((function_responses, batch_post_action)) = tool_done_rx.recv() => {
+                    if let Some(pa) = batch_post_action {
+                        pending_post_action = Some(pa);
+                        post_action_turn_done = false;
+                        post_action_deadline = Some(
+                            std::time::Instant::now() + Duration::from_millis(4500),
+                        );
+                    }
+                    let resp_msg = json!({
+                        "toolResponse": {
+                            "functionResponses": function_responses
+                        }
+                    })
+                    .to_string();
+                    if let Err(e) = ws_write.send(Message::Text(resp_msg)).await {
+                        end_error = Some(format!("Failed sending toolResponse: {e}"));
+                        break;
+                    }
+                }
                 ctrl = rx.recv() => {
                     match ctrl {
                         Some(LiveControlMsg::SendText(text)) => {
@@ -1249,89 +1269,84 @@ pub fn spawn_live_session(
                                     }));
                                 }
                                 ParsedLiveEvent::ToolCall(calls) => {
-                                    let mut function_responses = Vec::new();
-                                    for call in calls {
-                                        let core_cl = core.clone();
-                                        let call_cl = call.clone();
-                                        let outcome = tokio::task::spawn_blocking(move || {
-                                            execute_live_tool(&core_cl, &call_cl)
-                                        })
-                                        .await
-                                        .unwrap_or_else(|e| {
-                                            super::live_tools::LiveToolOutcome {
-                                                response: json!({ "ok": false, "error": format!("Tool task panicked: {e}") }),
-                                                post_action: None,
-                                                summary: format!("Tool execution failed: {e}"),
-                                                inline_image: None,
-                                            }
-                                        });
-                                        let ok = outcome
-                                            .response
-                                            .get("ok")
-                                            .and_then(Value::as_bool)
-                                            .unwrap_or(false);
-                                        eprintln!(
-                                            "[nova-live] tool name={} ok={} summary={}",
-                                            call.name, ok, outcome.summary
-                                        );
-                                        emit_live_event(&core, json!({
-                                            "type": "voice_live",
-                                            "event": "tool_call",
-                                            "sessionId": session_id,
-                                            "name": call.name,
-                                            "summary": outcome.summary,
-                                        }));
-                                        if let Some(pa) = outcome.post_action {
-                                            pending_post_action = Some(pa);
-                                            post_action_turn_done = false;
-                                            post_action_deadline = Some(
-                                                std::time::Instant::now() + Duration::from_millis(4500),
+                                    in_flight_tools.retain(|h| !h.is_finished());
+                                    let tx_done = tool_done_tx.clone();
+                                    let core_batch = core.clone();
+                                    let sid_batch = session_id.clone();
+                                    let tool_jh = tokio::spawn(async move {
+                                        let mut function_responses = Vec::new();
+                                        let mut batch_post_action = None;
+                                        for call in calls {
+                                            let core_cl = core_batch.clone();
+                                            let call_cl = call.clone();
+                                            let outcome = tokio::task::spawn_blocking(move || {
+                                                execute_live_tool(&core_cl, &call_cl)
+                                            })
+                                            .await
+                                            .unwrap_or_else(|e| {
+                                                super::live_tools::LiveToolOutcome {
+                                                    response: json!({ "ok": false, "error": format!("Tool task panicked: {e}") }),
+                                                    post_action: None,
+                                                    summary: format!("Tool execution failed: {e}"),
+                                                    inline_image: None,
+                                                }
+                                            });
+                                            let ok = outcome
+                                                .response
+                                                .get("ok")
+                                                .and_then(Value::as_bool)
+                                                .unwrap_or(false);
+                                            eprintln!(
+                                                "[nova-live] tool name={} ok={} summary={}",
+                                                call.name, ok, outcome.summary
                                             );
-                                        }
-                                        let mut fr = if let Some(img) = outcome.inline_image {
-                                            let mut resp_obj = outcome.response;
-                                            if let Some(map) = resp_obj.as_object_mut() {
-                                                map.insert(
-                                                    "image".to_string(),
-                                                    json!({ "$ref": "screen.jpg" }),
-                                                );
-                                            }
-                                            json!({
-                                                "id": call.id,
+                                            emit_live_event(&core_batch, json!({
+                                                "type": "voice_live",
+                                                "event": "tool_call",
+                                                "sessionId": sid_batch,
                                                 "name": call.name,
-                                                "response": resp_obj,
-                                                "parts": [{
-                                                    "inlineData": {
-                                                        "mimeType": img.mime_type,
-                                                        "data": img.base64_data,
-                                                        "displayName": "screen.jpg",
-                                                    }
-                                                }],
-                                            })
-                                        } else {
-                                            json!({
-                                                "id": call.id,
-                                                "name": call.name,
-                                                "response": outcome.response,
-                                            })
-                                        };
-                                        if fr.get("id").and_then(Value::as_str).unwrap_or("").is_empty() {
-                                            if let Some(map) = fr.as_object_mut() {
-                                                map.remove("id");
+                                                "summary": outcome.summary,
+                                            }));
+                                            if let Some(pa) = outcome.post_action {
+                                                batch_post_action = Some(pa);
                                             }
+                                            let mut fr = if let Some(img) = outcome.inline_image {
+                                                let mut resp_obj = outcome.response;
+                                                if let Some(map) = resp_obj.as_object_mut() {
+                                                    map.insert(
+                                                        "image".to_string(),
+                                                        json!({ "$ref": "screen.jpg" }),
+                                                    );
+                                                }
+                                                json!({
+                                                    "id": call.id,
+                                                    "name": call.name,
+                                                    "response": resp_obj,
+                                                    "parts": [{
+                                                        "inlineData": {
+                                                            "mimeType": img.mime_type,
+                                                            "data": img.base64_data,
+                                                            "displayName": "screen.jpg",
+                                                        }
+                                                    }],
+                                                })
+                                            } else {
+                                                json!({
+                                                    "id": call.id,
+                                                    "name": call.name,
+                                                    "response": outcome.response,
+                                                })
+                                            };
+                                            if fr.get("id").and_then(Value::as_str).unwrap_or("").is_empty() {
+                                                if let Some(map) = fr.as_object_mut() {
+                                                    map.remove("id");
+                                                }
+                                            }
+                                            function_responses.push(fr);
                                         }
-                                        function_responses.push(fr);
-                                    }
-                                    let resp_msg = json!({
-                                        "toolResponse": {
-                                            "functionResponses": function_responses
-                                        }
-                                    })
-                                    .to_string();
-                                    if let Err(e) = ws_write.send(Message::Text(resp_msg)).await {
-                                        end_error = Some(format!("Failed sending toolResponse: {e}"));
-                                        break;
-                                    }
+                                        let _ = tx_done.send((function_responses, batch_post_action));
+                                    });
+                                    in_flight_tools.push(tool_jh);
                                 }
                                 ParsedLiveEvent::TurnComplete => {
                                     flush_buffers(&mut cur_user_buf, &mut cur_model_buf, &mut transcript_log);
@@ -1439,6 +1454,11 @@ pub fn spawn_live_session(
             }
         }
 
+        // Abort any in-flight background tool calls so stopped sessions never leak work.
+        for tool_jh in in_flight_tools.drain(..) {
+            tool_jh.abort();
+        }
+
         // Always close local audio processes cleanly.
         drop(rec_stdout);
         let _ = recorder.kill().await;
@@ -1493,8 +1513,20 @@ pub fn spawn_live_session(
             }),
         );
 
-        on_finish(full_transcript, note_path, end_error, pending_post_action);
+        on_finish(
+            session_id,
+            full_transcript,
+            note_path,
+            end_error,
+            pending_post_action,
+        );
     });
 
-    Ok(handle)
+    Ok(LiveSessionHandle {
+        session_id: handle_session_id,
+        mode_id: handle_mode_id,
+        mode_kind: handle_mode_kind,
+        tx,
+        abort_handle: join.abort_handle(),
+    })
 }

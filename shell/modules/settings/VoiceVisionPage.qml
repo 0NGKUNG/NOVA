@@ -10,12 +10,13 @@ SettingsPageShell {
     signal navigateRequested(string pageId, string subId)
 
     property bool _barReady: false
-    property real bargeInRms: 0.048
-    property int bargeInFrames: 4
+    property real bargeInRms: 0.056
+    property int bargeInFrames: 5
     property real wakeThreshold: 0.40
     property real wakeCooldown: 2.5
     property string wakeModel: ""
     property bool preferAtspi: false
+    property bool requireClickConfirm: false
 
     property bool wakeDirty: false
     property bool voiceDirty: false
@@ -30,8 +31,8 @@ SettingsPageShell {
 
     readonly property string activePresetId: {
         if (Math.abs(page.bargeInRms - 0.032) < 0.001 && page.bargeInFrames === 3) return "quiet";
-        if (Math.abs(page.bargeInRms - 0.048) < 0.001 && page.bargeInFrames === 4) return "balanced";
-        if (Math.abs(page.bargeInRms - 0.062) < 0.001 && page.bargeInFrames === 5) return "noisy";
+        if (Math.abs(page.bargeInRms - 0.056) < 0.001 && page.bargeInFrames === 5) return "balanced";
+        if (Math.abs(page.bargeInRms - 0.068) < 0.001 && page.bargeInFrames === 6) return "noisy";
         return "";
     }
 
@@ -44,6 +45,7 @@ SettingsPageShell {
         if (cfg.wakeWordCooldownSec !== undefined) page.wakeCooldown = Number(cfg.wakeWordCooldownSec);
         if (cfg.wakeWordModel !== undefined) page.wakeModel = String(cfg.wakeWordModel || "");
         if (cfg.preferAtspiMarks !== undefined) page.preferAtspi = !!cfg.preferAtspiMarks;
+        if (cfg.requireClickConfirm !== undefined) page.requireClickConfirm = !!cfg.requireClickConfirm;
         page.wakeDirty = false;
         page.voiceDirty = false;
         page.loadingConfig = false;
@@ -74,7 +76,8 @@ SettingsPageShell {
             wakeWordThreshold: Math.round(page.wakeThreshold * 100) / 100,
             wakeWordCooldownSec: Math.round(page.wakeCooldown * 10) / 10,
             wakeWordModel: page.wakeModel.trim(),
-            preferAtspiMarks: !!page.preferAtspi
+            preferAtspiMarks: !!page.preferAtspi,
+            requireClickConfirm: !!page.requireClickConfirm
         };
         DaemonClient.apiRequest("POST", "/api/settings/voice-config", payload, res => {
             if (!page) return;
@@ -96,11 +99,11 @@ SettingsPageShell {
             page.bargeInRms = 0.032;
             page.bargeInFrames = 3;
         } else if (presetId === "balanced") {
-            page.bargeInRms = 0.048;
-            page.bargeInFrames = 4;
-        } else if (presetId === "noisy") {
-            page.bargeInRms = 0.062;
+            page.bargeInRms = 0.056;
             page.bargeInFrames = 5;
+        } else if (presetId === "noisy") {
+            page.bargeInRms = 0.068;
+            page.bargeInFrames = 6;
         } else {
             return;
         }
@@ -414,6 +417,19 @@ SettingsPageShell {
                             font.pixelSize: 11
                             font.weight: Font.DemiBold
                         }
+                    }
+                }
+            }
+
+            SettingsRow {
+                title: "Always Confirm Clicks"
+                subtitle: "Off (Smart): auto-click safe UI targets; always confirm terminals, typing, and destructive buttons."
+
+                SettingsToggle {
+                    checked: page.requireClickConfirm
+                    onToggled: {
+                        page.requireClickConfirm = !page.requireClickConfirm;
+                        page.saveConfig(false);
                     }
                 }
             }

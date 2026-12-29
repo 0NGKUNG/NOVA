@@ -889,19 +889,19 @@ fn computer_use_phase3_safety_builders_and_approval_gate() {
     assert!(build_cursor_move_lua(999_999, 0).is_err());
     assert_eq!(
         build_ydotool_click_args("click").unwrap(),
-        vec!["click", "--next-delay", "15", "0xC0"]
+        vec!["click", "--next-delay", "35", "0xC0"]
     );
     assert_eq!(
         build_ydotool_click_args("double_click").unwrap(),
-        vec!["click", "--repeat", "2", "--next-delay", "35", "0xC0"]
+        vec!["click", "--repeat", "2", "--next-delay", "45", "0xC0"]
     );
     assert_eq!(
         build_ydotool_click_args("right_click").unwrap(),
-        vec!["click", "--next-delay", "15", "0xC1"]
+        vec!["click", "--next-delay", "35", "0xC1"]
     );
     assert_eq!(
         build_ydotool_click_args("middle_click").unwrap(),
-        vec!["click", "--next-delay", "15", "0xC2"]
+        vec!["click", "--next-delay", "35", "0xC2"]
     );
     assert_eq!(
         build_ydotool_scroll_args(0, -5).unwrap(),
@@ -1334,4 +1334,126 @@ fn precision_click_zoom_region_marks_and_schema() {
 
     let cu = decls.iter().find(|d| d["name"] == "computer_use").unwrap();
     assert!(cu["parameters"]["properties"].get("element_id").is_some());
+    assert!(cu["parameters"]["properties"].get("target").is_some());
+    assert!(see["parameters"]["properties"].get("question").is_some());
+    assert!(see["parameters"]["properties"].get("analyze").is_some());
+}
+
+#[test]
+fn vision_grounding_parser_ppm_diff_and_smart_confirm() {
+    use live_tools::{
+        classify_computer_use_risk_smart, compute_ppm_diff_pct, is_destructive_target_label,
+        parse_grounded_box_json, parse_json_object_tolerant,
+    };
+
+    let region = CaptureRegion {
+        origin_x: 100,
+        origin_y: 50,
+        width: 1000,
+        height: 500,
+    };
+
+    // Fence-wrapped JSON parsing + valid box mapping
+    let fenced = "```json\n{\"found\":true,\"box_2d\":[200,300,600,700],\"label\":\"2nd video\",\"element_type\":\"video\",\"confidence\":\"high\",\"destructive\":false,\"reason\":\"\"}\n```";
+    let val = parse_json_object_tolerant(fenced).unwrap();
+    let g = parse_grounded_box_json(&val, region, "gemini-helium").unwrap();
+    assert!(g.found);
+    assert_eq!(g.norm_cx, 500);
+    assert_eq!(g.norm_cy, 400);
+    assert_eq!(g.logical_x, 600);
+    assert_eq!(g.logical_y, 250);
+    assert!(!g.destructive);
+
+    // found=false preserves reason
+    let miss = parse_grounded_box_json(
+        &json!({ "found": false, "box_2d": [0,0,0,0], "reason": "Only settings shown" }),
+        region,
+        "gemini-helium",
+    )
+    .unwrap();
+    assert!(!miss.found);
+    assert_eq!(miss.reason, "Only settings shown");
+
+    // Out-of-bounds / inverted boxes rejected
+    assert!(parse_grounded_box_json(
+        &json!({ "found": true, "box_2d": [0, 0, 1001, 500] }),
+        region,
+        "gemini-helium",
+    )
+    .is_err());
+    assert!(parse_grounded_box_json(
+        &json!({ "found": true, "box_2d": [500, 100, 200, 300] }),
+        region,
+        "gemini-helium",
+    )
+    .is_err());
+
+    // Pure-Rust P6 PPM diff with comment header
+    let mut ppm_a = b"P6\n# test frame\n2 1\n255\n".to_vec();
+    ppm_a.extend_from_slice(&[0, 0, 0, 255, 255, 255]);
+    assert_eq!(compute_ppm_diff_pct(&ppm_a, &ppm_a), Some(0.0));
+
+    let mut ppm_b = b"P6\n2 1\n255\n".to_vec();
+    ppm_b.extend_from_slice(&[255, 255, 255, 255, 255, 255]);
+    let diff = compute_ppm_diff_pct(&ppm_a, &ppm_b).unwrap();
+    assert!((diff - 50.0).abs() < 0.01);
+
+    let mut ppm_wrong_size = b"P6\n1 1\n255\n".to_vec();
+    ppm_wrong_size.extend_from_slice(&[0, 0, 0]);
+    assert_eq!(compute_ppm_diff_pct(&ppm_a, &ppm_wrong_size), None);
+
+    // EN & TH destructive keyword detection + Smart Confirm matrix
+    assert!(is_destructive_target_label("Delete message"));
+    assert!(is_destructive_target_label("ปุ่มส่งข้อความ"));
+    assert!(is_destructive_target_label("จ่ายเงินตอนนี้"));
+    assert!(!is_destructive_target_label("2nd YouTube video thumbnail"));
+
+    // Smart mode allows safe browser click without verbal confirm
+    assert!(
+        !classify_computer_use_risk_smart(
+            "click",
+            None,
+            None,
+            "Chromium",
+            Some("2nd YouTube video thumbnail"),
+            false,
+            false
+        )
+        .1
+    );
+    // Smart mode still confirms destructive label or model flag
+    assert!(
+        classify_computer_use_risk_smart(
+            "click",
+            None,
+            None,
+            "Chromium",
+            Some("Delete account"),
+            false,
+            false
+        )
+        .1
+    );
+    assert!(
+        classify_computer_use_risk_smart("click", None, None, "Chromium", Some("OK"), true, false)
+            .1
+    );
+    // Terminal clicks ALWAYS require confirm even in smart mode
+    assert!(
+        classify_computer_use_risk_smart("click", None, None, "kitty", Some("tab 2"), false, false)
+            .1
+    );
+    // Strict mode (require_click_confirm=true) confirms safe clicks too
+    assert!(
+        classify_computer_use_risk_smart(
+            "click",
+            None,
+            None,
+            "Chromium",
+            Some("2nd YouTube video thumbnail"),
+            false,
+            true
+        )
+        .1
+    );
 }

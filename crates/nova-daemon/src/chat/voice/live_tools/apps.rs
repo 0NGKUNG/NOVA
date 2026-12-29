@@ -408,7 +408,15 @@ pub fn build_zen_shortcut_lua(command: &str, addr: &str) -> Result<String, Strin
     }
 }
 
-fn find_browser_window_for_shortcut() -> Result<(String, String), String> {
+fn find_browser_window_for_shortcut(preferred: Option<&str>) -> Result<(String, String), String> {
+    let pref_clean = preferred
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"));
+    if let Some(pref) = pref_clean {
+        if let Ok(Some(pair)) = find_target_window(Some(pref), None) {
+            return Ok(pair);
+        }
+    }
     if let Ok(active) = run_hypr_json(&["activewindow", "-j"]) {
         let cls = active
             .get("class")
@@ -420,6 +428,51 @@ fn find_browser_window_for_shortcut() -> Result<(String, String), String> {
             return Ok((addr.to_string(), cls));
         }
     }
+    // Prefer a browser on the currently visible workspace when multiple browsers are open across workspaces.
+    if let (Ok(mons_val), Ok(clients_val)) = (
+        run_hypr_json(&["monitors", "-j"]),
+        run_hypr_json(&["clients", "-j"]),
+    ) {
+        let visible_ws: Vec<i64> = mons_val
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| !m.get("disabled").and_then(Value::as_bool).unwrap_or(false))
+            .filter_map(|m| {
+                m.get("activeWorkspace")
+                    .and_then(|w| w.get("id"))
+                    .and_then(Value::as_i64)
+            })
+            .collect();
+        let visible_browsers: Vec<(String, String)> = clients_val
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| {
+                let ws_id = c
+                    .get("workspace")
+                    .and_then(|w| w.get("id"))
+                    .and_then(Value::as_i64)?;
+                if !visible_ws.contains(&ws_id) {
+                    return None;
+                }
+                let cls = c
+                    .get("class")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let addr = c.get("address").and_then(Value::as_str).unwrap_or("");
+                if is_browser_class(&cls) && is_safe_hypr_address(addr) {
+                    Some((addr.to_string(), cls))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if visible_browsers.len() == 1 {
+            return Ok(visible_browsers.into_iter().next().unwrap());
+        }
+    }
     match find_target_window(Some("browser"), None)? {
         Some(pair) => Ok(pair),
         None => Err("No open browser window found.".to_string()),
@@ -427,13 +480,16 @@ fn find_browser_window_for_shortcut() -> Result<(String, String), String> {
 }
 
 fn check_zen_only_browser_guard(args: &Value, feature: &str) -> Result<(), String> {
-    let browser_hint = args
-        .get("browser")
-        .and_then(Value::as_str)
+    let browser_arg = args.get("browser").and_then(Value::as_str);
+    let browser_hint = browser_arg
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
         .map(str::to_string)
-        .or_else(|| find_browser_window_for_shortcut().ok().map(|(_, c)| c))
+        .or_else(|| {
+            find_browser_window_for_shortcut(browser_arg)
+                .ok()
+                .map(|(_, c)| c)
+        })
         .unwrap_or_default();
     if is_chromium_family(&browser_hint) {
         return Err(format!(
@@ -674,11 +730,11 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
                 let msg = "Provide url, query, or path to open in Zen.".to_string();
                 return err_outcome(msg.clone(), msg);
             };
-            let active_browser = find_browser_window_for_shortcut().ok().map(|(_, c)| c);
-            let bin = browser_launch_binary(
-                args.get("browser").and_then(Value::as_str),
-                active_browser.as_deref(),
-            );
+            let browser_arg = args.get("browser").and_then(Value::as_str);
+            let active_browser = find_browser_window_for_shortcut(browser_arg)
+                .ok()
+                .map(|(_, c)| c);
+            let bin = browser_launch_binary(browser_arg, active_browser.as_deref());
             let mut cmd = Command::new("setsid");
             super::apply_session_env(&mut cmd);
             match cmd
@@ -706,7 +762,20 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .trim();
-            let (addr, label) = match find_browser_window_for_shortcut() {
+            let has_open_target = ["url", "query", "path"].iter().any(|k| {
+                args.get(*k)
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty())
+            });
+            if cmd.eq_ignore_ascii_case("new_tab") && has_open_target {
+                let mut open_args = args.clone();
+                if let Some(obj) = open_args.as_object_mut() {
+                    obj.insert("action".to_string(), json!("open"));
+                }
+                return exec_zen_browser(&open_args);
+            }
+            let browser_arg = args.get("browser").and_then(Value::as_str);
+            let (addr, label) = match find_browser_window_for_shortcut(browser_arg) {
                 Ok(pair) => pair,
                 Err(e) => {
                     if cmd.eq_ignore_ascii_case("focus") {

@@ -130,6 +130,15 @@ pub fn build_notch_action_payload(tool_name: &str, args: &Value) -> Result<Value
                     "value", "delta", "deltaK", "enabled", "mode", "name", "panel", "page",
                 ],
             );
+            if raw_action == "wifi"
+                && args.get("enabled").and_then(Value::as_bool) != Some(true)
+                && args.get("confirm").and_then(Value::as_bool) != Some(true)
+            {
+                return Err(
+                    "Turning off Wi-Fi disconnects the internet and Live Voice. If the user meant closing the Wi-Fi panel, call notch_system(action='open_panel', panel='close') instead. Otherwise ask the user to confirm first and retry with confirm=true."
+                        .into(),
+                );
+            }
             if raw_action == "open_panel" {
                 let p = payload
                     .get("panel")
@@ -532,6 +541,24 @@ mod tests {
             &json!({ "action": "open_panel", "panel": "invalid" }),
         )
         .is_err());
+
+        // Wi-Fi off / blind toggle requires confirm=true; enabling Wi-Fi is always allowed.
+        assert!(build_notch_action_payload(
+            "notch_system",
+            &json!({ "action": "wifi", "enabled": false })
+        )
+        .is_err());
+        assert!(build_notch_action_payload("notch_system", &json!({ "action": "wifi" })).is_err());
+        assert!(build_notch_action_payload(
+            "notch_system",
+            &json!({ "action": "wifi", "enabled": false, "confirm": true }),
+        )
+        .is_ok());
+        assert!(build_notch_action_payload(
+            "notch_system",
+            &json!({ "action": "wifi", "enabled": true }),
+        )
+        .is_ok());
 
         let cal_view = build_notch_action_payload(
             "notch_calendar",
