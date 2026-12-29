@@ -375,7 +375,7 @@ ColumnLayout {
         SettingsRow {
             showDivider: PowerDisplayService.hasBacklight
             title: "Night Light"
-            subtitle: "Reduces blue light using on-demand hyprsunset."
+            subtitle: "Reduces blue light natively via Wayland gamma control."
 
             SettingsToggle {
                 checked: PowerDisplayService.nightLightEnabled

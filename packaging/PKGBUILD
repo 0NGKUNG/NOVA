@@ -12,7 +12,6 @@ depends=(
     'openssl'
     'python'
     'curl'
-    'wl-clipboard'
 )
 makedepends=(
     'binutils'
@@ -22,7 +21,6 @@ makedepends=(
 )
 optdepends=(
     'kitty: default terminal emulator'
-    'cliphist: clipboard history backend'
     'pipewire: audio server and capture'
     'pipewire-pulse: PulseAudio compatibility for PipeWire routing'
     'wireplumber: PipeWire volume control'
@@ -35,7 +33,6 @@ optdepends=(
     'libnotify: desktop notification helper'
     'iproute2: network inspection tools'
     'udisks2: removable drive monitoring'
-    'hyprsunset: night light color temperature control'
     'hypridle: idle and stay-awake control'
     'lua: Hyprland Lua config syntax checking'
     'python-dbus: D-Bus helper scripts'

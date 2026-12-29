@@ -43,6 +43,7 @@ Singleton {
         function onConnectionReady() {
             root.refreshCapabilities();
             root.refreshBrightness();
+            root.refreshNightLight();
             root.refreshPowerSaver();
             root.refreshDisplays();
             if (root.stayAwakeEnabled) root._syncInhibit("stay_awake", true, "Stay Awake");
@@ -222,48 +223,44 @@ Singleton {
         });
     }
 
-    // ---- Night Light (on-demand hyprsunset) ----
+    // ---- Night Light (native zwlr_gamma_control_manager_v1 via nova-daemon) ----
     property bool nightLightEnabled: false
     property int nightLightTemp: 4000
-
-    Process {
-        id: nightLightCheckProc
-        command: ["sh", "-c", "pgrep -x hyprsunset >/dev/null 2>&1 && echo ON || echo OFF"]
-        running: false
-        stdout: SplitParser {
-            onRead: data => {
-                const s = String(data || "").trim();
-                if (s === "ON") root.nightLightEnabled = true;
-                else if (s === "OFF") root.nightLightEnabled = false;
-            }
-        }
-    }
-
-    Timer {
-        id: nightLightVerifyTimer
-        interval: 350
-        repeat: false
-        onTriggered: root.refreshNightLight()
-    }
+    property bool nightLightSupported: true
 
     function refreshNightLight() {
-        if (!nightLightCheckProc.running) nightLightCheckProc.running = true;
+        if (!DaemonClient.tokenReady) return;
+        DaemonClient.apiRequest("GET", "/api/system/night-light", null, res => {
+            if (res && res.ok) {
+                root.nightLightEnabled = !!res.enabled;
+                if (res.temperature !== undefined) {
+                    const k = Math.round(Number(res.temperature));
+                    if (!isNaN(k) && k >= 2500 && k <= 6500) root.nightLightTemp = k;
+                }
+                if (typeof res.supported === "boolean") {
+                    root.nightLightSupported = res.supported;
+                }
+            }
+        }, null);
     }
 
     function setNightLight(enabled) {
+        if (!DaemonClient.tokenReady) return;
         const want = !!enabled;
+        const t = Math.max(2500, Math.min(6500, Math.round(root.nightLightTemp)));
         root.nightLightEnabled = want;
-        if (want) {
-            const t = Math.max(2500, Math.min(6000, Math.round(root.nightLightTemp)));
-            Quickshell.execDetached([
-                "sh", "-c",
-                "if pgrep -x hyprsunset >/dev/null 2>&1; then hyprctl hyprsunset temperature " + t + " >/dev/null 2>&1 || true; else hyprsunset -t " + t + " >/dev/null 2>&1 & fi"
-            ]);
-            nightLightVerifyTimer.restart();
-        } else {
-            nightLightVerifyTimer.stop();
-            Quickshell.execDetached(["sh", "-c", "pkill -x hyprsunset >/dev/null 2>&1 || true"]);
-        }
+        DaemonClient.apiRequest("POST", "/api/system/night-light", {
+            enabled: want,
+            temperature: t
+        }, res => {
+            if (res && res.ok) {
+                root.nightLightEnabled = !!res.enabled;
+                if (res.temperature !== undefined) root.nightLightTemp = Math.round(Number(res.temperature));
+                if (typeof res.supported === "boolean") root.nightLightSupported = res.supported;
+            }
+        }, _err => {
+            root.refreshNightLight();
+        });
     }
 
     function toggleNightLight() {
@@ -271,14 +268,14 @@ Singleton {
     }
 
     function adjustNightLightTemp(deltaK) {
-        const next = Math.max(2500, Math.min(6000, Math.round((root.nightLightTemp + deltaK) / 250) * 250));
+        const next = Math.max(2500, Math.min(6500, Math.round((root.nightLightTemp + deltaK) / 250) * 250));
         if (next === root.nightLightTemp) return;
         root.nightLightTemp = next;
         if (root.nightLightEnabled) setNightLight(true);
     }
 
     function setNightLightTemp(kelvin) {
-        const next = Math.max(2500, Math.min(6000, Math.round(Number(kelvin || 4000) / 250) * 250));
+        const next = Math.max(2500, Math.min(6500, Math.round(Number(kelvin || 4000) / 250) * 250));
         root.nightLightTemp = next;
         if (root.nightLightEnabled) setNightLight(true);
     }

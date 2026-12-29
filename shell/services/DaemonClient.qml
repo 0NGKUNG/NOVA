@@ -26,6 +26,7 @@ Singleton {
     signal voiceJobReceived(var ev)
     signal voiceLiveReceived(var ev)
     signal hyprEventReceived(string name, string data)
+    signal clipboardChanged()
 
     FileView {
         id: tokenFile
@@ -151,6 +152,10 @@ Singleton {
         }
         if (ev.type === "hypr_event" && ev.name) {
             root.hyprEventReceived(String(ev.name), String(ev.data || ""));
+            return;
+        }
+        if (ev.type === "clipboard_changed") {
+            root.clipboardChanged();
             return;
         }
     }
