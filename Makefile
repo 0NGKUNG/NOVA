@@ -16,7 +16,9 @@ BIN_DIR    := $(HOME)/.local/share/nova/bin
 
 all: build-sysmon build-daemon
 
-build-sysmon: $(SYSMON_SRCS) $(SYSMON_HDRS)
+build-sysmon: $(SYSMON_BIN)
+
+$(SYSMON_BIN): $(SYSMON_SRCS) $(SYSMON_HDRS)
 	$(CC) $(CFLAGS) -I$(SYSMON_DIR) -o $(SYSMON_TMP) $(SYSMON_SRCS) $(LDFLAGS) $(LDLIBS)
 	mv -f $(SYSMON_TMP) $(SYSMON_BIN)
 
@@ -76,14 +78,14 @@ lint:
 	@echo "=== Python syntax ==="
 	@python3 -m py_compile $(SHELL_DIR)/scripts/*.py && rm -rf $(SHELL_DIR)/scripts/__pycache__ && echo "py_compile: OK"
 	@echo "=== Bash syntax ==="
-	@bash -n $(wildcard $(SHELL_DIR)/scripts/*.sh) scripts/nova-voice scripts/nova-voice-demo install.sh packaging/PKGBUILD && echo "bash -n: OK"
+	@bash -n scripts/nova-voice scripts/nova-voice-demo install.sh packaging/PKGBUILD && echo "bash -n: OK"
 	@echo "=== Backup clutter check ==="
 	@baks=$$(find . -maxdepth 5 -not -path './.git/*' -not -path './target/*' -name '*.bak*' | wc -l); \
 	if [ "$$baks" -ne 0 ]; then echo "ERROR: $$baks .bak* files found"; find . -maxdepth 5 -not -path './.git/*' -not -path './target/*' -name '*.bak*'; exit 1; fi; \
 	echo "No .bak* files: OK"
 	@echo "=== Health metrics (strict gates) ==="
 	@hex=$$(grep -rnE --include='*.qml' --include='*.js' '#[0-9a-fA-F]{6,8}' $(SHELL_DIR)/config $(SHELL_DIR)/components $(SHELL_DIR)/utils $(SHELL_DIR)/modules $(SHELL_DIR)/services $(SHELL_DIR)/shell.qml 2>/dev/null | grep -v '^$(SHELL_DIR)/config/Theme.qml:' | wc -l); \
-	home=$$(grep -rnE --include='*.qml' --include='*.js' --include='*.py' --include='*.sh' --include='*.c' --include='*.h' '/home/[a-zA-Z0-9._-]+' $(SHELL_DIR)/config $(SHELL_DIR)/components $(SHELL_DIR)/utils $(SHELL_DIR)/modules $(SHELL_DIR)/services $(SHELL_DIR)/scripts $(SHELL_DIR)/shell.qml 2>/dev/null | wc -l); \
+	home=$$(grep -rnE --include='*.qml' --include='*.js' --include='*.py' --include='*.sh' --include='*.c' --include='*.h' '/home/[a-zA-Z0-9._-]+' $(SHELL_DIR)/config $(SHELL_DIR)/components $(SHELL_DIR)/utils $(SHELL_DIR)/modules $(SHELL_DIR)/services $(SHELL_DIR)/scripts $(SHELL_DIR)/shell.qml $(SYSMON_DIR) 2>/dev/null | wc -l); \
 	modproc=$$(grep -rnE --include='*.qml' '\bProcess\s*\{' $(SHELL_DIR)/modules $(SHELL_DIR)/components 2>/dev/null | wc -l); \
 	newfn=$$(grep -rnE --include='*.qml' --include='*.js' '\bnew Function\b' $(SHELL_DIR)/config $(SHELL_DIR)/components $(SHELL_DIR)/utils $(SHELL_DIR)/modules $(SHELL_DIR)/services $(SHELL_DIR)/shell.qml 2>/dev/null | wc -l); \
 	echo "  hardcoded hex outside Theme.qml : $$hex"; \

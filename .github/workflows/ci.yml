@@ -41,3 +41,6 @@ jobs:
 
       - name: Build & verify sysmon, strict shell lint, and unit tests
         run: make build-sysmon check-binary lint test-sysmon test-js
+
+      - name: Verify portable installer dry-run
+        run: ./install.sh --dry-run

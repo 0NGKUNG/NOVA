@@ -6,7 +6,7 @@ NOVA's Voice and Chat assistants share a unified, **100% on-demand** desktop and
 
 - **`hypr_window`**: List/inspect windows, get active window, focus by direction/app/address, move to workspace (with optional `silent`), swap, float (`toggle`/`on`/`off`), fullscreen, center, pin, and `toggle_split` via Hyprland Lua dispatchers (`hl.dsp.*`).
 - **`hypr_monitor`**: List monitors and inferred mode, switch display presets (`laptop`, `extend`, `mirror`, `external`) via `PowerDisplayService`, focus monitors, move workspaces across monitors, and swap monitor workspaces.
-- **`see_screen`**: On-demand in-memory JPEG capture (`grim -t jpeg ... -`) for `screen`, `active_window`, `window`, or `all`. Auto-downscales once if over 1.5 MB. Only called when explicitly asked to inspect the screen.
+- **`see_screen`**: On-demand in-memory JPEG capture via native Rust Wayland screencopy (with `grim -t jpeg ... -` CLI fallback) for `screen`, `active_window`, `window`, or `all`. Auto-downscales once if over 1.5 MB. Only called when explicitly asked to inspect the screen.
 
 ## Phase 2 — Real App Integrations
 
@@ -23,6 +23,6 @@ NOVA's Voice and Chat assistants share a unified, **100% on-demand** desktop and
 
 ## Phase 3 — Guarded Computer Use
 
-- **`computer_use`**: Wayland GUI automation using Hyprland (`move_cursor`, `hotkey`), **`wtype`** (native Unicode/Thai/English `type_text`, fallback `wl-copy` + paste), and **`ydotool`** (`click`, `double_click`, `right_click`, `middle_click`, `scroll`).
+- **`computer_use`**: Wayland GUI automation using Hyprland (`move_cursor`, `hotkey`) and native Wayland virtual input protocols (with **`wtype`** for Unicode/Thai/English `type_text` and **`ydotool`** for clicks/scroll as CLI fallbacks).
 - **Safety Gate:** Hard-blocks password/auth windows (`polkit`, `pinentry`, `hyprlock`, keyrings, password managers). Sensitive actions pause on NOVA's passive Notch approval card (`Super+Return` Approve / `Super+BackSpace` Deny), with a 25/min rate limit and audit log (`~/.local/share/nova/computer_use_audit.jsonl`, never logs raw typed text).
 - **Kill Switch:** `computer_use(action="pause")`, `POST /api/computer-use/stop`, `POST /api/computer-use/resume`, and `GET /api/computer-use/status`.

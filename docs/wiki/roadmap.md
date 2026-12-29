@@ -7,6 +7,7 @@ NOVA is evolving into a self-contained, production-grade desktop companion and A
 - **One focus per release:**
   - `0.Y.0` (minor): strictly **1 cohesive domain or feature** per release.
   - `0.Y.Z` (patch): **focused fixes, hardening, or cleanup only** — never bundled with new features.
+- **Branch-per-release workflow:** Patches use `fix/v0.Y.Z-<topic>` and features use `feat/v0.Y-<topic>`; verify all gates before merging `--no-ff` to `main`, creating the annotated tag, deleting the merged branch, and pushing `main` + tag.
 - **Strictly borderless UI:** Follow `AGENTS.md` — depth via tonal surface layering, typography contrast, and spacing; zero decorative borders or box-in-box nesting.
 - **Release gates (required before every tag):**
   - `make build-sysmon check-binary test-sysmon test-js lint`

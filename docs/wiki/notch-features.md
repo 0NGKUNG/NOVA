@@ -16,7 +16,7 @@ The Dynamic Island expands from the top notch into **7 tabs** whose top content 
 ## 4. System (`system`)
 - Balanced 3-column Bento Control Center (`988x370`, `316 | 316 | 316`):
   - **Left — Calendar:** Today/week timeline, month grid, repeating schedule & special-date manager, Thai holidays, colored glass event banners, and custom Catppuccin vector icons (`SpecialEventIcon.qml`: frosted Birthday cake & single glossy Heart tinted to event color).
-  - **Center — Quick Controls:** Wi-Fi, Bluetooth, Sound, Display selectors; brightness/volume sliders; wave battery card; quick toggles (Night Light, Stay Awake, Battery Charge Limit, Power Saver, Auto-Rotate, DND, Mic Mute, Audio Mute).
+  - **Center — Quick Controls:** Wi-Fi, Bluetooth, Sound, Display selectors; brightness/volume sliders; wave battery card; quick toggles (Night Light, Stay Awake, Battery Charge Limit, Power Saver, Wake Word, DND, Mic Mute, Audio Mute).
   - **Right — Adaptive Panel & Media:** Notifications (swaps lazily with Wi-Fi/BT/Sound/Display pickers) + media player with album-art palette, synced lyrics, and controls.
 
 ## 5. Monitor (`apps`)
@@ -31,5 +31,10 @@ The Dynamic Island expands from the top notch into **7 tabs** whose top content 
 ## 7. Clip (`clip`)
 - 5-column Nautilus-style clipboard grid backed by `cliphist`, supporting filters (`all`, `pinned`, `images`, `text`), persistent pins, cached thumbnails, lightbox preview, and 2-click clear confirmation.
 
-## 8. Desktop & App Integrations
+## 8. Standalone Overlays & Windows
+- **Settings (`Super+,`):** Lazy-loaded `NovaSettingsWindow.qml` for theme/accents, displays, shortcuts, AI keys/usage, voice/wake word, and diagnostics.
+- **Screen Capture & Annotator:** Notch-native `40px` capture bar (`CaptureNotchBar.qml`), `CaptureOverlayWindow.qml` (Region/Window/Screen), live recording HUD, and built-in `CaptureAnnotateWindow.qml` (Arrow, Box, Pen, Highlighter, irreversible Mosaic Blur, Text).
+- **3×3 Workspace Overview (`Super+Tab`):** Lazy-loaded borderless `WorkspaceOverviewWindow.qml` with diagonal wave animation, drag-to-move windows, `1–9` jump, and Hyprland 0.57 safe focus release.
+
+## 9. Desktop & App Integrations
 - See the `desktop-and-apps` wiki page for `hypr_window`, `hypr_monitor`, `see_screen`, `zen_browser`, `desktop_files`, `voice_notes`, and `dev_apps`.

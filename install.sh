@@ -67,7 +67,7 @@ run() {
 
 # 1. Check required and optional host tools
 echo "=== Checking dependencies ==="
-REQUIRED=(gcc cargo python3 curl qs)
+REQUIRED=(gcc cargo python3 curl qs readelf)
 MISSING=()
 for tool in "${REQUIRED[@]}"; do
     if ! command -v "$tool" >/dev/null 2>&1; then
@@ -82,7 +82,7 @@ if [[ ${#MISSING[@]} -gt 0 ]]; then
     fi
 fi
 
-OPTIONAL=(wpctl brightnessctl nmcli bluetoothctl wl-copy cliphist)
+OPTIONAL=(wpctl brightnessctl nmcli bluetoothctl wl-copy cliphist pactl ffmpeg magick notify-send hyprctl)
 MISSING_OPT=()
 for tool in "${OPTIONAL[@]}"; do
     command -v "$tool" >/dev/null 2>&1 || MISSING_OPT+=("$tool")
@@ -103,7 +103,7 @@ else
     echo "=== Skipping build (--skip-build) ==="
 fi
 
-# 3. Atomically install nova-daemon & nova-hook binaries
+# 3. Atomically install nova-daemon, nova-hook & nova-voice helper
 echo "=== Installing binaries to $BIN_DIR ==="
 for bin in nova-daemon nova-hook; do
     src="$REPO_DIR/target/release/$bin"
@@ -119,6 +119,16 @@ for bin in nova-daemon nova-hook; do
         mv -f "$BIN_DIR/$bin.new" "$BIN_DIR/$bin"
     fi
 done
+VOICE_SRC="$REPO_DIR/scripts/nova-voice"
+if [[ -f "$VOICE_SRC" ]]; then
+    run mkdir -p "$BIN_DIR"
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "[dry-run] install -m 0755 \"$VOICE_SRC\" \"$BIN_DIR/nova-voice\""
+    else
+        install -m 0755 "$VOICE_SRC" "$BIN_DIR/nova-voice.new"
+        mv -f "$BIN_DIR/nova-voice.new" "$BIN_DIR/nova-voice"
+    fi
+fi
 
 # 3b. Seed bundled Hey Nova v2 wake-word model (never overwrites user files or personal verifier)
 WAKEWORD_SRC="$REPO_DIR/shell/assets/wakeword"
@@ -150,7 +160,15 @@ run ln -sfn "$REPO_DIR/shell" "$QS_LINK"
 echo "=== Installing systemd user unit to $UNIT_DIR ==="
 run mkdir -p "$UNIT_DIR"
 if [[ "$DRY_RUN" -eq 1 ]]; then
-    echo "[dry-run] install -m 0644 \"$REPO_DIR/systemd/nova-daemon.service\" \"$UNIT_DIR/nova-daemon.service\""
+    if [[ "$PREFIX" != "$HOME" ]]; then
+        echo "[dry-run] install -m 0644 (ExecStart=$BIN_DIR/nova-daemon) \"$REPO_DIR/systemd/nova-daemon.service\" \"$UNIT_DIR/nova-daemon.service\""
+    else
+        echo "[dry-run] install -m 0644 \"$REPO_DIR/systemd/nova-daemon.service\" \"$UNIT_DIR/nova-daemon.service\""
+    fi
+elif [[ "$PREFIX" != "$HOME" ]]; then
+    sed "s|%h/.local/share/nova/bin/nova-daemon|$BIN_DIR/nova-daemon|g" \
+        "$REPO_DIR/systemd/nova-daemon.service" > "$UNIT_DIR/nova-daemon.service"
+    chmod 644 "$UNIT_DIR/nova-daemon.service"
 else
     install -m 0644 "$REPO_DIR/systemd/nova-daemon.service" "$UNIT_DIR/nova-daemon.service"
 fi

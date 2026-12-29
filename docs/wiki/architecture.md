@@ -10,7 +10,7 @@ NOVA separates presentation (Quickshell QML/JS), orchestration & persistence (Ru
 - `crates/nova-daemon/` — Tokio + Axum headless daemon (`127.0.0.1:47920`), ACP agent orchestration, chat providers, Gemini Live voice, and HTTP/WebSocket API (incl. `GET /api/system/capabilities`).
 - `crates/nova-hook/` — Lightweight hook binary invoked by coding agents (fails open so agents never block).
 - `native/nova-sysmon/` — Hardened C system telemetry helper (NDJSON over stdin/stdout).
-- `shell/` — Quickshell configuration (`shell.qml`, `config/`, `components/`, `services/`, `modules/bar/`, `modules/island/`, `utils/`, `scripts/`, `assets/wakeword/`).
+- `shell/` — Quickshell configuration (`shell.qml`, `config/`, `components/`, `services/`, `modules/{bar,island,capture,overview,settings}/`, `utils/`, `scripts/`, `assets/wakeword/`).
 - `docs/wiki/` — Structured self-knowledge wiki queried by `nova_knowledge` and `GET /api/knowledge`.
 - `tests/js/` — Dual-runtime pure-JS test suite shared by `qml6` (Qt 6 V4) and `node` (CI).
 - `systemd/` & `packaging/` — User systemd unit and Arch `PKGBUILD` recipe (`nova-shell`).
@@ -18,7 +18,7 @@ NOVA separates presentation (Quickshell QML/JS), orchestration & persistence (Ru
 ## XDG Storage Split
 
 - **User config (`$XDG_CONFIG_HOME/nova/`, default `~/.config/nova/`):** `gemini_pool.json` (`0600`), `chat_secrets.json` (`0600`), and `voice.json`. Legacy files in `~/.local/share/nova/` are auto-migrated on first read without deleting originals.
-- **Runtime data (`$XDG_DATA_HOME/nova/`, default `~/.local/share/nova/`):** `ipc.token`, `gemini_usage.json`, chat threads, SQLite telemetry store, wake-word verifier/samples, and logs.
+- **Runtime data (`$XDG_DATA_HOME/nova/`, default `~/.local/share/nova/`):** `ipc.token`, `gemini_usage.json`, chat threads, `monitor_history.json` tiered telemetry rings, wake-word verifier/samples, and logs.
 
 ## Data & IPC Flow
 
@@ -32,7 +32,7 @@ NOVA separates presentation (Quickshell QML/JS), orchestration & persistence (Ru
 - **Lazy Tab Loading:** `NovaIsland.qml` loads tab QML asynchronously and evicts idle tabs 60s after collapse (preserving live Agent/streaming Chat sessions). Dynamic fallback heights match empty `Agent`/`Chat` input-only state.
 - **Audio Visualizer:** `nova-viz.py` runs at 30 FPS / 2048 FFT with PipeWire-safe latency to prevent xruns.
 - **Self-Knowledge Cache:** `knowledge.rs` caches `docs/wiki/` + latest git commits for 60s in memory — zero background timers and zero file watchers.
-- **Desktop & App Tools (`desktop-and-apps` wiki):** 100% on-demand — `hyprctl`/`grim`, pure-Rust `mozLz40\0` Zen tab decoding, immutable read-only SQLite, `fd`/`rg`/`pdftotext`, `playerctl`, and guarded `computer_use` (`wtype`/`ydotool` + `ApprovalWaiter::LocalConfirm` + `/api/computer-use/stop` kill switch) execute on Tokio's blocking pool only when called.
+- **Desktop & App Tools (`desktop-and-apps` wiki):** 100% on-demand — native Rust Wayland screencopy (`POST /api/capture/screenshot`) and virtual input protocols (with `grim`/`wtype`/`ydotool` CLI fallbacks), `hyprctl`, pure-Rust `mozLz40\0` Zen tab decoding, immutable read-only SQLite, `fd`/`rg`/`pdftotext`, `playerctl`, and guarded `computer_use` (`ApprovalWaiter::LocalConfirm` + `/api/computer-use/stop` kill switch) execute on Tokio's blocking pool only when called.
 
 ## Security & Quality Gates
 
