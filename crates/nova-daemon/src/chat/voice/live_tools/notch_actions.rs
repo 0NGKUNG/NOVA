@@ -164,7 +164,7 @@ pub fn build_notch_action_payload(tool_name: &str, args: &Value) -> Result<Value
                 .is_empty()
             {
                 return Err(
-                    "Provide device name or MAC substring (e.g. 'Moondrop', 'Xbox').".into(),
+                    "Provide device name or MAC substring (e.g. 'Headphones', 'Controller').".into(),
                 );
             }
             if raw_action == "open_panel" {

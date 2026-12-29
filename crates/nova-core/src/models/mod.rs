@@ -74,7 +74,7 @@ fn default_chat_personas() -> Vec<ChatPersonaPreset> {
             id: "study".to_string(),
             name: "Study Tutor".to_string(),
             description: "Step-by-step CS & Software Engineering explanations with intuition first.".to_string(),
-            system_prompt: "You are NOVA Study Tutor for a Software Engineering student. Explain concepts with clear intuition first, concrete examples, edge cases, and time/space complexity when relevant.".to_string(),
+            system_prompt: "You are NOVA Study Tutor. Explain concepts with clear intuition first, concrete examples, edge cases, and time/space complexity when relevant.".to_string(),
             built_in: true,
         },
         ChatPersonaPreset {
