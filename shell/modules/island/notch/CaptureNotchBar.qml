@@ -25,7 +25,7 @@ Item {
         + 28
     )
     readonly property int pickerHeight: 46
-    readonly property int previewWidth: 468
+    readonly property int previewWidth: 476
     readonly property int previewHeight: 66
 
     anchors.top: parent.top
@@ -124,6 +124,8 @@ Item {
                     height: 24
                     radius: Theme.radiusSm
                     color: Theme.islandPillHover
+                    border.width: 1
+                    border.color: Theme.alpha(Theme.textPrimary, 0.08)
                     x: 3 + modeContainer.activeBtn.x
                     width: modeContainer.activeBtn.width
                     visible: width > 0
@@ -238,6 +240,8 @@ Item {
                     height: 24
                     radius: Theme.radiusSm
                     color: Theme.islandPillHover
+                    border.width: 1
+                    border.color: Theme.alpha(Theme.textPrimary, 0.08)
                     x: 3 + (tgtContainer.activeTargetItem ? tgtContainer.activeTargetItem.x : 0)
                     width: tgtContainer.activeTargetItem ? tgtContainer.activeTargetItem.width : 0
                     visible: width > 0
@@ -277,7 +281,7 @@ Item {
                         delegate: Rectangle {
                             id: tgtBtn
                             required property var modelData
-                            readonly property bool active: CaptureService.target === modelData.id
+                            readonly property bool active: CaptureService.target === tgtBtn.modelData.id
                             height: 24
                             width: 28
                             radius: Theme.radiusSm
@@ -286,7 +290,7 @@ Item {
 
                             Text {
                                 anchors.centerIn: parent
-                                text: modelData.icon
+                                text: tgtBtn.modelData.icon
                                 color: tgtBtn.active ? Theme.textPrimary : Theme.textSecondary
                                 font.family: Theme.fontIcon
                                 font.pixelSize: 13
@@ -298,7 +302,7 @@ Item {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: CaptureService.setTarget(modelData.id)
+                                onClicked: CaptureService.setTarget(tgtBtn.modelData.id)
                             }
                         }
                     }
@@ -346,59 +350,71 @@ Item {
                     }
                     Item { width: 10; height: 1 }
 
-                    Row {
+                    Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
-                        spacing: 4
+                        width: 64
+                        height: 30
+                        radius: Theme.radiusMd
+                        color: Theme.surfaceCard
 
-                        Rectangle {
-                            width: 28
-                            height: 28
-                            radius: Theme.radiusSm
-                            color: CaptureService.recordAudioOut
-                                ? Theme.islandPillHover
-                                : (sysAudMa.containsMouse ? Theme.islandPill : Theme.surfaceCard)
-                            scale: sysAudMa.pressed ? 0.94 : 1.0
-                            Behavior on color { ColorAnimation { duration: 110 } }
-                            Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
-                            Text {
-                                anchors.centerIn: parent
-                                text: CaptureService.recordAudioOut ? "󰕾" : "󰖁"
-                                color: CaptureService.recordAudioOut ? Theme.textPrimary : Theme.textSubtext0
-                                font.family: Theme.fontIcon
-                                font.pixelSize: 13
-                            }
-                            MouseArea {
-                                id: sysAudMa
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: CaptureService.recordAudioOut = !CaptureService.recordAudioOut
-                            }
-                        }
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: 2
 
-                        Rectangle {
-                            width: 28
-                            height: 28
-                            radius: Theme.radiusSm
-                            color: CaptureService.recordAudioMic
-                                ? Theme.islandPillHover
-                                : (micAudMa.containsMouse ? Theme.islandPill : Theme.surfaceCard)
-                            scale: micAudMa.pressed ? 0.94 : 1.0
-                            Behavior on color { ColorAnimation { duration: 110 } }
-                            Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
-                            Text {
-                                anchors.centerIn: parent
-                                text: CaptureService.recordAudioMic ? "󰍬" : "󰍭"
-                                color: CaptureService.recordAudioMic ? Theme.textPrimary : Theme.textSubtext0
-                                font.family: Theme.fontIcon
-                                font.pixelSize: 13
+                            Rectangle {
+                                width: 28
+                                height: 24
+                                radius: Theme.radiusSm
+                                color: CaptureService.recordAudioOut
+                                    ? Theme.islandPillHover
+                                    : (sysAudMa.containsMouse ? Theme.glassPillHover : "transparent")
+                                border.width: CaptureService.recordAudioOut ? 1 : 0
+                                border.color: Theme.alpha(Theme.textPrimary, 0.08)
+                                scale: sysAudMa.pressed ? 0.94 : 1.0
+                                Behavior on color { ColorAnimation { duration: 110 } }
+                                Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: CaptureService.recordAudioOut ? "󰕾" : "󰖁"
+                                    color: CaptureService.recordAudioOut ? Theme.textPrimary : Theme.textSubtext0
+                                    font.family: Theme.fontIcon
+                                    font.pixelSize: 13
+                                }
+                                MouseArea {
+                                    id: sysAudMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: CaptureService.recordAudioOut = !CaptureService.recordAudioOut
+                                }
                             }
-                            MouseArea {
-                                id: micAudMa
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: CaptureService.recordAudioMic = !CaptureService.recordAudioMic
+
+                            Rectangle {
+                                width: 28
+                                height: 24
+                                radius: Theme.radiusSm
+                                color: CaptureService.recordAudioMic
+                                    ? Theme.islandPillHover
+                                    : (micAudMa.containsMouse ? Theme.glassPillHover : "transparent")
+                                border.width: CaptureService.recordAudioMic ? 1 : 0
+                                border.color: Theme.alpha(Theme.textPrimary, 0.08)
+                                scale: micAudMa.pressed ? 0.94 : 1.0
+                                Behavior on color { ColorAnimation { duration: 110 } }
+                                Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: CaptureService.recordAudioMic ? "󰍬" : "󰍭"
+                                    color: CaptureService.recordAudioMic ? Theme.textPrimary : Theme.textSubtext0
+                                    font.family: Theme.fontIcon
+                                    font.pixelSize: 13
+                                }
+                                MouseArea {
+                                    id: micAudMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: CaptureService.recordAudioMic = !CaptureService.recordAudioMic
+                                }
                             }
                         }
                     }
@@ -469,16 +485,14 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     height: 30
                     width: 74
-                    radius: Theme.radiusSm
+                    radius: Theme.radiusMd
                     opacity: (cap.isRecord && !CaptureService.hasRecorder) ? 0.55 : 1.0
                     scale: goMa.pressed ? 0.96 : 1.0
                     color: cap.isRecord
                         ? (goMa.containsMouse ? Theme.dangerTintHover : Theme.dangerTint)
-                        : (goMa.containsMouse ? Theme.surfacePanelHover : Theme.islandPillHover)
-                    border.width: 1
-                    border.color: cap.isRecord
-                        ? Theme.alpha(Theme.red, 0.35)
-                        : Theme.alpha(Theme.textPrimary, 0.16)
+                        : (goMa.containsMouse ? Theme.textPrimary : Theme.alpha(Theme.textPrimary, 0.90))
+                    border.width: cap.isRecord ? 1 : 0
+                    border.color: Theme.alpha(Theme.red, 0.42)
                     Behavior on color { ColorAnimation { duration: 110 } }
                     Behavior on border.color { ColorAnimation { duration: 110 } }
                     Behavior on opacity { NumberAnimation { duration: 100 } }
@@ -502,7 +516,7 @@ Item {
                             id: goLbl
                             anchors.verticalCenter: parent.verticalCenter
                             text: cap.isRecord ? "Rec" : "Capture"
-                            color: cap.isRecord ? Theme.red : Theme.textPrimary
+                            color: cap.isRecord ? Theme.red : Theme.textOnAccent
                             font.family: Theme.fontUI
                             font.pixelSize: 11
                             font.weight: Font.DemiBold
@@ -521,8 +535,8 @@ Item {
 
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 24
-                    height: 24
+                    width: 26
+                    height: 26
                     radius: Theme.radiusSm
                     color: closePickMa.containsMouse ? Theme.glassPillHover : "transparent"
                     Behavior on color { ColorAnimation { duration: 110 } }
@@ -666,17 +680,17 @@ Item {
             anchors.leftMargin: 16
             anchors.rightMargin: 16
             anchors.bottomMargin: 6
-            spacing: 12
+            spacing: 10
 
-            // Clickable thumbnail tile
+            // Clickable thumbnail tile with subtle hover zoom
             Rectangle {
                 Layout.alignment: Qt.AlignVCenter
-                width: 64
-                height: 42
+                Layout.preferredWidth: 64
+                Layout.preferredHeight: 42
                 radius: Theme.radiusSm
                 color: Theme.surfaceCard
                 border.width: 1
-                border.color: Theme.hairline
+                border.color: Theme.alpha(Theme.textPrimary, 0.14)
                 clip: true
 
                 Image {
@@ -688,6 +702,8 @@ Item {
                     fillMode: Image.PreserveAspectCrop
                     cache: false
                     asynchronous: true
+                    scale: thumbMa.containsMouse ? 1.04 : 1.0
+                    Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                 }
 
                 Text {
@@ -700,7 +716,9 @@ Item {
                 }
 
                 MouseArea {
+                    id: thumbMa
                     anchors.fill: parent
+                    hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: CaptureService.openPreviewFile()
                 }
@@ -734,26 +752,39 @@ Item {
                 }
             }
 
-            // Built-in NOVA Annotate button (always ready for images — zero external package required)
+            // Edit (Annotate) button
             Rectangle {
                 visible: CaptureService.previewKind === "image"
                 Layout.alignment: Qt.AlignVCenter
-                height: 26
-                implicitWidth: annLbl.implicitWidth + 14
+                Layout.preferredHeight: 28
+                Layout.preferredWidth: annRow.implicitWidth + 16
                 radius: Theme.radiusSm
-                color: annMa.containsMouse ? Theme.islandPillHover : Theme.islandPill
+                color: annMa.containsMouse ? Theme.islandPill : Theme.surfaceCard
+                border.width: 1
+                border.color: Theme.hairline
                 scale: annMa.pressed ? 0.96 : 1.0
                 Behavior on color { ColorAnimation { duration: 110 } }
                 Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
 
-                Text {
-                    id: annLbl
+                Row {
+                    id: annRow
                     anchors.centerIn: parent
-                    text: "Annotate"
-                    color: Theme.textPrimary
-                    font.family: Theme.fontUI
-                    font.pixelSize: 11
-                    font.weight: Font.Medium
+                    spacing: 5
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "󰏫"
+                        color: Theme.textSecondary
+                        font.family: Theme.fontIcon
+                        font.pixelSize: 11
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Edit"
+                        color: Theme.textPrimary
+                        font.family: Theme.fontUI
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                    }
                 }
                 MouseArea {
                     id: annMa
@@ -764,23 +795,25 @@ Item {
                 }
             }
 
-            // Folder button
+            // Icon-only Folder button
             Rectangle {
                 Layout.alignment: Qt.AlignVCenter
-                height: 26
-                implicitWidth: dirLbl.implicitWidth + 14
+                Layout.preferredWidth: 28
+                Layout.preferredHeight: 28
                 radius: Theme.radiusSm
-                color: dirMa.containsMouse ? Theme.islandPillHover : Theme.islandPill
+                color: dirMa.containsMouse ? Theme.islandPill : Theme.surfaceCard
+                border.width: 1
+                border.color: Theme.hairline
+                scale: dirMa.pressed ? 0.96 : 1.0
                 Behavior on color { ColorAnimation { duration: 110 } }
+                Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
 
                 Text {
-                    id: dirLbl
                     anchors.centerIn: parent
-                    text: "Folder"
-                    color: Theme.textPrimary
-                    font.family: Theme.fontUI
-                    font.pixelSize: 11
-                    font.weight: Font.Medium
+                    text: "󰉋"
+                    color: dirMa.containsMouse ? Theme.textPrimary : Theme.textSecondary
+                    font.family: Theme.fontIcon
+                    font.pixelSize: 13
                 }
                 MouseArea {
                     id: dirMa
@@ -791,24 +824,37 @@ Item {
                 }
             }
 
-            // Frosted-glass Ask button (matches other buttons)
+            // Primary soft-white Ask button
             Rectangle {
                 visible: CaptureService.previewKind === "image"
                 Layout.alignment: Qt.AlignVCenter
-                height: 26
-                implicitWidth: askLbl.implicitWidth + 16
+                Layout.preferredHeight: 28
+                Layout.preferredWidth: askRow.implicitWidth + 18
                 radius: Theme.radiusSm
-                color: askMa.containsMouse ? Theme.surfacePanelHover : Theme.islandPillHover
+                color: askMa.containsMouse ? Theme.textPrimary : Theme.alpha(Theme.textPrimary, 0.90)
+                scale: askMa.pressed ? 0.96 : 1.0
                 Behavior on color { ColorAnimation { duration: 110 } }
+                Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
 
-                Text {
-                    id: askLbl
+                Row {
+                    id: askRow
                     anchors.centerIn: parent
-                    text: "Ask"
-                    color: Theme.textPrimary
-                    font.family: Theme.fontUI
-                    font.pixelSize: 11
-                    font.weight: Font.DemiBold
+                    spacing: 5
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "󰭹"
+                        color: Theme.textOnAccent
+                        font.family: Theme.fontIcon
+                        font.pixelSize: 11
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Ask"
+                        color: Theme.textOnAccent
+                        font.family: Theme.fontUI
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                    }
                 }
                 MouseArea {
                     id: askMa
@@ -822,8 +868,8 @@ Item {
             // Dismiss button
             Rectangle {
                 Layout.alignment: Qt.AlignVCenter
-                width: 24
-                height: 24
+                Layout.preferredWidth: 26
+                Layout.preferredHeight: 26
                 radius: Theme.radiusSm
                 color: dismissMa.containsMouse ? Theme.glassPillHover : "transparent"
                 Behavior on color { ColorAnimation { duration: 110 } }
@@ -833,7 +879,7 @@ Item {
                     text: "×"
                     color: dismissMa.containsMouse ? Theme.textPrimary : Theme.textSecondary
                     font.family: Theme.fontUI
-                    font.pixelSize: 14
+                    font.pixelSize: 15
                 }
                 MouseArea {
                     id: dismissMa

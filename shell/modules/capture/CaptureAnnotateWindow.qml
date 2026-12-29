@@ -40,9 +40,10 @@ PanelWindow {
     property int sizeIdx: 1
     readonly property var swatches: [Theme.red, Theme.peach, Theme.yellow, Theme.blue, Theme.textPrimary]
     readonly property var strokeSizes: [2.5, 4.5, 8.0]
-    readonly property var dotSizes: [4, 7, 10]
+    readonly property var dotSizes: [4, 6, 10]
     readonly property color activeColor: swatches[colorIdx] || Theme.red
     readonly property real activeSize: strokeSizes[sizeIdx] || 4.5
+    property string hoveredTip: ""
 
     property var shapes: []
     property var redoStack: []
@@ -254,29 +255,29 @@ PanelWindow {
         // Dark backdrop
         Rectangle {
             anchors.fill: parent
-            color: Theme.alpha(Theme.glassPanel, 0.90)
+            color: Theme.alpha(Theme.glassPanel, 0.86)
         }
 
-        // ---- Top Floating Frosted Toolbar (matches CaptureNotchBar icon-only style) ----
+        // ---- Top Floating Frosted Toolbar (matches CaptureNotchBar tray geometry) ----
         Rectangle {
             id: toolbar
             z: 10
             anchors.top: parent.top
             anchors.topMargin: 18
             anchors.horizontalCenter: parent.horizontalCenter
-            height: 46
-            width: Math.min(parent.width - 32, toolBarRow.implicitWidth + 24)
+            height: 44
+            width: Math.min(parent.width - 32, toolBarRow.implicitWidth + 20)
             radius: Theme.radiusLg
-            color: Theme.glassPanel
+            color: Theme.alpha(Theme.glassPanel, 0.94)
             border.width: 1
-            border.color: Theme.hairline
+            border.color: Theme.alpha(Theme.textPrimary, 0.10)
 
             Row {
                 id: toolBarRow
                 anchors.centerIn: parent
                 spacing: 10
 
-                // Section 1: Icon-only tools with sliding highlight pill
+                // Section 1: Icon-only tools tray with sliding highlight pill
                 Rectangle {
                     id: toolGroup
                     anchors.verticalCenter: parent.verticalCenter
@@ -296,6 +297,8 @@ PanelWindow {
                         height: 24
                         radius: Theme.radiusSm
                         color: Theme.islandPillHover
+                        border.width: 1
+                        border.color: Theme.alpha(Theme.textPrimary, 0.08)
                         x: 3 + (toolGroup.activeItem ? toolGroup.activeItem.x : 0)
                         width: toolGroup.activeItem ? toolGroup.activeItem.width : 0
                         visible: width > 0
@@ -319,18 +322,18 @@ PanelWindow {
                         Repeater {
                             id: toolRepeater
                             model: [
-                                { id: "arrow",       icon: "󰁔" },
-                                { id: "box",         icon: "󰄱" },
-                                { id: "pen",         icon: "󰏫" },
-                                { id: "highlighter", icon: "󰸱" },
-                                { id: "blur",        icon: "󰗲" },
-                                { id: "text",        icon: "󰗴" }
+                                { id: "arrow",       icon: "󰁔", tip: "Arrow  ·  1" },
+                                { id: "box",         icon: "󰄱", tip: "Box  ·  2" },
+                                { id: "pen",         icon: "󰏫", tip: "Pen  ·  3" },
+                                { id: "highlighter", icon: "󰸱", tip: "Highlighter  ·  4" },
+                                { id: "blur",        icon: "󰗲", tip: "Blur  ·  5" },
+                                { id: "text",        icon: "󰗴", tip: "Text  ·  6" }
                             ]
 
                             delegate: Rectangle {
                                 id: tBtn
                                 required property var modelData
-                                readonly property bool active: win.tool === modelData.id
+                                readonly property bool active: win.tool === tBtn.modelData.id
                                 height: 24
                                 width: 30
                                 radius: Theme.radiusSm
@@ -339,7 +342,7 @@ PanelWindow {
 
                                 Text {
                                     anchors.centerIn: parent
-                                    text: modelData.icon
+                                    text: tBtn.modelData.icon
                                     color: tBtn.active ? Theme.textPrimary : Theme.textSecondary
                                     font.family: Theme.fontIcon
                                     font.pixelSize: 13
@@ -351,9 +354,11 @@ PanelWindow {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    onEntered: win.hoveredTip = tBtn.modelData.tip
+                                    onExited: { if (win.hoveredTip === tBtn.modelData.tip) win.hoveredTip = ""; }
                                     onClicked: {
                                         win.commitPendingText();
-                                        win.tool = modelData.id;
+                                        win.tool = tBtn.modelData.id;
                                     }
                                 }
                             }
@@ -363,31 +368,44 @@ PanelWindow {
 
                 Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 1; height: 16; color: Theme.alpha(Theme.textPrimary, 0.14) }
 
-                // Section 2: 5 color swatches with hover/active scale
+                // Section 2: 5 concentric color swatches (exact even integer pixel alignment)
                 Row {
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 6
+                    spacing: 4
 
                     Repeater {
                         model: win.swatches.length
-                        delegate: Rectangle {
+                        delegate: Item {
+                            id: swItem
                             required property int index
-                            readonly property bool active: win.colorIdx === index
+                            readonly property bool active: win.colorIdx === swItem.index
                             width: 22
                             height: 22
-                            radius: 11
-                            color: "transparent"
-                            border.width: active ? 1.5 : 0
-                            border.color: Theme.alpha(Theme.textPrimary, 0.72)
-                            scale: active ? 1.12 : (swMa.containsMouse ? 1.06 : 1.0)
-                            Behavior on scale { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
+                            // Outer selection ring (20x20, 2px stroke -> exact 2px gap around 12x12 dot)
                             Rectangle {
                                 anchors.centerIn: parent
-                                width: 13
-                                height: 13
-                                radius: 6.5
-                                color: win.swatches[index]
+                                width: 20
+                                height: 20
+                                radius: 10
+                                color: "transparent"
+                                border.width: 2
+                                border.color: Theme.alpha(Theme.textPrimary, 0.85)
+                                opacity: swItem.active ? 1.0 : 0.0
+                                scale: swItem.active ? 1.0 : 0.84
+                                Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                            }
+
+                            // Inner color dot (12x12 even integer diameter, centered cleanly)
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 12
+                                height: 12
+                                radius: 6
+                                color: win.swatches[swItem.index]
+                                scale: swItem.active ? 1.0 : (swMa.containsMouse ? 1.15 : 1.0)
+                                Behavior on scale { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
                             }
 
                             MouseArea {
@@ -395,42 +413,81 @@ PanelWindow {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: win.colorIdx = index
+                                onClicked: win.colorIdx = swItem.index
                             }
                         }
                     }
                 }
 
-                // Visual stroke-thickness dot buttons
-                Row {
+                // Visual stroke-thickness dot tray with sliding pill
+                Rectangle {
+                    id: sizeGroup
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 2
+                    height: 30
+                    width: sizeRow.implicitWidth + 6
+                    radius: Theme.radiusMd
+                    color: Theme.surfaceCard
 
-                    Repeater {
-                        model: win.dotSizes.length
-                        delegate: Rectangle {
-                            required property int index
-                            readonly property bool active: win.sizeIdx === index
-                            width: 24
-                            height: 24
-                            radius: Theme.radiusSm
-                            color: active ? Theme.islandPillHover : (sMa.containsMouse ? Theme.glassPillHover : "transparent")
-                            Behavior on color { ColorAnimation { duration: 100 } }
+                    readonly property Item activeItem: sizeRepeater.count > win.sizeIdx ? sizeRepeater.itemAt(win.sizeIdx) : null
+                    readonly property bool sliderReady: activeItem !== null && sizeSlider.width > 0
 
-                            Rectangle {
-                                anchors.centerIn: parent
-                                width: win.dotSizes[index]
-                                height: win.dotSizes[index]
-                                radius: win.dotSizes[index] * 0.5
-                                color: active ? Theme.textPrimary : Theme.textSecondary
+                    Rectangle {
+                        id: sizeSlider
+                        z: 0
+                        y: 3
+                        height: 24
+                        radius: Theme.radiusSm
+                        color: Theme.islandPillHover
+                        border.width: 1
+                        border.color: Theme.alpha(Theme.textPrimary, 0.08)
+                        x: 3 + (sizeGroup.activeItem ? sizeGroup.activeItem.x : 0)
+                        width: sizeGroup.activeItem ? sizeGroup.activeItem.width : 0
+                        visible: width > 0
+
+                        Behavior on x {
+                            enabled: sizeGroup.sliderReady
+                            NumberAnimation { duration: 170; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0] }
+                        }
+                        Behavior on width {
+                            enabled: sizeGroup.sliderReady
+                            NumberAnimation { duration: 170; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0] }
+                        }
+                    }
+
+                    Row {
+                        id: sizeRow
+                        z: 1
+                        anchors.centerIn: parent
+                        spacing: 2
+
+                        Repeater {
+                            id: sizeRepeater
+                            model: win.dotSizes.length
+                            delegate: Rectangle {
+                                id: sBtn
+                                required property int index
+                                readonly property bool active: win.sizeIdx === sBtn.index
+                                width: 24
+                                height: 24
+                                radius: Theme.radiusSm
+                                color: (!active && sMa.containsMouse) ? Theme.glassPillHover : "transparent"
                                 Behavior on color { ColorAnimation { duration: 100 } }
-                            }
-                            MouseArea {
-                                id: sMa
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: win.sizeIdx = index
+
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: win.dotSizes[sBtn.index]
+                                    height: win.dotSizes[sBtn.index]
+                                    radius: win.dotSizes[sBtn.index] * 0.5
+                                    color: sBtn.active ? Theme.textPrimary : Theme.textSecondary
+                                    Behavior on color { ColorAnimation { duration: 100 } }
+                                }
+                                MouseArea {
+                                    id: sMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: win.sizeIdx = sBtn.index
+                                }
                             }
                         }
                     }
@@ -438,98 +495,147 @@ PanelWindow {
 
                 Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 1; height: 16; color: Theme.alpha(Theme.textPrimary, 0.14) }
 
-                // Section 3: Undo / Redo / Clear
-                Row {
+                // Section 3: Unified History tray (Undo / Redo / Clear)
+                Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 3
+                    height: 30
+                    width: histRow.implicitWidth + 6
+                    radius: Theme.radiusMd
+                    color: Theme.surfaceCard
 
-                    Rectangle {
-                        width: 28; height: 28; radius: Theme.radiusSm
-                        opacity: win.shapes.length > 0 ? 1.0 : 0.35
-                        scale: undoMa.pressed && win.shapes.length > 0 ? 0.94 : 1.0
-                        color: undoMa.containsMouse && win.shapes.length > 0 ? Theme.islandPill : Theme.surfaceCard
-                        Behavior on color { ColorAnimation { duration: 100 } }
-                        Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
-                        Text { anchors.centerIn: parent; text: "󰕌"; color: Theme.textPrimary; font.family: Theme.fontIcon; font.pixelSize: 13 }
-                        MouseArea { id: undoMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.undo() }
-                    }
+                    Row {
+                        id: histRow
+                        anchors.centerIn: parent
+                        spacing: 2
 
-                    Rectangle {
-                        width: 28; height: 28; radius: Theme.radiusSm
-                        opacity: win.redoStack.length > 0 ? 1.0 : 0.35
-                        scale: redoMa.pressed && win.redoStack.length > 0 ? 0.94 : 1.0
-                        color: redoMa.containsMouse && win.redoStack.length > 0 ? Theme.islandPill : Theme.surfaceCard
-                        Behavior on color { ColorAnimation { duration: 100 } }
-                        Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
-                        Text { anchors.centerIn: parent; text: "󰑎"; color: Theme.textPrimary; font.family: Theme.fontIcon; font.pixelSize: 13 }
-                        MouseArea { id: redoMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.redo() }
-                    }
+                        Rectangle {
+                            width: 26; height: 24; radius: Theme.radiusSm
+                            opacity: win.shapes.length > 0 ? 1.0 : 0.35
+                            scale: undoMa.pressed && win.shapes.length > 0 ? 0.94 : 1.0
+                            color: undoMa.containsMouse && win.shapes.length > 0 ? Theme.glassPillHover : "transparent"
+                            Behavior on color { ColorAnimation { duration: 100 } }
+                            Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
+                            Text { anchors.centerIn: parent; text: "󰕌"; color: Theme.textPrimary; font.family: Theme.fontIcon; font.pixelSize: 13 }
+                            MouseArea {
+                                id: undoMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onEntered: win.hoveredTip = "Undo  ·  Ctrl+Z"
+                                onExited: { if (win.hoveredTip === "Undo  ·  Ctrl+Z") win.hoveredTip = ""; }
+                                onClicked: win.undo()
+                            }
+                        }
 
-                    Rectangle {
-                        width: 28; height: 28; radius: Theme.radiusSm
-                        opacity: win.shapes.length > 0 ? 1.0 : 0.35
-                        scale: clrMa.pressed && win.shapes.length > 0 ? 0.94 : 1.0
-                        color: clrMa.containsMouse && win.shapes.length > 0 ? Theme.dangerTint : Theme.surfaceCard
-                        Behavior on color { ColorAnimation { duration: 100 } }
-                        Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
-                        Text { anchors.centerIn: parent; text: "󰩹"; color: clrMa.containsMouse && win.shapes.length > 0 ? Theme.red : Theme.textSecondary; font.family: Theme.fontIcon; font.pixelSize: 13 }
-                        MouseArea { id: clrMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.clearAll() }
+                        Rectangle {
+                            width: 26; height: 24; radius: Theme.radiusSm
+                            opacity: win.redoStack.length > 0 ? 1.0 : 0.35
+                            scale: redoMa.pressed && win.redoStack.length > 0 ? 0.94 : 1.0
+                            color: redoMa.containsMouse && win.redoStack.length > 0 ? Theme.glassPillHover : "transparent"
+                            Behavior on color { ColorAnimation { duration: 100 } }
+                            Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
+                            Text { anchors.centerIn: parent; text: "󰑎"; color: Theme.textPrimary; font.family: Theme.fontIcon; font.pixelSize: 13 }
+                            MouseArea {
+                                id: redoMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onEntered: win.hoveredTip = "Redo  ·  Ctrl+Y"
+                                onExited: { if (win.hoveredTip === "Redo  ·  Ctrl+Y") win.hoveredTip = ""; }
+                                onClicked: win.redo()
+                            }
+                        }
+
+                        Rectangle {
+                            width: 26; height: 24; radius: Theme.radiusSm
+                            opacity: win.shapes.length > 0 ? 1.0 : 0.35
+                            scale: clrMa.pressed && win.shapes.length > 0 ? 0.94 : 1.0
+                            color: clrMa.containsMouse && win.shapes.length > 0 ? Theme.dangerTint : "transparent"
+                            Behavior on color { ColorAnimation { duration: 100 } }
+                            Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
+                            Text { anchors.centerIn: parent; text: "󰩹"; color: clrMa.containsMouse && win.shapes.length > 0 ? Theme.red : Theme.textSecondary; font.family: Theme.fontIcon; font.pixelSize: 13 }
+                            MouseArea {
+                                id: clrMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onEntered: win.hoveredTip = "Clear all"
+                                onExited: { if (win.hoveredTip === "Clear all") win.hoveredTip = ""; }
+                                onClicked: win.clearAll()
+                            }
+                        }
                     }
                 }
 
                 Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 1; height: 16; color: Theme.alpha(Theme.textPrimary, 0.14) }
 
-                // Section 4: Save & Copy | Ask | Close
+                // Section 4: Save & Copy (primary) | Ask (secondary) | Close
                 Row {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 6
 
                     Rectangle {
                         height: 30
-                        width: saveLbl.implicitWidth + 18
-                        radius: Theme.radiusSm
-                        color: saveMa.containsMouse ? Theme.surfacePanelHover : Theme.islandPillHover
-                        border.width: 1
-                        border.color: Theme.alpha(Theme.textPrimary, 0.16)
+                        width: saveRow.implicitWidth + 20
+                        radius: Theme.radiusMd
+                        color: saveMa.containsMouse ? Theme.textPrimary : Theme.alpha(Theme.textPrimary, 0.90)
+                        opacity: win.exporting ? 0.65 : 1.0
                         scale: saveMa.pressed ? 0.96 : 1.0
                         Behavior on color { ColorAnimation { duration: 110 } }
+                        Behavior on opacity { NumberAnimation { duration: 100 } }
                         Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
 
-                        Text {
-                            id: saveLbl
+                        Row {
+                            id: saveRow
                             anchors.centerIn: parent
-                            text: win.exporting ? "Saving…" : "Save & Copy"
-                            color: Theme.textPrimary
-                            font.family: Theme.fontUI
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
+                            spacing: 6
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "󰆓"
+                                color: Theme.textOnAccent
+                                font.family: Theme.fontIcon
+                                font.pixelSize: 12
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: win.exporting ? "Saving…" : "Save & Copy"
+                                color: Theme.textOnAccent
+                                font.family: Theme.fontUI
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                            }
                         }
                         MouseArea { id: saveMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.exportAndFinish(false) }
                     }
 
                     Rectangle {
                         height: 30
-                        width: askBtnLbl.implicitWidth + 16
-                        radius: Theme.radiusSm
-                        color: askBtnMa.containsMouse ? Theme.islandPillHover : Theme.islandPill
+                        width: askBtnRow.implicitWidth + 18
+                        radius: Theme.radiusMd
+                        color: askBtnMa.containsMouse ? Theme.islandPill : Theme.surfaceCard
+                        border.width: 1
+                        border.color: Theme.hairline
                         scale: askBtnMa.pressed ? 0.96 : 1.0
                         Behavior on color { ColorAnimation { duration: 110 } }
                         Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
 
-                        Text {
-                            id: askBtnLbl
+                        Row {
+                            id: askBtnRow
                             anchors.centerIn: parent
-                            text: "Ask"
-                            color: Theme.textPrimary
-                            font.family: Theme.fontUI
-                            font.pixelSize: 11
-                            font.weight: Font.Medium
+                            spacing: 5
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "󰭹"
+                                color: Theme.textSecondary
+                                font.family: Theme.fontIcon
+                                font.pixelSize: 12
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "Ask"
+                                color: Theme.textPrimary
+                                font.family: Theme.fontUI
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                            }
                         }
                         MouseArea { id: askBtnMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.exportAndFinish(true) }
                     }
 
                     Rectangle {
-                        width: 24; height: 24; radius: Theme.radiusSm
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 26; height: 26; radius: Theme.radiusSm
                         color: xMa.containsMouse ? Theme.glassPillHover : "transparent"
                         Behavior on color { ColorAnimation { duration: 100 } }
                         Text { anchors.centerIn: parent; text: "×"; color: xMa.containsMouse ? Theme.textPrimary : Theme.textSecondary; font.family: Theme.fontUI; font.pixelSize: 15 }
@@ -539,7 +645,43 @@ PanelWindow {
             }
         }
 
-        // Decorative framed pedestal OUTSIDE captureStage so exported PNG stays clean & borderless
+        // Subtle hover tooltip pill below toolbar
+        Rectangle {
+            z: 9
+            anchors.top: toolbar.bottom
+            anchors.topMargin: 8
+            anchors.horizontalCenter: parent.horizontalCenter
+            height: 22
+            width: tipTxt.implicitWidth + 16
+            radius: Theme.radiusPill
+            color: Theme.alpha(Theme.glassPanel, 0.88)
+            border.width: 1
+            border.color: Theme.alpha(Theme.textPrimary, 0.10)
+            opacity: win.hoveredTip.length > 0 ? 1.0 : 0.0
+            visible: opacity > 0.01
+            Behavior on opacity { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
+
+            Text {
+                id: tipTxt
+                anchors.centerIn: parent
+                text: win.hoveredTip
+                color: Theme.textSecondary
+                font.family: Theme.fontUI
+                font.pixelSize: 10
+                font.weight: Font.Medium
+            }
+        }
+
+        // Decorative outer matte + crisp 1px rim strictly OUTSIDE captureStage so exported PNG stays borderless
+        Rectangle {
+            id: stageMatte
+            x: captureStage.x - 5
+            y: captureStage.y - 5
+            width: captureStage.width + 10
+            height: captureStage.height + 10
+            radius: Theme.radiusMd
+            color: Theme.alpha(Theme.glassPanel, 0.45)
+        }
         Rectangle {
             id: stageFrame
             x: captureStage.x - 1
@@ -549,7 +691,7 @@ PanelWindow {
             radius: Theme.radiusSm
             color: "transparent"
             border.width: 1
-            border.color: Theme.alpha(Theme.textPrimary, 0.16)
+            border.color: Theme.alpha(Theme.textPrimary, 0.14)
         }
 
         // ---- Centered Screenshot Canvas Stage ----

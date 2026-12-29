@@ -154,11 +154,11 @@ PanelWindow {
                 border.width: 1
                 border.color: win.frameColor
 
-                // Subtle rounded corner dots
-                Rectangle { width: 7; height: 7; radius: 3.5; x: -3.5; y: -3.5; color: win.handleColor }
-                Rectangle { width: 7; height: 7; radius: 3.5; x: parent.width - 3.5; y: -3.5; color: win.handleColor }
-                Rectangle { width: 7; height: 7; radius: 3.5; x: -3.5; y: parent.height - 3.5; color: win.handleColor }
-                Rectangle { width: 7; height: 7; radius: 3.5; x: parent.width - 3.5; y: parent.height - 3.5; color: win.handleColor }
+                // Even integer rounded corner handles with dark outer rim for bright backgrounds
+                Rectangle { width: 8; height: 8; radius: 4; x: -4; y: -4; color: win.handleColor; border.width: 1; border.color: Theme.alpha(Theme.glassPanel, 0.72) }
+                Rectangle { width: 8; height: 8; radius: 4; x: parent.width - 4; y: -4; color: win.handleColor; border.width: 1; border.color: Theme.alpha(Theme.glassPanel, 0.72) }
+                Rectangle { width: 8; height: 8; radius: 4; x: -4; y: parent.height - 4; color: win.handleColor; border.width: 1; border.color: Theme.alpha(Theme.glassPanel, 0.72) }
+                Rectangle { width: 8; height: 8; radius: 4; x: parent.width - 4; y: parent.height - 4; color: win.handleColor; border.width: 1; border.color: Theme.alpha(Theme.glassPanel, 0.72) }
 
                 // Dimension badge (flipped inside if selection touches top edge)
                 Rectangle {
@@ -167,13 +167,15 @@ PanelWindow {
                     height: 20
                     width: dimTxt.implicitWidth + 12
                     radius: Theme.radiusSm
-                    color: Theme.alpha(Theme.glassPanel, 0.84)
+                    color: Theme.alpha(Theme.glassPanel, 0.88)
+                    border.width: 1
+                    border.color: Theme.alpha(Theme.textPrimary, 0.12)
 
                     Text {
                         id: dimTxt
                         anchors.centerIn: parent
                         text: win.selW + " × " + win.selH
-                        color: Theme.textSecondary
+                        color: Theme.textPrimary
                         font.family: Theme.fontMono
                         font.pixelSize: 10
                         font.weight: Font.DemiBold
@@ -235,13 +237,15 @@ PanelWindow {
                     height: 22
                     width: Math.min(parent.width - 20, winBadgeTxt.implicitWidth + 14)
                     radius: Theme.radiusSm
-                    color: Theme.alpha(Theme.glassPanel, 0.86)
+                    color: Theme.alpha(Theme.glassPanel, 0.88)
+                    border.width: 1
+                    border.color: Theme.alpha(Theme.textPrimary, 0.12)
 
                     Text {
                         id: winBadgeTxt
                         anchors.centerIn: parent
                         text: parent.parent.hw ? String(parent.parent.hw.title || parent.parent.hw.appClass || "Window") : ""
-                        color: Theme.textSecondary
+                        color: Theme.textPrimary
                         font.family: Theme.fontUI
                         font.pixelSize: 11
                         elide: Text.ElideRight
@@ -280,7 +284,9 @@ PanelWindow {
             height: 24
             width: bottomHintTxt.implicitWidth + 20
             radius: Theme.radiusPill
-            color: Theme.alpha(Theme.glassPanel, 0.78)
+            color: Theme.alpha(Theme.glassPanel, 0.82)
+            border.width: 1
+            border.color: Theme.alpha(Theme.textPrimary, 0.08)
 
             Text {
                 id: bottomHintTxt
