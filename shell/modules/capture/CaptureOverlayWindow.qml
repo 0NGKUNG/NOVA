@@ -232,7 +232,7 @@ PanelWindow {
                 height: hw ? hw.h : height
                 radius: Theme.radiusLg
                 color: Theme.alpha(Theme.textPrimary, 0.05)
-                border.width: 1.5
+                border.width: 1
                 border.color: win.frameColor
 
                 onHwChanged: {
@@ -282,7 +282,7 @@ PanelWindow {
                 anchors.margins: 2
                 radius: Theme.radiusSm
                 color: Theme.alpha(Theme.textPrimary, 0.03)
-                border.width: 1.5
+                border.width: 1
                 border.color: Theme.alpha(Theme.textPrimary, 0.48)
             }
         }

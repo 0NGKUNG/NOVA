@@ -1,7 +1,6 @@
 use crate::chat::sse::extract_api_error_message;
 use crate::chat::voice::gemini_audio::{
-    extract_interaction_output_text, gemini_api_key_candidates, is_gemini_quota_error,
-    GEMINI_API_BASE,
+    extract_interaction_output_text, gemini_api_key_candidates, GEMINI_API_BASE,
 };
 use crate::fs_utils::{atomic_write_text, nova_data_dir};
 use serde::{Deserialize, Serialize};
@@ -322,10 +321,7 @@ pub async fn extract_and_merge_session_memory(
         return Ok(None);
     }
     let candidates = gemini_api_key_candidates()?;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("Failed creating memory HTTP client: {e}"))?;
+    let client = crate::chat::pool::shared_gemini_http_client()?;
 
     let existing = load_memory();
     let existing_facts = if existing.facts.is_empty() {
@@ -371,56 +367,42 @@ pub async fn extract_and_merge_session_memory(
         }]
     });
 
-    let mut payload_opt: Option<Value> = None;
-    let mut last_err = String::new();
-    for (ci, (tier, api_key)) in candidates.iter().enumerate() {
-        let has_fb = ci + 1 < candidates.len();
-        let resp = client
-            .post(format!("{GEMINI_API_BASE}/v1beta/interactions"))
-            .header("x-goog-api-key", api_key)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| format!("Memory extract request failed: {e}"))?;
+    let payload =
+        crate::chat::pool::with_gemini_pool_retry("nova-memory extract", &candidates, |api_key| {
+            let body = &body;
+            async move {
+                let resp = client
+                    .post(format!("{GEMINI_API_BASE}/v1beta/interactions"))
+                    .header("x-goog-api-key", &api_key)
+                    .json(body)
+                    .timeout(Duration::from_secs(20))
+                    .send()
+                    .await
+                    .map_err(|e| format!("Memory extract request failed: {e}"))?;
 
-        if resp.status().is_success() {
-            eprintln!("[nova-memory] extract tier={tier}");
-            let parsed: Value = resp
-                .json()
-                .await
-                .map_err(|e| format!("Invalid memory extract JSON response: {e}"))?;
-            let (in_t, cache_t, out_t) = crate::chat::pool::extract_gemini_usage_tokens(&parsed);
-            crate::chat::pool::record_gemini_usage(
-                api_key,
-                "memory",
-                MEMORY_EXTRACT_MODEL,
-                in_t,
-                cache_t,
-                out_t,
-            );
-            payload_opt = Some(parsed);
-            break;
-        }
-        let st = resp.status().as_u16();
-        let txt = resp.text().await.unwrap_or_default();
-        let err = extract_api_error_message("Gemini Memory", st, &txt);
-        if is_gemini_quota_error(&err) {
-            crate::chat::pool::mark_gemini_key_quota_hit(api_key, &err);
-            if has_fb {
-                eprintln!("[nova-memory] {tier} key quota hit on memory extract, falling back");
-                last_err = err;
-                continue;
+                if resp.status().is_success() {
+                    let parsed: Value = resp
+                        .json()
+                        .await
+                        .map_err(|e| format!("Invalid memory extract JSON response: {e}"))?;
+                    let (in_t, cache_t, out_t) =
+                        crate::chat::pool::extract_gemini_usage_tokens(&parsed);
+                    crate::chat::pool::record_gemini_usage(
+                        &api_key,
+                        "memory",
+                        MEMORY_EXTRACT_MODEL,
+                        in_t,
+                        cache_t,
+                        out_t,
+                    );
+                    return Ok(parsed);
+                }
+                let st = resp.status().as_u16();
+                let txt = resp.text().await.unwrap_or_default();
+                Err(extract_api_error_message("Gemini Memory", st, &txt))
             }
-        }
-        return Err(err);
-    }
-    let payload = payload_opt.ok_or_else(|| {
-        if last_err.is_empty() {
-            "Memory extract failed: no usable Gemini API key.".to_string()
-        } else {
-            last_err
-        }
-    })?;
+        })
+        .await?;
     let raw_text = extract_interaction_output_text(&payload);
     let (candidate_facts, recap) = parse_memory_extract_json(&raw_text)?;
 

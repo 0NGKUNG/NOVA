@@ -574,6 +574,47 @@ function runAll(mods) {
     var rot = OV.logicalMonitorSize(2880, 1800, 2, 1);
     assert(rot.w === 900 && rot.h === 1440, "Overview logicalMonitorSize swaps dimensions on rotated transform");
 
+    // ---- Formatters ----
+    var Fmt = mods.Formatters;
+    assertEq(Fmt.formatCpu(0), "0%", "Formatters formatCpu zero");
+    assertEq(Fmt.formatCpu(4.34), "4.3%", "Formatters formatCpu <10");
+    assertEq(Fmt.formatCpu(23.7), "24%", "Formatters formatCpu >=10");
+    assertEq(Fmt.formatRam(0), "0 MB", "Formatters formatRam zero");
+    assertEq(Fmt.formatRam(512), "1 MB", "Formatters formatRam clamps tiny positive to 1 MB");
+    assertEq(Fmt.formatRam(1048576 * 2.5), "2.50 GB", "Formatters formatRam GB");
+    assertEq(Fmt.formatRateShort(0), "0 B/s", "Formatters formatRateShort zero");
+    assertEq(Fmt.formatRateShort(2048), "2 KB/s", "Formatters formatRateShort KB/s");
+    assertEq(Fmt.formatRateShort(5 * 1048576), "5.0 MB/s", "Formatters formatRateShort MB/s");
+    assertEq(Fmt.formatRateShort(20 * 1048576), "20 MB/s", "Formatters formatRateShort >=10 MB/s");
+    assertEq(Fmt.formatRateOrZero(256), "0", "Formatters formatRateOrZero below threshold");
+    assertEq(Fmt.formatRateOrZero(2048), "2 KB/s", "Formatters formatRateOrZero above threshold");
+    assertEq(Fmt.formatUptime(90060), "1d 1h", "Formatters formatUptime days");
+    assertEq(Fmt.formatUptime(7260), "2h 1m", "Formatters formatUptime hours");
+    assertEq(Fmt.formatUptime(300), "5m", "Formatters formatUptime mins");
+    assertEq(Fmt.formatDurationMs(450), "450ms", "Formatters formatDurationMs ms");
+    assertEq(Fmt.formatDurationMs(2340), "2.3s", "Formatters formatDurationMs short s");
+    assertEq(Fmt.formatDurationMs(75000), "1m 15s", "Formatters formatDurationMs m s");
+    assertEq(Fmt.formatCompactTokens(0), "0", "Formatters formatCompactTokens zero");
+    assertEq(Fmt.formatCompactTokens(1540), "2k", "Formatters formatCompactTokens k");
+    assertEq(Fmt.formatCompactTokens(2500000), "2.5M", "Formatters formatCompactTokens M");
+    assertEq(Fmt.formatElapsed("2026-01-01T00:00:00Z", "2026-01-01T00:00:05Z"), "5.0s", "Formatters formatElapsed");
+    var baseNow = Date.parse("2026-06-15T12:00:00Z");
+    assertEq(Fmt.formatRelativeTime(baseNow - 20000, baseNow), "just now", "Formatters formatRelativeTime now");
+    assertEq(Fmt.formatRelativeTime(baseNow - 180000, baseNow), "3m ago", "Formatters formatRelativeTime mins");
+    assertEq(Fmt.formatRelativeTimeCompact(baseNow - 20000, baseNow), "now", "Formatters compact now");
+    assertEq(Fmt.formatRelativeTimeCompact(baseNow - 7200000, baseNow), "2h", "Formatters compact hours");
+    assertEq(Fmt.formatRelativeTimeCompact(baseNow - 86400000 * 3, baseNow), "3d", "Formatters compact days");
+    assertEq(Fmt.formatMediaTime(3723), "1:02:03", "Formatters formatMediaTime h:mm:ss");
+    assertEq(Fmt.formatMediaTime(65), "1:05", "Formatters formatMediaTime m:ss");
+    assertEq(Fmt.basename("/home/user/proj/"), "proj", "Formatters basename strips trailing slash");
+    assertEq(Fmt.expandHome("~/notes", "/tmp/h"), "/tmp/h/notes", "Formatters expandHome");
+    assertEq(Fmt.escapeHtml("<a href=\"x\">&"), "&lt;a href=&quot;x&quot;&gt;&amp;", "Formatters escapeHtml");
+    assertEq(Fmt.cpuHeatLevel(55), 4, "Formatters cpuHeatLevel critical");
+    assertEq(Fmt.ramHeatLevel(500 * 1024), 2, "Formatters ramHeatLevel med");
+    assertEq(Fmt.diskHeatLevel(10000), 0, "Formatters diskHeatLevel quiet");
+    assertEq(Fmt.netHeatLevel(2000000), 3, "Formatters netHeatLevel high");
+    assertEq(Fmt.gpuHeatLevel(1), 1, "Formatters gpuHeatLevel low");
+
     return { passed: passed, failed: failed, failures: failures };
 }
 

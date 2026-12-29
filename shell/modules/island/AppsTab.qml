@@ -18,7 +18,6 @@ Item {
 
     // View & UI state
     property string focusedMetric: ""    // "" | "cpu" | "memory" | "disk" | "network" | "gpu"
-    property var _iconCache: ({})
     property string sortBy: "cpu"        // "cpu" | "ram" | "disk" | "gpu" | "name"
     property bool sortAsc: false
     property string filterText: ""
@@ -235,16 +234,7 @@ Item {
             const pid = ipc.pid ? parseInt(ipc.pid, 10) : 0;
             const winAddr = ipc.address ? String(ipc.address) : "";
             const rk = "win:" + (winAddr || (String(pid) + ":" + i));
-            let iconSrc = "";
-            if (cls) {
-                if (root._iconCache[cls] !== undefined) {
-                    iconSrc = root._iconCache[cls];
-                } else {
-                    const desk = DesktopEntries.heuristicLookup(cls);
-                    iconSrc = (desk && desk.icon) ? Quickshell.iconPath(desk.icon, true) : "";
-                    root._iconCache[cls] = iconSrc;
-                }
-            }
+            const iconSrc = cls ? StateUtils.iconPathForClass(cls) : "";
             nextPayloads[rk] = tl;
             winDescriptors.push({
                 rowKey: rk,

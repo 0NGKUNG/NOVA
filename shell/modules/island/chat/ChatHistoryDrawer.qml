@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import "../../../config"
 import "../../../components"
+import "../../../utils/Formatters.js" as Fmt
 
 // Searchable Chat history drawer built on the shared SearchableDrawer component.
 SearchableDrawer {
@@ -47,19 +48,7 @@ SearchableDrawer {
     }
 
     function formatRelativeTime(isoStr) {
-        const raw = String(isoStr || "").trim();
-        if (!raw) return "";
-        const ts = Date.parse(raw);
-        if (isNaN(ts)) return "";
-        const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-        if (diffSec < 60) return "now";
-        if (diffSec < 3600) return Math.floor(diffSec / 60) + "m";
-        if (diffSec < 86400) return Math.floor(diffSec / 3600) + "h";
-        const days = Math.floor(diffSec / 86400);
-        if (days < 7) return days + "d";
-        const d = new Date(ts);
-        const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-        return months[d.getMonth()] + " " + d.getDate();
+        return Fmt.formatRelativeTimeCompact(isoStr);
     }
 
     title: drawer.allThreads.length > 0 ? ("Chat History · " + drawer.allThreads.length) : "Chat History"

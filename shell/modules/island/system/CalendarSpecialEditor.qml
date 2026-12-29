@@ -260,18 +260,31 @@ ColumnLayout {
 
         Repeater {
             model: Theme.calPalette
-            delegate: Rectangle {
+            delegate: Item {
                 id: specSwatch
                 required property color modelData
                 readonly property bool picked: String(editor._color).toLowerCase() === String(modelData).toLowerCase()
-                width: 18
-                height: 18
-                radius: 9
-                color: modelData
-                scale: picked ? 1.18 : 1.0
-                border.width: picked ? 2 : 0
-                border.color: Theme.textPrimary
-                Behavior on scale { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                width: 20
+                height: 20
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 10
+                    color: "transparent"
+                    border.width: 2
+                    border.color: Theme.textPrimary
+                    visible: specSwatch.picked
+                }
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: specSwatch.picked ? 12 : 16
+                    height: specSwatch.picked ? 12 : 16
+                    radius: width / 2
+                    color: specSwatch.modelData
+                    Behavior on width { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                    Behavior on height { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                }
 
                 MouseArea {
                     anchors.fill: parent

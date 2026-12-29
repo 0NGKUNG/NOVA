@@ -519,10 +519,6 @@ fn parses_wav_duration_including_extra_chunks_and_validates_ids() {
         build_hypr_close_lua(Some("0xabc123")).unwrap(),
         "hl.dsp.window.close({ window = \"address:0xabc123\" })"
     );
-    assert_eq!(
-        build_hypr_close_tab_lua(Some("0xabc123")).unwrap(),
-        "hl.dsp.send_shortcut({ mods = \"CTRL\", key = \"w\", window = \"address:0xabc123\" })"
-    );
     assert!(build_hypr_close_lua(Some("0x1); os.execute('x')")).is_err());
     assert_eq!(
         resolve_workspace_target(&json!({ "workspace": 3 })).unwrap(),
@@ -553,14 +549,6 @@ fn parses_wav_duration_including_extra_chunks_and_validates_ids() {
         vec![4, 5, 6, 7, 8, 9, 10]
     );
     assert!(resolve_workspace_target(&json!({ "workspace": 99 })).is_err());
-    assert_eq!(
-        build_open_target_url(&json!({ "site": "youtube" })).unwrap(),
-        "https://www.youtube.com"
-    );
-    assert_eq!(
-        build_open_target_url(&json!({ "youtube_search": "lofi hip hop" })).unwrap(),
-        "https://www.youtube.com/results?search_query=lofi+hip+hop"
-    );
     assert!(resolve_project_dir_in_home(Some("../etc")).is_err());
     let trans_mode = find_voice_mode("translate").expect("translate built-in exists");
     let trans_setup = build_live_setup_object(&trans_mode, None, Some("th"), None).unwrap();

@@ -229,8 +229,6 @@ Item {
             radius: Theme.radiusMd
             clip: true
             color: Theme.alpha(Theme.textOnAccent, 0.22)
-            border.width: 1
-            border.color: Theme.alpha(Theme.textPrimary, 0.07)
 
             Flickable {
                 anchors.fill: parent

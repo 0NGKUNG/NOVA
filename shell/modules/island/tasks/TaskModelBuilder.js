@@ -1,4 +1,5 @@
 .pragma library
+.import "../../../utils/Formatters.js" as Fmt
 
 // Pure-JS telemetry formatting, sorting & unified process-tree model builder for AppsTab.
 // Zero Qt/QML globals and zero hex colors; runs identically in Qt 6 V4 and Node.js.
@@ -8,45 +9,11 @@ function numOr(v, fb) {
     return isFinite(n) ? n : fb;
 }
 
-function formatCpu(pct) {
-    var v = Number(pct || 0);
-    if (v < 0.05) return "0%";
-    return (v >= 10 ? v.toFixed(0) : v.toFixed(1)) + "%";
-}
-
-function formatRam(kb) {
-    var v = Number(kb || 0);
-    if (v <= 0) return "0 MB";
-    if (v >= 1048576) return (v / 1048576).toFixed(2) + " GB";
-    return Math.max(1, Math.round(v / 1024)) + " MB";
-}
-
-function formatRateShort(bps) {
-    var v = Number(bps || 0);
-    if (v >= 1073741824) return (v / 1073741824).toFixed(1) + " GB/s";
-    if (v >= 1048576) {
-        var mb = v / 1048576;
-        return (mb >= 10 ? mb.toFixed(0) : mb.toFixed(1)) + " MB/s";
-    }
-    if (v >= 1024) return Math.round(v / 1024) + " KB/s";
-    return Math.round(v) + " B/s";
-}
-
-function formatRateOrZero(bps) {
-    var v = Number(bps || 0);
-    if (v < 512) return "0";
-    return formatRateShort(v);
-}
-
-function formatUptime(sec) {
-    var s = Math.max(0, Math.floor(Number(sec || 0)));
-    var d = Math.floor(s / 86400);
-    var h = Math.floor((s % 86400) / 3600);
-    var m = Math.floor((s % 3600) / 60);
-    if (d > 0) return d + "d " + h + "h";
-    if (h > 0) return h + "h " + m + "m";
-    return m + "m";
-}
+function formatCpu(pct) { return Fmt.formatCpu(pct); }
+function formatRam(kb) { return Fmt.formatRam(kb); }
+function formatRateShort(bps) { return Fmt.formatRateShort(bps); }
+function formatRateOrZero(bps) { return Fmt.formatRateOrZero(bps); }
+function formatUptime(sec) { return Fmt.formatUptime(sec); }
 
 function makeRow(o) {
     return {

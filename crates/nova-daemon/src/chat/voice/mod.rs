@@ -768,10 +768,7 @@ async fn run_audio_pipeline_inner(
     dispatch_as_command: bool,
 ) -> Result<Value, String> {
     let candidates = gemini_api_key_candidates()?;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(300))
-        .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
+    let client = crate::chat::pool::shared_gemini_http_client()?;
 
     let source_path_prep = source_path.to_path_buf();
     let (duration_secs, src_len, upload_path, compressed_tmp) =
@@ -841,44 +838,26 @@ async fn run_audio_pipeline_inner(
                     .await
                     .unwrap_or(None);
             let start_mark = format_duration_mmss((idx as u64 * DIARIZATION_CHUNK_SECS) as f64);
-            let mut part_res = Err("No usable Gemini API key.".to_string());
-            for (ci, (tier, api_key)) in candidates.iter().enumerate() {
-                let has_fb = ci + 1 < candidates.len();
-                match transcribe_audio_file(
-                    &client,
-                    api_key,
-                    chunk,
-                    mime_type_for_audio_path(chunk),
-                    "verbatim",
-                    true,
-                    &mode.language_codes,
-                    &mode.custom_vocabulary,
-                    None,
-                    chunk_dur,
-                )
-                .await
-                {
-                    Ok(t) => {
-                        crate::chat::pool::mark_gemini_key_used(api_key);
-                        eprintln!("[nova-voice] transcribe chunk {} tier={tier}", idx + 1);
-                        part_res = Ok(t);
-                        break;
-                    }
-                    Err(e) if is_gemini_quota_error(&e) => {
-                        crate::chat::pool::mark_gemini_key_quota_hit(api_key, &e);
-                        part_res = Err(e);
-                        if !has_fb {
-                            break;
-                        }
-                        eprintln!("[nova-voice] {tier} key quota hit on transcribe chunk {}, falling back", idx + 1);
-                    }
-                    Err(e) => {
-                        part_res = Err(e);
-                        break;
-                    }
-                }
-            }
-            let part_text = part_res?;
+            let part_text = crate::chat::pool::with_gemini_pool_retry(
+                "nova-voice transcribe chunk",
+                &candidates,
+                |api_key| async move {
+                    transcribe_audio_file(
+                        client,
+                        &api_key,
+                        chunk,
+                        mime_type_for_audio_path(chunk),
+                        "verbatim",
+                        true,
+                        &mode.language_codes,
+                        &mode.custom_vocabulary,
+                        None,
+                        chunk_dur,
+                    )
+                    .await
+                },
+            )
+            .await?;
             if !part_text.trim().is_empty() {
                 combined.push(format!(
                     "### Part {} (from {start_mark})\n\n{}",
@@ -889,44 +868,25 @@ async fn run_audio_pipeline_inner(
         }
         combined.join("\n\n")
     } else {
-        let mut tr_res = Err("No usable Gemini API key.".to_string());
-        for (ci, (tier, api_key)) in candidates.iter().enumerate() {
-            let has_fb = ci + 1 < candidates.len();
-            match transcribe_audio_file(
-                &client,
-                api_key,
-                &upload_path,
-                mime,
-                &mode.transcription_mode,
-                mode.diarization,
-                &mode.language_codes,
-                &mode.custom_vocabulary,
-                None,
-                duration_secs,
-            )
-            .await
-            {
-                Ok(t) => {
-                    crate::chat::pool::mark_gemini_key_used(api_key);
-                    eprintln!("[nova-voice] transcribe tier={tier}");
-                    tr_res = Ok(t);
-                    break;
-                }
-                Err(e) if is_gemini_quota_error(&e) => {
-                    crate::chat::pool::mark_gemini_key_quota_hit(api_key, &e);
-                    tr_res = Err(e);
-                    if !has_fb {
-                        break;
-                    }
-                    eprintln!("[nova-voice] {tier} key quota hit on transcribe, falling back");
-                }
-                Err(e) => {
-                    tr_res = Err(e);
-                    break;
-                }
+        crate::chat::pool::with_gemini_pool_retry("nova-voice transcribe", &candidates, |api_key| {
+            let upload_path = &upload_path;
+            async move {
+                transcribe_audio_file(
+                    client,
+                    &api_key,
+                    upload_path,
+                    mime,
+                    &mode.transcription_mode,
+                    mode.diarization,
+                    &mode.language_codes,
+                    &mode.custom_vocabulary,
+                    None,
+                    duration_secs,
+                )
+                .await
             }
-        }
-        tr_res?
+        })
+        .await?
     };
 
     for f in temp_files {
@@ -970,40 +930,25 @@ async fn run_audio_pipeline_inner(
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or(DEFAULT_SUMMARY_MODEL);
-        let mut sum_res = Err("No usable Gemini API key.".to_string());
-        for (ci, (tier, api_key)) in candidates.iter().enumerate() {
-            let has_fb = ci + 1 < candidates.len();
-            match summarize_transcript_gemini(
-                &client,
-                api_key,
-                sum_model,
-                &mode.system_prompt,
-                &transcript,
-                instructions,
-            )
-            .await
-            {
-                Ok(t) => {
-                    crate::chat::pool::mark_gemini_key_used(api_key);
-                    eprintln!("[nova-voice] summarize tier={tier}");
-                    sum_res = Ok(t);
-                    break;
+        let text = crate::chat::pool::with_gemini_pool_retry(
+            "nova-voice summarize",
+            &candidates,
+            |api_key| {
+                let transcript = &transcript;
+                async move {
+                    summarize_transcript_gemini(
+                        client,
+                        &api_key,
+                        sum_model,
+                        &mode.system_prompt,
+                        transcript,
+                        instructions,
+                    )
+                    .await
                 }
-                Err(e) if is_gemini_quota_error(&e) => {
-                    crate::chat::pool::mark_gemini_key_quota_hit(api_key, &e);
-                    sum_res = Err(e);
-                    if !has_fb {
-                        break;
-                    }
-                    eprintln!("[nova-voice] {tier} key quota hit on summarize, falling back");
-                }
-                Err(e) => {
-                    sum_res = Err(e);
-                    break;
-                }
-            }
-        }
-        let text = sum_res?;
+            },
+        )
+        .await?;
         Some(text)
     } else {
         None
@@ -1107,45 +1052,17 @@ pub async fn speak_text(core: &AppCore, req: TtsRequest) -> Result<Value, String
     };
 
     let candidates = gemini_api_key_candidates()?;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(120))
-        .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
+    let client = crate::chat::pool::shared_gemini_http_client()?;
 
-    let mut tts_res = Err("No usable Gemini API key.".to_string());
-    for (ci, (tier, api_key)) in candidates.iter().enumerate() {
-        let has_fb = ci + 1 < candidates.len();
-        match synthesize_speech_wav(
-            &client,
-            api_key,
-            &text,
-            req.model.as_deref(),
-            req.voice.as_deref(),
-            req.style.as_deref(),
-        )
-        .await
-        {
-            Ok(out) => {
-                crate::chat::pool::mark_gemini_key_used(api_key);
-                eprintln!("[nova-voice] tts tier={tier}");
-                tts_res = Ok(out);
-                break;
-            }
-            Err(e) if is_gemini_quota_error(&e) => {
-                crate::chat::pool::mark_gemini_key_quota_hit(api_key, &e);
-                tts_res = Err(e);
-                if !has_fb {
-                    break;
-                }
-                eprintln!("[nova-voice] {tier} key quota hit on tts, falling back");
-            }
-            Err(e) => {
-                tts_res = Err(e);
-                break;
-            }
-        }
-    }
-    let (mime, wav_bytes) = tts_res?;
+    let (mime, wav_bytes) =
+        crate::chat::pool::with_gemini_pool_retry("nova-voice tts", &candidates, |api_key| {
+            let text = &text;
+            let model = req.model.as_deref();
+            let voice = req.voice.as_deref();
+            let style = req.style.as_deref();
+            async move { synthesize_speech_wav(client, &api_key, text, model, voice, style).await }
+        })
+        .await?;
 
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S-%3f");
     let out_path = tts_dir().join(format!("tts-{stamp}.wav"));

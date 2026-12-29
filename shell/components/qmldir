@@ -1,17 +1,10 @@
 ActionPillButton 1.0 ActionPillButton.qml
 BadgePill 1.0 BadgePill.qml
-ConfirmActionButton 1.0 ConfirmActionButton.qml
 HoverActionIcon 1.0 HoverActionIcon.qml
 FilterChip 1.0 FilterChip.qml
-SubTabStrip 1.0 SubTabStrip.qml
 IslandSearchField 1.0 IslandSearchField.qml
 DrawerShell 1.0 DrawerShell.qml
 SearchableDrawer 1.0 SearchableDrawer.qml
-PillFadeStage 1.0 PillFadeStage.qml
-TransientMeterPill 1.0 TransientMeterPill.qml
-SpectrumBars 1.0 SpectrumBars.qml
 StickyScrollController 1.0 StickyScrollController.qml
-IslandTabBar 1.0 IslandTabBar.qml
 IslandComposerFrame 1.0 IslandComposerFrame.qml
-IslandSlashDrawer 1.0 IslandSlashDrawer.qml
 HyprlandFocusController 1.0 HyprlandFocusController.qml

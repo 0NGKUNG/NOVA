@@ -12,7 +12,7 @@
 //!   parent terminal / IDE PID chain so NOVA's "Jump to Workspace / Terminal"
 //!   focuses the exact window running the session.
 
-use serde::{Deserialize, Serialize};
+use nova_core::models::{HookRelayResponse, NormalizedHookEnvelope, ProcessAncestor};
 use serde_json::{json, Value};
 use std::env;
 use std::fs;
@@ -22,50 +22,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const DEFAULT_PORT: u16 = 47920;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProcessAncestor {
-    pub pid: u32,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NormalizedHookEnvelope {
-    pub agent: String,
-    pub event: String,
-    pub conversation_id: String,
-    pub workspace_path: String,
-    pub transcript_path: Option<String>,
-    pub git_branch: Option<String>,
-    pub model_name: Option<String>,
-    pub last_user_input: Option<String>,
-    pub tool_call_id: Option<String>,
-    pub tool_name: Option<String>,
-    pub tool_args: Value,
-    pub command_line: Option<String>,
-    pub target_file: Option<String>,
-    pub step_idx: Option<u64>,
-    pub error: Option<String>,
-    pub termination_reason: Option<String>,
-    pub subagent_role: Option<String>,
-    pub process_chain: Vec<ProcessAncestor>,
-    pub raw_payload: Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct HookRelayResponse {
-    pub decision: Option<String>,
-    pub reason: Option<String>,
-    pub permission_overrides: Option<Vec<String>>,
-    pub overwrite: Option<Value>,
-    pub inject_system_message: Option<String>,
-    pub inject_user_message: Option<String>,
-    pub inject_error_message: Option<String>,
-    pub termination_behavior: Option<String>,
-}
 
 fn fail_open_stdout(agent: &str, event: &str) -> String {
     let ev_lower = event.to_ascii_lowercase();

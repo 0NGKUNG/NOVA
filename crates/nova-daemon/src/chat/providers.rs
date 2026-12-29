@@ -246,33 +246,12 @@ pub(super) async fn run_chat_provider_turn(params: &ProviderTurnParams<'_>) -> C
                 .model
                 .unwrap_or_else(|| default_model_for_provider("gemini"));
             let candidates = super::voice::gemini_api_key_candidates()?;
-            let mut last_err = String::new();
-            for (ci, (tier, key)) in candidates.iter().enumerate() {
-                let has_fb = ci + 1 < candidates.len();
-                match run_gemini_sse(&client, params, key, model_id).await {
-                    Ok((c, r)) => {
-                        super::pool::mark_gemini_key_used(key);
-                        return Ok((c, r, Some(model_id.to_string()), None));
-                    }
-                    Err(e) if super::voice::is_gemini_quota_error(&e) => {
-                        super::pool::mark_gemini_key_quota_hit(key, &e);
-                        last_err = e;
-                        if has_fb {
-                            eprintln!(
-                                "[nova-chat] {tier} key quota hit on gemini chat, failing over"
-                            );
-                            continue;
-                        }
-                        return Err(last_err);
-                    }
-                    Err(e) => return Err(e),
-                }
-            }
-            Err(if last_err.is_empty() {
-                "No usable Gemini API key.".to_string()
-            } else {
-                last_err
+            let (c, r) = super::pool::with_gemini_pool_retry("nova-chat", &candidates, |api_key| {
+                let client = &client;
+                async move { run_gemini_sse(client, params, &api_key, model_id).await }
             })
+            .await?;
+            Ok((c, r, Some(model_id.to_string()), None))
         }
         "anthropic" => {
             let model_id = params

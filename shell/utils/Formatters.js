@@ -2,28 +2,35 @@
 
 // Pure stateless formatting, path, HTML-escaping & heatmap level utilities.
 
-function formatCpu(v) {
-    var n = Number(v || 0);
-    if (isNaN(n) || n <= 0) return "0.0%";
-    return (n < 10 ? n.toFixed(1) : Math.round(n)) + "%";
+function formatCpu(pct) {
+    var v = Number(pct || 0);
+    if (isNaN(v) || v < 0.05) return "0%";
+    return (v >= 10 ? v.toFixed(0) : v.toFixed(1)) + "%";
 }
 
 function formatRam(kb) {
-    var n = Number(kb || 0);
-    if (isNaN(n) || n <= 0) return "0 MB";
-    var mb = n / 1024.0;
-    if (mb >= 1024.0) return (mb / 1024.0).toFixed(mb >= 10240 ? 1 : 2) + " GB";
-    if (mb >= 10.0) return Math.round(mb) + " MB";
-    return mb.toFixed(1) + " MB";
+    var v = Number(kb || 0);
+    if (isNaN(v) || v <= 0) return "0 MB";
+    if (v >= 1048576) return (v / 1048576).toFixed(2) + " GB";
+    return Math.max(1, Math.round(v / 1024)) + " MB";
 }
 
 function formatRateShort(bps) {
     var v = Number(bps || 0);
-    if (isNaN(v) || v < 1) return "0";
-    if (v >= 1073741824) return (v / 1073741824.0).toFixed(1) + " GB/s";
-    if (v >= 1048576) return (v / 1048576.0).toFixed(v >= 10485760 ? 0 : 1) + " MB/s";
-    if (v >= 1024) return Math.round(v / 1024.0) + " KB/s";
+    if (isNaN(v) || v < 0) return "0 B/s";
+    if (v >= 1073741824) return (v / 1073741824).toFixed(1) + " GB/s";
+    if (v >= 1048576) {
+        var mb = v / 1048576;
+        return (mb >= 10 ? mb.toFixed(0) : mb.toFixed(1)) + " MB/s";
+    }
+    if (v >= 1024) return Math.round(v / 1024) + " KB/s";
     return Math.round(v) + " B/s";
+}
+
+function formatRateOrZero(bps) {
+    var v = Number(bps || 0);
+    if (isNaN(v) || v < 512) return "0";
+    return formatRateShort(v);
 }
 
 function formatUptime(sec) {
@@ -81,6 +88,20 @@ function formatRelativeTime(isoOrMs, nowMs) {
     var diffDay = Math.floor(diffHr / 24);
     if (diffDay < 30) return diffDay + "d ago";
     return Math.floor(diffDay / 30) + "mo ago";
+}
+
+function formatRelativeTimeCompact(isoOrMs, nowMs) {
+    var ts = typeof isoOrMs === "number" ? isoOrMs : Date.parse(String(isoOrMs || "").trim());
+    if (isNaN(ts) || ts <= 0) return "";
+    var diffSec = Math.max(0, Math.floor(((nowMs || Date.now()) - ts) / 1000));
+    if (diffSec < 60) return "now";
+    if (diffSec < 3600) return Math.floor(diffSec / 60) + "m";
+    if (diffSec < 86400) return Math.floor(diffSec / 3600) + "h";
+    var days = Math.floor(diffSec / 86400);
+    if (days < 7) return days + "d";
+    var d = new Date(ts);
+    var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return months[d.getMonth()] + " " + d.getDate();
 }
 
 function formatMediaTime(sec) {

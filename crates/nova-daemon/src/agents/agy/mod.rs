@@ -65,34 +65,6 @@ pub fn resolve_cli_flags_for_preset(preset: &str) -> (Option<&'static str>, bool
 }
 
 /// Resolves and caches the installed headless Antigravity CLI path.
-#[cfg(windows)]
-pub fn resolve_cli_path() -> Option<PathBuf> {
-    static AGY_CLI_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
-    AGY_CLI_PATH
-        .get_or_init(|| {
-            if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-                let p = PathBuf::from(local).join("agy").join("bin").join("agy.exe");
-                if p.is_file() {
-                    return Some(p);
-                }
-            }
-            if let Some(home) = std::env::var_os("USERPROFILE") {
-                let p = PathBuf::from(home)
-                    .join("AppData")
-                    .join("Local")
-                    .join("agy")
-                    .join("bin")
-                    .join("agy.exe");
-                if p.is_file() {
-                    return Some(p);
-                }
-            }
-            resolve_where_binary("agy.exe")
-        })
-        .clone()
-}
-
-#[cfg(not(windows))]
 pub fn resolve_cli_path() -> Option<PathBuf> {
     static AGY_CLI_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
     AGY_CLI_PATH

@@ -78,10 +78,7 @@ fn is_trusted_origin(origin: &str) -> bool {
     let o = origin.trim().to_ascii_lowercase();
     matches!(
         o.as_str(),
-        "http://tauri.localhost"
-            | "https://tauri.localhost"
-            | "tauri://localhost"
-            | "http://127.0.0.1:47920"
+        "http://127.0.0.1:47920"
             | "http://localhost:47920"
             | "http://127.0.0.1:1420"
             | "http://localhost:1420"
