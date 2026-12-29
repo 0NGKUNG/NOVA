@@ -16,6 +16,7 @@ SettingsPageShell {
     property real wakeCooldown: 2.5
     property string wakeModel: ""
     property bool preferAtspi: false
+    property bool requireClickConfirm: false
 
     property bool wakeDirty: false
     property bool voiceDirty: false
@@ -44,6 +45,7 @@ SettingsPageShell {
         if (cfg.wakeWordCooldownSec !== undefined) page.wakeCooldown = Number(cfg.wakeWordCooldownSec);
         if (cfg.wakeWordModel !== undefined) page.wakeModel = String(cfg.wakeWordModel || "");
         if (cfg.preferAtspiMarks !== undefined) page.preferAtspi = !!cfg.preferAtspiMarks;
+        if (cfg.requireClickConfirm !== undefined) page.requireClickConfirm = !!cfg.requireClickConfirm;
         page.wakeDirty = false;
         page.voiceDirty = false;
         page.loadingConfig = false;
@@ -74,7 +76,8 @@ SettingsPageShell {
             wakeWordThreshold: Math.round(page.wakeThreshold * 100) / 100,
             wakeWordCooldownSec: Math.round(page.wakeCooldown * 10) / 10,
             wakeWordModel: page.wakeModel.trim(),
-            preferAtspiMarks: !!page.preferAtspi
+            preferAtspiMarks: !!page.preferAtspi,
+            requireClickConfirm: !!page.requireClickConfirm
         };
         DaemonClient.apiRequest("POST", "/api/settings/voice-config", payload, res => {
             if (!page) return;
@@ -414,6 +417,19 @@ SettingsPageShell {
                             font.pixelSize: 11
                             font.weight: Font.DemiBold
                         }
+                    }
+                }
+            }
+
+            SettingsRow {
+                title: "Always Confirm Clicks"
+                subtitle: "Off (Smart): auto-click safe UI targets; always confirm terminals, typing, and destructive buttons."
+
+                SettingsToggle {
+                    checked: page.requireClickConfirm
+                    onToggled: {
+                        page.requireClickConfirm = !page.requireClickConfirm;
+                        page.saveConfig(false);
                     }
                 }
             }

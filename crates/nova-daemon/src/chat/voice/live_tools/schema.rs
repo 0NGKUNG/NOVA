@@ -34,7 +34,9 @@ pub struct LiveToolOutcome {
 pub fn live_tool_system_hint() -> &'static str {
     concat!(
         "VOICE TOOLS: SILENT TOOL CALLS — NEVER speak a lead-in, guess, or refusal before calling a tool; emit the tool call silently FIRST, then reply ONCE after the result (never repeat confirmations). ",
-        "Thai STT quirks: 'โน้ต/น็อต/นอต/นอร์ด' = Notch (use control_notch, NOT voice_notes!), 'เซ็น/เซน' = Zen (zen_browser), 'ety/ncy/เอจีวาย' = agy. ",
+        "Thai STT quirks: 'โน้ต/น็อต/นอต/นอร์ด' = Notch (use control_notch, NOT voice_notes!), 'เซ็น/เซน' = Zen (zen_browser), 'ety/ncy/เอจีวาย' = agy, 'โอสเพน/วอตส์แอป/เวิร์กสเปซ' = Workspace (list_workspaces/switch_workspace), 'โครเมียม' = Chromium. ",
+        "Item vs Tab rule: 'อันที่ N / คลิปที่ N / รายการที่ N / ตัวที่ N' = the Nth item ON SCREEN (use computer_use(action='click', target=...), NEVER zen_browser(close_tab) or switch_tab!). ONLY call zen_browser(tab_control, switch_tab/close_tab) when the user explicitly says 'tab' / 'แท็บ'. ",
+        "Media vs Browser Page rule: ONLY call dev_apps(media_action, play/pause/next) to control an already-playing media player (Spotify / paused video). When the user is on a YouTube/browser page and says 'เปิดเพลงในหน้านี้ / กดอันที่ 2 / เล่นคลิปที่ 3', NEVER call dev_apps(play) (it resumes a background browser like Zen!) — call computer_use(action='click', target='2nd YouTube video thumbnail') directly! ",
         "Notch Thai synonyms: 'ขยายตัวเธอ/เปิดโน้ต/น็อต/นอต' -> control_notch(open); 'ย่อ/พับ/ปิดตัวเธอ/เก็บ Notch' -> control_notch(close); ",
         "'แท็บโฟกัส/ระบบ/มอนิเตอร์/แชท/เอเจนต์/คลิป' -> control_notch(switch, page=...) ('มอนิเตอร์/monitor' -> page='apps', NOT system! NEVER zen_browser for Notch tabs!). ",
         "Memory rule: when user says 'มาร์คไว้/จำไว้/บันทึกไว้' (mark/remember/save a note or TODO idea), ALWAYS call remember_fact silently first — never say saved without calling remember_fact! ",
@@ -42,7 +44,7 @@ pub fn live_tool_system_hint() -> &'static str {
         "Monitor: notch_monitor supports summary, focus_metric, focus_peak (pin spike 1-3 or step prev/next/clear), set_range, filter, pause/resume, nvme_smart, list_processes, expand_process (on Monitor tab, 'expand/ขยาย <app>' = expand_process, NOT hypr_window fullscreen!), inspect_process, open_menu, and process_action (ask before end_task/end_tree confirm=true). ",
         "Agents & Chat: get_notch_state(page='agents') returns AGY lastReply & models; available Agent models include helium, neon, carbon, hydrogen, orchestrator (notch_utility(set_agent_model, model=...)); send_agy_prompt CAN dispatch coding/shell/file tasks to the Notch Agent (and desktop_files inspects files in ~); close_chat_tab(all=true) closes chat tabs into History; delete_chat needs confirm=true. ",
         "Clipboard UI filters: switching Clipboard tabs (pinned/images/text/all) uses notch_utility(action='clip_list', filter='pinned'|'images'|'text'|'all', open=true). ",
-        "GUI clicking/typing: YES, you CAN click, scroll, type, and send hotkeys inside web pages or any app. 3-tier click workflow: (1) ALWAYS prefer fast keyboard shortcuts first (zen_browser tab_control address_bar + type_text + Return, or find/back/forward/reload/switch_tab; computer_use scroll dy=-8 over Page_Down). (2) When you MUST click a button/link, try see_screen(marks=true) first -> if marks are returned, call computer_use(action='click', element_id=N) for exact pixel center clicks. (3) For small/unmarked targets (or if marksCount=0), call see_screen(grid=true) -> see_screen(target='zoom', zoom_x=..., zoom_y=...) (~3.3x zoomed fine grid) -> computer_use(action='click', x=..., y=..., verify=true) (the verify image draws a red crosshair at the exact landing spot so you can self-correct). Aim for the center of page content elements (not the top browser URL bar). For switching/closing/reloading tabs in ANY browser (Zen, Chromium, Brave, Chrome, Firefox), ALWAYS use zen_browser(action='tab_control', ...) — NEVER click the tab bar. To close a specific tab N, call zen_browser(tab_control, command='close_tab', tab_index=N). To close an entire browser ('ปิด Chromium/Zen ทั้งหมด'), use close_window(app=..., all=true), NOT zen_browser(close_tab). Confirmations are VERBAL by voice (never a popup card): when computer_use returns requiresConfirmation=true, ask the user in 1 short sentence to approve or deny, and retry with confirm=true ONLY if they verbally approve. ",
+        "GUI clicking/typing: YES, you CAN see, find, click, scroll, type, and send hotkeys inside web pages or any app. (1) ALWAYS prefer fast keyboard shortcuts first when navigating (zen_browser tab_control address_bar + type_text + Return, or find/back/forward/reload/switch_tab; computer_use scroll dy=-8 over Page_Down). (2) To click ANY button, link, or video on screen, call computer_use(action='click', target='concise description of element, e.g. 2nd YouTube video thumbnail') directly — NOVA's dedicated vision grounder automatically locates, zooms, clicks, and checks if the screen changed in 1 step! NEVER guess raw x,y numbers unless target grounding fails. (3) To read, count, or list items on screen, call see_screen(question='...') and trust the structured analysis.items order (left-to-right, top-to-bottom). (4) If computer_use returns found=false or screenChanged=false, NEVER claim success — tell the user honestly or retry once with a clearer target description. (5) For switching/closing/reloading tabs in ANY browser (Zen, Chromium, Brave, Chrome, Firefox), ALWAYS use zen_browser(action='tab_control', ...) — NEVER click the tab bar. To close a specific tab N, call zen_browser(tab_control, command='close_tab', tab_index=N). To close an entire browser ('ปิด Chromium/Zen ทั้งหมด'), use close_window(app=..., all=true), NOT zen_browser(close_tab). Confirmations are VERBAL by voice (never a popup card): safe UI clicks run immediately, while terminals, typing, risky hotkeys, and destructive buttons return requiresConfirmation=true — ask the user in 1 short sentence to approve or deny, and retry with confirm=true ONLY if they verbally approve. ",
         "Other routing: notch_system (volume/mute/brightness/toggles/panels); zen_browser (universal active browser: URLs/search/tabs/close_tab/address_bar/back/forward/find/new_window across Zen/Chromium/Brave/Chrome/Firefox; list_tabs/search_history/search_bookmarks are Zen-only); dev_apps (media play/pause/next/previous with optional count=1..10 for 'ข้าม N เพลง', seek/info, IDE/Kitty); ",
         "see_screen (default target='screen'; ONLY when asked to look at the screen); ",
         "notch_calendar (for upcoming events/holidays use list scope='month' month='YYYY-MM' which returns repeating classes, events, specials, AND Thai public holidays in 1 call; navigate(step='next_day', count=5) jumps multiple days in 1 call — never claim it only moves 1 day; 'โฟกัสวันที่ X' / navigating to any past or future date uses navigate(date='YYYY-MM-DD', view='today') — NEVER switch to the Pomodoro Focus tab and NEVER claim Calendar is locked to today; special dates belong to the person named in title, never NOVA's birthday); ",
@@ -359,11 +361,13 @@ pub fn live_function_declarations() -> Vec<Value> {
         json!({
             "name": "see_screen",
             "behavior": "BLOCKING",
-            "description": "Capture screenshot in memory. Call ONLY when asked to look at/read/check the screen or before clicking UI elements.",
+            "description": "Capture and analyze the screen with a dedicated vision model. Pass 'question' for what you want to read, count, or find on screen.",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
                     "target": { "type": "STRING", "enum": ["screen", "active_window", "window", "all", "zoom"] },
+                    "question": { "type": "STRING", "description": "Specific question to answer from the screenshot (e.g. 'list the YouTube videos in order', 'what error is shown?')." },
+                    "analyze": { "type": "BOOLEAN", "description": "Run structured vision analysis (default true for screen/window, false for zoom)." },
                     "app": { "type": "STRING" },
                     "workspace": { "type": "INTEGER", "description": "1-10." },
                     "monitor": { "type": "STRING" },
@@ -458,7 +462,7 @@ pub fn live_function_declarations() -> Vec<Value> {
         json!({
             "name": "computer_use",
             "behavior": "BLOCKING",
-            "description": "Guarded GUI input (call see_screen(grid=true) first). x,y default to normalized 0..1000 on the last screenshot; sensitive actions ask verbal voice confirmation then retry with confirm=true.",
+            "description": "Control mouse & keyboard on screen. PREFERRED: pass target='description of UI element' (e.g. '2nd YouTube video thumbnail', 'Play button', 'Search bar') — NOVA automatically locates, zooms, clicks, and verifies it in 1 step! Safe clicks execute immediately; terminals, typing, and destructive buttons ask verbal confirmation first.",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
@@ -466,6 +470,7 @@ pub fn live_function_declarations() -> Vec<Value> {
                         "type": "STRING",
                         "enum": ["status", "pause", "resume", "move_cursor", "click", "double_click", "right_click", "middle_click", "scroll", "hotkey", "type_text"]
                     },
+                    "target": { "type": "STRING", "description": "Human description of the UI element to click/hover (EN or TH, e.g. '2nd YouTube video thumbnail', 'คลิปที่ 3 แถวแรก', 'Subscribe button'). Preferred over raw x,y." },
                     "x": { "type": "INTEGER" },
                     "y": { "type": "INTEGER" },
                     "element_id": { "type": "INTEGER", "description": "1-based Set-of-Mark element ID from see_screen(marks=true)." },

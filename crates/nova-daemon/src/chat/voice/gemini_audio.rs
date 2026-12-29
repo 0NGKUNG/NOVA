@@ -617,7 +617,7 @@ pub fn build_live_setup_object(
             let mut gen_cfg = json!({
                 "responseModalities": ["AUDIO"],
                 "thinkingConfig": {
-                    "thinkingLevel": "MINIMAL"
+                    "thinkingLevel": "LOW"
                 },
             });
             if let Some(v) = voice

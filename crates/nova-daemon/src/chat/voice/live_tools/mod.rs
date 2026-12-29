@@ -7,6 +7,7 @@ mod notch_actions;
 mod schema;
 mod screen;
 mod system;
+mod vision_grounder;
 
 #[cfg(test)]
 pub use apps::{build_browser_switch_tab_lua, build_zen_switch_tab_lua};
@@ -19,8 +20,9 @@ pub use apps::{
 pub use computer_use::{
     build_computer_use_hotkey_lua, build_cursor_move_lua, build_ydotool_click_args,
     build_ydotool_scroll_args, clamp_settle_ms, classify_computer_use_risk,
-    computer_use_status_json, is_blocked_window_target, is_computer_use_armed,
-    map_normalized_coords, resolve_pointer_coords, set_computer_use_armed,
+    classify_computer_use_risk_smart, computer_use_status_json, is_blocked_window_target,
+    is_computer_use_armed, is_destructive_target_label, map_normalized_coords,
+    resolve_pointer_coords, set_computer_use_armed,
 };
 #[allow(unused_imports)]
 pub use files::{is_safe_note_filename, is_sensitive_path};
@@ -48,6 +50,11 @@ pub use screen::{
 };
 #[allow(unused_imports)]
 pub use system::{build_open_target_url, resolve_project_dir_in_home, resolve_safe_app_binary};
+#[allow(unused_imports)]
+pub use vision_grounder::{
+    compute_ppm_diff_pct, parse_grounded_box_json, parse_json_object_tolerant, GroundedTarget,
+    ScreenAnalysis, ScreenItem,
+};
 
 use serde_json::json;
 use std::path::{Path, PathBuf};

@@ -366,6 +366,7 @@ pub struct VoiceRuntimeConfig {
     pub wake_word_cooldown_sec: f64,
     pub wake_word_model: String,
     pub prefer_atspi_marks: bool,
+    pub require_click_confirm: bool,
 }
 
 impl Default for VoiceRuntimeConfig {
@@ -377,6 +378,7 @@ impl Default for VoiceRuntimeConfig {
             wake_word_cooldown_sec: 2.5,
             wake_word_model: String::new(),
             prefer_atspi_marks: false,
+            require_click_confirm: false,
         }
     }
 }
@@ -501,6 +503,7 @@ mod tests {
             wake_word_cooldown_sec: 50.0,
             wake_word_model: "  /tmp/hey_nova.onnx  ".into(),
             prefer_atspi_marks: true,
+            require_click_confirm: true,
         }
         .clamped();
         assert_eq!(cfg.barge_in_rms, 0.120);
@@ -509,5 +512,6 @@ mod tests {
         assert_eq!(cfg.wake_word_cooldown_sec, 10.0);
         assert_eq!(cfg.wake_word_model, "/tmp/hey_nova.onnx");
         assert!(cfg.prefer_atspi_marks);
+        assert!(cfg.require_click_confirm);
     }
 }
