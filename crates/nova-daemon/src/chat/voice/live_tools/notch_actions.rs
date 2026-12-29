@@ -10,6 +10,9 @@ const SYSTEM_ACTIONS: &[&str] = &[
     "audio_sink",
     "wifi",
     "bluetooth",
+    "bluetooth_connect",
+    "bluetooth_disconnect",
+    "list_shortcuts",
     "night_light",
     "stay_awake",
     "power_saver",
@@ -39,6 +42,7 @@ const CALENDAR_ACTIONS: &[&str] = &[
 const MONITOR_ACTIONS: &[&str] = &[
     "summary",
     "focus_metric",
+    "unfocus",
     "focus_peak",
     "set_range",
     "filter",
@@ -128,6 +132,7 @@ pub fn build_notch_action_payload(tool_name: &str, args: &Value) -> Result<Value
                 &mut payload,
                 &[
                     "value", "delta", "deltaK", "enabled", "mode", "name", "panel", "page",
+                    "sub_page", "query",
                 ],
             );
             if raw_action == "wifi"
@@ -137,6 +142,29 @@ pub fn build_notch_action_payload(tool_name: &str, args: &Value) -> Result<Value
                 return Err(
                     "Turning off Wi-Fi disconnects the internet and Live Voice. If the user meant closing the Wi-Fi panel, call notch_system(action='open_panel', panel='close') instead. Otherwise ask the user to confirm first and retry with confirm=true."
                         .into(),
+                );
+            }
+            if raw_action == "bluetooth"
+                && args.get("enabled").and_then(Value::as_bool) != Some(true)
+                && args.get("confirm").and_then(Value::as_bool) != Some(true)
+            {
+                return Err(
+                    "Turning off the Bluetooth adapter disconnects all Bluetooth devices. To disconnect one device (e.g. headphones or controller), call notch_system(action='bluetooth_disconnect', name=...) instead. To close the Bluetooth panel, call open_panel(panel='close'). Otherwise ask the user to confirm first and retry with confirm=true."
+                        .into(),
+                );
+            }
+            if matches!(
+                raw_action.as_str(),
+                "bluetooth_connect" | "bluetooth_disconnect"
+            ) && args
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+            {
+                return Err(
+                    "Provide device name or MAC substring (e.g. 'Moondrop', 'Xbox').".into(),
                 );
             }
             if raw_action == "open_panel" {
@@ -393,7 +421,133 @@ pub fn build_notch_action_payload(tool_name: &str, args: &Value) -> Result<Value
     Ok(Value::Object(payload))
 }
 
+fn exec_list_shortcuts(query: Option<&str>) -> LiveToolOutcome {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let script_candidates = [
+        format!("{home}/.config/quickshell/nova/scripts/nova-hypr-binds.py"),
+        format!("{home}/Projects/NOVA/shell/scripts/nova-hypr-binds.py"),
+    ];
+    let Some(script) = script_candidates
+        .iter()
+        .find(|p| std::path::Path::new(p).is_file())
+    else {
+        let msg = "nova-hypr-binds.py not found.".to_string();
+        return LiveToolOutcome {
+            response: json!({ "ok": false, "error": msg }),
+            post_action: None,
+            summary: msg,
+            inline_image: None,
+        };
+    };
+    let lua_path = format!("{home}/.config/hypr/hyprland.lua");
+    let out = match std::process::Command::new("python3")
+        .args([script.as_str(), "list", lua_path.as_str()])
+        .output()
+    {
+        Ok(o) if o.status.success() => o,
+        Ok(o) => {
+            let stderr = String::from_utf8_lossy(&o.stderr).trim().to_string();
+            let msg = if stderr.is_empty() {
+                "Failed reading Hyprland shortcuts.".to_string()
+            } else {
+                format!("Failed reading shortcuts: {stderr}")
+            };
+            return LiveToolOutcome {
+                response: json!({ "ok": false, "error": msg }),
+                post_action: None,
+                summary: msg,
+                inline_image: None,
+            };
+        }
+        Err(e) => {
+            let msg = format!("Failed running nova-hypr-binds.py: {e}");
+            return LiveToolOutcome {
+                response: json!({ "ok": false, "error": msg }),
+                post_action: None,
+                summary: msg,
+                inline_image: None,
+            };
+        }
+    };
+    let binds: Vec<Value> = match serde_json::from_slice(&out.stdout) {
+        Ok(Value::Array(arr)) => arr,
+        _ => {
+            let msg = "Invalid JSON from nova-hypr-binds.py.".to_string();
+            return LiveToolOutcome {
+                response: json!({ "ok": false, "error": msg }),
+                post_action: None,
+                summary: msg,
+                inline_image: None,
+            };
+        }
+    };
+    let q = query
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase());
+    let matches: Vec<Value> = binds
+        .into_iter()
+        .filter(|b| {
+            let Some(ref needle) = q else {
+                return true;
+            };
+            let title = b.get("title").and_then(Value::as_str).unwrap_or("");
+            let cmd = b.get("command").and_then(Value::as_str).unwrap_or("");
+            let cat = b.get("category").and_then(Value::as_str).unwrap_or("");
+            let keys = b
+                .get("keys")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" + ")
+                })
+                .unwrap_or_default();
+            format!("{title} {cmd} {cat} {keys}")
+                .to_ascii_lowercase()
+                .contains(needle)
+        })
+        .take(20)
+        .map(|b| {
+            let combo = b
+                .get("keys")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" + ")
+                })
+                .unwrap_or_default();
+            json!({
+                "title": b.get("title").and_then(Value::as_str).unwrap_or(""),
+                "combo": combo,
+                "category": b.get("category").and_then(Value::as_str).unwrap_or(""),
+                "command": b.get("command").and_then(Value::as_str).unwrap_or(""),
+            })
+        })
+        .collect();
+    let count = matches.len();
+    LiveToolOutcome {
+        response: json!({ "ok": true, "count": count, "shortcuts": matches }),
+        post_action: None,
+        summary: format!("Found {count} shortcut(s)"),
+        inline_image: None,
+    }
+}
+
 pub(super) fn exec_notch_action_tool(call: &LiveFunctionCall) -> LiveToolOutcome {
+    if call.name == "notch_system"
+        && call
+            .args
+            .get("action")
+            .and_then(Value::as_str)
+            .is_some_and(|a| a.trim().eq_ignore_ascii_case("list_shortcuts"))
+    {
+        return exec_list_shortcuts(call.args.get("query").and_then(Value::as_str));
+    }
+
     let payload = match build_notch_action_payload(&call.name, &call.args) {
         Ok(p) => p,
         Err(e) => {
@@ -697,5 +851,50 @@ mod tests {
         )
         .unwrap();
         assert_eq!(del_ok["confirm"], true);
+    }
+
+    #[test]
+    fn enforces_bluetooth_off_guard_and_device_names() {
+        assert!(build_notch_action_payload(
+            "notch_system",
+            &json!({ "action": "bluetooth", "enabled": false }),
+        )
+        .is_err());
+        assert!(build_notch_action_payload("notch_system", &json!({ "action": "bluetooth" })).is_err());
+        let bt_on = build_notch_action_payload(
+            "notch_system",
+            &json!({ "action": "bluetooth", "enabled": true }),
+        )
+        .unwrap();
+        assert_eq!(bt_on["enabled"], true);
+        let bt_off_ok = build_notch_action_payload(
+            "notch_system",
+            &json!({ "action": "bluetooth", "enabled": false, "confirm": true }),
+        )
+        .unwrap();
+        assert_eq!(bt_off_ok["enabled"], false);
+
+        assert!(build_notch_action_payload(
+            "notch_system",
+            &json!({ "action": "bluetooth_connect" }),
+        )
+        .is_err());
+        assert!(build_notch_action_payload(
+            "notch_system",
+            &json!({ "action": "bluetooth_disconnect", "name": "   " }),
+        )
+        .is_err());
+        let bt_disc = build_notch_action_payload(
+            "notch_system",
+            &json!({ "action": "bluetooth_disconnect", "name": "Xbox" }),
+        )
+        .unwrap();
+        assert_eq!(bt_disc["action"], "bluetooth_disconnect");
+        assert_eq!(bt_disc["name"], "Xbox");
+
+        let unfocus =
+            build_notch_action_payload("notch_monitor", &json!({ "action": "unfocus" })).unwrap();
+        assert_eq!(unfocus["domain"], "monitor");
+        assert_eq!(unfocus["action"], "unfocus");
     }
 }

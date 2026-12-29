@@ -313,6 +313,7 @@ async fn connect_live_ws_with_setup(
 ) -> Result<
     (
         String,
+        String,
         futures_util::stream::SplitSink<
             tokio_tungstenite::WebSocketStream<
                 tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
@@ -389,7 +390,7 @@ async fn connect_live_ws_with_setup(
         match attempt {
             Ok((ws_write, ws_read)) => {
                 crate::chat::pool::mark_gemini_key_used(api_key);
-                return Ok((tier.clone(), ws_write, ws_read));
+                return Ok((tier.clone(), api_key.clone(), ws_write, ws_read));
             }
             Err(e) => {
                 if is_gemini_quota_error(&e) {
@@ -421,7 +422,7 @@ pub async fn synthesize_live_preview_wav(
     text: &str,
 ) -> Result<(Vec<u8>, String), String> {
     let setup = build_live_setup_object(mode, None, None, Some(voice))?;
-    let (_tier, mut ws_write, mut ws_read) =
+    let (_tier, _api_key, mut ws_write, mut ws_read) =
         connect_live_ws_with_setup(&setup, "Live preview").await?;
 
     // Ask Gemini Live to read the exact preview sentence verbatim.
@@ -586,9 +587,14 @@ pub fn spawn_live_session(
         let mut user_active_sent = false;
         let mut startup_chunks = VecDeque::<Vec<u8>>::with_capacity(STARTUP_MAX_CHUNKS);
 
+        let live_model = setup["model"]
+            .as_str()
+            .unwrap_or("gemini-live-1")
+            .trim_start_matches("models/")
+            .to_string();
         let connect_fut = connect_live_ws_with_setup(&setup, "Live session");
         tokio::pin!(connect_fut);
-        let (key_tier, mut ws_write, mut ws_read) = loop {
+        let (key_tier, mut active_api_key, mut ws_write, mut ws_read) = loop {
             tokio::select! {
                 conn_res = &mut connect_fut => {
                     match conn_res {
@@ -1385,6 +1391,14 @@ pub fn spawn_live_session(
                                     usage_cached_sum += c;
                                     usage_response_sum += r;
                                     last_usage = Some(u.clone());
+                                    crate::chat::pool::record_gemini_usage(
+                                        &active_api_key,
+                                        "live",
+                                        &live_model,
+                                        p,
+                                        c,
+                                        r,
+                                    );
                                     eprintln!(
                                         "[nova-live] usage turn={usage_turns} prompt={p} cached={c} response={r} total={tot}"
                                     );
@@ -1424,7 +1438,8 @@ pub fn spawn_live_session(
                     resume_setup["sessionResumption"] = json!({ "handle": handle });
                     let _ = ws_write.close().await;
                     match connect_live_ws_with_setup(&resume_setup, "Live resume").await {
-                        Ok((new_tier, new_write, new_read)) => {
+                        Ok((new_tier, new_api_key, new_write, new_read)) => {
+                            active_api_key = new_api_key;
                             ws_write = new_write;
                             ws_read = new_read;
                             pending_go_away_reconnect = false;

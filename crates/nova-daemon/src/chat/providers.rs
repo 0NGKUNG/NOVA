@@ -444,6 +444,14 @@ pub(super) async fn run_gemini_sse(
             parse_gemini_sse_data,
         )
         .await?;
+        super::pool::record_gemini_usage(
+            api_key,
+            "chat",
+            model,
+            turn.input_tokens,
+            turn.cached_tokens,
+            turn.output_tokens,
+        );
         acc_content.push_str(&turn.content);
         acc_reasoning.push_str(&turn.reasoning);
 

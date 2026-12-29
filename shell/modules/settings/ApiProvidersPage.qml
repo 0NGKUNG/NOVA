@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import Quickshell
 import "../../config"
 import "../../services"
 
@@ -10,6 +11,7 @@ SettingsPageShell {
     signal navigateRequested(string pageId, string subId)
 
     property var poolKeys: []
+    property var poolSummary: ({})
     property var providersStatus: ({ configured: ({}), masked: ({}) })
     property var testResults: ({})
     property bool composerOpen: false
@@ -41,6 +43,7 @@ SettingsPageShell {
     function applyPoolResponse(res) {
         if (!res) return;
         page.poolKeys = page.asList(res.keys);
+        if (res.summary) page.poolSummary = res.summary;
         if (res.providers) page.providersStatus = res.providers;
     }
 
@@ -80,23 +83,23 @@ SettingsPageShell {
 
     function testKey(id) {
         const next = Object.assign({}, page.testResults);
-        next[id] = { testing: true, ok: false, quotaStatus: "", text: "Testing quota…" };
+        next[id] = { testing: true, ok: false, quotaStatus: "", text: "Testing…" };
         page.testResults = next;
         DaemonClient.apiRequest("POST", "/api/settings/gemini-pool", { action: "test", id: id }, res => {
             if (!page) return;
             const upd = Object.assign({}, page.testResults);
             if (res && res.ok) {
-                upd[id] = { testing: false, ok: true, quotaStatus: "ready", text: "✓ Quota OK · " + (res.latencyMs || 0) + " ms" };
+                upd[id] = { testing: false, ok: true, quotaStatus: "ready", text: "✓ " + (res.latencyMs || 0) + " ms" };
             } else {
                 const qs = (res && res.quotaStatus) ? String(res.quotaStatus) : "error";
-                upd[id] = { testing: false, ok: false, quotaStatus: qs, text: "✗ " + ((res && res.error) ? String(res.error).slice(0, 68) : "Failed") };
+                upd[id] = { testing: false, ok: false, quotaStatus: qs, text: "✗ " + ((res && res.error) ? String(res.error) : "Failed") };
             }
             page.testResults = upd;
             page.refreshPool();
         }, err => {
             if (!page) return;
             const upd = Object.assign({}, page.testResults);
-            upd[id] = { testing: false, ok: false, quotaStatus: "error", text: "✗ " + String(err || "Error").slice(0, 68) };
+            upd[id] = { testing: false, ok: false, quotaStatus: "error", text: "✗ " + String(err || "Error") };
             page.testResults = upd;
         });
     }
@@ -128,6 +131,68 @@ SettingsPageShell {
         return "Cooldown " + Math.ceil(s / 60) + "m";
     }
 
+    function fmtTokens(n) {
+        const v = Number(n || 0);
+        if (v < 1000) return String(Math.round(v));
+        if (v < 1000000) return (v / 1000).toFixed(1) + "k";
+        return (v / 1000000).toFixed(2) + "M";
+    }
+
+    function bucketTotalTokens(b) {
+        if (!b) return 0;
+        return Number(b.inputTokens || 0) + Number(b.outputTokens || 0);
+    }
+
+    function fmtCost(usd) {
+        const v = Number(usd || 0);
+        if (v <= 0) return "";
+        return v < 0.005 ? "<$0.01" : ("$" + v.toFixed(2));
+    }
+
+    function fmtKeyUsageLine(modelData) {
+        const u = modelData && modelData.usage ? modelData.usage : null;
+        const td = (u && u.today) ? u.today : {};
+        const mo = (u && u.month) ? u.month : {};
+        const totalReq = (u && u.total) ? Number(u.total.requests || 0) : 0;
+        const hits = Number(mo.quotaHits || 0);
+        if (totalReq === 0) {
+            return hits > 0 ? ("429 ×" + hits) : "";
+        }
+        const parts = [];
+        if (Number(td.requests || 0) > 0) {
+            parts.push(Number(td.requests) + " req · " + page.fmtTokens(page.bucketTotalTokens(td)) + " tok");
+        } else {
+            parts.push(Number(mo.requests || 0) + " req · " + page.fmtTokens(page.bucketTotalTokens(mo)) + " tok / mo");
+        }
+        if (modelData.tier === "paid" && Number(mo.estCostUsd || 0) > 0) {
+            parts.push(page.fmtCost(mo.estCostUsd));
+        }
+        if (hits > 0) {
+            parts.push("429 ×" + hits);
+        }
+        return parts.join(" · ");
+    }
+
+    function fmtPoolSummary() {
+        const s = page.poolSummary || {};
+        const td = s.today || {};
+        const mo = s.month || {};
+        const parts = [
+            "Today " + Number(td.requests || 0) + " · " + page.fmtTokens(page.bucketTotalTokens(td)),
+            "Month " + Number(mo.requests || 0) + " · " + page.fmtTokens(page.bucketTotalTokens(mo))
+        ];
+        if (Number(mo.estCostUsd || 0) > 0) {
+            parts.push(page.fmtCost(mo.estCostUsd));
+        }
+        return parts.join("   ");
+    }
+
+    function openUrl(url) {
+        if (/^https?:\/\//i.test(String(url || ""))) {
+            Quickshell.execDetached(["xdg-open", String(url)]);
+        }
+    }
+
     Component.onCompleted: page.refreshPool()
 
     // Section 1: Gemini Failover Pool
@@ -135,9 +200,15 @@ SettingsPageShell {
             title: "Gemini API Failover Pool"
             badgeText: page.readyCount + " / " + page.poolKeys.length + " ready"
             badgeColor: page.readyCount > 0 ? Theme.green : Theme.peach
-            subtitle: "Tried in priority order across Live Voice, Chat, Memory & Transcribe. Keys hitting 429 quota cool down automatically for 15 min."
+            subtitle: "Priority failover order. 429 keys cool down 15m."
 
             headerRight: [
+                SettingsButton {
+                    text: "AI Studio ↗"
+                    variant: "ghost"
+                    compact: true
+                    onClicked: page.openUrl("https://aistudio.google.com/spend")
+                },
                 SettingsButton {
                     text: "Test All"
                     variant: "subtle"
@@ -182,7 +253,7 @@ SettingsPageShell {
 
                 Text {
                     anchors.centerIn: parent
-                    text: "No Gemini keys configured yet. Add a Free or Paid key below to enable failover."
+                    text: "No Gemini keys configured."
                     color: Theme.textSubtle
                     font.family: Theme.fontUI
                     font.pixelSize: 12
@@ -199,9 +270,14 @@ SettingsPageShell {
                     required property int index
                     readonly property var tr: page.testResults[modelData.id] || null
                     readonly property bool cooled: Number(modelData.cooldownRemainingSec || 0) > 0
+                    readonly property string errText: keyRow.tr !== null
+                        ? String(keyRow.tr.text || "")
+                        : (String(keyRow.modelData.lastError || "").length > 0
+                            ? ("✗ " + String(keyRow.modelData.lastError || ""))
+                            : "")
 
                     Layout.fillWidth: true
-                    implicitHeight: 64
+                    implicitHeight: Math.max(66, keyRowLayout.implicitHeight + 24)
                     color: rowHover.hovered ? Theme.alpha(Theme.textPrimary, 0.03) : "transparent"
                     opacity: modelData.enabled ? 1.0 : 0.52
 
@@ -222,6 +298,7 @@ SettingsPageShell {
                     }
 
                     RowLayout {
+                        id: keyRowLayout
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
@@ -332,25 +409,33 @@ SettingsPageShell {
                                 }
 
                                 Text {
-                                    visible: keyRow.tr !== null || String(keyRow.modelData.lastError || "").length > 0
                                     Layout.fillWidth: true
-                                    text: keyRow.tr !== null
-                                        ? keyRow.tr.text
-                                        : ("✗ " + String(keyRow.modelData.lastError || "").slice(0, 80))
-                                    color: keyRow.tr !== null
-                                        ? ((keyRow.tr && keyRow.tr.ok)
-                                            ? Theme.green
-                                            : ((keyRow.tr && keyRow.tr.testing)
-                                                ? Theme.textSubtle
-                                                : ((keyRow.tr && keyRow.tr.quotaStatus === "cooldown") ? Theme.peach : Theme.red)))
-                                        : (keyRow.cooled ? Theme.peach : Theme.red)
+                                    visible: text.length > 0
+                                    text: page.fmtKeyUsageLine(keyRow.modelData)
+                                    color: Theme.textSubtle
                                     font.family: Theme.fontMono
                                     font.pixelSize: 11
-                                    font.weight: Font.Medium
                                     elide: Text.ElideRight
                                 }
+                            }
 
-                                Item { Layout.fillWidth: true }
+                            Text {
+                                visible: keyRow.errText.length > 0
+                                Layout.fillWidth: true
+                                text: keyRow.errText
+                                color: keyRow.tr !== null
+                                    ? ((keyRow.tr && keyRow.tr.ok)
+                                        ? Theme.green
+                                        : ((keyRow.tr && keyRow.tr.testing)
+                                            ? Theme.textSubtle
+                                            : ((keyRow.tr && keyRow.tr.quotaStatus === "cooldown") ? Theme.peach : Theme.red)))
+                                    : (keyRow.cooled ? Theme.peach : Theme.red)
+                                font.family: Theme.fontMono
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
                             }
                         }
 
@@ -628,12 +713,53 @@ SettingsPageShell {
                     }
                 }
             }
+
+            // Minimal usage summary footer (only shown when usage exists)
+            Rectangle {
+                visible: page.poolKeys.length > 0 && Number((page.poolSummary.total && page.poolSummary.total.requests) || 0) > 0
+                Layout.fillWidth: true
+                implicitHeight: 38
+                color: "transparent"
+
+                Rectangle {
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    height: 1
+                    color: Theme.hairline
+                }
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    spacing: 10
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: page.fmtPoolSummary()
+                        color: Theme.textSubtle
+                        font.family: Theme.fontMono
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                    }
+
+                    SettingsButton {
+                        text: "Reset"
+                        variant: "ghost"
+                        compact: true
+                        onClicked: page.mutatePool({ action: "reset_usage" }, "Stats reset", false)
+                    }
+                }
+            }
         }
 
         // Section 2: Other Chat Providers
         SettingsGroup {
             title: "Other Chat Providers"
-            subtitle: "Optional API keys for switching models in the Chat tab. Keys are stored masked and never logged."
+            subtitle: "Optional keys for other Chat models."
 
             Repeater {
                 model: page.otherProviders

@@ -31,6 +31,201 @@ fn cooldown_store() -> &'static Mutex<HashMap<String, KeyCooldownState>> {
     STORE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageCounters {
+    pub requests: u64,
+    pub input_tokens: u64,
+    pub cached_tokens: u64,
+    pub output_tokens: u64,
+    pub quota_hits: u64,
+    pub est_cost_usd: f64,
+}
+
+impl UsageCounters {
+    fn add_assign(&mut self, other: &UsageCounters) {
+        self.requests = self.requests.saturating_add(other.requests);
+        self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
+        self.cached_tokens = self.cached_tokens.saturating_add(other.cached_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
+        self.quota_hits = self.quota_hits.saturating_add(other.quota_hits);
+        self.est_cost_usd += other.est_cost_usd;
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct KeyUsageRecord {
+    pub day_key: String,
+    pub today: UsageCounters,
+    pub month_key: String,
+    pub month: UsageCounters,
+    pub total: UsageCounters,
+    pub last_used_ms: Option<i64>,
+    pub last_model: Option<String>,
+    pub last_feature: Option<String>,
+}
+
+fn gemini_usage_path() -> PathBuf {
+    nova_data_dir().join("gemini_usage.json")
+}
+
+fn usage_store() -> &'static Mutex<HashMap<String, KeyUsageRecord>> {
+    static STORE: OnceLock<Mutex<HashMap<String, KeyUsageRecord>>> = OnceLock::new();
+    STORE.get_or_init(|| {
+        let loaded = std::fs::read_to_string(gemini_usage_path())
+            .ok()
+            .and_then(|raw| serde_json::from_str::<HashMap<String, KeyUsageRecord>>(&raw).ok())
+            .unwrap_or_default();
+        Mutex::new(loaded)
+    })
+}
+
+fn save_usage_map(map: &HashMap<String, KeyUsageRecord>) {
+    if let Ok(serialized) = serde_json::to_string_pretty(map) {
+        let _ = atomic_write_text(&gemini_usage_path(), &serialized);
+    }
+}
+
+fn current_local_keys() -> (String, String) {
+    let now = chrono::Local::now();
+    (
+        now.format("%Y-%m-%d").to_string(),
+        now.format("%Y-%m").to_string(),
+    )
+}
+
+fn rollover_record(rec: &mut KeyUsageRecord, day_key: &str, month_key: &str) {
+    if rec.day_key != day_key {
+        rec.day_key = day_key.to_string();
+        rec.today = UsageCounters::default();
+    }
+    if rec.month_key != month_key {
+        rec.month_key = month_key.to_string();
+        rec.month = UsageCounters::default();
+    }
+}
+
+/// Estimates USD cost for Gemini API calls using per-1M-token rates `[input, cached, output]`.
+pub fn estimate_gemini_cost_usd(
+    model: &str,
+    input_tokens: u64,
+    cached_tokens: u64,
+    output_tokens: u64,
+) -> f64 {
+    let m = model.to_ascii_lowercase();
+    let (in_r, cache_r, out_r) = if m.contains("flash-lite") {
+        (0.10, 0.025, 0.40)
+    } else if m.contains("live") || m.contains("native-audio") {
+        (0.50, 0.125, 2.00)
+    } else if m.contains("pro") || m.contains("neon") {
+        (1.25, 0.31, 10.00)
+    } else {
+        (0.30, 0.075, 2.50)
+    };
+    let non_cached = input_tokens.saturating_sub(cached_tokens);
+    (non_cached as f64 * in_r + cached_tokens as f64 * cache_r + output_tokens as f64 * out_r)
+        / 1_000_000.0
+}
+
+/// Extracts `(input_tokens, cached_tokens, output_tokens)` from either Interactions API `usage`
+/// payloads or classic/Live `usageMetadata` payloads.
+pub fn extract_gemini_usage_tokens(val: &Value) -> (u64, u64, u64) {
+    let read_u64 = |obj: &Value, keys: &[&str]| -> u64 {
+        for k in keys {
+            if let Some(n) = obj.get(*k).and_then(Value::as_u64) {
+                return n;
+            }
+        }
+        0
+    };
+    if let Some(usage) = val
+        .get("usage")
+        .or_else(|| val.get("interaction").and_then(|i| i.get("usage")))
+    {
+        return (
+            read_u64(usage, &["total_input_tokens", "input_tokens", "prompt_tokens"]),
+            read_u64(
+                usage,
+                &["total_cached_tokens", "cached_tokens", "cached_input_tokens"],
+            ),
+            read_u64(
+                usage,
+                &["total_output_tokens", "output_tokens", "candidates_tokens"],
+            ),
+        );
+    }
+    if let Some(meta) = val.get("usageMetadata") {
+        return (
+            read_u64(meta, &["promptTokenCount"]),
+            read_u64(meta, &["cachedContentTokenCount"]),
+            read_u64(meta, &["candidatesTokenCount", "responseTokenCount"]),
+        );
+    }
+    (0, 0, 0)
+}
+
+pub fn record_gemini_usage(
+    api_key: &str,
+    feature: &str,
+    model: &str,
+    input_tokens: u64,
+    cached_tokens: u64,
+    output_tokens: u64,
+) {
+    let trimmed = api_key.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let entries = load_gemini_pool();
+    let Some(entry) = entries.iter().find(|e| e.key.trim() == trimmed) else {
+        return;
+    };
+    let now = Instant::now();
+    let epoch_ms = chrono::Utc::now().timestamp_millis();
+    if let Ok(mut g) = cooldown_store().lock() {
+        let st = g.entry(entry.id.clone()).or_default();
+        if st.cooldown_until.is_some_and(|u| u <= now) {
+            st.cooldown_until = None;
+            st.last_error = None;
+        }
+        st.last_used_epoch_ms = Some(epoch_ms);
+    }
+    let cost = if normalize_tier(&entry.tier) == "paid" {
+        estimate_gemini_cost_usd(model, input_tokens, cached_tokens, output_tokens)
+    } else {
+        0.0
+    };
+    let (day_key, month_key) = current_local_keys();
+    if let Ok(mut u) = usage_store().lock() {
+        let rec = u.entry(entry.id.clone()).or_default();
+        rollover_record(rec, &day_key, &month_key);
+        for bucket in [&mut rec.today, &mut rec.month, &mut rec.total] {
+            bucket.requests = bucket.requests.saturating_add(1);
+            bucket.input_tokens = bucket.input_tokens.saturating_add(input_tokens);
+            bucket.cached_tokens = bucket.cached_tokens.saturating_add(cached_tokens);
+            bucket.output_tokens = bucket.output_tokens.saturating_add(output_tokens);
+            bucket.est_cost_usd += cost;
+        }
+        rec.last_used_ms = Some(epoch_ms);
+        rec.last_model = Some(model.trim().to_string());
+        rec.last_feature = Some(feature.trim().to_string());
+        save_usage_map(&u);
+    }
+}
+
+pub fn reset_gemini_usage(id: Option<&str>) -> Value {
+    if let Ok(mut u) = usage_store().lock() {
+        if let Some(target) = id.map(str::trim).filter(|s| !s.is_empty()) {
+            u.remove(target);
+        } else {
+            u.clear();
+        }
+        save_usage_map(&u);
+    }
+    get_gemini_pool_status_json()
+}
+
 fn gemini_pool_path() -> PathBuf {
     nova_data_dir().join("gemini_pool.json")
 }
@@ -205,6 +400,15 @@ pub fn mark_gemini_key_quota_hit(api_key: &str, err: &str) {
         st.cooldown_until = Some(Instant::now() + Duration::from_secs(GEMINI_COOLDOWN_SECS));
         st.last_error = Some(short_err);
     }
+    let (day_key, month_key) = current_local_keys();
+    if let Ok(mut u) = usage_store().lock() {
+        let rec = u.entry(entry.id.clone()).or_default();
+        rollover_record(rec, &day_key, &month_key);
+        for bucket in [&mut rec.today, &mut rec.month, &mut rec.total] {
+            bucket.quota_hits = bucket.quota_hits.saturating_add(1);
+        }
+        save_usage_map(&u);
+    }
 }
 
 pub fn mark_gemini_key_error(api_key: &str, err: &str) {
@@ -279,10 +483,20 @@ pub fn get_gemini_pool_status_json() -> Value {
         .lock()
         .map(|g| g.clone())
         .unwrap_or_default();
+    let usage_snapshot = usage_store().lock().map(|u| u.clone()).unwrap_or_default();
+    let (day_key, month_key) = current_local_keys();
+    let mut sum_today = UsageCounters::default();
+    let mut sum_month = UsageCounters::default();
+    let mut sum_total = UsageCounters::default();
     let keys: Vec<Value> = entries
         .iter()
         .map(|e| {
             let st = cooldowns.get(&e.id);
+            let mut rec = usage_snapshot.get(&e.id).cloned().unwrap_or_default();
+            rollover_record(&mut rec, &day_key, &month_key);
+            sum_today.add_assign(&rec.today);
+            sum_month.add_assign(&rec.month);
+            sum_total.add_assign(&rec.total);
             let rem_sec = st
                 .and_then(|s| s.cooldown_until)
                 .filter(|u| *u > now)
@@ -298,6 +512,9 @@ pub fn get_gemini_pool_status_json() -> Value {
             } else {
                 "ready"
             };
+            let last_used_ms = st
+                .and_then(|s| s.last_used_epoch_ms)
+                .or(rec.last_used_ms);
             json!({
                 "id": e.id,
                 "label": e.label,
@@ -307,13 +524,26 @@ pub fn get_gemini_pool_status_json() -> Value {
                 "cooldownRemainingSec": rem_sec,
                 "quotaStatus": quota_status,
                 "lastError": last_err,
-                "lastUsedMs": st.and_then(|s| s.last_used_epoch_ms),
+                "lastUsedMs": last_used_ms,
+                "usage": {
+                    "today": rec.today,
+                    "month": rec.month,
+                    "total": rec.total,
+                    "lastUsedMs": last_used_ms,
+                    "lastModel": rec.last_model,
+                    "lastFeature": rec.last_feature,
+                },
             })
         })
         .collect();
     json!({
         "ok": true,
         "keys": keys,
+        "summary": {
+            "today": sum_today,
+            "month": sum_month,
+            "total": sum_total,
+        },
         "providers": get_chat_secrets_status(),
     })
 }
@@ -381,6 +611,11 @@ pub fn delete_gemini_pool_key(id: &str) -> Result<Value, String> {
     save_gemini_pool(&entries)?;
     if let Ok(mut g) = cooldown_store().lock() {
         g.remove(id);
+    }
+    if let Ok(mut u) = usage_store().lock() {
+        if u.remove(id).is_some() {
+            save_usage_map(&u);
+        }
     }
     Ok(get_gemini_pool_status_json())
 }
@@ -649,5 +884,81 @@ mod tests {
         assert_eq!(cfg.wake_word_model, "/tmp/hey_nova.onnx");
         assert!(cfg.prefer_atspi_marks);
         assert!(cfg.require_click_confirm);
+    }
+
+    #[test]
+    fn extracts_interactions_and_live_usage_tokens() {
+        let interactions = json!({
+            "event_type": "interaction.completed",
+            "usage": {
+                "total_input_tokens": 1200,
+                "total_cached_tokens": 400,
+                "total_output_tokens": 85
+            }
+        });
+        assert_eq!(extract_gemini_usage_tokens(&interactions), (1200, 400, 85));
+
+        let nested = json!({
+            "interaction": {
+                "usage": {
+                    "input_tokens": 300,
+                    "cached_input_tokens": 100,
+                    "output_tokens": 50
+                }
+            }
+        });
+        assert_eq!(extract_gemini_usage_tokens(&nested), (300, 100, 50));
+
+        let live = json!({
+            "usageMetadata": {
+                "promptTokenCount": 8000,
+                "cachedContentTokenCount": 6000,
+                "responseTokenCount": 120
+            }
+        });
+        assert_eq!(extract_gemini_usage_tokens(&live), (8000, 6000, 120));
+    }
+
+    #[test]
+    fn estimates_gemini_cost_and_rolls_over_buckets() {
+        let lite = estimate_gemini_cost_usd("gemini-3.5-flash-lite", 1_000_000, 0, 1_000_000);
+        assert!((lite - 0.50).abs() < 1e-9);
+
+        let live = estimate_gemini_cost_usd("gemini-live-1", 1_000_000, 500_000, 0);
+        assert!((live - 0.3125).abs() < 1e-9);
+
+        let pro = estimate_gemini_cost_usd("gemini-4-pro", 1_000_000, 0, 0);
+        assert!((pro - 1.25).abs() < 1e-9);
+
+        let mut rec = KeyUsageRecord {
+            day_key: "2026-12-28".into(),
+            today: UsageCounters {
+                requests: 5,
+                input_tokens: 1000,
+                ..UsageCounters::default()
+            },
+            month_key: "2026-12".into(),
+            month: UsageCounters {
+                requests: 20,
+                input_tokens: 4000,
+                ..UsageCounters::default()
+            },
+            total: UsageCounters {
+                requests: 50,
+                input_tokens: 9000,
+                ..UsageCounters::default()
+            },
+            ..KeyUsageRecord::default()
+        };
+
+        rollover_record(&mut rec, "2026-12-29", "2026-12");
+        assert_eq!(rec.today.requests, 0);
+        assert_eq!(rec.month.requests, 20);
+        assert_eq!(rec.total.requests, 50);
+
+        rollover_record(&mut rec, "2027-01-01", "2027-01");
+        assert_eq!(rec.today.requests, 0);
+        assert_eq!(rec.month.requests, 0);
+        assert_eq!(rec.total.requests, 50);
     }
 }

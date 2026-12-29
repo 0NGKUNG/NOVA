@@ -52,6 +52,11 @@ pub enum SseParsedEvent {
         delta: String,
     },
     ThoughtSignature(String),
+    Usage {
+        input: u64,
+        cached: u64,
+        output: u64,
+    },
     Done,
     Error(String),
 }
@@ -62,6 +67,9 @@ pub(super) struct SseTurnResult {
     pub reasoning: String,
     pub thought_signatures: Vec<String>,
     pub tool_calls: Vec<crate::chat::voice::live_tools::LiveFunctionCall>,
+    pub input_tokens: u64,
+    pub cached_tokens: u64,
+    pub output_tokens: u64,
 }
 
 pub fn parse_openai_sse_data(data: &str) -> Vec<SseParsedEvent> {
@@ -173,7 +181,31 @@ pub fn parse_gemini_sse_data(event_name: &str, data: &str) -> Vec<SseParsedEvent
     }
 
     if kind == "interaction.completed" {
-        return vec![SseParsedEvent::Done];
+        let mut done_events = Vec::new();
+        let (input, cached, output) = super::pool::extract_gemini_usage_tokens(&val);
+        if input > 0 || cached > 0 || output > 0 {
+            done_events.push(SseParsedEvent::Usage {
+                input,
+                cached,
+                output,
+            });
+        }
+        done_events.push(SseParsedEvent::Done);
+        return done_events;
+    }
+
+    if val.get("usage").is_some()
+        || val.get("interaction").and_then(|i| i.get("usage")).is_some()
+        || val.get("usageMetadata").is_some()
+    {
+        let (input, cached, output) = super::pool::extract_gemini_usage_tokens(&val);
+        if input > 0 || cached > 0 || output > 0 {
+            return vec![SseParsedEvent::Usage {
+                input,
+                cached,
+                output,
+            }];
+        }
     }
 
     if kind == "step.start" {
@@ -423,13 +455,15 @@ where
     let mut acc_reasoning = String::new();
     let mut thought_sigs: Vec<String> = Vec::new();
     let mut tool_acc: BTreeMap<usize, ToolCallAcc> = BTreeMap::new();
+    let mut usage_acc = (0u64, 0u64, 0u64);
 
     let flush_event = |ev_name: &mut String,
                        d_lines: &mut Vec<String>,
                        acc_c: &mut String,
                        acc_r: &mut String,
                        sigs: &mut Vec<String>,
-                       t_acc: &mut BTreeMap<usize, ToolCallAcc>|
+                       t_acc: &mut BTreeMap<usize, ToolCallAcc>,
+                       u_acc: &mut (u64, u64, u64)|
      -> Result<bool, String> {
         if d_lines.is_empty() {
             ev_name.clear();
@@ -495,6 +529,15 @@ where
                         sigs.push(sig);
                     }
                 }
+                SseParsedEvent::Usage {
+                    input,
+                    cached,
+                    output,
+                } => {
+                    u_acc.0 = u_acc.0.max(input);
+                    u_acc.1 = u_acc.1.max(cached);
+                    u_acc.2 = u_acc.2.max(output);
+                }
                 SseParsedEvent::Done => return Ok(true),
                 SseParsedEvent::Error(err) => return Err(err),
             }
@@ -513,12 +556,16 @@ where
                     &mut acc_reasoning,
                     &mut thought_sigs,
                     &mut tool_acc,
+                    &mut usage_acc,
                 )? {
                     return Ok(SseTurnResult {
                         content: acc_content,
                         reasoning: acc_reasoning,
                         thought_signatures: thought_sigs,
                         tool_calls: finalize_tool_calls(tool_acc),
+                        input_tokens: usage_acc.0,
+                        cached_tokens: usage_acc.1,
+                        output_tokens: usage_acc.2,
                     });
                 }
             } else if let Some(ev) = line.strip_prefix("event:") {
@@ -541,6 +588,7 @@ where
         &mut acc_reasoning,
         &mut thought_sigs,
         &mut tool_acc,
+        &mut usage_acc,
     )?;
 
     Ok(SseTurnResult {
@@ -548,6 +596,9 @@ where
         reasoning: acc_reasoning,
         thought_signatures: thought_sigs,
         tool_calls: finalize_tool_calls(tool_acc),
+        input_tokens: usage_acc.0,
+        cached_tokens: usage_acc.1,
+        output_tokens: usage_acc.2,
     })
 }
 
@@ -616,5 +667,20 @@ mod tool_sse_tests {
             a_delta.first(),
             Some(SseParsedEvent::ToolCallArgsDelta { index: 1, delta }) if delta.contains("summary")
         ));
+
+        let g_done = parse_gemini_sse_data(
+            "interaction.completed",
+            r#"{"event_type":"interaction.completed","usage":{"total_input_tokens":512,"total_cached_tokens":128,"total_output_tokens":64}}"#,
+        );
+        assert_eq!(g_done.len(), 2);
+        assert!(matches!(
+            g_done.first(),
+            Some(SseParsedEvent::Usage {
+                input: 512,
+                cached: 128,
+                output: 64
+            })
+        ));
+        assert!(matches!(g_done.last(), Some(SseParsedEvent::Done)));
     }
 }

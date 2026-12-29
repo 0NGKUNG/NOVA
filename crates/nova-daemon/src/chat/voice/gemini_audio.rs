@@ -405,6 +405,15 @@ pub async fn transcribe_audio_file(
             }
         }
 
+        let (in_t, cache_t, out_t) = crate::chat::pool::extract_gemini_usage_tokens(&payload);
+        crate::chat::pool::record_gemini_usage(
+            api_key,
+            "transcribe",
+            DEFAULT_TRANSCRIBE_MODEL,
+            in_t,
+            cache_t,
+            out_t,
+        );
         Ok(extract_interaction_output_text(&payload))
     }
     .await;
@@ -519,6 +528,8 @@ pub async fn synthesize_speech_wav(
         .json()
         .await
         .map_err(|e| format!("Invalid Gemini TTS JSON: {e}"))?;
+    let (in_t, cache_t, out_t) = crate::chat::pool::extract_gemini_usage_tokens(&payload);
+    crate::chat::pool::record_gemini_usage(api_key, "tts", model_id, in_t, cache_t, out_t);
     let (mime, b64) = extract_interaction_output_audio(&payload)
         .ok_or_else(|| "Gemini TTS returned no audio data.".to_string())?;
     let bytes = base64::engine::general_purpose::STANDARD
@@ -763,6 +774,8 @@ pub async fn summarize_transcript_gemini(
         .json()
         .await
         .map_err(|e| format!("Invalid Gemini summary JSON: {e}"))?;
+    let (in_t, cache_t, out_t) = crate::chat::pool::extract_gemini_usage_tokens(&payload);
+    crate::chat::pool::record_gemini_usage(api_key, "summarize", model, in_t, cache_t, out_t);
     let text = extract_interaction_output_text(&payload);
     if text.trim().is_empty() {
         return Err("Gemini returned an empty summary.".to_string());

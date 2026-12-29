@@ -1,22 +1,64 @@
 use super::screen::{
     build_grim_geometry, compute_zoom_region, run_grim_jpeg, CaptureRegion, GrimTarget,
 };
-use crate::chat::pool::{
-    gemini_pool_ready_candidates, mark_gemini_key_quota_hit, mark_gemini_key_used,
-};
+use crate::chat::pool::{gemini_pool_ready_candidates, mark_gemini_key_quota_hit};
 use crate::chat::sse::extract_api_error_message;
 use crate::chat::voice::gemini_audio::{
     extract_interaction_output_text, is_gemini_quota_error, GEMINI_API_BASE,
 };
 use base64::Engine;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::future::Future;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 const PRIMARY_VISION_MODEL: &str = "gemini-3.5-flash-lite";
 const SECONDARY_VISION_MODEL: &str = "gemini-3.1-flash-lite";
 const FALLBACK_VISION_MODEL: &str = "gemini-helium";
+const VISION_MODELS: [&str; 3] = [
+    PRIMARY_VISION_MODEL,
+    SECONDARY_VISION_MODEL,
+    FALLBACK_VISION_MODEL,
+];
 const VISION_TIMEOUT_SECS: u64 = 7;
+const VISION_MODEL_COOLDOWN_SECS: u64 = 180;
+
+fn vision_model_cooldowns() -> &'static Mutex<HashMap<String, Instant>> {
+    static STORE: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn ordered_vision_models_from(cooldowns: &HashMap<String, Instant>, now: Instant) -> Vec<&'static str> {
+    let mut ready = Vec::with_capacity(VISION_MODELS.len());
+    let mut cooled = Vec::new();
+    for m in VISION_MODELS {
+        if cooldowns.get(m).is_some_and(|until| *until > now) {
+            cooled.push(m);
+        } else {
+            ready.push(m);
+        }
+    }
+    ready.extend(cooled);
+    ready
+}
+
+fn ordered_vision_models() -> Vec<&'static str> {
+    let now = Instant::now();
+    let map = vision_model_cooldowns()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    ordered_vision_models_from(&map, now)
+}
+
+fn is_model_overload_error(status: u16, msg: &str) -> bool {
+    if status == 503 || status == 500 {
+        return true;
+    }
+    let low = msg.to_ascii_lowercase();
+    low.contains("high demand") || low.contains("overloaded") || low.contains("unavailable")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroundedTarget {
@@ -262,15 +304,11 @@ async fn call_vision_json_async(
         .build()
         .map_err(|e| format!("Failed building vision HTTP client: {e}"))?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(jpeg);
-    let models = [
-        PRIMARY_VISION_MODEL,
-        SECONDARY_VISION_MODEL,
-        FALLBACK_VISION_MODEL,
-    ];
+    let models = ordered_vision_models();
 
     let mut last_err = String::from("No vision attempt succeeded.");
     for (tier_label, api_key) in &candidates {
-        for model in models {
+        for &model in &models {
             let gen_cfg = if model == "gemini-helium" {
                 json!({
                     "temperature": 0.0,
@@ -328,6 +366,14 @@ async fn call_vision_json_async(
                 }
                 last_err = format!("{model} ({tier_label}): {msg}");
                 eprintln!("[nova-vision] failed {last_err}");
+                if is_model_overload_error(status, &msg) {
+                    if let Ok(mut cd) = vision_model_cooldowns().lock() {
+                        cd.insert(
+                            model.to_string(),
+                            Instant::now() + Duration::from_secs(VISION_MODEL_COOLDOWN_SECS),
+                        );
+                    }
+                }
                 if should_retry_with_fallback(status, &msg) {
                     continue;
                 }
@@ -341,7 +387,11 @@ async fn call_vision_json_async(
                     continue;
                 }
             };
-            mark_gemini_key_used(api_key);
+            if let Ok(mut cd) = vision_model_cooldowns().lock() {
+                cd.remove(model);
+            }
+            let (in_t, cache_t, out_t) = crate::chat::pool::extract_gemini_usage_tokens(&payload);
+            crate::chat::pool::record_gemini_usage(api_key, "vision", model, in_t, cache_t, out_t);
             let out_text = extract_interaction_output_text(&payload);
             let parsed = parse_json_object_tolerant(&out_text)?;
             return Ok((parsed, model.to_string()));
@@ -633,4 +683,30 @@ pub fn compute_ppm_diff_pct(before: &[u8], after: &[u8]) -> Option<f64> {
     }
     let denom = (bp.len() as f64) * 255.0;
     Some((diff_sum as f64 / denom) * 100.0)
+}
+
+#[cfg(test)]
+mod cooldown_tests {
+    use super::*;
+
+    #[test]
+    fn deprioritizes_overloaded_vision_model_until_expiry() {
+        let now = Instant::now();
+        let mut cd = HashMap::new();
+        assert_eq!(ordered_vision_models_from(&cd, now)[0], PRIMARY_VISION_MODEL);
+
+        cd.insert(
+            PRIMARY_VISION_MODEL.to_string(),
+            now + Duration::from_secs(VISION_MODEL_COOLDOWN_SECS),
+        );
+        let ordered = ordered_vision_models_from(&cd, now);
+        assert_eq!(ordered[0], SECONDARY_VISION_MODEL);
+        assert_eq!(ordered[2], PRIMARY_VISION_MODEL);
+
+        let later = now + Duration::from_secs(VISION_MODEL_COOLDOWN_SECS + 1);
+        assert_eq!(
+            ordered_vision_models_from(&cd, later)[0],
+            PRIMARY_VISION_MODEL
+        );
+    }
 }

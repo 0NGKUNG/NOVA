@@ -558,7 +558,13 @@ fn move_cursor_and_settle(x: i64, y: i64, for_click: bool) -> Result<(), String>
         std::thread::sleep(Duration::from_millis(10));
         let final_expr = build_cursor_move_lua(x, y)?;
         run_hypr_dispatch(&final_expr)?;
-        std::thread::sleep(Duration::from_millis(55));
+        std::thread::sleep(Duration::from_millis(25));
+        // Best-effort 1px uinput pointer nudge so Hyprland emits genuine wl_pointer.enter/motion/frame
+        // events to Chromium, Electron, and QtWayland subsurfaces before clicking.
+        let _ = run_ydotool(&["mousemove".into(), "--".into(), "1".into(), "0".into()]);
+        std::thread::sleep(Duration::from_millis(10));
+        let _ = run_ydotool(&["mousemove".into(), "--".into(), "-1".into(), "0".into()]);
+        std::thread::sleep(Duration::from_millis(25));
     } else {
         let expr = build_cursor_move_lua(x, y)?;
         run_hypr_dispatch(&expr)?;
@@ -572,7 +578,7 @@ pub fn build_ydotool_click_args(action: &str) -> Result<Vec<String>, String> {
         "click" => Ok(vec![
             "click".to_string(),
             "--next-delay".to_string(),
-            "35".to_string(),
+            "50".to_string(),
             "0xC0".to_string(),
         ]),
         "double_click" => Ok(vec![
@@ -580,19 +586,19 @@ pub fn build_ydotool_click_args(action: &str) -> Result<Vec<String>, String> {
             "--repeat".to_string(),
             "2".to_string(),
             "--next-delay".to_string(),
-            "45".to_string(),
+            "55".to_string(),
             "0xC0".to_string(),
         ]),
         "right_click" => Ok(vec![
             "click".to_string(),
             "--next-delay".to_string(),
-            "35".to_string(),
+            "50".to_string(),
             "0xC1".to_string(),
         ]),
         "middle_click" => Ok(vec![
             "click".to_string(),
             "--next-delay".to_string(),
-            "35".to_string(),
+            "50".to_string(),
             "0xC2".to_string(),
         ]),
         other => Err(format!("Unknown click action '{other}'.")),

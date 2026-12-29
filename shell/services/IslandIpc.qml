@@ -533,6 +533,41 @@ QtObject {
             const next = want === null ? !cur : want;
             return root._ok("system", action, next ? "Bluetooth on" : "Bluetooth off", { btEnabled: next });
         }
+        if (action === "bluetooth_connect" || action === "bluetooth_disconnect") {
+            const isConnect = action === "bluetooth_connect";
+            if (isConnect && !BluetoothService.btEnabled) {
+                return root._err("Bluetooth adapter is off. Turn Bluetooth on first.");
+            }
+            const q = String(args.name || "").trim().toLowerCase();
+            if (!q) return root._err("Provide device name or MAC substring (e.g. 'Moondrop', 'Xbox').");
+            const devs = BluetoothService.btDevices || [];
+            let matched = null;
+            const known = [];
+            for (let i = 0; i < devs.length; i++) {
+                const d = devs[i];
+                if (!d) continue;
+                const dName = String(d.name || d.deviceName || "").trim();
+                const dAddr = String(d.address || "").trim();
+                if (dName) known.push(dName);
+                const hay = (dName + " " + dAddr).toLowerCase();
+                if (!matched && hay.indexOf(q) !== -1) matched = d;
+            }
+            if (!matched) {
+                return root._err(
+                    "No Bluetooth device matching '" + args.name + "'."
+                    + (known.length > 0 ? (" Available: " + known.slice(0, 8).join(", ")) : "")
+                );
+            }
+            const devName = String(matched.name || matched.deviceName || matched.address || args.name);
+            if (isConnect) BluetoothService.btConnect(matched);
+            else BluetoothService.btDisconnect(matched);
+            return root._ok(
+                "system",
+                action,
+                (isConnect ? "Connecting to " : "Disconnecting ") + devName,
+                { name: devName, address: String(matched.address || ""), connected: !!matched.connected }
+            );
+        }
         if (action === "night_light") {
             if (args.deltaK !== undefined && args.deltaK !== null && !isNaN(Number(args.deltaK))) {
                 PowerDisplayService.adjustNightLightTemp(Math.round(Number(args.deltaK)));
@@ -606,8 +641,14 @@ QtObject {
         }
         if (action === "open_settings") {
             const pg = String(args.page || "api").trim().toLowerCase();
-            IslandState.openSettings(pg);
-            return root._ok("system", action, "Opened NOVA Settings (" + pg + ")", { page: pg });
+            const sub = String(args.sub_page || "").trim().toLowerCase();
+            IslandState.openSettings(pg, sub);
+            return root._ok(
+                "system",
+                action,
+                "Opened NOVA Settings (" + pg + (sub ? ("/" + sub) : "") + ")",
+                { page: pg, subPage: sub }
+            );
         }
         if (action === "open_panel") {
             const p = String(args.panel || "").trim().toLowerCase();
@@ -1180,17 +1221,28 @@ QtObject {
                 topRam: topRam
             });
         }
+        if (action === "unfocus") {
+            IslandState.monitorFocusMetric = "";
+            IslandState.enqueueMonitorCommand({ kind: "focus_peak", step: "clear" });
+            IslandState.monitorCommandSerial += 1;
+            IslandState.openMode("apps");
+            return root._ok("monitor", action, "Monitor view: overview", { metric: "", range: IslandState.monitorRange });
+        }
         if (action === "focus_metric") {
             const m = String(args.metric || "").trim().toLowerCase();
-            if (["cpu", "memory", "disk", "network", "gpu", "overview", ""].indexOf(m) === -1) {
+            if (["cpu", "memory", "disk", "network", "gpu", "overview", "none", "all", ""].indexOf(m) === -1) {
                 return root._err("Invalid metric. Use: cpu, memory, disk, network, gpu, overview.");
             }
-            IslandState.monitorFocusMetric = (m === "overview") ? "" : m;
+            const clearFocus = (m === "" || m === "overview" || m === "none" || m === "all");
+            IslandState.monitorFocusMetric = clearFocus ? "" : m;
+            if (clearFocus) {
+                IslandState.enqueueMonitorCommand({ kind: "focus_peak", step: "clear" });
+            }
             const r = String(args.range || "").trim().toLowerCase();
             if (["3m", "15m", "1h", "24h"].indexOf(r) !== -1) IslandState.monitorRange = r;
             IslandState.monitorCommandSerial += 1;
             IslandState.openMode("apps");
-            return root._ok("monitor", action, "Monitor view: " + (m || "overview"), { metric: IslandState.monitorFocusMetric, range: IslandState.monitorRange });
+            return root._ok("monitor", action, "Monitor view: " + (clearFocus ? "overview" : m), { metric: IslandState.monitorFocusMetric, range: IslandState.monitorRange });
         }
         if (action === "set_range") {
             const r = String(args.range || "").trim().toLowerCase();
@@ -1262,7 +1314,11 @@ QtObject {
     function _dispatchClip(action, args) {
         if (action === "list" || action === "search") {
             const q = String(args.query || "").trim().toLowerCase();
-            const f = String(args.filter || "all").trim().toLowerCase();
+            const rawFilter = String(args.filter || "").trim().toLowerCase();
+            let f = rawFilter || "all";
+            if (f === "image") f = "images";
+            else if (f === "pin") f = "pinned";
+            else if (f === "txt") f = "text";
             const limit = Math.max(1, Math.min(25, Math.floor(Number(args.limit || 10))));
             const list = ClipboardService.items || [];
             const out = [];
@@ -1281,13 +1337,15 @@ QtObject {
                     preview: root.clipText(it.preview || "", 120)
                 });
             }
-            if (args.open === true) {
+            if (args.open === true || IslandState.activeTab === "clip" || rawFilter.length > 0) {
                 IslandState.clipFilterTarget = f;
                 IslandState.clipQueryTarget = String(args.query || "").trim();
                 IslandState.clipCommandSerial += 1;
+            }
+            if (args.open === true) {
                 IslandState.openMode("clip");
             }
-            return root._ok("clip", action, out.length + " clipboard items", { items: out });
+            return root._ok("clip", action, out.length + " clipboard items", { items: out, filter: f });
         }
         if (action === "copy") {
             const it = root._findClipItem(args);
