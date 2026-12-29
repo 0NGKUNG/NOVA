@@ -269,7 +269,7 @@ PanelWindow {
             }
         }
 
-        // Context-aware borderless bottom keycap dock (fades out while actively dragging)
+        // Context-aware slim flat bottom tip pill (no nested keycap boxes, fades out while dragging)
         Rectangle {
             id: overlayDock
             readonly property bool shown: win.dragMode === ""
@@ -308,40 +308,42 @@ PanelWindow {
             Behavior on opacity { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: 22
-            height: 30
+            anchors.bottomMargin: 18
+            height: 24
             width: overlayDockRow.implicitWidth + 20
-            radius: Theme.radiusMd
-            color: Theme.alpha(Theme.glassPanel, 0.90)
+            radius: Theme.radiusPill
+            color: Theme.alpha(Theme.glassPanel, 0.88)
 
             Row {
                 id: overlayDockRow
                 anchors.centerIn: parent
-                spacing: 12
+                spacing: 7
 
                 Repeater {
                     model: overlayDock.dockItems
                     delegate: Row {
                         id: dockEntry
+                        required property int index
                         required property var modelData
                         anchors.verticalCenter: parent.verticalCenter
-                        spacing: 5
+                        spacing: 4
 
-                        Rectangle {
+                        Text {
+                            visible: dockEntry.index > 0
                             anchors.verticalCenter: parent.verticalCenter
-                            height: 18
-                            width: ovKeyTxt.implicitWidth + 10
-                            radius: Theme.radiusXs
-                            color: Theme.surfaceCard
+                            text: "·"
+                            color: Theme.textMuted
+                            font.family: Theme.fontUI
+                            font.pixelSize: 10
+                        }
 
-                            Text {
-                                id: ovKeyTxt
-                                anchors.centerIn: parent
-                                text: dockEntry.modelData.key
-                                color: Theme.textSecondary
-                                font.family: Theme.fontMono
-                                font.pixelSize: 10
-                            }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: dockEntry.modelData.key
+                            color: Theme.textPrimary
+                            font.family: Theme.fontMono
+                            font.pixelSize: 10
+                            font.weight: Font.DemiBold
                         }
 
                         Text {

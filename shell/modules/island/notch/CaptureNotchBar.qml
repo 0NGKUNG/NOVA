@@ -15,18 +15,18 @@ Item {
     property real animSlowMo: 1.0
 
     readonly property bool isRecord: CaptureService.mode === "record"
-    // Exact sum of pickerRow children + 28px horizontal padding so NovaIsland runs one uninterrupted 220ms curve
+    // Exact sum of pickerRow children + 20px horizontal padding so NovaIsland runs one uninterrupted 220ms curve
     readonly property int pickerWidth: Math.ceil(
-        modeContainer.width + 21 + tgtContainer.width
+        modeContainer.width + 17 + tgtContainer.width
         + (cap.isRecord ? audioInner.implicitWidth : 0)
-        + 21
+        + 17
         + (cap.isRecord && CaptureService.recordingNotice.length > 0 ? noticeInner.implicitWidth : 0)
         + actionGroup.implicitWidth
-        + 28
+        + 20
     )
-    readonly property int pickerHeight: 46
-    readonly property int previewWidth: 476
-    readonly property int previewHeight: 66
+    readonly property int pickerHeight: 40
+    readonly property int previewWidth: 444
+    readonly property int previewHeight: 58
 
     anchors.top: parent.top
     anchors.horizontalCenter: parent.horizontalCenter
@@ -105,14 +105,12 @@ Item {
             anchors.centerIn: parent
             spacing: 0
 
-            // Section 1: Icon-only [ 󰄀 | 󰕧 ] (with sliding highlight pill)
-            Rectangle {
+            // Section 1: Flat icon-only [ 󰄀 | 󰕧 ] (with sliding highlight pill directly on notch glass)
+            Item {
                 id: modeContainer
                 anchors.verticalCenter: parent.verticalCenter
-                height: 30
-                width: modeRow.implicitWidth + 6
-                radius: Theme.radiusMd
-                color: Theme.surfaceCard
+                height: 26
+                width: modeRow.implicitWidth
 
                 readonly property Item activeBtn: cap.isRecord ? recBtn : shotBtn
                 readonly property bool sliderReady: cap.showingPicker && modeContainer.activeBtn.width > 0
@@ -120,11 +118,11 @@ Item {
                 Rectangle {
                     id: modeSlider
                     z: 0
-                    y: 3
-                    height: 24
+                    y: 0
+                    height: 26
                     radius: Theme.radiusSm
                     color: Theme.islandPillHover
-                    x: 3 + modeContainer.activeBtn.x
+                    x: modeContainer.activeBtn.x
                     width: modeContainer.activeBtn.width
                     visible: width > 0
 
@@ -155,7 +153,7 @@ Item {
                     Rectangle {
                         id: shotBtn
                         readonly property bool active: !cap.isRecord
-                        height: 24
+                        height: 26
                         width: 28
                         radius: Theme.radiusSm
                         color: (!active && shotMa.containsMouse) ? Theme.glassPillHover : "transparent"
@@ -182,7 +180,7 @@ Item {
                     Rectangle {
                         id: recBtn
                         readonly property bool active: cap.isRecord
-                        height: 24
+                        height: 26
                         width: 28
                         radius: Theme.radiusSm
                         color: (!active && recMa.containsMouse) ? Theme.glassPillHover : "transparent"
@@ -208,24 +206,22 @@ Item {
                 }
             }
 
-            // Static divider 1 (exact 21px: 10 + 1 + 10)
-            Item { width: 10; height: 1 }
+            // Static divider 1 (exact 17px: 8 + 1 + 8)
+            Item { width: 8; height: 1 }
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 1
-                height: 16
+                height: 14
                 color: Theme.alpha(Theme.textPrimary, 0.14)
             }
-            Item { width: 10; height: 1 }
+            Item { width: 8; height: 1 }
 
-            // Section 2: Icon-only [ 󰩭 | 󱂬 | 󰍹 ] (with sliding highlight pill)
-            Rectangle {
+            // Section 2: Flat icon-only [ 󰩭 | 󱂬 | 󰍹 ] (with sliding highlight pill directly on notch glass)
+            Item {
                 id: tgtContainer
                 anchors.verticalCenter: parent.verticalCenter
-                height: 30
-                width: tgtGroupRow.implicitWidth + 6
-                radius: Theme.radiusMd
-                color: Theme.surfaceCard
+                height: 26
+                width: tgtGroupRow.implicitWidth
 
                 readonly property int activeTargetIdx: CaptureService.target === "window" ? 1 : (CaptureService.target === "screen" ? 2 : 0)
                 readonly property Item activeTargetItem: tgtRepeater.count > activeTargetIdx ? tgtRepeater.itemAt(activeTargetIdx) : null
@@ -234,11 +230,11 @@ Item {
                 Rectangle {
                     id: tgtSlider
                     z: 0
-                    y: 3
-                    height: 24
+                    y: 0
+                    height: 26
                     radius: Theme.radiusSm
                     color: Theme.islandPillHover
-                    x: 3 + (tgtContainer.activeTargetItem ? tgtContainer.activeTargetItem.x : 0)
+                    x: tgtContainer.activeTargetItem ? tgtContainer.activeTargetItem.x : 0
                     width: tgtContainer.activeTargetItem ? tgtContainer.activeTargetItem.width : 0
                     visible: width > 0
 
@@ -278,7 +274,7 @@ Item {
                             id: tgtBtn
                             required property var modelData
                             readonly property bool active: CaptureService.target === tgtBtn.modelData.id
-                            height: 24
+                            height: 26
                             width: 28
                             radius: Theme.radiusSm
                             color: (!active && tgtMa.containsMouse) ? Theme.glassPillHover : "transparent"
@@ -309,7 +305,7 @@ Item {
             Item {
                 id: audioSection
                 anchors.verticalCenter: parent.verticalCenter
-                height: 30
+                height: 26
                 width: cap.isRecord ? audioInner.implicitWidth : 0
                 opacity: cap.isRecord ? 1.0 : 0.0
                 visible: true
@@ -337,97 +333,89 @@ Item {
                     anchors.left: parent.left
                     spacing: 0
 
-                    Item { width: 10; height: 1 }
+                    Item { width: 8; height: 1 }
                     Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 1
-                        height: 16
+                        height: 14
                         color: Theme.alpha(Theme.textPrimary, 0.14)
                     }
-                    Item { width: 10; height: 1 }
+                    Item { width: 8; height: 1 }
 
-                    Rectangle {
+                    Row {
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 64
-                        height: 30
-                        radius: Theme.radiusMd
-                        color: Theme.surfaceCard
+                        spacing: 2
 
-                        Row {
-                            anchors.centerIn: parent
-                            spacing: 2
-
-                            Rectangle {
-                                width: 28
-                                height: 24
-                                radius: Theme.radiusSm
-                                color: CaptureService.recordAudioOut
-                                    ? Theme.islandPillHover
-                                    : (sysAudMa.containsMouse ? Theme.glassPillHover : "transparent")
-                                scale: sysAudMa.pressed ? 0.94 : 1.0
-                                Behavior on color { ColorAnimation { duration: 110 } }
-                                Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: CaptureService.recordAudioOut ? "󰕾" : "󰖁"
-                                    color: CaptureService.recordAudioOut ? Theme.textPrimary : Theme.textSubtext0
-                                    font.family: Theme.fontIcon
-                                    font.pixelSize: 13
-                                }
-                                MouseArea {
-                                    id: sysAudMa
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: CaptureService.recordAudioOut = !CaptureService.recordAudioOut
-                                }
+                        Rectangle {
+                            width: 28
+                            height: 26
+                            radius: Theme.radiusSm
+                            color: CaptureService.recordAudioOut
+                                ? Theme.islandPillHover
+                                : (sysAudMa.containsMouse ? Theme.glassPillHover : "transparent")
+                            scale: sysAudMa.pressed ? 0.94 : 1.0
+                            Behavior on color { ColorAnimation { duration: 110 } }
+                            Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
+                            Text {
+                                anchors.centerIn: parent
+                                text: CaptureService.recordAudioOut ? "󰕾" : "󰖁"
+                                color: CaptureService.recordAudioOut ? Theme.textPrimary : Theme.textSubtext0
+                                font.family: Theme.fontIcon
+                                font.pixelSize: 13
                             }
+                            MouseArea {
+                                id: sysAudMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: CaptureService.recordAudioOut = !CaptureService.recordAudioOut
+                            }
+                        }
 
-                            Rectangle {
-                                width: 28
-                                height: 24
-                                radius: Theme.radiusSm
-                                color: CaptureService.recordAudioMic
-                                    ? Theme.islandPillHover
-                                    : (micAudMa.containsMouse ? Theme.glassPillHover : "transparent")
-                                scale: micAudMa.pressed ? 0.94 : 1.0
-                                Behavior on color { ColorAnimation { duration: 110 } }
-                                Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: CaptureService.recordAudioMic ? "󰍬" : "󰍭"
-                                    color: CaptureService.recordAudioMic ? Theme.textPrimary : Theme.textSubtext0
-                                    font.family: Theme.fontIcon
-                                    font.pixelSize: 13
-                                }
-                                MouseArea {
-                                    id: micAudMa
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: CaptureService.recordAudioMic = !CaptureService.recordAudioMic
-                                }
+                        Rectangle {
+                            width: 28
+                            height: 26
+                            radius: Theme.radiusSm
+                            color: CaptureService.recordAudioMic
+                                ? Theme.islandPillHover
+                                : (micAudMa.containsMouse ? Theme.glassPillHover : "transparent")
+                            scale: micAudMa.pressed ? 0.94 : 1.0
+                            Behavior on color { ColorAnimation { duration: 110 } }
+                            Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
+                            Text {
+                                anchors.centerIn: parent
+                                text: CaptureService.recordAudioMic ? "󰍬" : "󰍭"
+                                color: CaptureService.recordAudioMic ? Theme.textPrimary : Theme.textSubtext0
+                                font.family: Theme.fontIcon
+                                font.pixelSize: 13
+                            }
+                            MouseArea {
+                                id: micAudMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: CaptureService.recordAudioMic = !CaptureService.recordAudioMic
                             }
                         }
                     }
                 }
             }
 
-            // Static divider 2 (exact 21px: 10 + 1 + 10)
-            Item { width: 10; height: 1 }
+            // Static divider 2 (exact 17px: 8 + 1 + 8)
+            Item { width: 8; height: 1 }
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 1
-                height: 16
+                height: 14
                 color: Theme.alpha(Theme.textPrimary, 0.14)
             }
-            Item { width: 10; height: 1 }
+            Item { width: 8; height: 1 }
 
             // Optional recorder-missing hint (collapsible, always visible to prevent Row snap)
             Item {
                 id: noticeSection
                 anchors.verticalCenter: parent.verticalCenter
-                height: 30
+                height: 26
                 width: (cap.isRecord && CaptureService.recordingNotice.length > 0) ? noticeInner.implicitWidth : 0
                 opacity: (cap.isRecord && CaptureService.recordingNotice.length > 0) ? 1.0 : 0.0
                 visible: true
@@ -463,21 +451,21 @@ Item {
                         font.family: Theme.fontUI
                         font.pixelSize: 11
                     }
-                    Item { width: 10; height: 1 }
+                    Item { width: 8; height: 1 }
                 }
             }
 
-            // Section 4: Constant-width primary CTA (74px) + minimal close ×
+            // Section 4: Constant-width primary CTA (66px) + minimal close ×
             Row {
                 id: actionGroup
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 6
+                spacing: 5
 
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
-                    height: 30
-                    width: 74
-                    radius: Theme.radiusMd
+                    height: 26
+                    width: 66
+                    radius: Theme.radiusSm
                     opacity: (cap.isRecord && !CaptureService.hasRecorder) ? 0.55 : 1.0
                     scale: goMa.pressed ? 0.96 : 1.0
                     color: cap.isRecord
@@ -490,7 +478,7 @@ Item {
                     Row {
                         id: goRow
                         anchors.centerIn: parent
-                        spacing: 6
+                        spacing: 5
 
                         Rectangle {
                             visible: cap.isRecord
@@ -524,8 +512,8 @@ Item {
 
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 26
-                    height: 26
+                    width: 24
+                    height: 24
                     radius: Theme.radiusSm
                     color: closePickMa.containsMouse ? Theme.glassPillHover : "transparent"
                     Behavior on color { ColorAnimation { duration: 110 } }
@@ -535,7 +523,7 @@ Item {
                         text: "×"
                         color: closePickMa.containsMouse ? Theme.textPrimary : Theme.textSecondary
                         font.family: Theme.fontUI
-                        font.pixelSize: 15
+                        font.pixelSize: 14
                     }
 
                     MouseArea {
@@ -666,16 +654,16 @@ Item {
 
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 16
-            anchors.rightMargin: 16
-            anchors.bottomMargin: 6
-            spacing: 10
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
+            anchors.bottomMargin: 5
+            spacing: 8
 
             // Clickable thumbnail tile with subtle hover zoom
             Rectangle {
                 Layout.alignment: Qt.AlignVCenter
-                Layout.preferredWidth: 64
-                Layout.preferredHeight: 42
+                Layout.preferredWidth: 56
+                Layout.preferredHeight: 36
                 radius: Theme.radiusSm
                 color: Theme.surfaceCard
                 clip: true
@@ -699,7 +687,7 @@ Item {
                     text: "󰕧"
                     color: Theme.textPrimary
                     font.family: Theme.fontIcon
-                    font.pixelSize: 18
+                    font.pixelSize: 16
                 }
 
                 MouseArea {
@@ -715,14 +703,14 @@ Item {
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignVCenter
-                spacing: 2
+                spacing: 1
 
                 Text {
                     Layout.fillWidth: true
                     text: CaptureService.previewTitle
                     color: Theme.textPrimary
                     font.family: Theme.fontUI
-                    font.pixelSize: 13
+                    font.pixelSize: 12
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                     maximumLineCount: 1
@@ -733,7 +721,7 @@ Item {
                     text: CaptureService.previewMeta
                     color: Theme.textSecondary
                     font.family: Theme.fontMono
-                    font.pixelSize: 11
+                    font.pixelSize: 10
                     elide: Text.ElideRight
                     maximumLineCount: 1
                 }
@@ -743,8 +731,8 @@ Item {
             Rectangle {
                 visible: CaptureService.previewKind === "image"
                 Layout.alignment: Qt.AlignVCenter
-                Layout.preferredHeight: 28
-                Layout.preferredWidth: annRow.implicitWidth + 16
+                Layout.preferredHeight: 26
+                Layout.preferredWidth: annRow.implicitWidth + 14
                 radius: Theme.radiusSm
                 color: annMa.containsMouse ? Theme.islandPill : Theme.surfaceCard
                 scale: annMa.pressed ? 0.96 : 1.0
@@ -754,7 +742,7 @@ Item {
                 Row {
                     id: annRow
                     anchors.centerIn: parent
-                    spacing: 5
+                    spacing: 4
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: "󰏫"
@@ -783,8 +771,8 @@ Item {
             // Icon-only Folder button
             Rectangle {
                 Layout.alignment: Qt.AlignVCenter
-                Layout.preferredWidth: 28
-                Layout.preferredHeight: 28
+                Layout.preferredWidth: 26
+                Layout.preferredHeight: 26
                 radius: Theme.radiusSm
                 color: dirMa.containsMouse ? Theme.islandPill : Theme.surfaceCard
                 scale: dirMa.pressed ? 0.96 : 1.0
@@ -796,7 +784,7 @@ Item {
                     text: "󰉋"
                     color: dirMa.containsMouse ? Theme.textPrimary : Theme.textSecondary
                     font.family: Theme.fontIcon
-                    font.pixelSize: 13
+                    font.pixelSize: 12
                 }
                 MouseArea {
                     id: dirMa
@@ -811,8 +799,8 @@ Item {
             Rectangle {
                 visible: CaptureService.previewKind === "image"
                 Layout.alignment: Qt.AlignVCenter
-                Layout.preferredHeight: 28
-                Layout.preferredWidth: askRow.implicitWidth + 18
+                Layout.preferredHeight: 26
+                Layout.preferredWidth: askRow.implicitWidth + 14
                 radius: Theme.radiusSm
                 color: askMa.containsMouse ? Theme.textPrimary : Theme.alpha(Theme.textPrimary, 0.90)
                 scale: askMa.pressed ? 0.96 : 1.0
@@ -822,7 +810,7 @@ Item {
                 Row {
                     id: askRow
                     anchors.centerIn: parent
-                    spacing: 5
+                    spacing: 4
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: "󰭹"
@@ -851,8 +839,8 @@ Item {
             // Dismiss button
             Rectangle {
                 Layout.alignment: Qt.AlignVCenter
-                Layout.preferredWidth: 26
-                Layout.preferredHeight: 26
+                Layout.preferredWidth: 24
+                Layout.preferredHeight: 24
                 radius: Theme.radiusSm
                 color: dismissMa.containsMouse ? Theme.glassPillHover : "transparent"
                 Behavior on color { ColorAnimation { duration: 110 } }
@@ -862,7 +850,7 @@ Item {
                     text: "×"
                     color: dismissMa.containsMouse ? Theme.textPrimary : Theme.textSecondary
                     font.family: Theme.fontUI
-                    font.pixelSize: 15
+                    font.pixelSize: 14
                 }
                 MouseArea {
                     id: dismissMa
