@@ -837,19 +837,13 @@ fn exec_zen_browser(args: &Value) -> LiveToolOutcome {
                         if let Err(e) = build_browser_switch_tab_lua(idx, &addr, &label)
                             .and_then(|expr| run_hypr_dispatch(&expr))
                         {
-                            return err_outcome(
-                                e.clone(),
-                                "Browser switch_tab failed".to_string(),
-                            );
+                            return err_outcome(e.clone(), "Browser switch_tab failed".to_string());
                         }
                         std::thread::sleep(std::time::Duration::from_millis(60));
                         if let Err(e) = build_zen_shortcut_lua("close_tab", &addr)
                             .and_then(|expr| run_hypr_dispatch(&expr))
                         {
-                            return err_outcome(
-                                e.clone(),
-                                "Browser close_tab failed".to_string(),
-                            );
+                            return err_outcome(e.clone(), "Browser close_tab failed".to_string());
                         }
                         closed.push(idx);
                         std::thread::sleep(std::time::Duration::from_millis(60));
@@ -1276,10 +1270,7 @@ fn exec_dev_apps(args: &Value) -> LiveToolOutcome {
     }
 }
 
-fn normalize_close_tab_indices(
-    single: Option<i64>,
-    multi: Option<&Vec<Value>>,
-) -> Vec<i64> {
+fn normalize_close_tab_indices(single: Option<i64>, multi: Option<&Vec<Value>>) -> Vec<i64> {
     let mut out = Vec::new();
     if let Some(arr) = multi {
         for v in arr {
@@ -1315,7 +1306,10 @@ mod tests {
     #[test]
     fn normalizes_close_tab_indices_descending_unique() {
         let arr = vec![json!(3), json!(4), json!(3), json!(0), json!(10)];
-        assert_eq!(normalize_close_tab_indices(Some(2), Some(&arr)), vec![4, 3, 2]);
+        assert_eq!(
+            normalize_close_tab_indices(Some(2), Some(&arr)),
+            vec![4, 3, 2]
+        );
         assert_eq!(normalize_close_tab_indices(Some(4), None), vec![4]);
         assert!(normalize_close_tab_indices(None, None).is_empty());
     }

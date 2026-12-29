@@ -29,7 +29,10 @@ fn vision_model_cooldowns() -> &'static Mutex<HashMap<String, Instant>> {
     STORE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn ordered_vision_models_from(cooldowns: &HashMap<String, Instant>, now: Instant) -> Vec<&'static str> {
+fn ordered_vision_models_from(
+    cooldowns: &HashMap<String, Instant>,
+    now: Instant,
+) -> Vec<&'static str> {
     let mut ready = Vec::with_capacity(VISION_MODELS.len());
     let mut cooled = Vec::new();
     for m in VISION_MODELS {
@@ -693,7 +696,10 @@ mod cooldown_tests {
     fn deprioritizes_overloaded_vision_model_until_expiry() {
         let now = Instant::now();
         let mut cd = HashMap::new();
-        assert_eq!(ordered_vision_models_from(&cd, now)[0], PRIMARY_VISION_MODEL);
+        assert_eq!(
+            ordered_vision_models_from(&cd, now)[0],
+            PRIMARY_VISION_MODEL
+        );
 
         cd.insert(
             PRIMARY_VISION_MODEL.to_string(),

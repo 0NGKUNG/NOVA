@@ -195,7 +195,10 @@ pub fn parse_gemini_sse_data(event_name: &str, data: &str) -> Vec<SseParsedEvent
     }
 
     if val.get("usage").is_some()
-        || val.get("interaction").and_then(|i| i.get("usage")).is_some()
+        || val
+            .get("interaction")
+            .and_then(|i| i.get("usage"))
+            .is_some()
         || val.get("usageMetadata").is_some()
     {
         let (input, cached, output) = super::pool::extract_gemini_usage_tokens(&val);

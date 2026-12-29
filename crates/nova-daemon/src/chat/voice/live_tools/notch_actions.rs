@@ -164,7 +164,8 @@ pub fn build_notch_action_payload(tool_name: &str, args: &Value) -> Result<Value
                 .is_empty()
             {
                 return Err(
-                    "Provide device name or MAC substring (e.g. 'Headphones', 'Controller').".into(),
+                    "Provide device name or MAC substring (e.g. 'Headphones', 'Controller')."
+                        .into(),
                 );
             }
             if raw_action == "open_panel" {
@@ -866,7 +867,9 @@ mod tests {
             &json!({ "action": "bluetooth", "enabled": false }),
         )
         .is_err());
-        assert!(build_notch_action_payload("notch_system", &json!({ "action": "bluetooth" })).is_err());
+        assert!(
+            build_notch_action_payload("notch_system", &json!({ "action": "bluetooth" })).is_err()
+        );
         let bt_on = build_notch_action_payload(
             "notch_system",
             &json!({ "action": "bluetooth", "enabled": true }),

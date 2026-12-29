@@ -28,11 +28,8 @@ fn dir_has_prefix(dir: &Path, prefix: &str) -> bool {
     fs::read_dir(dir)
         .ok()
         .map(|rd| {
-            rd.flatten().any(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with(prefix)
-            })
+            rd.flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with(prefix))
         })
         .unwrap_or(false)
 }
@@ -111,7 +108,10 @@ pub fn detect_charge_limit_backend() -> (String, Option<String>) {
             for file in ["charge_control_end_threshold", "charge_stop_threshold"] {
                 let cand = base.join(file);
                 if cand.is_file() {
-                    return ("sysfs".to_string(), Some(cand.to_string_lossy().to_string()));
+                    return (
+                        "sysfs".to_string(),
+                        Some(cand.to_string_lossy().to_string()),
+                    );
                 }
             }
         }
@@ -135,7 +135,12 @@ fn detect_has_wifi() -> bool {
 
 fn detect_has_auto_rotate() -> bool {
     let Ok(out) = Command::new("systemctl")
-        .args(["--user", "list-unit-files", "auto-rotate.service", "--no-legend"])
+        .args([
+            "--user",
+            "list-unit-files",
+            "auto-rotate.service",
+            "--no-legend",
+        ])
         .output()
     else {
         return false;
@@ -169,7 +174,10 @@ fn detect_gpu_driver() -> String {
 }
 
 fn detect_internal_monitor() -> String {
-    let Ok(out) = Command::new("hyprctl").args(["monitors", "all", "-j"]).output() else {
+    let Ok(out) = Command::new("hyprctl")
+        .args(["monitors", "all", "-j"])
+        .output()
+    else {
         return String::new();
     };
     if !out.status.success() {

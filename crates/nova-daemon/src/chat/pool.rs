@@ -147,10 +147,17 @@ pub fn extract_gemini_usage_tokens(val: &Value) -> (u64, u64, u64) {
         .or_else(|| val.get("interaction").and_then(|i| i.get("usage")))
     {
         return (
-            read_u64(usage, &["total_input_tokens", "input_tokens", "prompt_tokens"]),
             read_u64(
                 usage,
-                &["total_cached_tokens", "cached_tokens", "cached_input_tokens"],
+                &["total_input_tokens", "input_tokens", "prompt_tokens"],
+            ),
+            read_u64(
+                usage,
+                &[
+                    "total_cached_tokens",
+                    "cached_tokens",
+                    "cached_input_tokens",
+                ],
             ),
             read_u64(
                 usage,
@@ -521,9 +528,7 @@ pub fn get_gemini_pool_status_json() -> Value {
             } else {
                 "ready"
             };
-            let last_used_ms = st
-                .and_then(|s| s.last_used_epoch_ms)
-                .or(rec.last_used_ms);
+            let last_used_ms = st.and_then(|s| s.last_used_epoch_ms).or(rec.last_used_ms);
             json!({
                 "id": e.id,
                 "label": e.label,

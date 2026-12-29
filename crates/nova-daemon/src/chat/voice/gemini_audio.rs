@@ -643,7 +643,8 @@ pub fn build_live_setup_object(
                 });
             }
             let transcription_langs = {
-                let cfg_langs = crate::chat::pool::load_voice_runtime_config().transcription_languages;
+                let cfg_langs =
+                    crate::chat::pool::load_voice_runtime_config().transcription_languages;
                 if cfg_langs.is_empty() {
                     let env_lang = std::env::var("LC_ALL")
                         .or_else(|_| std::env::var("LANG"))

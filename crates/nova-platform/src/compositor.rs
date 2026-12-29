@@ -230,7 +230,11 @@ pub fn hyprctl_dispatch_args(lua_expr: &str, mode: HyprConfigMode) -> Vec<String
                 "movetoworkspace"
             };
             return match lua_table_value(inner, "window") {
-                Some(win) => vec!["dispatch".to_string(), disp.to_string(), format!("{ws},{win}")],
+                Some(win) => vec![
+                    "dispatch".to_string(),
+                    disp.to_string(),
+                    format!("{ws},{win}"),
+                ],
                 None => args(&[disp, ws]),
             };
         }
@@ -318,7 +322,10 @@ mod tests {
         let lua = HyprlandAdapter::new(HyprConfigMode::Lua);
         assert_eq!(lua.name(), "hyprland");
         assert_eq!(lua.config_mode(), "lua");
-        assert_eq!(lua.workspace_focus_cmd("3"), "hl.dsp.focus({ workspace = 3 })");
+        assert_eq!(
+            lua.workspace_focus_cmd("3"),
+            "hl.dsp.focus({ workspace = 3 })"
+        );
         assert_eq!(
             lua.workspace_focus_cmd("e+1"),
             "hl.dsp.focus({ workspace = \"e+1\" })"
