@@ -970,6 +970,10 @@ impl Dispatch<zwlr_data_control_source_v1::ZwlrDataControlSourceV1, ()> for Clip
 }
 
 impl Dispatch<zwlr_data_control_device_v1::ZwlrDataControlDeviceV1, ()> for ClipWlState {
+    wayland_client::event_created_child!(ClipWlState, zwlr_data_control_device_v1::ZwlrDataControlDeviceV1, [
+        zwlr_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (zwlr_data_control_offer_v1::ZwlrDataControlOfferV1, ()),
+    ]);
+
     fn event(
         state: &mut Self,
         _device: &zwlr_data_control_device_v1::ZwlrDataControlDeviceV1,

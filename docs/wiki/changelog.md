@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.14.0` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.14.1` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -189,3 +189,8 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.14.0` (`2026-12-30`
 - **Native Wayland Clipboard (`nova-platform/src/wayland/clipboard.rs`)** — Implemented `zwlr_data_control_manager_v1` watcher & selection server with persistent `0600` store (`<data_dir>/clipboard/index.json` + `blobs/`), 128-bit deduplication preserving pinned state, 100-item unpinned retention cap, one-time legacy `clip-pins.json` migration, self-selection loop guard (`application/x-nova-clipboard-self`), password-manager hint filtering (`x-kde-passwordManagerHint`), and non-blocking pipe transfers.
 - **Native Wayland Night Light (`nova-platform/src/wayland/gamma.rs`)** — Implemented `zwlr_gamma_control_manager_v1` color temperature ramp worker (2500–6500 K blackbody curve, zero idle CPU via `poll`, output hotplug support, clean gamma restore on disable/shutdown).
 - **Daemon APIs & Retirement (`nova-daemon`, `shell`)** — Exposed `/api/system/night-light` (`GET`/`POST`), `/api/system/clipboard` (`GET`), and `/api/system/clipboard/{copy,pin,delete,clear}` (`POST`), pushed `clipboard_changed` over `/api/events`, migrated `capture.rs`, `workspace.rs`, `computer_use.rs`, `ClipboardService.qml` (0 `Process {}` objects), `PowerDisplayService.qml`, and `CaptureService.qml`; retired `wl-clipboard` (`wl-copy`/`wl-paste`), `cliphist`, `hyprsunset`, `system_tools/clipboard.rs`, and the `arboard` crate.
+
+## `v0.14.1` — Wayland Clipboard Dispatch & Gamma FD Fix (`Dec 30, 2026`)
+
+- **Clipboard Child Dispatch (`nova-platform/src/wayland/clipboard.rs`)** — Added `event_created_child!` for `zwlr_data_control_device_v1::EVT_DATA_OFFER_OPCODE`, fixing the `nova-clipboard` worker panic on incoming `data_offer` events.
+- **Gamma SHM FD Rewind (`nova-platform/src/wayland/gamma.rs`)** — Rewound the gamma `memfd` to offset `0` before `zwlr_gamma_control_v1::set_gamma` (fixing Hyprland protocol error 1 `Gamma ramps size mismatch`), added a post-`set_gamma` roundtrip confirmation in init and live updates, and added a unit test verifying fd position `0` and exact `gamma_size * 6` byte length.
