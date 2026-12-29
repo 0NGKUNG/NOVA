@@ -108,6 +108,11 @@ QtObject {
             return WallpaperService.pickerOpen ? "open" : "closed";
         }
 
+        function lock(): string {
+            LockService.lock();
+            return "locked";
+        }
+
         function capture(mode: string): string {
             const m = String(mode || "region").trim().toLowerCase();
             if (m === "stop" || m === "cancel") {
@@ -203,6 +208,10 @@ QtObject {
                 return JSON.stringify({ error: "island_unmounted" });
             }
             return JSON.stringify(win.debugIslandState());
+        }
+
+        function debug_lock_state(): string {
+            return JSON.stringify(LockService.debugState());
         }
 
         function debug_agent_panel(kind: string): string {

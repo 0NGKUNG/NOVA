@@ -11,6 +11,7 @@ import "./modules/settings"
 import "./modules/capture"
 import "./modules/overview"
 import "./modules/wallpaper"
+import "./modules/lock"
 
 // NOVA Shell Entry Point: Thin bootstrap composing TopBar, IslandHost, and IPC
 ShellRoot {
@@ -178,5 +179,38 @@ ShellRoot {
         active: root.overviewMounted
 
         WorkspaceOverviewWindow {}
+    }
+
+    // 9. Lazy Native WlSessionLock Screen (0 MB RAM when unlocked, PAM auth)
+    property bool lockMounted: LockService.locked
+
+    Connections {
+        target: LockService
+        function onLockedChanged() {
+            if (LockService.locked) {
+                lockUnloadTimer.stop();
+                root.lockMounted = true;
+            } else {
+                lockUnloadTimer.restart();
+            }
+        }
+    }
+
+    Timer {
+        id: lockUnloadTimer
+        interval: 250
+        repeat: false
+        onTriggered: {
+            if (!LockService.locked) {
+                root.lockMounted = false;
+            }
+        }
+    }
+
+    LazyLoader {
+        id: lockLoader
+        active: root.lockMounted
+
+        LockScreenHost {}
     }
 }

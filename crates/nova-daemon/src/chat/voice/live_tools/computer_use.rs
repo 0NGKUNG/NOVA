@@ -251,6 +251,7 @@ pub fn is_blocked_window_target(class: &str, title: &str) -> bool {
         "polkit",
         "pinentry",
         "hyprlock",
+        "nova-lock",
         "gcr-prompter",
         "ssh-askpass",
         "kwallet",

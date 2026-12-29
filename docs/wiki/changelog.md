@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.16.6` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.17.0` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -243,3 +243,9 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.16.6` (`2026-12-30`
 ## `v0.16.6` — Symmetrical Top-Right Header Spacing & Icon Placement (`Dec 30, 2026`)
 
 - **Header Alignment (`shell/modules/island/notch/IslandHeaderTabs.qml`)** — Grouped top-right into status alerts, live clock, `1 × 12 px` hairline divider, and `28 × 28` action pills (`spacing: 2`) with `rightMargin: 14` mirroring `leftZone` exactly; removed unused `QtQuick.Layouts` import.
+
+## `v0.17.0` — Native Lock Screen (`Dec 30, 2026`)
+
+- **Native Wayland Lock & PAM (`shell/services/LockService.qml`, `shell/modules/lock/`)** — Added lazy multi-monitor `WlSessionLock` overlay (`LockScreenHost.qml`, `LockScreenSurface.qml`) with blurred wallpaper / Solid Black backdrop, `MultiEffect` frost, hero clock/date, EN/TH keyboard layout indicator, battery/network capsule, strictly borderless password pill with shake feedback, compact MPRIS media controls, quiet suspend/reboot/poweroff actions, and native `Quickshell.Services.Pam` (`/etc/pam.d/login`) authentication with immediate buffer wipe and 12 s timeout recovery.
+- **Retired `hyprlock` Integration (`SearchService.qml`, `IslandIpc.qml`, `hypr_binds.rs`, `computer_use.rs`)** — Switched `"Lock Screen"` Search command to `LockService.lock()`, added `island lock` and `debug_lock_state` IPC slots, recognized `island lock` in Hyprland bind metadata, and added `"nova-lock"` to Computer Use's hard-blocked window classes.
+- **Tests (`tests/qml/test_lock_service.qml`, `tests/e2e_live.sh`)** — Added headless QML auth state machine tests (empty reject, buffer wipe, failed/max-tries/error/timeout recovery, unlock reset) and live E2E checks verifying `debug_lock_state` (no password leak) and `"Lock Screen"` Search registration.

@@ -68,3 +68,6 @@ NOVA is evolving into a self-contained, production-grade desktop companion and A
 | **`v0.19.0`** | **Notch Drop Shelf & Presentation Mode** | Cross-workspace `Drag.Automatic` file staging shelf + 1-click Projector/DND/Mirror-Extend mode + Capture OCR/Pin-to-Screen. |
 | **`v0.20.0`** | **Native VA-API Recorder & `nova` CLI** | Direct screencopy → VA-API H.264/HEVC recorder + unified `nova` CLI (`doctor`, `overview`, `capture`, `lock`, `wallpaper`, `theme`); retire external screen recorders. |
 | **`v1.0.0`** | **Production "Arch + Hyprland + NOVA"** | Minimal `PKGBUILD` (`quickshell`, `hyprland`, `pipewire`), multi-monitor & HiDPI hardening, cold-start & idle RAM/GPU benchmark suite, and complete user documentation. |
+
+### Post-Native Polish Backlog (Deferred Until Stage C Complete)
+- **Search App Frecency:** Persist frequency + recency scores across restarts so most-used apps appear first on empty query and rank higher while typing.

@@ -75,7 +75,7 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
 - **Shared Components (`shell/components/`):**
   - `ActionPillButton.qml`, `BadgePill.qml`, `DrawerShell.qml`, `FilterChip.qml`, `HoverActionIcon.qml`, `HyprlandFocusController.qml`, `IslandComposerFrame.qml`, `IslandSearchField.qml`, `SearchableDrawer.qml`, `StickyScrollController.qml` (registered in `qmldir`).
 - **Services (`shell/services/` — 27 singletons + coordinators/IPC helpers):**
-  - Core/daemon: `DaemonClient`, `MissionControlService`, `StateUtils` (`iconPathForClass` cache), `ShellCoordinator`, `IslandIpc` (coordinator + `IpcSnapshotBuilder`, `IpcSystemHandler`, `IpcCalendarHandler`, `IpcMonitorHandler`, `IpcUtilityHandler`), `IslandState`, `PromptController`, `SettingsDiagService`.
+  - Core/daemon: `DaemonClient`, `MissionControlService`, `StateUtils` (`iconPathForClass` cache), `ShellCoordinator`, `IslandIpc` (coordinator + `IpcSnapshotBuilder`, `IpcSystemHandler`, `IpcCalendarHandler`, `IpcMonitorHandler`, `IpcUtilityHandler`), `IslandState`, `PromptController`, `SettingsDiagService`, `LockService` (`Quickshell.Services.Pam` auth).
   - Desktop/hardware: `HyprlandService`, `DesktopService`, `AudioService`, `NetworkService`, `BluetoothService`, `PowerDisplayService`, `NotifService`, `ClipboardService` (`copyText` + pin/delete queues), `TaskMonitor` (`sysmonProc` backoff + split `procDetailsProc`/`nvmeSmartProc`).
   - Features: `SearchService`, `AgentService`, `AgyAuthUsageService`, `ChatService`, `VoiceService`, `FocusService`, `CalendarService`, `HolidayService`, `CaptureService`, `LyricsService`, `MediaArtService`, `MediaViz`.
 - **UI Modules (`shell/modules/`):**
@@ -83,6 +83,7 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
   - `capture/` — `CaptureOverlayWindow`, `CaptureAnnotateWindow` (+ `AnnotateDraw.js`, `AnnotateStage`, `AnnotateBottomDock`).
   - `overview/` — `WorkspaceOverviewWindow` (borderless 3×3 floating grid).
   - `wallpaper/` — `WallpaperLayer` (`WlrLayer.Background` crossfade & Solid Black renderer).
+  - `lock/` — `LockScreenHost` (`WlSessionLock`), `LockScreenSurface` (borderless frosted clock, EN/TH layout, PAM auth, media controls, power actions).
   - `settings/` — `NovaSettingsWindow` (+ `SettingsSidebar`), `SettingsRegistry.js`, shared controls (`Settings{Button,Group,NavRow,PageShell,Row,ScrollBar,Segmented,Slider,Toggle}`), pages (`AgentsSessionsPage`, `ApiProvidersPage`, `DiagnosticsPage`, `MemoryPrivacyPage`, `ShortcutsPage`, `SystemHardwarePage`, `VoiceVisionPage`), plus `agents/{Account,Extensions,Models,Sessions}SubPage` and `system/{Bluetooth,Display,Network,Power,Sound}SubPage`.
   - `island/` — `NovaIslandWindow`, `NovaIsland`, `LiveVoiceBars`, `MediaPalette`, `NotchBars`, 7 tabs (`SearchTab`, `AgentsTab`, `ChatTab`, `SystemTab`, `AppsTab`, `FocusTab`, `ClipboardTab`), plus domain subdirs:
     - `agents/` (32 files: drawers, cards, diff viewer, `AgentKeyRouter.js`, `AgentMarkdownHtml.js`, `AgentSlashCatalog.js`, `AgentThemeUtils.js`).
