@@ -24,10 +24,12 @@ ColumnLayout {
 
         RowLayout {
             Layout.fillWidth: true
+            Layout.preferredHeight: 28
             spacing: 8
 
             Text {
                 visible: group.title.length > 0
+                Layout.alignment: Qt.AlignVCenter
                 text: group.title
                 color: Theme.textPrimary
                 font.family: Theme.fontUI
@@ -38,6 +40,7 @@ ColumnLayout {
 
             Rectangle {
                 visible: group.badgeText.length > 0
+                Layout.alignment: Qt.AlignVCenter
                 implicitWidth: badgeLbl.implicitWidth + 14
                 implicitHeight: 20
                 radius: 10

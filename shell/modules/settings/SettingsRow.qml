@@ -71,9 +71,11 @@ Rectangle {
 
             RowLayout {
                 Layout.fillWidth: true
+                Layout.minimumHeight: 20
                 spacing: 8
 
                 Text {
+                    Layout.alignment: Qt.AlignVCenter
                     text: row.title
                     color: Theme.textPrimary
                     font.family: Theme.fontUI
