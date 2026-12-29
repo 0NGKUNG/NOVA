@@ -1187,7 +1187,7 @@ dependencies = [
 
 [[package]]
 name = "nova"
-version = "0.16.5"
+version = "0.16.6"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1211,7 +1211,7 @@ dependencies = [
 
 [[package]]
 name = "nova-core"
-version = "0.16.5"
+version = "0.16.6"
 dependencies = [
  "chrono",
  "serde",
@@ -1221,7 +1221,7 @@ dependencies = [
 
 [[package]]
 name = "nova-hook"
-version = "0.16.5"
+version = "0.16.6"
 dependencies = [
  "nova-core",
  "serde",
@@ -1231,7 +1231,7 @@ dependencies = [
 
 [[package]]
 name = "nova-platform"
-version = "0.16.5"
+version = "0.16.6"
 dependencies = [
  "chrono",
  "futures-util",
@@ -1252,7 +1252,7 @@ dependencies = [
 
 [[package]]
 name = "nova-voice"
-version = "0.16.5"
+version = "0.16.6"
 dependencies = [
  "chrono",
  "futures-util",
