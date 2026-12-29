@@ -10,6 +10,7 @@ import "./modules/island"
 import "./modules/settings"
 import "./modules/capture"
 import "./modules/overview"
+import "./modules/wallpaper"
 
 // NOVA Shell Entry Point: Thin bootstrap composing TopBar, IslandHost, and IPC
 ShellRoot {
@@ -41,6 +42,16 @@ ShellRoot {
             "        try: os.kill(pid, signal.SIGTERM)\n" +
             "        except OSError: pass\n"
         ]
+    }
+
+    // 0. Native WlrLayer.Background Wallpaper Renderer (0 external wallpaper daemons)
+    Variants {
+        model: WallpaperService.wallpaperUrl.length > 0 ? Quickshell.screens : []
+
+        WallpaperLayer {
+            required property var modelData
+            screen: modelData
+        }
     }
 
     // 1. Optional continuous floating bar (per-monitor fullscreen hiding without recreating all monitors)
@@ -167,5 +178,13 @@ ShellRoot {
         active: root.overviewMounted
 
         WorkspaceOverviewWindow {}
+    }
+
+    // 9. Lazy Wallpaper & Dynamic Palette Picker (0 MB RAM when closed)
+    LazyLoader {
+        id: wallpaperPickerLoader
+        active: WallpaperService.pickerOpen
+
+        WallpaperPickerWindow {}
     }
 }

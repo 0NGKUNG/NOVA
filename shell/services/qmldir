@@ -25,6 +25,7 @@ singleton LyricsService 1.0 LyricsService.qml
 singleton MediaArtService 1.0 MediaArtService.qml
 singleton SettingsDiagService 1.0 SettingsDiagService.qml
 singleton CaptureService 1.0 CaptureService.qml
+singleton WallpaperService 1.0 WallpaperService.qml
 ShellCoordinator 1.0 ShellCoordinator.qml
 IslandIpc 1.0 IslandIpc.qml
 IpcSnapshotBuilder 1.0 IpcSnapshotBuilder.qml

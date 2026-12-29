@@ -27,6 +27,7 @@ Singleton {
     signal voiceLiveReceived(var ev)
     signal hyprEventReceived(string name, string data)
     signal clipboardChanged()
+    signal wallpaperChanged(var state)
 
     FileView {
         id: tokenFile
@@ -156,6 +157,10 @@ Singleton {
         }
         if (ev.type === "clipboard_changed") {
             root.clipboardChanged();
+            return;
+        }
+        if (ev.type === "wallpaper_changed" && ev.state) {
+            root.wallpaperChanged(ev.state);
             return;
         }
     }

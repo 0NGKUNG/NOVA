@@ -87,6 +87,20 @@ QtObject {
             return "open";
         }
 
+        function wallpaper(action: string): string {
+            const act = String(action || "toggle").trim().toLowerCase();
+            if (act === "close") {
+                WallpaperService.closePicker();
+                return "closed";
+            }
+            if (act === "open") {
+                WallpaperService.openPicker();
+                return "open";
+            }
+            WallpaperService.togglePicker();
+            return WallpaperService.pickerOpen ? "open" : "closed";
+        }
+
         function capture(mode: string): string {
             const m = String(mode || "region").trim().toLowerCase();
             if (m === "stop" || m === "cancel") {
