@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.14.2` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.15.0` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -199,3 +199,9 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.14.2` (`2026-12-30`
 
 - **Daemon Toggle Persistence (`nova-daemon/src/state/`, `server/system.rs`)** — Added `SystemTogglePrefs` (`stayAwake`, `nightLightEnabled`, `nightLightTemp`) to `PersistedStore` (`state.json`), persisted changes from `/api/system/inhibit` (`stay_awake` only, never transient `live_voice` holds) and `/api/system/night-light`, and restored both automatically on daemon startup.
 - **Shell Hydration & DND Persistence (`PowerDisplayService.qml`, `NotifService.qml`)** — Hydrated `stayAwakeEnabled` from `GET /api/system/inhibit` with a `_hydratingStayAwake` guard, always persisted Night Light temperature adjustments even when disabled, and persisted DND via atomic `FileView` (`notif-state.json`).
+
+## `v0.15.0` — Native Rust Dev & Imaging Tools (`Dec 30, 2026`)
+
+- **Native Imaging (`nova-platform/src/imaging.rs`)** — Pure-Rust album-art border detection/cropping (`crop_album_art_border` with `$XDG_CACHE_HOME/nova-art-crops` cache and pruning) plus JPEG coordinate grid / Set-of-Marks / crosshair rendering (`overlay_annotated_jpeg` using `image` with `jpeg`/`png`/`webp`/`gif`/`bmp`).
+- **Native Hyprland Bind Parser (`nova-platform/src/hypr_binds.rs`)** — Parses and edits both `hyprland.lua` and `hyprland.conf` keybinds with a pure-Rust Lua lexical/block syntax validator (`validate_lua_syntax`), `.nova.bak` backup, atomic replace, and native `.socket.sock` reload.
+- **Native Daemon Tools & APIs (`nova-daemon`, `shell`)** — Replaced `sqlite3` (`rusqlite` bundled read-only immutable URI), `fd`/`rg` (`ignore` + `regex`), `pdftotext` (`pdf-extract` wrapped in `catch_unwind`), `magick`, `luac`, `nova-hypr-binds.py`, and `crop-art-border.py`; exposed `/api/system/shortcuts*` and `/api/system/media/crop-art`; migrated `SettingsDiagService.qml` and `MediaArtService.qml`.

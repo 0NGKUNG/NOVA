@@ -37,6 +37,8 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
   - `hyprland_socket.rs` — Direct `.socket.sock` requests (`j/*`, `dispatch`, `[[BATCH]]`, `eval`, `keyword`, `switchxkblayout`, `reload`, cursor-preserving move/close) and `.socket2.sock` live event listener.
   - `dbus/{mod,backlight,bluetooth,inhibit,mpris,network,notifications,power,udisks}.rs` — Native `zbus` system/session services (backlight, BlueZ Agent1, logind idle inhibit, MPRIS2, NetworkManager Wi-Fi, Notifications, PowerProfiles + Power Saver preset, UDisks2 NVMe SMART).
   - `env.rs` — Binary path resolution (`PATH`, `~/.local/bin`).
+  - `hypr_binds.rs` — Native Hyprland Lua/conf keybind parser, mutator, and pure-Rust Lua syntax validator (retires `nova-hypr-binds.py` and `luac`).
+  - `imaging.rs` — Pure-Rust album-art border cropper and JPEG grid/Set-of-Marks/crosshair overlay renderer (retires `crop-art-border.py` and `magick`).
   - `wayland/{mod,capture,clipboard,gamma,input}.rs` — Socket discovery (`discover_wayland_socket`), pure-Rust screencopy capture, `zwlr_data_control_manager_v1` clipboard manager & store, `zwlr_gamma_control_manager_v1` night light ramps, and virtual pointer/keyboard helpers.
 - **`crates/nova-voice/`** — Shared voice, DSP, transport & PipeWire I/O primitives:
   - `audio_io.rs` — `detect_audio_tools`, `wpctl` mute helpers, `resolve_live_mic_target` (`nova_voice_clean` > `rnnoise_source`), `resolve_echo_cancel_sink`, `spawn_live_pcm_recorder_with_target`, `spawn_live_pcm_player_with_sink`, WAV duration/MP3 compression/chunking, `write_markdown_note`.
@@ -89,7 +91,7 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
 - **Pure-JS Utilities (`shell/utils/`):**
   - `CalendarLogic.js`, `Formatters.js` (single source of truth for CPU/RAM/rate/time/HTML/heatmap helpers), `MathEval.js`, `OverviewLogic.js`, `ThaiHolidays.js`.
 - **Scripts & Assets (`shell/scripts/`, `shell/assets/wakeword/`):**
-  - `nova-sysmon` (compiled binary), `_nova_common.py`, `crop-art-border.py`, `fetch-lyrics.py`, `nova-a11y-marks.py`, `nova-hypr-binds.py`, `nova-sysmon-extra.py`, `nova-viz.py`, `nova-wakeword.py`, `sync-th-holidays.py`.
+  - `nova-sysmon` (compiled binary), `_nova_common.py`, `fetch-lyrics.py`, `nova-a11y-marks.py`, `nova-sysmon-extra.py`, `nova-viz.py`, `nova-wakeword.py`, `sync-th-holidays.py`.
   - Bundled model: `hey_nova.onnx`, `hey_nova.onnx.data`.
 
 ### Tests, Tooling, Packaging & Docs
@@ -114,7 +116,7 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
 | `/api/snapshot`, `_snapshot_dirty` | `DaemonClient.qml`, `MissionControlService.qml`, `AgentService.qml` | Compact diff stripping & live approval updates |
 | `/api/system/capabilities` (30 s TTL cache) | `PowerDisplayService.qml`, `CaptureService.qml` | `caps #2` warm latency `<1 ms`; `nativeHyprSocket` / `nativeDbus` flags; `hyprConfigMode` updates `refreshMonitorsFileStatus()` |
 | `/api/system/hypr/*`, `hypr_event` | `HyprlandService.qml`, `DesktopService.qml`, `PowerDisplayService.qml`, `CaptureService.qml`, `SearchService.qml` | Direct `.socket.sock` queries/dispatches & `.socket2.sock` live push |
-| `/api/system/{brightness,power-saver,inhibit,notify,wifi/*,bluetooth/action,nvme-smart,night-light,clipboard*}`, `clipboard_changed` | `PowerDisplayService.qml`, `NetworkService.qml`, `BluetoothService.qml`, `ClipboardService.qml`, `CaptureService.qml`, `ShellCoordinator.qml`, `FocusService.qml`, `TaskMonitor.qml` | Zero external CLI wrappers; live D-Bus & Wayland protocol responses |
+| `/api/system/{brightness,power-saver,inhibit,notify,wifi/*,bluetooth/action,nvme-smart,night-light,clipboard*,shortcuts*,media/crop-art}`, `clipboard_changed` | `PowerDisplayService.qml`, `NetworkService.qml`, `BluetoothService.qml`, `ClipboardService.qml`, `CaptureService.qml`, `SettingsDiagService.qml`, `MediaArtService.qml`, `ShellCoordinator.qml`, `FocusService.qml`, `TaskMonitor.qml` | Zero external CLI wrappers; live D-Bus, Wayland & native Rust imaging/bind responses |
 | `/api/capture/screenshot`, `/api/capture/file-attachment` | `CaptureService.qml`, `ChatService.qml` | Region/window/screen capture, preview dismiss (`3500 ms`), Ask NOVA attachment |
 | `/api/monitor/ingest`, `/api/monitor/history` | `TaskMonitor.qml`, `MonitorFocusView.qml` | `3m / 15m / 1h / 24h` chart hydration & spike pins |
 | `/api/chat/*`, `/api/chat/voice/*`, `voice_state`, `voice_live`, `voice_job` | `ChatService.qml`, `VoiceService.qml`, `LiveVoiceBars.qml` | Recording, TTS, Live talk/translate, mid-talk steering |

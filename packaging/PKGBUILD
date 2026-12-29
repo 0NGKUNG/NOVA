@@ -1,6 +1,6 @@
 # Maintainer: 0NGKUNG <https://github.com/0NGKUNG>
 pkgname=nova-shell
-pkgver=0.14.2
+pkgver=0.15.0
 pkgrel=1
 pkgdesc="Modular Hyprland Dynamic Island & desktop companion with Rust daemon and C system monitor"
 arch=('x86_64')
@@ -26,7 +26,6 @@ optdepends=(
     'wireplumber: PipeWire volume control'
     'ffmpeg: audio compression and chunking for long voice recordings'
     'mpv: audio playback fallback'
-    'imagemagick: album art border trimming helper'
     'brightnessctl: laptop backlight control'
     'networkmanager: Wi-Fi management'
     'bluez-utils: Bluetooth management'
@@ -34,7 +33,6 @@ optdepends=(
     'iproute2: network inspection tools'
     'udisks2: removable drive monitoring'
     'hypridle: idle and stay-awake control'
-    'lua: Hyprland Lua config syntax checking'
     'python-dbus: D-Bus helper scripts'
     'python-gobject: GLib/D-Bus Python bindings'
     'python-numpy: audio visualizer FFT helper'

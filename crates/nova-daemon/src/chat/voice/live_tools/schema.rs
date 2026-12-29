@@ -434,7 +434,7 @@ pub(super) fn raw_live_function_declarations() -> Vec<Value> {
         json!({
             "name": "desktop_files",
             "behavior": "BLOCKING",
-            "description": "Find (fd), grep (rg), read_text/PDF (pdftotext), or open files inside ~ (blocks secrets).",
+            "description": "Find, grep, read text/PDF, or open files inside ~ (blocks secrets).",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {

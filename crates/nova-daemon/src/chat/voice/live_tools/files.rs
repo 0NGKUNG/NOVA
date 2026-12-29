@@ -223,6 +223,200 @@ fn truncate_chars(s: &str, max_chars: usize) -> (String, bool) {
     }
 }
 
+fn parse_timespan_duration(span: &str) -> Option<std::time::Duration> {
+    if !is_safe_timespan(span) {
+        return None;
+    }
+    let (num, unit) = span.split_at(span.len() - 1);
+    let n: u64 = num.parse().ok()?;
+    let secs = match unit {
+        "s" => n,
+        "m" => n.saturating_mul(60),
+        "h" => n.saturating_mul(3600),
+        "d" => n.saturating_mul(86_400),
+        "w" => n.saturating_mul(7 * 86_400),
+        _ => return None,
+    };
+    Some(std::time::Duration::from_secs(secs))
+}
+
+fn should_skip_walk_entry(path: &Path) -> bool {
+    if is_sensitive_path(path) {
+        return true;
+    }
+    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+        let low = name.to_ascii_lowercase();
+        if matches!(
+            low.as_str(),
+            ".git" | "target" | "node_modules" | "secrets.json"
+        ) || low.starts_with(".env")
+            || low.ends_with(".token")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn find_files_native(
+    roots: &[PathBuf],
+    query: &str,
+    ext: Option<&str>,
+    changed_within: Option<std::time::Duration>,
+    max_results: usize,
+) -> Vec<Value> {
+    let re = if query.is_empty() || query == "." {
+        None
+    } else {
+        regex::RegexBuilder::new(query)
+            .case_insensitive(true)
+            .build()
+            .ok()
+            .or_else(|| {
+                regex::RegexBuilder::new(&regex::escape(query))
+                    .case_insensitive(true)
+                    .build()
+                    .ok()
+            })
+    };
+    let cutoff = changed_within.and_then(|d| std::time::SystemTime::now().checked_sub(d));
+    let mut files = Vec::new();
+    for root in roots {
+        if files.len() >= max_results {
+            break;
+        }
+        let walker = ignore::WalkBuilder::new(root)
+            .hidden(true)
+            .filter_entry(|e| !should_skip_walk_entry(e.path()))
+            .build();
+        for entry in walker.flatten() {
+            if files.len() >= max_results {
+                break;
+            }
+            if entry.depth() == 0 {
+                continue;
+            }
+            let p = entry.path();
+            if is_sensitive_path(p) {
+                continue;
+            }
+            let ext_out = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if let Some(want_ext) = ext {
+                if !p.is_file() || ext_out != want_ext {
+                    continue;
+                }
+            }
+            if let Some(min_time) = cutoff {
+                let mtime = entry.metadata().ok().and_then(|m| m.modified().ok());
+                if mtime.is_none_or(|t| t < min_time) {
+                    continue;
+                }
+            }
+            let name = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_string();
+            if let Some(ref pat) = re {
+                let hay = p.to_string_lossy();
+                if !pat.is_match(&name) && !pat.is_match(&hay) {
+                    continue;
+                }
+            }
+            files.push(json!({
+                "path": to_portable_path(p),
+                "name": name,
+                "ext": ext_out,
+                "isDir": p.is_dir(),
+            }));
+        }
+    }
+    files
+}
+
+fn grep_files_native(roots: &[PathBuf], query: &str, max_lines: usize) -> Vec<Value> {
+    const MAX_GREP_FILE_BYTES: u64 = 2 * 1024 * 1024;
+    const MAX_PER_FILE: usize = 3;
+    let needle = query.to_ascii_lowercase();
+    let mut matches = Vec::new();
+    for root in roots {
+        if matches.len() >= max_lines {
+            break;
+        }
+        let walker = ignore::WalkBuilder::new(root)
+            .hidden(true)
+            .filter_entry(|e| !should_skip_walk_entry(e.path()))
+            .build();
+        for entry in walker.flatten() {
+            if matches.len() >= max_lines {
+                break;
+            }
+            let p = entry.path();
+            if !p.is_file() || is_sensitive_path(p) {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.len() > MAX_GREP_FILE_BYTES {
+                continue;
+            }
+            let Ok(bytes) = fs::read(p) else {
+                continue;
+            };
+            if bytes.contains(&0) {
+                continue;
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            let mut file_hits = 0usize;
+            for (idx, line) in text.lines().enumerate() {
+                if line.to_ascii_lowercase().contains(&needle) {
+                    let (snippet, _) = truncate_chars(line.trim(), MAX_GREP_LINE_CHARS);
+                    matches.push(json!({
+                        "path": to_portable_path(p),
+                        "line": idx + 1,
+                        "snippet": snippet,
+                    }));
+                    file_hits += 1;
+                    if file_hits >= MAX_PER_FILE || matches.len() >= max_lines {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    matches
+}
+
+fn extract_pdf_text_native(
+    path: &Path,
+    page_start: Option<i64>,
+    page_end: Option<i64>,
+) -> Result<String, String> {
+    let owned = path.to_path_buf();
+    let pages_res = std::panic::catch_unwind(move || pdf_extract::extract_text_by_pages(&owned))
+        .map_err(|_| "PDF parser panicked on malformed document.".to_string())?;
+    let pages = pages_res.map_err(|e| format!("PDF extraction failed: {e}"))?;
+    if pages.is_empty() {
+        return Ok(String::new());
+    }
+    let start_idx = page_start
+        .filter(|&p| p >= 1)
+        .map(|p| (p as usize).saturating_sub(1))
+        .unwrap_or(0)
+        .min(pages.len());
+    let end_idx = page_end
+        .filter(|&p| p >= 1)
+        .map(|p| (p as usize).min(pages.len()))
+        .unwrap_or(pages.len())
+        .max(start_idx);
+    Ok(pages[start_idx..end_idx].join("\n\n"))
+}
+
 fn exec_desktop_files(args: &Value) -> LiveToolOutcome {
     let action = args
         .get("action")
@@ -266,56 +460,19 @@ fn exec_desktop_files(args: &Value) -> LiveToolOutcome {
                 }
             }
 
-            let mut cmd = Command::new("fd");
-            cmd.args(["--color", "never", "--max-results", "60"]);
-            if let Some(ref e) = ext {
-                cmd.args(["--extension", e]);
-            }
-            if let Some(w) = within {
-                cmd.args(["--changed-within", w]);
-            }
-            cmd.arg("--");
-            cmd.arg(if query.is_empty() { "." } else { query });
-            for r in &roots {
-                cmd.arg(r);
-            }
-
-            let out = match cmd.output() {
-                Ok(o) => o,
-                Err(e) => {
-                    return err_outcome(
-                        format!("Failed running fd: {e}"),
-                        "File search failed".to_string(),
-                    )
-                }
+            let within_dur = match within {
+                Some(w) => match parse_timespan_duration(w) {
+                    Some(d) => Some(d),
+                    None => {
+                        let msg = "Invalid changed_within value (use e.g. '24h', '7d', '2w')."
+                            .to_string();
+                        return err_outcome(msg.clone(), msg);
+                    }
+                },
+                None => None,
             };
-            let text = String::from_utf8_lossy(&out.stdout);
-            let mut files = Vec::new();
-            for line in text.lines() {
-                if files.len() >= MAX_FIND_RESULTS {
-                    break;
-                }
-                let p = PathBuf::from(line.trim());
-                if line.trim().is_empty() || is_sensitive_path(&p) {
-                    continue;
-                }
-                let name = p
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("")
-                    .to_string();
-                let ext_out = p
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                files.push(json!({
-                    "path": to_portable_path(&p),
-                    "name": name,
-                    "ext": ext_out,
-                    "isDir": p.is_dir(),
-                }));
-            }
+            let files =
+                find_files_native(&roots, query, ext.as_deref(), within_dur, MAX_FIND_RESULTS);
             let count = files.len();
             ok_outcome(
                 json!({ "ok": true, "count": count, "files": files }),
@@ -336,72 +493,7 @@ fn exec_desktop_files(args: &Value) -> LiveToolOutcome {
                 Ok(r) => r,
                 Err(e) => return err_outcome(e.clone(), e),
             };
-            let mut cmd = Command::new("rg");
-            cmd.args([
-                "--color",
-                "never",
-                "--no-heading",
-                "--line-number",
-                "--max-count",
-                "3",
-                "--max-filesize",
-                "2M",
-                "-i",
-                "--fixed-strings",
-                "--glob",
-                "!.git",
-                "--glob",
-                "!target",
-                "--glob",
-                "!node_modules",
-                "--glob",
-                "!.env*",
-                "--glob",
-                "!secrets.json",
-                "--glob",
-                "!*.token",
-                "--",
-                query,
-            ]);
-            for r in &roots {
-                cmd.arg(r);
-            }
-
-            let out = match cmd.output() {
-                Ok(o) => o,
-                Err(e) => {
-                    return err_outcome(
-                        format!("Failed running rg: {e}"),
-                        "Text search failed".to_string(),
-                    )
-                }
-            };
-            let text = String::from_utf8_lossy(&out.stdout);
-            let mut matches = Vec::new();
-            for line in text.lines() {
-                if matches.len() >= MAX_GREP_LINES {
-                    break;
-                }
-                let mut parts = line.splitn(3, ':');
-                let Some(path_str) = parts.next() else {
-                    continue;
-                };
-                let line_no = parts
-                    .next()
-                    .and_then(|n| n.parse::<usize>().ok())
-                    .unwrap_or(0);
-                let content = parts.next().unwrap_or("").trim();
-                let p = PathBuf::from(path_str);
-                if is_sensitive_path(&p) {
-                    continue;
-                }
-                let (snippet, _) = truncate_chars(content, MAX_GREP_LINE_CHARS);
-                matches.push(json!({
-                    "path": to_portable_path(&p),
-                    "line": line_no,
-                    "snippet": snippet,
-                }));
-            }
+            let matches = grep_files_native(&roots, query, MAX_GREP_LINES);
             let count = matches.len();
             ok_outcome(
                 json!({ "ok": true, "query": query, "count": count, "matches": matches }),
@@ -430,40 +522,12 @@ fn exec_desktop_files(args: &Value) -> LiveToolOutcome {
                 .to_ascii_lowercase();
 
             let (raw_text, source_kind) = if ext == "pdf" {
-                let mut cmd = Command::new("pdftotext");
-                cmd.arg("-layout");
-                if let Some(p1) = args.get("page_start").and_then(Value::as_i64) {
-                    if p1 >= 1 {
-                        cmd.args(["-f", &p1.to_string()]);
-                    }
+                let p1 = args.get("page_start").and_then(Value::as_i64);
+                let p2 = args.get("page_end").and_then(Value::as_i64);
+                match extract_pdf_text_native(&path, p1, p2) {
+                    Ok(txt) => (txt, "pdf"),
+                    Err(err) => return err_outcome(err, "PDF extraction failed".to_string()),
                 }
-                if let Some(p2) = args.get("page_end").and_then(Value::as_i64) {
-                    if p2 >= 1 {
-                        cmd.args(["-l", &p2.to_string()]);
-                    }
-                }
-                cmd.arg(&path).arg("-");
-                let out = match cmd.output() {
-                    Ok(o) => o,
-                    Err(e) => {
-                        return err_outcome(
-                            format!("Failed running pdftotext: {e}"),
-                            "PDF extraction failed".to_string(),
-                        );
-                    }
-                };
-                if !out.status.success() {
-                    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    return err_outcome(
-                        if err.is_empty() {
-                            "pdftotext failed to extract text.".to_string()
-                        } else {
-                            err
-                        },
-                        "PDF extraction failed".to_string(),
-                    );
-                }
-                (String::from_utf8_lossy(&out.stdout).to_string(), "pdf")
             } else {
                 let file = match fs::File::open(&path) {
                     Ok(f) => f,
@@ -820,5 +884,54 @@ pub(super) fn exec_files_tool(call: &LiveFunctionCall) -> LiveToolOutcome {
         "desktop_files" => exec_desktop_files(&call.args),
         "voice_notes" => exec_voice_notes(&call.args),
         _ => unreachable!(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_find_and_grep_filter_extensions_binaries_and_secrets() {
+        let root = std::env::temp_dir().join(format!("nova-files-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(
+            root.join("notes.md"),
+            "Hello NOVA\nhello again\nHELLO 3\nHELLO 4\n",
+        )
+        .unwrap();
+        fs::write(root.join("script.py"), "print('hello')\n").unwrap();
+        fs::write(root.join("bin.dat"), b"hello\0world").unwrap();
+        fs::write(root.join("secrets.json"), "hello secret").unwrap();
+        fs::write(root.join(".env"), "hello env").unwrap();
+
+        let md_files = find_files_native(
+            std::slice::from_ref(&root),
+            "note",
+            Some("md"),
+            Some(std::time::Duration::from_secs(3600)),
+            10,
+        );
+        assert_eq!(md_files.len(), 1);
+        assert_eq!(md_files[0]["name"], "notes.md");
+
+        let all_hello = find_files_native(std::slice::from_ref(&root), "", None, None, 10);
+        assert!(all_hello.iter().all(|f| {
+            let n = f["name"].as_str().unwrap_or("");
+            n != "secrets.json" && n != ".env"
+        }));
+
+        let hits = grep_files_native(std::slice::from_ref(&root), "hello", 20);
+        let note_hits = hits
+            .iter()
+            .filter(|m| m["path"].as_str().unwrap_or("").ends_with("notes.md"))
+            .count();
+        assert_eq!(note_hits, 3, "per-file cap of 3 must apply");
+        assert!(hits.iter().all(|m| {
+            let p = m["path"].as_str().unwrap_or("");
+            !p.ends_with("bin.dat") && !p.ends_with("secrets.json") && !p.ends_with(".env")
+        }));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -680,3 +680,142 @@ pub(super) async fn api_clipboard_clear(State(core): State<AppCore>) -> Response
     )
         .into_response()
 }
+
+pub(super) async fn api_shortcuts_list() -> Response {
+    let res = tokio::task::spawn_blocking(|| {
+        let cfg = nova_platform::hypr_binds::resolve_hypr_config_path()?;
+        Ok::<_, String>(nova_platform::hypr_binds::list_binds(&cfg))
+    })
+    .await;
+    match res {
+        Ok(Ok(items)) => {
+            (StatusCode::OK, Json(json!({ "ok": true, "items": items }))).into_response()
+        }
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ShortcutRebindReq {
+    line_no: usize,
+    old_raw_key: String,
+    combo: String,
+}
+
+pub(super) async fn api_shortcuts_rebind(Json(req): Json<ShortcutRebindReq>) -> Response {
+    let res = tokio::task::spawn_blocking(move || {
+        let cfg = nova_platform::hypr_binds::resolve_hypr_config_path()?;
+        nova_platform::hypr_binds::rebind(&cfg, req.line_no, &req.old_raw_key, &req.combo)
+    })
+    .await;
+    match res {
+        Ok(Ok(msg)) => {
+            (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))).into_response()
+        }
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct ShortcutAddReq {
+    label: String,
+    combo: String,
+    command: String,
+}
+
+pub(super) async fn api_shortcuts_add(Json(req): Json<ShortcutAddReq>) -> Response {
+    let res = tokio::task::spawn_blocking(move || {
+        let cfg = nova_platform::hypr_binds::resolve_hypr_config_path()?;
+        nova_platform::hypr_binds::add_bind(&cfg, &req.label, &req.combo, &req.command)
+    })
+    .await;
+    match res {
+        Ok(Ok(msg)) => {
+            (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))).into_response()
+        }
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ShortcutDeleteReq {
+    line_no: usize,
+    old_raw_key: String,
+}
+
+pub(super) async fn api_shortcuts_delete(Json(req): Json<ShortcutDeleteReq>) -> Response {
+    let res = tokio::task::spawn_blocking(move || {
+        let cfg = nova_platform::hypr_binds::resolve_hypr_config_path()?;
+        nova_platform::hypr_binds::delete_bind(&cfg, req.line_no, &req.old_raw_key)
+    })
+    .await;
+    match res {
+        Ok(Ok(msg)) => {
+            (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))).into_response()
+        }
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct CropArtReq {
+    url: String,
+}
+
+pub(super) async fn api_media_crop_art(Json(req): Json<CropArtReq>) -> Response {
+    let res = tokio::task::spawn_blocking(move || {
+        nova_platform::imaging::crop_album_art_border(&req.url)
+    })
+    .await;
+    match res {
+        Ok(Ok(url)) => (StatusCode::OK, Json(json!({ "ok": true, "url": url }))).into_response(),
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}

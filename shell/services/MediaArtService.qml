@@ -2,17 +2,15 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
-import Quickshell.Io
-import "../config"
+import "."
 
-// Deduplicated, race-guarded album-art border cropper (crop-art-border.py).
+// Deduplicated, race-guarded album-art border cropper backed by native nova-daemon imaging.
 Singleton {
     id: root
 
     property string croppedArtUrl: ""
     property string croppedArtKey: ""
     property int _cropSeq: 0
-    property string _buf: ""
 
     function extractYoutubeFallback(rawUrl) {
         const u = String(rawUrl || "").trim();
@@ -26,10 +24,8 @@ Singleton {
 
     function clear() {
         root._cropSeq += 1;
-        root._buf = "";
         root.croppedArtKey = "";
         root.croppedArtUrl = "";
-        if (cropProc.running) cropProc.running = false;
     }
 
     function requestCrop(rawArtUrl, artKey) {
@@ -39,40 +35,22 @@ Singleton {
             root.clear();
             return;
         }
-        if (key === root.croppedArtKey && (cropProc.running || root.croppedArtUrl.length > 0)) return;
+        if (key === root.croppedArtKey && root.croppedArtUrl.length > 0) return;
 
         root._cropSeq += 1;
         const seq = root._cropSeq;
         root.croppedArtKey = key;
         root.croppedArtUrl = "";
-        root._buf = "";
+        if (!DaemonClient.tokenReady) return;
 
-        if (cropProc.running) cropProc.running = false;
-        cropProc.seq = seq;
-        cropProc.command = ["python3", Config.scriptPath("crop-art-border.py"), raw];
-        cropProc.running = true;
-    }
-
-    Process {
-        id: cropProc
-        running: false
-        property int seq: 0
-
-        stdout: SplitParser {
-            onRead: data => {
-                if (cropProc.seq === root._cropSeq) {
-                    root._buf += String(data || "");
-                }
+        DaemonClient.apiRequest("POST", "/api/system/media/crop-art", { url: raw }, res => {
+            if (seq !== root._cropSeq) return;
+            if (res && res.ok && res.url) {
+                root.croppedArtUrl = String(res.url);
             }
-        }
-
-        onExited: (code, status) => {
-            if (cropProc.seq !== root._cropSeq) return;
-            const out = root._buf.trim();
-            root._buf = "";
-            if (code === 0 && out.length > 0) {
-                root.croppedArtUrl = out;
-            }
-        }
+        }, _err => {
+            if (seq !== root._cropSeq) return;
+            root.croppedArtUrl = raw;
+        });
     }
 }

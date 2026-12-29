@@ -270,6 +270,17 @@ pub(crate) fn build_http_router(core: AppCore) -> Router {
             post(system::api_clipboard_delete),
         )
         .route("/system/clipboard/clear", post(system::api_clipboard_clear))
+        .route("/system/shortcuts", get(system::api_shortcuts_list))
+        .route(
+            "/system/shortcuts/rebind",
+            post(system::api_shortcuts_rebind),
+        )
+        .route("/system/shortcuts/add", post(system::api_shortcuts_add))
+        .route(
+            "/system/shortcuts/delete",
+            post(system::api_shortcuts_delete),
+        )
+        .route("/system/media/crop-art", post(system::api_media_crop_art))
         .route("/capture/screenshot", post(capture::api_capture_screenshot))
         .route(
             "/capture/file-attachment",
