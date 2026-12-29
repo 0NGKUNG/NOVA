@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.7` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.12.0` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -147,3 +147,15 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.7` (`2026-12-30`
 - **Project Structure & Dependency Map** — Added `docs/wiki/project-structure.md` cataloging all 5 Rust crates, `native/nova-sysmon/`, Quickshell config/components/services/modules/utils/scripts, tests, packaging, and 7 cross-boundary contract matrices ("If You Change X → Check Y").
 - **Automated Change-Impact Checker** — Added `scripts/nova-impact.py` and `make impact` (`BASE=...` / `--files ...`) to detect reverse dependents across Rust, QML, JS, Python, and HTTP routes, warn on linked runtime configs (`voice.json`, `shell.json`, PipeWire AEC, systemd), and emit tailored verification commands.
 - **Borderless Lint Gate & Anti-Regression Protocol** — Added a 5th strict `make lint` gate enforcing `AGENTS.md` borderless `border.width` rules (only the 3 spatial/swatch files with integer widths allowed), checked `scripts/nova-impact.py` syntax/paths in `make lint`, and added the mandatory Change-Impact & Regression Protocol to `AGENTS.md`.
+
+## `v0.12.0` — NOVA Live & Shell Modularity Refactor (`Dec 30, 2026`)
+
+- **NOVA Voice DSP & Header-Auth Transport (`crates/nova-voice/`)** — Extracted pure PCM/Goertzel helpers plus `BandSmoother`, `SilenceGate`, and `BargeInDetector` into `dsp.rs` (honoring exact `voice.json` thresholds with zero hidden clamping), and added `WsLiveConnection::connect_with_header_auth` (`x-goog-api-key` header) + `AudioBridge` (with `from_streams` test seam) in `transport.rs`.
+- **Unified `VoiceToolRegistry` & Async Mock-WS Live Tests (`nova-daemon`)** — Added `VoiceTool` trait + `VoiceToolRegistry::global()` in `live_tools/registry.rs` registering all 26 active Live tools once for both schema declarations and dispatch, with 3 parity unit tests; refactored `live.rs` onto `nova_voice::{dsp, transport}` with `spawn_live_session_with_runtime` and 4 async mock-WS tests (startup speech flush, barge-in thresholds, `GoAway` resumption, clean stop).
+- **Modular QML Splits (zero behavioral/visual/IPC regressions)** — Split 6 oversized modules into focused, cohesive sub-components:
+  - `IslandIpc.qml` → coordinator + `IpcSnapshotBuilder`, `IpcSystemHandler`, `IpcCalendarHandler`, `IpcMonitorHandler`, `IpcUtilityHandler` (registered in `shell/services/qmldir`).
+  - `CaptureNotchBar.qml` → orchestrator + `CapturePickerBar` & `CapturePreviewCard`.
+  - `MonitorFocusView.qml` → controller/chart + `MonitorHardwareBreakdown` & `MonitorMomentSidebar`.
+  - `CaptureAnnotateWindow.qml` → window/toolbar + `AnnotateDraw.js`, `AnnotateStage`, & `AnnotateBottomDock`.
+  - `NovaSettingsWindow.qml` → window/detail pane + `SettingsSidebar` (preserving `appVersion` sync).
+  - `AppsTab.qml` → telemetry controller + `TaskProcessActions` & `TaskCommandRouter`.

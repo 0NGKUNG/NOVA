@@ -28,7 +28,7 @@ Item {
     readonly property bool paused: TaskMonitor.paused
     readonly property bool listMoving: TaskMonitor.listMoving
     property int sampleIntervalMs: TaskMonitor.sampleIntervalMs
-    property string confirmKillKey: ""
+    property alias confirmKillKey: procActions.confirmKillKey
 
     function setListMoving(v) { TaskMonitor.listMoving = !!v; }
     function togglePaused() {
@@ -192,16 +192,17 @@ Item {
         }
     }
 
-    Timer {
-        id: confirmResetTimer
-        interval: 3500
-        onTriggered: root.confirmKillKey = ""
+    TaskProcessActions {
+        id: procActions
+        onRefreshRequested: root.sendSample()
     }
 
-    Timer {
-        id: postActionRefresh
-        interval: 450
-        onTriggered: root.sendSample()
+    TaskCommandRouter {
+        id: cmdRouter
+        tm: root
+        processModel: unifiedModel
+        processesView: procView
+        metricFocusLoader: focusLoader
     }
 
     onFocusedMetricChanged: {
@@ -351,76 +352,13 @@ Item {
         if (it && typeof it.activate === "function") it.activate();
     }
 
-    function toggleSuspendPid(pid, isCurrentlyStopped) {
-        const p = parseInt(pid, 10);
-        if (isNaN(p) || p <= 1) return;
-        Quickshell.execDetached(["kill", isCurrentlyStopped ? "-CONT" : "-STOP", String(p)]);
-        postActionRefresh.restart();
-    }
-
-    function requestKill(key, pid, sig) {
-        const p = parseInt(pid, 10);
-        if (isNaN(p) || p <= 1) return;
-        if (root.confirmKillKey !== key) {
-            root.confirmKillKey = key;
-            confirmResetTimer.restart();
-            return;
-        }
-        root.confirmKillKey = "";
-        Quickshell.execDetached(["kill", sig === "KILL" ? "-KILL" : "-TERM", String(p)]);
-        postActionRefresh.restart();
-    }
-
-    function requestKillTree(key, pids) {
-        if (!Array.isArray(pids) || pids.length === 0) return;
-        if (root.confirmKillKey !== key) {
-            root.confirmKillKey = key;
-            confirmResetTimer.restart();
-            return;
-        }
-        root.confirmKillKey = "";
-        const args = ["kill", "-KILL"];
-        for (let i = 0; i < pids.length; i++) {
-            const p = parseInt(pids[i], 10);
-            if (!isNaN(p) && p > 1) args.push(String(p));
-        }
-        if (args.length > 2) Quickshell.execDetached(args);
-        postActionRefresh.restart();
-    }
-
-    function endTaskImmediate(pid, sig) {
-        const p = parseInt(pid, 10);
-        if (isNaN(p) || p <= 1) return;
-        Quickshell.execDetached(["kill", sig === "KILL" ? "-KILL" : "-TERM", String(p)]);
-        postActionRefresh.restart();
-    }
-
-    function endTreeImmediate(pids) {
-        if (!Array.isArray(pids) || pids.length === 0) return;
-        const args = ["kill", "-KILL"];
-        for (let i = 0; i < pids.length; i++) {
-            const p = parseInt(pids[i], 10);
-            if (!isNaN(p) && p > 1) args.push(String(p));
-        }
-        if (args.length > 2) Quickshell.execDetached(args);
-        postActionRefresh.restart();
-    }
-
-    function setProcessNice(pid, niceVal) {
-        const p = parseInt(pid, 10);
-        const n = parseInt(niceVal, 10);
-        if (isNaN(p) || p <= 1 || isNaN(n)) return;
-        Quickshell.execDetached(["renice", "-n", String(n), "-p", String(p)]);
-        postActionRefresh.restart();
-    }
-
-    function setEfficiencyMode(pid) {
-        const p = parseInt(pid, 10);
-        if (isNaN(p) || p <= 1) return;
-        Quickshell.execDetached(["renice", "-n", "19", "-p", String(p)]);
-        Quickshell.execDetached(["ionice", "-c", "3", "-p", String(p)]);
-        postActionRefresh.restart();
-    }
+    function toggleSuspendPid(pid, isCurrentlyStopped) { procActions.toggleSuspendPid(pid, isCurrentlyStopped); }
+    function requestKill(key, pid, sig) { procActions.requestKill(key, pid, sig); }
+    function requestKillTree(key, pids) { procActions.requestKillTree(key, pids); }
+    function endTaskImmediate(pid, sig) { procActions.endTaskImmediate(pid, sig); }
+    function endTreeImmediate(pids) { procActions.endTreeImmediate(pids); }
+    function setProcessNice(pid, niceVal) { procActions.setProcessNice(pid, niceVal); }
+    function setEfficiencyMode(pid) { procActions.setEfficiencyMode(pid); }
 
     // -------- NovaIsland keyboard interface --------
     function focusContent(ch) {
@@ -449,155 +387,9 @@ Item {
         return false;
     }
 
-    property var _pendingPeakCmd: null
-
-    function findRowInModel(pid, name) {
-        const wantPid = (pid !== undefined && pid !== null && !isNaN(Number(pid))) ? Math.floor(Number(pid)) : 0;
-        const wantName = String(name || "").trim().toLowerCase();
-        let fallback = null;
-        for (let i = 0; i < unifiedModel.count; i++) {
-            const row = unifiedModel.get(i);
-            if (!row || row.rowKind === "section") continue;
-            if (wantPid > 0 && Number(row.pid || 0) === wantPid) return row;
-            if (wantName.length > 0) {
-                const t = String(row.title || "").toLowerCase();
-                const c = String(row.comm || "").toLowerCase();
-                const b = String(row.badge || "").toLowerCase();
-                if (c === wantName || t === wantName) return row;
-                if (!fallback && (t.indexOf(wantName) !== -1 || c.indexOf(wantName) !== -1 || b.indexOf(wantName) !== -1)) {
-                    fallback = row;
-                }
-            }
-        }
-        return fallback;
-    }
-
-    function applyExternalMonitorCommand() {
-        root.focusedMetric = IslandState.monitorFocusMetric || "";
-        const extFilter = String(IslandState.monitorFilterText || "");
-        if (extFilter !== root.filterText) {
-            if (procView && typeof procView.setSearchText === "function") {
-                procView.setSearchText(extFilter);
-            } else {
-                root.filterText = extFilter;
-            }
-        }
-        root.drainExternalMonitorCommands();
-    }
-
-    function drainExternalMonitorCommands() {
-        const q = IslandState.monitorCommandQueue;
-        if (!Array.isArray(q) || q.length === 0) return;
-        IslandState.monitorCommandQueue = [];
-        for (let i = 0; i < q.length; i++) {
-            const cmd = q[i];
-            if (!cmd || typeof cmd !== "object") continue;
-            const kind = String(cmd.kind || "");
-            if (kind === "focus_peak") {
-                const targetMetric = String(cmd.metric || root.focusedMetric || "cpu");
-                root.focusedMetric = targetMetric;
-                if (cmd.range) {
-                    IslandState.monitorRange = String(cmd.range);
-                }
-                if (focusLoader.status === Loader.Ready && focusLoader.item && typeof focusLoader.item.applyPeakCommand === "function") {
-                    root._pendingPeakCmd = null;
-                    focusLoader.item.applyPeakCommand(cmd);
-                } else {
-                    root._pendingPeakCmd = cmd;
-                }
-                continue;
-            }
-            if (kind === "list_processes") {
-                root.focusedMetric = "";
-                if (cmd.sort && ["cpu", "ram", "disk", "net", "gpu", "name"].indexOf(String(cmd.sort)) !== -1) {
-                    root.sortBy = String(cmd.sort);
-                    root.sortAsc = (root.sortBy === "name");
-                }
-                if (cmd.query !== undefined) {
-                    const qText = String(cmd.query || "");
-                    if (procView && typeof procView.setSearchText === "function") procView.setSearchText(qText);
-                    else root.filterText = qText;
-                }
-                root.syncUnifiedModel();
-                continue;
-            }
-            if (kind === "expand_process") {
-                root.focusedMetric = "";
-                root.syncUnifiedModel();
-                const row = root.findRowInModel(cmd.pid, cmd.name);
-                const targetPid = Number((row && row.pid) || cmd.pid || 0);
-                if (targetPid > 0) {
-                    const k = String(targetPid);
-                    const copy = Object.assign({}, root.expandedAppPids);
-                    copy[k] = (cmd.expanded === undefined || cmd.expanded === null) ? !copy[k] : Boolean(cmd.expanded);
-                    root.expandedAppPids = copy;
-                    root.syncUnifiedModel();
-                    if (row && procView && typeof procView.scrollToRowKey === "function") {
-                        procView.scrollToRowKey(row.rowKey);
-                    }
-                }
-                continue;
-            }
-            if (kind === "inspect_process") {
-                root.focusedMetric = "";
-                if (cmd.clear === true) {
-                    root.clearSelection();
-                    continue;
-                }
-                root.syncUnifiedModel();
-                const row = root.findRowInModel(cmd.pid, cmd.name);
-                if (row) {
-                    root.selectedRowKey = ""; // force selection open even if already selected
-                    root.selectRow(
-                        row.rowKey, row.rowKind, row.pid, row.title || row.comm,
-                        row.badge, row.winAddr, row.isTray, row.state,
-                        row.cpu, row.rssKb, row.diskBps, row.netBps,
-                        row.netRxBps, row.netTxBps, row.gpu, row.vramKb
-                    );
-                    if (procView && typeof procView.scrollToRowKey === "function") {
-                        procView.scrollToRowKey(row.rowKey);
-                    }
-                }
-                continue;
-            }
-            if (kind === "open_menu") {
-                root.focusedMetric = "";
-                if (cmd.close === true) {
-                    if (procView && typeof procView.closeContextMenu === "function") procView.closeContextMenu();
-                    continue;
-                }
-                root.syncUnifiedModel();
-                const row = root.findRowInModel(cmd.pid, cmd.name);
-                if (row && procView && typeof procView.openContextMenuForRowKey === "function") {
-                    procView.openContextMenuForRowKey(row.rowKey);
-                }
-                continue;
-            }
-            if (kind === "process_action") {
-                if (procView && typeof procView.closeContextMenu === "function") procView.closeContextMenu();
-                root.syncUnifiedModel();
-                const row = root.findRowInModel(cmd.pid, cmd.name);
-                const targetPid = Number((row && row.pid) || cmd.pid || 0);
-                const act = String(cmd.menuAction || "");
-                if (act === "focus_window" && row) {
-                    root.focusSelectedWindow(row.rowKey);
-                } else if (act === "suspend" && targetPid > 1) {
-                    root.toggleSuspendPid(targetPid, false);
-                } else if (act === "resume" && targetPid > 1) {
-                    root.toggleSuspendPid(targetPid, true);
-                } else if (act === "efficiency" && targetPid > 1) {
-                    root.setEfficiencyMode(targetPid);
-                } else if (act === "priority" && targetPid > 1) {
-                    root.setProcessNice(targetPid, Number(cmd.nice || 0));
-                } else if (act === "end_task" && targetPid > 1) {
-                    root.endTaskImmediate(targetPid, "TERM");
-                } else if (act === "end_tree" && targetPid > 1) {
-                    const pids = (row && root.appTreePids[row.rowKey]) ? root.appTreePids[row.rowKey] : [targetPid];
-                    root.endTreeImmediate(pids);
-                }
-            }
-        }
-    }
+    function findRowInModel(pid, name) { return cmdRouter.findRowInModel(pid, name); }
+    function applyExternalMonitorCommand() { cmdRouter.applyExternalMonitorCommand(); }
+    function drainExternalMonitorCommands() { cmdRouter.drainExternalMonitorCommands(); }
 
     Component.onCompleted: {
         Hyprland.refreshToplevels();
@@ -659,17 +451,7 @@ Item {
             visible: active
             Layout.fillWidth: true
             Layout.fillHeight: true
-            onLoaded: {
-                if (root._pendingPeakCmd && item && typeof item.applyPeakCommand === "function") {
-                    const pending = root._pendingPeakCmd;
-                    root._pendingPeakCmd = null;
-                    Qt.callLater(() => {
-                        if (focusLoader.item && typeof focusLoader.item.applyPeakCommand === "function") {
-                            focusLoader.item.applyPeakCommand(pending);
-                        }
-                    });
-                }
-            }
+            onLoaded: cmdRouter.applyPendingPeakIfReady()
             sourceComponent: Component {
                 MonitorFocusView {
                     tm: root
