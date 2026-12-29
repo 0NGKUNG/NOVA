@@ -5,9 +5,10 @@ import Quickshell
 import "../../config"
 import "../../services"
 
-// Borderless frosted-glass native session lock surface with choreographed entrance,
-// spring-pop password dots, wave-dot authenticating indicator, reactive ambient halo,
-// and seamless unblur-into-desktop unlock transition.
+// Pure monochrome frosted-glass native session lock surface:
+// - Zero blue/accent glow, zero radial gradients, zero borders.
+// - Incremental ListModel password dots so ONLY the newly typed dot animates (zero flicker).
+// - Smooth expo-out entrance and unblur-into-desktop unlock transition.
 Item {
     id: root
 
@@ -35,19 +36,27 @@ Item {
         return Image.PreserveAspectCrop;
     }
 
-    readonly property color haloColor: {
-        if (LockService.unlocking) return Theme.alpha(Theme.green, 0.18);
-        if (LockService.errorFlash) return Theme.alpha(Theme.red, 0.16);
-        if (LockService.authenticating || pwdInput.text.length > 0) return Theme.alpha(Theme.accent, 0.11);
-        return Theme.alpha(Theme.accent, 0.04);
+    ListModel {
+        id: dotsModel
+    }
+
+    function syncDots(targetLen) {
+        const want = Math.min(20, Math.max(0, targetLen));
+        while (dotsModel.count < want) {
+            dotsModel.append({});
+        }
+        while (dotsModel.count > want) {
+            dotsModel.remove(dotsModel.count - 1);
+        }
     }
 
     Component.onCompleted: {
+        root.syncDots(LockService.passwordText.length);
         enterAnim.restart();
         Qt.callLater(() => pwdInput.forceActiveFocus());
     }
 
-    // Choreographed staggered entrance
+    // Choreographed expo-out entrance
     ParallelAnimation {
         id: enterAnim
 
@@ -56,82 +65,88 @@ Item {
             property: "backdropProg"
             from: 0.0
             to: 1.0
-            duration: 420
+            duration: 380
             easing.type: Easing.BezierSpline
-            easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+            easing.bezierCurve: [0.16, 1.0, 0.30, 1.0, 1.0, 1.0]
         }
 
         SequentialAnimation {
-            PauseAnimation { duration: 40 }
+            PauseAnimation { duration: 30 }
             NumberAnimation {
                 target: root
                 property: "clockProg"
                 from: 0.0
                 to: 1.0
-                duration: 380
+                duration: 320
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+                easing.bezierCurve: [0.16, 1.0, 0.30, 1.0, 1.0, 1.0]
             }
         }
 
         SequentialAnimation {
-            PauseAnimation { duration: 95 }
+            PauseAnimation { duration: 65 }
             NumberAnimation {
                 target: root
                 property: "authProg"
                 from: 0.0
                 to: 1.0
-                duration: 360
+                duration: 320
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+                easing.bezierCurve: [0.16, 1.0, 0.30, 1.0, 1.0, 1.0]
             }
         }
 
         SequentialAnimation {
-            PauseAnimation { duration: 145 }
+            PauseAnimation { duration: 100 }
             NumberAnimation {
                 target: root
                 property: "chromeProg"
                 from: 0.0
                 to: 1.0
-                duration: 320
+                duration: 280
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+                easing.bezierCurve: [0.16, 1.0, 0.30, 1.0, 1.0, 1.0]
             }
         }
     }
 
-    // Smooth unblur-into-desktop unlock exit (completes before sessionLock.unlock())
-    ParallelAnimation {
+    // Brief green confirmation beat (70 ms), then smooth unblur into live desktop (220 ms)
+    SequentialAnimation {
         id: unlockExitAnim
-
-        NumberAnimation {
-            target: root
-            property: "chromeProg"
-            to: 0.0
-            duration: 180
-            easing.type: Easing.OutCubic
-        }
-        NumberAnimation {
-            target: root
-            property: "authProg"
-            to: 0.0
-            duration: 210
-            easing.type: Easing.OutCubic
-        }
-        NumberAnimation {
-            target: root
-            property: "clockProg"
-            to: 0.0
-            duration: 210
-            easing.type: Easing.OutCubic
-        }
-        NumberAnimation {
-            target: root
-            property: "backdropProg"
-            to: 0.0
-            duration: 250
-            easing.type: Easing.OutCubic
+        PauseAnimation { duration: 70 }
+        ParallelAnimation {
+            NumberAnimation {
+                target: root
+                property: "chromeProg"
+                to: 0.0
+                duration: 180
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [0.4, 0.0, 0.2, 1.0, 1.0, 1.0]
+            }
+            NumberAnimation {
+                target: root
+                property: "authProg"
+                to: 0.0
+                duration: 200
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [0.4, 0.0, 0.2, 1.0, 1.0, 1.0]
+            }
+            NumberAnimation {
+                target: root
+                property: "clockProg"
+                to: 0.0
+                duration: 200
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [0.4, 0.0, 0.2, 1.0, 1.0, 1.0]
+            }
+            NumberAnimation {
+                target: root
+                property: "backdropProg"
+                to: 0.0
+                duration: 220
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [0.4, 0.0, 0.2, 1.0, 1.0, 1.0]
+            }
         }
     }
 
@@ -164,17 +179,18 @@ Item {
             Qt.callLater(() => pwdInput.forceActiveFocus());
         }
         function onPasswordTextChanged() {
+            root.syncDots(LockService.passwordText.length);
             if (pwdInput.text !== LockService.passwordText) {
                 pwdInput.text = LockService.passwordText;
             }
         }
     }
 
-    // Background canvas: pure black base + blurred zoomed active wallpaper + translucent scrim
+    // Background canvas: pure black base + blurred zoomed active wallpaper + neutral dark scrim
     Rectangle {
         anchors.fill: parent
         color: Theme.wallpaperBlack
-        opacity: WallpaperService.effectiveSolidBlack ? (0.35 + 0.65 * root.backdropProg) : root.backdropProg
+        opacity: WallpaperService.effectiveSolidBlack ? (0.4 + 0.6 * root.backdropProg) : root.backdropProg
     }
 
     Item {
@@ -195,40 +211,17 @@ Item {
             anchors.fill: parent
             source: bgImage
             blurEnabled: true
-            blur: 0.56 * root.backdropProg
-            blurMax: 42
+            blur: 0.48 * root.backdropProg
+            blurMax: 38
             autoPaddingEnabled: false
-            scale: 1.0 + 0.05 * root.backdropProg
+            scale: 1.0 + 0.03 * root.backdropProg
             transformOrigin: Item.Center
         }
 
         Rectangle {
             anchors.fill: parent
-            color: Theme.alpha(Theme.glassPanel, 0.48 * root.backdropProg)
+            color: Theme.alpha(Theme.glassPanel, 0.42 * root.backdropProg)
         }
-    }
-
-    // Reactive soft atmospheric halo behind auth stack (zero borders)
-    Rectangle {
-        id: haloSrc
-        anchors.centerIn: parent
-        anchors.verticalCenterOffset: 24
-        width: 340
-        height: 340
-        radius: 170
-        visible: false
-        color: root.haloColor
-        Behavior on color { ColorAnimation { duration: 240; easing.type: Easing.OutCubic } }
-    }
-
-    MultiEffect {
-        anchors.fill: haloSrc
-        source: haloSrc
-        blurEnabled: true
-        blur: 1.0
-        blurMax: 64
-        autoPaddingEnabled: true
-        opacity: root.authProg
     }
 
     // Click anywhere on background to refocus password input
@@ -246,9 +239,9 @@ Item {
         height: 32
         width: statusRow.implicitWidth + 24
         radius: 16
-        color: Theme.alpha(Theme.glassPanel, 0.56)
+        color: Theme.alpha(Theme.glassPanel, 0.58)
         opacity: root.chromeProg
-        transform: Translate { y: (1.0 - root.chromeProg) * -10 }
+        transform: Translate { y: (1.0 - root.chromeProg) * -8 }
 
         Row {
             id: statusRow
@@ -262,7 +255,7 @@ Item {
                 font.family: Theme.fontUI
                 font.pixelSize: 11
                 font.weight: Font.DemiBold
-                Behavior on color { ColorAnimation { duration: 160 } }
+                Behavior on color { ColorAnimation { duration: 150 } }
             }
 
             Text {
@@ -302,106 +295,80 @@ Item {
     Column {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
-        anchors.topMargin: Math.max(54, Math.round(parent.height * 0.135))
-        spacing: 4
+        anchors.topMargin: Math.max(56, Math.round(parent.height * 0.14))
+        spacing: 2
         opacity: root.clockProg
-        scale: 0.96 + 0.04 * root.clockProg
+        scale: 0.97 + 0.03 * root.clockProg
         transformOrigin: Item.Center
-        transform: Translate { y: (1.0 - root.clockProg) * -22 }
+        transform: Translate { y: (1.0 - root.clockProg) * -14 }
 
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             text: Qt.formatDateTime(lockClock.date, "HH:mm")
             color: Theme.textPrimary
             font.family: Theme.fontUI
-            font.pixelSize: 96
-            font.weight: Font.Bold
+            font.pixelSize: 104
+            font.weight: Font.DemiBold
             font.letterSpacing: -3
         }
 
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: Qt.formatDateTime(lockClock.date, "dddd · MMMM d")
+            text: Qt.formatDateTime(lockClock.date, "dddd, MMMM d")
             color: Theme.textSecondary
             font.family: Theme.fontUI
-            font.pixelSize: 16
+            font.pixelSize: 15
             font.weight: Font.Medium
         }
     }
 
-    // Center authentication stack (strictly borderless, tonal surface layering only)
+    // Center authentication stack (pure monochrome frosted glass, zero borders)
     Column {
         anchors.centerIn: parent
-        anchors.verticalCenterOffset: 24
-        spacing: 14
+        anchors.verticalCenterOffset: 28
+        spacing: 12
         opacity: root.authProg
-        scale: 0.95 + 0.05 * root.authProg
+        scale: 0.97 + 0.03 * root.authProg
         transformOrigin: Item.Center
-        transform: Translate { y: (1.0 - root.authProg) * 20 }
+        transform: Translate { y: (1.0 - root.authProg) * 14 }
 
-        // Dynamic Lock Badge
-        Rectangle {
-            id: lockBadge
+        // Clean inline lock glyph + username
+        Row {
             anchors.horizontalCenter: parent.horizontalCenter
-            width: 56
-            height: 56
-            radius: 28
-            color: LockService.unlocking
-                ? Theme.alpha(Theme.green, 0.24)
-                : (LockService.errorFlash
-                    ? Theme.dangerTint
-                    : ((LockService.authenticating || pwdInput.text.length > 0)
-                        ? Theme.accentTint
-                        : Theme.alpha(Theme.glassPanel, 0.65)))
-            scale: LockService.unlocking ? 1.12 : ((LockService.authenticating || pwdInput.text.length > 0) ? 1.04 : 1.0)
-            Behavior on color { ColorAnimation { duration: 180; easing.type: Easing.OutCubic } }
-            Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.OutBack } }
-
-            SequentialAnimation on opacity {
-                running: LockService.authenticating && !LockService.unlocking
-                loops: Animation.Infinite
-                NumberAnimation { to: 0.68; duration: 480; easing.type: Easing.InOutSine }
-                NumberAnimation { to: 1.0; duration: 480; easing.type: Easing.InOutSine }
-            }
+            spacing: 7
 
             Text {
-                anchors.centerIn: parent
+                anchors.verticalCenter: parent.verticalCenter
                 text: LockService.unlocking ? "󰌿" : "󰌾"
                 color: LockService.unlocking
                     ? Theme.green
-                    : (LockService.errorFlash
-                        ? Theme.red
-                        : ((LockService.authenticating || pwdInput.text.length > 0)
-                            ? Theme.accent
-                            : Theme.textPrimary))
+                    : (LockService.errorFlash ? Theme.red : Theme.textSecondary)
                 font.family: Theme.fontIcon
-                font.pixelSize: 23
-                Behavior on color { ColorAnimation { duration: 160 } }
+                font.pixelSize: 14
+                Behavior on color { ColorAnimation { duration: 150 } }
+            }
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: LockService.currentUser.length > 0 ? LockService.currentUser : "Session Locked"
+                color: Theme.textPrimary
+                font.family: Theme.fontUI
+                font.pixelSize: 14
+                font.weight: Font.Medium
             }
         }
 
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: LockService.currentUser.length > 0 ? LockService.currentUser : "Session Locked"
-            color: Theme.textPrimary
-            font.family: Theme.fontUI
-            font.pixelSize: 14
-            font.weight: Font.Medium
-        }
-
-        // Password pill with real hidden TextInput + animated spring-pop dot row
+        // Monochrome frosted password pill with flicker-free centered ListModel dots
         Rectangle {
             id: pwdPill
             anchors.horizontalCenter: parent.horizontalCenter
-            width: 288
-            height: 46
-            radius: 23
-            color: LockService.unlocking
-                ? Theme.alpha(Theme.green, 0.22)
-                : (LockService.errorFlash
-                    ? Theme.dangerTint
-                    : Theme.alpha(Theme.glassPanel, 0.72))
-            Behavior on color { ColorAnimation { duration: 160 } }
+            width: 284
+            height: 44
+            radius: 22
+            color: LockService.errorFlash
+                ? Theme.dangerTint
+                : Theme.alpha(Theme.glassPanel, 0.72)
+            Behavior on color { ColorAnimation { duration: 150 } }
 
             transform: Translate { id: pwdTranslate; x: 0 }
 
@@ -410,181 +377,187 @@ Item {
                 onClicked: pwdInput.forceActiveFocus()
             }
 
-            RowLayout {
+            // Hidden real TextInput keeping full keyboard editing & shortcuts
+            TextInput {
+                id: pwdInput
                 anchors.fill: parent
-                anchors.leftMargin: 18
-                anchors.rightMargin: 7
-                spacing: 8
+                opacity: 0.0
+                echoMode: TextInput.Password
+                passwordCharacter: "•"
+                focus: true
+                enabled: !LockService.authenticating && !LockService.unlocking
+                cursorVisible: false
 
-                Item {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    clip: true
-
-                    // Real keyboard sink (invisible, keeps full native editing/shortcuts)
-                    TextInput {
-                        id: pwdInput
-                        anchors.fill: parent
-                        opacity: 0.0
-                        echoMode: TextInput.Password
-                        passwordCharacter: "•"
-                        focus: true
-                        enabled: !LockService.authenticating && !LockService.unlocking
-                        cursorVisible: false
-
-                        onTextChanged: {
-                            if (LockService.passwordText !== text) {
-                                LockService.passwordText = text;
-                            }
-                            if (text.length > 0 && LockService.statusMessage.length > 0) {
-                                LockService.statusMessage = "";
-                            }
-                        }
-
-                        Keys.onReturnPressed: LockService.submitPassword()
-                        Keys.onEnterPressed: LockService.submitPassword()
-                        Keys.onEscapePressed: LockService.clearInput()
+                onTextChanged: {
+                    if (LockService.passwordText !== text) {
+                        LockService.passwordText = text;
                     }
-
-                    // Placeholder / status text inside pill
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        text: LockService.unlocking
-                            ? "Unlocked"
-                            : (LockService.authenticating ? "Authenticating…" : "Password")
-                        color: LockService.unlocking ? Theme.green : Theme.textMuted
-                        font.family: Theme.fontUI
-                        font.pixelSize: 13
-                        font.weight: LockService.unlocking ? Font.DemiBold : Font.Normal
-                        elide: Text.ElideRight
-                        opacity: (LockService.passwordText.length === 0 || LockService.authenticating || LockService.unlocking) ? 1.0 : 0.0
-                        Behavior on opacity { NumberAnimation { duration: 120 } }
-                    }
-
-                    // Spring-pop password dots
-                    Row {
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.left: parent.left
-                        spacing: 6
-                        visible: !LockService.authenticating && !LockService.unlocking && LockService.passwordText.length > 0
-
-                        Repeater {
-                            model: Math.min(20, LockService.passwordText.length)
-                            delegate: Rectangle {
-                                width: 8
-                                height: 8
-                                radius: 4
-                                color: Theme.textPrimary
-                                scale: 0.2
-                                opacity: 0.0
-                                Component.onCompleted: dotPop.start()
-
-                                ParallelAnimation {
-                                    id: dotPop
-                                    NumberAnimation {
-                                        target: dotItem
-                                        property: "scale"
-                                        from: 0.2
-                                        to: 1.0
-                                        duration: 140
-                                        easing.type: Easing.OutBack
-                                    }
-                                    NumberAnimation {
-                                        target: dotItem
-                                        property: "opacity"
-                                        from: 0.0
-                                        to: 1.0
-                                        duration: 110
-                                        easing.type: Easing.OutCubic
-                                    }
-                                }
-                                id: dotItem
-                            }
-                        }
-
-                        Text {
-                            visible: LockService.passwordText.length > 20
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "+" + (LockService.passwordText.length - 20)
-                            color: Theme.textMuted
-                            font.family: Theme.fontUI
-                            font.pixelSize: 10
-                            font.weight: Font.Medium
-                        }
+                    if (text.length > 0 && LockService.statusMessage.length > 0) {
+                        LockService.statusMessage = "";
                     }
                 }
 
-                // Inline Submit / Wave-Dot Authenticating / Checkmark Pill
-                Rectangle {
-                    Layout.preferredWidth: 32
-                    Layout.preferredHeight: 32
-                    radius: 16
-                    color: LockService.unlocking
-                        ? Theme.alpha(Theme.green, 0.26)
-                        : (submitMa.containsMouse ? Theme.islandPillHover : Theme.islandPill)
-                    scale: submitMa.pressed ? 0.94 : (submitMa.containsMouse ? 1.06 : 1.0)
-                    Behavior on color { ColorAnimation { duration: 120 } }
-                    Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
+                Keys.onReturnPressed: LockService.submitPassword()
+                Keys.onEnterPressed: LockService.submitPassword()
+                Keys.onEscapePressed: LockService.clearInput()
+            }
 
-                    Text {
-                        anchors.centerIn: parent
-                        visible: !LockService.authenticating && !LockService.unlocking
-                        text: "→"
-                        color: Theme.textPrimary
-                        font.family: Theme.fontUI
-                        font.pixelSize: 13
-                        font.weight: Font.DemiBold
+            // Placeholder / state text (centered cleanly)
+            Text {
+                anchors.centerIn: parent
+                text: LockService.unlocking
+                    ? "Unlocked"
+                    : (LockService.authenticating ? "Checking" : "Enter password")
+                color: LockService.unlocking ? Theme.green : Theme.textMuted
+                font.family: Theme.fontUI
+                font.pixelSize: 13
+                font.weight: LockService.unlocking ? Font.DemiBold : Font.Normal
+                opacity: (LockService.passwordText.length === 0 && !LockService.authenticating) || LockService.unlocking ? 1.0 : 0.0
+                Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+            }
+
+            // Centered incremental ListModel dot row (ONLY new dot animates, existing dots glide)
+            Item {
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.leftMargin: 36
+                anchors.right: parent.right
+                anchors.rightMargin: 38
+                clip: true
+                visible: !LockService.authenticating && !LockService.unlocking
+
+                Row {
+                    id: dotsRow
+                    anchors.centerIn: parent
+                    spacing: 7
+
+                    move: Transition {
+                        NumberAnimation {
+                            properties: "x"
+                            duration: 120
+                            easing.type: Easing.OutCubic
+                        }
                     }
 
-                    Text {
-                        anchors.centerIn: parent
-                        visible: LockService.unlocking
-                        text: Icons.check
-                        color: Theme.green
-                        font.family: Theme.fontUI
-                        font.pixelSize: 13
-                        font.weight: Font.Bold
-                    }
+                    Repeater {
+                        model: dotsModel
+                        delegate: Rectangle {
+                            id: pwdDot
+                            width: 7
+                            height: 7
+                            radius: 4
+                            color: Theme.textPrimary
+                            scale: 0.0
+                            opacity: 0.0
+                            Component.onCompleted: dotIn.start()
 
-                    // Staggered bouncing wave dots while PAM verifies
-                    Row {
-                        anchors.centerIn: parent
-                        visible: LockService.authenticating && !LockService.unlocking
-                        spacing: 3
-
-                        Repeater {
-                            model: 3
-                            delegate: Rectangle {
-                                id: waveDot
-                                required property int index
-                                width: 4
-                                height: 4
-                                radius: 2
-                                color: Theme.accent
-                                transform: Translate { id: waveShift; y: 0 }
-
-                                SequentialAnimation {
-                                    running: LockService.authenticating && !LockService.unlocking
-                                    loops: Animation.Infinite
-                                    PauseAnimation { duration: waveDot.index * 110 }
-                                    NumberAnimation { target: waveShift; property: "y"; to: -3; duration: 190; easing.type: Easing.OutSine }
-                                    NumberAnimation { target: waveShift; property: "y"; to: 0; duration: 190; easing.type: Easing.InSine }
-                                    PauseAnimation { duration: 240 }
+                            ParallelAnimation {
+                                id: dotIn
+                                NumberAnimation {
+                                    target: pwdDot
+                                    property: "scale"
+                                    from: 0.0
+                                    to: 1.0
+                                    duration: 140
+                                    easing.type: Easing.BezierSpline
+                                    easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+                                }
+                                NumberAnimation {
+                                    target: pwdDot
+                                    property: "opacity"
+                                    from: 0.0
+                                    to: 1.0
+                                    duration: 110
+                                    easing.type: Easing.OutCubic
                                 }
                             }
                         }
                     }
 
-                    MouseArea {
-                        id: submitMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        enabled: !LockService.authenticating && !LockService.unlocking
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: LockService.submitPassword()
+                    Text {
+                        visible: LockService.passwordText.length > 20
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "+" + (LockService.passwordText.length - 20)
+                        color: Theme.textMuted
+                        font.family: Theme.fontUI
+                        font.pixelSize: 10
+                        font.weight: Font.Medium
                     }
+                }
+            }
+
+            // Sleek monochrome 3-dot wave spinner while authenticating
+            Row {
+                anchors.centerIn: parent
+                visible: LockService.authenticating && !LockService.unlocking
+                spacing: 6
+
+                Repeater {
+                    model: 3
+                    delegate: Rectangle {
+                        id: waveDot
+                        required property int index
+                        width: 6
+                        height: 6
+                        radius: 3
+                        color: Theme.textPrimary
+                        opacity: 0.45
+                        transform: Translate { id: waveShift; y: 0 }
+
+                        SequentialAnimation {
+                            running: LockService.authenticating && !LockService.unlocking
+                            loops: Animation.Infinite
+                            PauseAnimation { duration: waveDot.index * 110 }
+                            ParallelAnimation {
+                                NumberAnimation { target: waveShift; property: "y"; to: -4; duration: 190; easing.type: Easing.OutSine }
+                                NumberAnimation { target: waveDot; property: "opacity"; to: 1.0; duration: 190; easing.type: Easing.OutSine }
+                            }
+                            ParallelAnimation {
+                                NumberAnimation { target: waveShift; property: "y"; to: 0; duration: 190; easing.type: Easing.InSine }
+                                NumberAnimation { target: waveDot; property: "opacity"; to: 0.45; duration: 190; easing.type: Easing.InSine }
+                            }
+                            PauseAnimation { duration: 220 }
+                        }
+                    }
+                }
+            }
+
+            // Inline monochrome submit / green check pill (smoothly appears when relevant)
+            Rectangle {
+                id: actionPill
+                anchors.right: parent.right
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                width: 28
+                height: 28
+                radius: 14
+                readonly property bool shown: LockService.passwordText.length > 0 || LockService.unlocking
+                opacity: shown ? 1.0 : 0.0
+                scale: shown ? (submitMa.pressed ? 0.92 : (submitMa.containsMouse ? 1.06 : 1.0)) : 0.72
+                color: LockService.unlocking
+                    ? Theme.alpha(Theme.green, 0.24)
+                    : (submitMa.containsMouse ? Theme.islandPillHover : Theme.islandPill)
+                Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                Behavior on color { ColorAnimation { duration: 120 } }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: LockService.unlocking ? Icons.check : "→"
+                    color: LockService.unlocking ? Theme.green : Theme.textPrimary
+                    font.family: Theme.fontUI
+                    font.pixelSize: 12
+                    font.weight: Font.Bold
+                }
+
+                MouseArea {
+                    id: submitMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    enabled: actionPill.shown && !LockService.authenticating && !LockService.unlocking
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: LockService.submitPassword()
                 }
             }
         }
@@ -612,9 +585,9 @@ Item {
         width: Math.min(360, parent.width - 64)
         height: 56
         radius: Theme.radiusXl
-        color: Theme.alpha(Theme.glassPanel, 0.68)
+        color: Theme.alpha(Theme.glassPanel, 0.66)
         opacity: root.chromeProg
-        transform: Translate { y: (1.0 - root.chromeProg) * 14 }
+        transform: Translate { y: (1.0 - root.chromeProg) * 12 }
 
         MouseArea {
             anchors.fill: parent
@@ -687,7 +660,7 @@ Item {
                     height: 28
                     radius: 14
                     color: prevMa.containsMouse ? Theme.glassPillHover : "transparent"
-                    scale: prevMa.pressed ? 0.93 : (prevMa.containsMouse ? 1.08 : 1.0)
+                    scale: prevMa.pressed ? 0.93 : (prevMa.containsMouse ? 1.06 : 1.0)
                     Behavior on color { ColorAnimation { duration: 120 } }
                     Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
                     Text {
@@ -711,7 +684,7 @@ Item {
                     height: 28
                     radius: 14
                     color: playMa.containsMouse ? Theme.islandPillHover : Theme.islandPill
-                    scale: playMa.pressed ? 0.93 : (playMa.containsMouse ? 1.08 : 1.0)
+                    scale: playMa.pressed ? 0.93 : (playMa.containsMouse ? 1.06 : 1.0)
                     Behavior on color { ColorAnimation { duration: 120 } }
                     Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
                     Text {
@@ -735,7 +708,7 @@ Item {
                     height: 28
                     radius: 14
                     color: nextMa.containsMouse ? Theme.glassPillHover : "transparent"
-                    scale: nextMa.pressed ? 0.93 : (nextMa.containsMouse ? 1.08 : 1.0)
+                    scale: nextMa.pressed ? 0.93 : (nextMa.containsMouse ? 1.06 : 1.0)
                     Behavior on color { ColorAnimation { duration: 120 } }
                     Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
                     Text {
@@ -757,7 +730,7 @@ Item {
         }
     }
 
-    // Bottom-right quiet power actions
+    // Bottom-right quiet monochrome power actions
     Row {
         anchors.right: parent.right
         anchors.rightMargin: 26
@@ -765,14 +738,14 @@ Item {
         anchors.bottomMargin: 26
         spacing: 8
         opacity: root.chromeProg
-        transform: Translate { y: (1.0 - root.chromeProg) * 12 }
+        transform: Translate { y: (1.0 - root.chromeProg) * 10 }
 
         Rectangle {
             width: 36
             height: 36
             radius: 18
-            color: suspMa.containsMouse ? Theme.glassPillHover : Theme.alpha(Theme.glassPanel, 0.56)
-            scale: suspMa.pressed ? 0.93 : (suspMa.containsMouse ? 1.08 : 1.0)
+            color: suspMa.containsMouse ? Theme.glassPillHover : Theme.alpha(Theme.glassPanel, 0.58)
+            scale: suspMa.pressed ? 0.93 : (suspMa.containsMouse ? 1.06 : 1.0)
             Behavior on color { ColorAnimation { duration: 130 } }
             Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
             Text {
@@ -795,8 +768,8 @@ Item {
             width: 36
             height: 36
             radius: 18
-            color: rebMa.containsMouse ? Theme.glassPillHover : Theme.alpha(Theme.glassPanel, 0.56)
-            scale: rebMa.pressed ? 0.93 : (rebMa.containsMouse ? 1.08 : 1.0)
+            color: rebMa.containsMouse ? Theme.glassPillHover : Theme.alpha(Theme.glassPanel, 0.58)
+            scale: rebMa.pressed ? 0.93 : (rebMa.containsMouse ? 1.06 : 1.0)
             Behavior on color { ColorAnimation { duration: 130 } }
             Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
             Text {
@@ -819,8 +792,8 @@ Item {
             width: 36
             height: 36
             radius: 18
-            color: pwrMa.containsMouse ? Theme.powerHoverBg : Theme.alpha(Theme.glassPanel, 0.56)
-            scale: pwrMa.pressed ? 0.93 : (pwrMa.containsMouse ? 1.08 : 1.0)
+            color: pwrMa.containsMouse ? Theme.powerHoverBg : Theme.alpha(Theme.glassPanel, 0.58)
+            scale: pwrMa.pressed ? 0.93 : (pwrMa.containsMouse ? 1.06 : 1.0)
             Behavior on color { ColorAnimation { duration: 130 } }
             Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
             Text {
