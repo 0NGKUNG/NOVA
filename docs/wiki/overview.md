@@ -1,6 +1,6 @@
 # NOVA Overview
 
-NOVA (`v0.7.0`) is a lightweight Linux desktop companion, Dynamic Island, and voice/agent assistant built for **Arch Linux + Hyprland**.
+NOVA (`v0.8.0`) is a lightweight Linux desktop companion, Dynamic Island, and voice/agent assistant built for **Arch Linux + Hyprland**.
 
 ## Core Mission
 

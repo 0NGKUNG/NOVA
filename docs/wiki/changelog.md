@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.7.0` (`2026-12-29`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.8.0` (`2026-12-29`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -72,3 +72,9 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.7.0` (`2026-12-29`)
 - **Real Gemini Quota & Cap Probing (`45fa9dc`)** — Upgraded API & Providers `Test` (plus `Test All`) to run a real 1-token `POST /v1beta/interactions` quota/spending-cap probe with persistent `Ready` / `Cooldown` / `Error` status.
 - **Live Voice Stability, Barge-In & UX Fixes (`f202e18`, `2fa0fa1`)** — Enabled full-duplex barge-in for PipeWire `monitor.mode = true` (`nova_voice_clean`), tuned default barge-in against fan noise (`0.056` RMS / `5` frames / `380 ms` onset guard), added `60 ms` `pw-play` latency buffer, enforced strict single-session ownership (`kill_on_drop`, `abort_handle`, `sessionId` visualizer filtering), moved Live tool execution off the `tokio::select!` loop, added Wi-Fi-off confirmation and empty-workspace `move_workspace` guards, fixed multi-browser visible-workspace routing, and filtered `FocusTab` to today's schedule/todos only.
 - **Live Session Fixes (`0cc606d`)** — Queued `brightSetProc` to stop brightness UI desync + auto-inhibit `hypridle` during Live Voice; fixed Chat feed bottom scrolling via `positionViewAtEnd()`; guarded Zen-only tab listing/history/bookmarks on Chromium and added atomic `close_tab(tab_index)`; added `close_window` `address` and `all=true`; forced Thai/Unicode `type_text` through `wl-copy` paste and clamped scroll deltas; added `count` (1–10) for multi-track `media_action` skips.
+
+## `v0.8.0` — Per-Key API Usage Tracking & Live UX Polish (`Dec 29, 2026`)
+
+- **Per-Key Gemini Usage & Spend (`07401bd`, `6fe35fd`)** — Persisted per-key Today/Month/Total request, token, 429 hit, and estimated Paid USD spend counters in `gemini_usage.json` across Chat SSE, Live Voice, Vision Grounding, Transcribe/Summarize/TTS, and Memory extraction; added clean minimal usage display, full wrapped error text, `AI Studio ↗` shortcut, and `Reset` control in Settings → API & Providers.
+- **Computer Use & Vision Reliability (`8a505a7`)** — Added 1px uinput pointer nudge before clicks and 50 ms click hold delay for reliable Chromium/Electron/QtWayland clicking, plus 3-minute per-model cooldown on `503`/overload vision spikes.
+- **Bluetooth, Monitor, Settings & Browser UX (`8a505a7`)** — Added `bluetooth_connect`/`bluetooth_disconnect` per-device actions and Bluetooth-off confirmation guard; added `notch_monitor(action='unfocus')` and peak-pin clearing; added `sub_page` support to `open_settings` and live `list_shortcuts` lookup via `nova-hypr-binds.py`; synced Clipboard UI filter live; added descending multi-tab `tab_indices` and `return_to_tab` to `zen_browser` `close_tab`.
