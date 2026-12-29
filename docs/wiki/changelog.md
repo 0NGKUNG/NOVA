@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.17.2` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.17.3` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -261,3 +261,8 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.17.2` (`2026-12-30`
 - **Pure Monochrome Glass (`shell/modules/lock/LockScreenSurface.qml`)** — Removed the blurred blue `Theme.accent` halo blob, blue badge tint, and blue wave dots; redesigned with pure monochrome frosted obsidian surfaces, inline lock + username header, `104 px` clock, monochrome 3-dot wave spinner, and `300 ms` unblur-into-desktop unlock transition (`LockService.qml`).
 - **Flicker-Free Password Typing (`ListModel`)** — Replaced the rebuilding integer `Repeater` (which recreated all `N` dots on every keystroke) with an incremental `ListModel` + smooth centered `Row` `move` transition so only the newly typed dot animates while existing dots glide smoothly.
 - **Delegate-Lifecycle Test & Visual Inspection (`tests/qml/test_lock_dots.qml`)** — Added headless QML test proving 5 keystrokes create exactly 5 delegates (`0` rebuilds) and 2 backspaces destroy exactly 2; visually inspected rendered idle, typed, and authenticating PNGs before release.
+
+## `v0.17.3` — 120fps GPU-Cached Blur Lock Enter & Exit Transitions (`Dec 30, 2026`)
+
+- **Static Blur Crossfade (`shell/modules/lock/LockScreenSurface.qml`)** — Replaced per-frame `MultiEffect.blur` shader re-convolution with a cached crisp base wallpaper + static half-resolution (`0.45×`) blurred `MultiEffect` crossfaded strictly by `opacity` at locked 120fps, plus a `120 ms` decode-ready guard eliminating the black flash on lock enter.
+- **Unhurried Unlock Exit (`LockService.qml`, `LockScreenSurface.qml`)** — Extended `unlockAnimTimer` (`300 → 420 ms`) with staggered expo-out entrance (`480 ms` backdrop, `420 ms` clock, `400 ms` auth, `360 ms` chrome) and smooth `60 ms` confirm + `340 ms` unblur-into-desktop unlock dissolve.
