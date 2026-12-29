@@ -4,7 +4,7 @@ import "../../../config"
 import "../../../services"
 
 // Notch-native Screen Capture & Recording UI matching NOVA's rounded-square control style:
-//   - Picking state (46px flush bar): [Screenshot | Record] | [Region Window Screen] | (audio in Record) | [Capture] ×
+//   - Picking state (46px flush bar): [󰄀 | 󰕧] | [󰩭 | 󱂬 | 󰍹] | (audio in Record) | [Capture/● Rec] ×
 //   - Preview state (66px card): thumbnail + Saved & Copied + [Annotate] [Folder] [Ask] × + inset 7s bar
 // Strictly content-hugging width (zero dead space in Screenshot mode), zero hardcoded hex, zero Process calls.
 Item {
@@ -15,12 +15,13 @@ Item {
     property real animSlowMo: 1.0
 
     readonly property bool isRecord: CaptureService.mode === "record"
-    // Deterministic final target width so NovaIsland runs one uninterrupted 220ms bezier curve
+    // Exact sum of pickerRow children + 28px horizontal padding so NovaIsland runs one uninterrupted 220ms curve
     readonly property int pickerWidth: Math.ceil(
-        modeContainer.width + tgtContainer.width + actionGroup.implicitWidth
-        + 2 // two 1px dividers (div1 + div2)
-        + (cap.isRecord ? (audioInner.implicitWidth + 50) : 40)
-        + (cap.isRecord && CaptureService.recordingNotice.length > 0 ? (noticeTxt.implicitWidth + 10) : 0)
+        modeContainer.width + 21 + tgtContainer.width
+        + (cap.isRecord ? audioInner.implicitWidth : 0)
+        + 21
+        + (cap.isRecord && CaptureService.recordingNotice.length > 0 ? noticeInner.implicitWidth : 0)
+        + actionGroup.implicitWidth
         + 28
     )
     readonly property int pickerHeight: 46
@@ -102,9 +103,9 @@ Item {
         Row {
             id: pickerRow
             anchors.centerIn: parent
-            spacing: 10
+            spacing: 0
 
-            // Section 1: [ Screenshot | Record ] (matches middle frosted-glass style with sliding pill)
+            // Section 1: Icon-only [ 󰄀 | 󰕧 ] (with sliding highlight pill)
             Rectangle {
                 id: modeContainer
                 anchors.verticalCenter: parent.verticalCenter
@@ -155,32 +156,18 @@ Item {
                         id: shotBtn
                         readonly property bool active: !cap.isRecord
                         height: 24
-                        width: shotLbl.implicitWidth + 16
+                        width: 28
                         radius: Theme.radiusSm
                         color: (!active && shotMa.containsMouse) ? Theme.glassPillHover : "transparent"
                         Behavior on color { ColorAnimation { duration: 110 } }
 
-                        Row {
-                            id: shotLbl
+                        Text {
                             anchors.centerIn: parent
-                            spacing: 5
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "󰄀"
-                                color: shotBtn.active ? Theme.textPrimary : Theme.textSecondary
-                                font.family: Theme.fontIcon
-                                font.pixelSize: 12
-                                Behavior on color { ColorAnimation { duration: 140 } }
-                            }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "Screenshot"
-                                color: shotBtn.active ? Theme.textPrimary : Theme.textSecondary
-                                font.family: Theme.fontUI
-                                font.pixelSize: 11
-                                font.weight: shotBtn.active ? Font.DemiBold : Font.Medium
-                                Behavior on color { ColorAnimation { duration: 140 } }
-                            }
+                            text: "󰄀"
+                            color: shotBtn.active ? Theme.textPrimary : Theme.textSecondary
+                            font.family: Theme.fontIcon
+                            font.pixelSize: 13
+                            Behavior on color { ColorAnimation { duration: 140 } }
                         }
 
                         MouseArea {
@@ -196,32 +183,18 @@ Item {
                         id: recBtn
                         readonly property bool active: cap.isRecord
                         height: 24
-                        width: recLbl.implicitWidth + 16
+                        width: 28
                         radius: Theme.radiusSm
                         color: (!active && recMa.containsMouse) ? Theme.glassPillHover : "transparent"
                         Behavior on color { ColorAnimation { duration: 110 } }
 
-                        Row {
-                            id: recLbl
+                        Text {
                             anchors.centerIn: parent
-                            spacing: 5
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "󰕧"
-                                color: recBtn.active ? Theme.textPrimary : Theme.textSecondary
-                                font.family: Theme.fontIcon
-                                font.pixelSize: 12
-                                Behavior on color { ColorAnimation { duration: 140 } }
-                            }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "Record"
-                                color: recBtn.active ? Theme.textPrimary : Theme.textSecondary
-                                font.family: Theme.fontUI
-                                font.pixelSize: 11
-                                font.weight: recBtn.active ? Font.DemiBold : Font.Medium
-                                Behavior on color { ColorAnimation { duration: 140 } }
-                            }
+                            text: "󰕧"
+                            color: recBtn.active ? Theme.textPrimary : Theme.textSecondary
+                            font.family: Theme.fontIcon
+                            font.pixelSize: 13
+                            Behavior on color { ColorAnimation { duration: 140 } }
                         }
 
                         MouseArea {
@@ -235,15 +208,17 @@ Item {
                 }
             }
 
-            // Divider |
+            // Static divider 1 (exact 21px: 10 + 1 + 10)
+            Item { width: 10; height: 1 }
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 1
                 height: 16
                 color: Theme.alpha(Theme.textPrimary, 0.14)
             }
+            Item { width: 10; height: 1 }
 
-            // Section 2: [ Region  Window  Screen ] (with sliding highlight pill)
+            // Section 2: Icon-only [ 󰩭 | 󱂬 | 󰍹 ] (with sliding highlight pill)
             Rectangle {
                 id: tgtContainer
                 anchors.verticalCenter: parent.verticalCenter
@@ -294,9 +269,9 @@ Item {
                     Repeater {
                         id: tgtRepeater
                         model: [
-                            { id: "region", icon: "󰩭", label: "Region" },
-                            { id: "window", icon: "󱂬", label: "Window" },
-                            { id: "screen", icon: "󰍹", label: "Screen" }
+                            { id: "region", icon: "󰩭" },
+                            { id: "window", icon: "󱂬" },
+                            { id: "screen", icon: "󰍹" }
                         ]
 
                         delegate: Rectangle {
@@ -304,32 +279,18 @@ Item {
                             required property var modelData
                             readonly property bool active: CaptureService.target === modelData.id
                             height: 24
-                            width: tgtRow.implicitWidth + 14
+                            width: 28
                             radius: Theme.radiusSm
                             color: (!active && tgtMa.containsMouse) ? Theme.glassPillHover : "transparent"
                             Behavior on color { ColorAnimation { duration: 110 } }
 
-                            Row {
-                                id: tgtRow
+                            Text {
                                 anchors.centerIn: parent
-                                spacing: 5
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: modelData.icon
-                                    color: tgtBtn.active ? Theme.textPrimary : Theme.textSecondary
-                                    font.family: Theme.fontIcon
-                                    font.pixelSize: 12
-                                    Behavior on color { ColorAnimation { duration: 140 } }
-                                }
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: modelData.label
-                                    color: tgtBtn.active ? Theme.textPrimary : Theme.textSecondary
-                                    font.family: Theme.fontUI
-                                    font.pixelSize: 11
-                                    font.weight: tgtBtn.active ? Font.DemiBold : Font.Medium
-                                    Behavior on color { ColorAnimation { duration: 140 } }
-                                }
+                                text: modelData.icon
+                                color: tgtBtn.active ? Theme.textPrimary : Theme.textSecondary
+                                font.family: Theme.fontIcon
+                                font.pixelSize: 13
+                                Behavior on color { ColorAnimation { duration: 140 } }
                             }
 
                             MouseArea {
@@ -344,41 +305,46 @@ Item {
                 }
             }
 
-            // Collapsible Audio Section (smoothly expands in Record mode; 0px in Screenshot mode)
+            // Collapsible Audio Section (ALWAYS visible: true so Row never drops spacing on last frame)
             Item {
                 id: audioSection
                 anchors.verticalCenter: parent.verticalCenter
                 height: 30
                 width: cap.isRecord ? audioInner.implicitWidth : 0
                 opacity: cap.isRecord ? 1.0 : 0.0
-                visible: width > 1
+                visible: true
                 clip: true
 
                 Behavior on width {
+                    enabled: cap.showingPicker
                     NumberAnimation {
-                        duration: Math.round((cap.isRecord ? 220 : 200) * cap.animSlowMo)
+                        duration: Math.round(220 * cap.animSlowMo)
                         easing.type: Easing.BezierSpline
-                        easing.bezierCurve: cap.isRecord
-                            ? [0.18, 0.96, 0.24, 1.0, 1.0, 1.0]
-                            : [0.30, 0.82, 0.26, 1.0, 1.0, 1.0]
+                        easing.bezierCurve: [0.18, 0.96, 0.24, 1.0, 1.0, 1.0]
                     }
                 }
                 Behavior on opacity {
-                    NumberAnimation { duration: Math.round(160 * cap.animSlowMo); easing.type: Easing.OutCubic }
+                    enabled: cap.showingPicker
+                    NumberAnimation {
+                        duration: Math.round(160 * cap.animSlowMo)
+                        easing.type: Easing.OutCubic
+                    }
                 }
 
                 Row {
                     id: audioInner
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
-                    spacing: 10
+                    spacing: 0
 
+                    Item { width: 10; height: 1 }
                     Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 1
                         height: 16
                         color: Theme.alpha(Theme.textPrimary, 0.14)
                     }
+                    Item { width: 10; height: 1 }
 
                     Row {
                         anchors.verticalCenter: parent.verticalCenter
@@ -439,26 +405,61 @@ Item {
                 }
             }
 
-            // Divider |
+            // Static divider 2 (exact 21px: 10 + 1 + 10)
+            Item { width: 10; height: 1 }
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 1
                 height: 16
                 color: Theme.alpha(Theme.textPrimary, 0.14)
             }
+            Item { width: 10; height: 1 }
 
-            // Optional recorder-missing hint (Record mode only)
-            Text {
-                id: noticeTxt
-                visible: cap.isRecord && CaptureService.recordingNotice.length > 0
+            // Optional recorder-missing hint (collapsible, always visible to prevent Row snap)
+            Item {
+                id: noticeSection
                 anchors.verticalCenter: parent.verticalCenter
-                text: CaptureService.recordingNotice
-                color: Theme.yellow
-                font.family: Theme.fontUI
-                font.pixelSize: 11
+                height: 30
+                width: (cap.isRecord && CaptureService.recordingNotice.length > 0) ? noticeInner.implicitWidth : 0
+                opacity: (cap.isRecord && CaptureService.recordingNotice.length > 0) ? 1.0 : 0.0
+                visible: true
+                clip: true
+
+                Behavior on width {
+                    enabled: cap.showingPicker
+                    NumberAnimation {
+                        duration: Math.round(220 * cap.animSlowMo)
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: [0.18, 0.96, 0.24, 1.0, 1.0, 1.0]
+                    }
+                }
+                Behavior on opacity {
+                    enabled: cap.showingPicker
+                    NumberAnimation {
+                        duration: Math.round(160 * cap.animSlowMo)
+                        easing.type: Easing.OutCubic
+                    }
+                }
+
+                Row {
+                    id: noticeInner
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    spacing: 0
+
+                    Text {
+                        id: noticeTxt
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: CaptureService.recordingNotice
+                        color: Theme.yellow
+                        font.family: Theme.fontUI
+                        font.pixelSize: 11
+                    }
+                    Item { width: 10; height: 1 }
+                }
             }
 
-            // Section 4: Primary rounded-square CTA + minimal close ×
+            // Section 4: Constant-width primary CTA (74px) + minimal close ×
             Row {
                 id: actionGroup
                 anchors.verticalCenter: parent.verticalCenter
@@ -467,7 +468,7 @@ Item {
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     height: 30
-                    width: goRow.implicitWidth + 20
+                    width: 74
                     radius: Theme.radiusSm
                     opacity: (cap.isRecord && !CaptureService.hasRecorder) ? 0.55 : 1.0
                     scale: goMa.pressed ? 0.96 : 1.0
@@ -500,7 +501,7 @@ Item {
                         Text {
                             id: goLbl
                             anchors.verticalCenter: parent.verticalCenter
-                            text: cap.isRecord ? "Record" : "Capture"
+                            text: cap.isRecord ? "Rec" : "Capture"
                             color: cap.isRecord ? Theme.red : Theme.textPrimary
                             font.family: Theme.fontUI
                             font.pixelSize: 11
