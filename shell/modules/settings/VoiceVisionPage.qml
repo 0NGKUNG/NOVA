@@ -4,13 +4,8 @@ import "../../config"
 import "../../services"
 
 // Voice & Vision page: grouped Wake Word, Live Voice Barge-In, and Computer Use controls.
-Flickable {
+SettingsPageShell {
     id: page
-
-    contentWidth: width
-    contentHeight: col.implicitHeight + 48
-    clip: true
-    boundsBehavior: Flickable.StopAtBounds
 
     signal navigateRequested(string pageId, string subId)
 
@@ -30,8 +25,6 @@ Flickable {
     property int cuRemaining: 0
     property int cuMax: 0
     property var cuAudit: []
-    property string toastText: ""
-    property bool toastError: false
 
     readonly property real cuRatio: page.cuMax > 0 ? Math.max(0, Math.min(1, page.cuRemaining / page.cuMax)) : 0
 
@@ -40,18 +33,6 @@ Flickable {
         if (Math.abs(page.bargeInRms - 0.048) < 0.001 && page.bargeInFrames === 4) return "balanced";
         if (Math.abs(page.bargeInRms - 0.062) < 0.001 && page.bargeInFrames === 5) return "noisy";
         return "";
-    }
-
-    Timer {
-        id: toastTimer
-        interval: 2600
-        onTriggered: page.toastText = ""
-    }
-
-    function showToast(msg, isErr) {
-        page.toastText = String(msg || "");
-        page.toastError = !!isErr;
-        if (page.toastText.length > 0) toastTimer.restart();
     }
 
     function applyConfig(cfg) {
@@ -70,15 +51,19 @@ Flickable {
 
     function refreshAll() {
         DaemonClient.apiRequest("GET", "/api/settings/voice-config", null, res => {
+            if (!page) return;
             if (res && res.config) page.applyConfig(res.config);
-        }, err => page.showToast(err || "Failed loading voice config", true));
+        }, err => {
+            if (!page) return;
+            page.showToast(err || "Failed loading voice config", true);
+        });
 
         DaemonClient.apiRequest("GET", "/api/computer-use/status", null, res => {
-            if (!res) return;
+            if (!page || !res) return;
             page.cuArmed = !!res.armed;
             page.cuRemaining = Number(res.rateLimitRemaining || 0);
             page.cuMax = Number(res.rateLimitMaxPerMin || 0);
-            page.cuAudit = Array.isArray(res.recentAudit) ? res.recentAudit.slice(-5).reverse() : [];
+            page.cuAudit = page.asList(res.recentAudit).slice(-5).reverse();
         }, null);
     }
 
@@ -92,6 +77,7 @@ Flickable {
             preferAtspiMarks: !!page.preferAtspi
         };
         DaemonClient.apiRequest("POST", "/api/settings/voice-config", payload, res => {
+            if (!page) return;
             if (res && res.config) page.applyConfig(res.config);
             else {
                 page.wakeDirty = false;
@@ -99,7 +85,10 @@ Flickable {
             }
             if (restartWake) VoiceService.restartWakeWordIfRunning();
             page.showToast(restartWake ? "Saved & applied to Wake Word" : "Saved — applies on next Live session", false);
-        }, err => page.showToast(err || "Save failed", true));
+        }, err => {
+            if (!page) return;
+            page.showToast(err || "Save failed", true);
+        });
     }
 
     function applyPreset(presetId) {
@@ -121,9 +110,13 @@ Flickable {
     function toggleComputerUse() {
         const endpoint = page.cuArmed ? "/api/computer-use/stop" : "/api/computer-use/resume";
         DaemonClient.apiRequest("POST", endpoint, {}, () => {
+            if (!page) return;
             page.refreshAll();
             page.showToast(page.cuArmed ? "Computer Use paused" : "Computer Use armed", false);
-        }, err => page.showToast(err || "Toggle failed", true));
+        }, err => {
+            if (!page) return;
+            page.showToast(err || "Toggle failed", true);
+        });
     }
 
     Component.onCompleted: {
@@ -131,47 +124,7 @@ Flickable {
         Qt.callLater(() => page._barReady = true);
     }
 
-    ColumnLayout {
-        id: col
-        width: Math.max(320, page.width - 64)
-        x: 32
-        y: 24
-        spacing: 24
-
-        // Toast pill banner
-        Rectangle {
-            visible: page.toastText.length > 0
-            Layout.fillWidth: true
-            Layout.preferredHeight: 38
-            radius: 10
-            color: page.toastError ? Theme.surfaceErrorBg : Theme.alpha(Theme.textPrimary, 0.09)
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
-                spacing: 8
-
-                Text {
-                    text: page.toastError ? "󰅙" : "󰄬"
-                    color: page.toastError ? Theme.red : Theme.textPrimary
-                    font.family: Theme.fontIcon
-                    font.pixelSize: 14
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: page.toastText
-                    color: page.toastError ? Theme.red : Theme.textPrimary
-                    font.family: Theme.fontUI
-                    font.pixelSize: 12
-                    font.weight: Font.Medium
-                    elide: Text.ElideRight
-                }
-            }
-        }
-
-        // Section 1: Offline Wake Word
+    // Section 1: Offline Wake Word
         SettingsGroup {
             title: "Offline Wake Word"
             badgeText: VoiceService.wakeWordError.length > 0
@@ -569,7 +522,4 @@ Flickable {
                 onClicked: page.navigateRequested("api", "")
             }
         }
-    }
-
-    SettingsScrollBar { flickable: page }
 }

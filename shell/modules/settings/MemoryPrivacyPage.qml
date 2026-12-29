@@ -4,13 +4,8 @@ import "../../config"
 import "../../services"
 
 // Memory & Privacy page (Phase C): shared memory.md CRUD, Chat/Live thread cleanup, and CU audit log.
-Flickable {
+SettingsPageShell {
     id: page
-
-    contentWidth: width
-    contentHeight: col.implicitHeight + 48
-    clip: true
-    boundsBehavior: Flickable.StopAtBounds
 
     signal navigateRequested(string pageId, string subId)
 
@@ -21,16 +16,10 @@ Flickable {
     property bool composerOpen: false
     property string newFact: ""
     property bool confirmClear: false
-    property string toastText: ""
-    property bool toastError: false
-
-    function _list(v) {
-        return (v && typeof v.length === "number") ? v : [];
-    }
 
     readonly property var filteredFacts: {
         const q = String(page.factFilter || "").trim().toLowerCase();
-        const src = page._list(page.facts);
+        const src = page.asList(page.facts);
         const out = [];
         for (let i = 0; i < src.length; i++) {
             const f = String(src[i] || "");
@@ -40,27 +29,15 @@ Flickable {
     }
 
     Timer {
-        id: toastTimer
-        interval: 2800
-        onTriggered: page.toastText = ""
-    }
-
-    Timer {
         id: clearConfirmTimer
         interval: 4000
         onTriggered: page.confirmClear = false
     }
 
-    function showToast(msg, isErr) {
-        page.toastText = String(msg || "");
-        page.toastError = !!isErr;
-        if (page.toastText.length > 0) toastTimer.restart();
-    }
-
     function applyMemoryResponse(res) {
         if (!res) return;
-        page.facts = page._list(res.facts);
-        page.recentSessions = page._list(res.recentSessions);
+        page.facts = page.asList(res.facts);
+        page.recentSessions = page.asList(res.recentSessions);
     }
 
     function refreshAll() {
@@ -74,7 +51,7 @@ Flickable {
 
         DaemonClient.apiRequest("GET", "/api/computer-use/status", null, res => {
             if (!page) return;
-            if (res) page.cuAudit = page._list(res.recentAudit).slice().reverse();
+            if (res) page.cuAudit = page.asList(res.recentAudit).slice().reverse();
         }, null);
 
         ChatService.refreshChatThreads();
@@ -84,18 +61,26 @@ Flickable {
         const clean = page.newFact.trim();
         if (!clean) return;
         DaemonClient.apiRequest("POST", "/api/chat/memory/remember", { fact: clean }, res => {
+            if (!page) return;
             page.applyMemoryResponse(res);
             page.newFact = "";
             page.composerOpen = false;
             page.showToast("Saved fact to memory.md", false);
-        }, err => page.showToast(err || "Save failed", true));
+        }, err => {
+            if (!page) return;
+            page.showToast(err || "Save failed", true);
+        });
     }
 
     function forgetFact(factText) {
         DaemonClient.apiRequest("POST", "/api/chat/memory/forget", { keyword: String(factText || "") }, res => {
+            if (!page) return;
             page.applyMemoryResponse(res);
             page.showToast("Removed memory entry", false);
-        }, err => page.showToast(err || "Remove failed", true));
+        }, err => {
+            if (!page) return;
+            page.showToast(err || "Remove failed", true);
+        });
     }
 
     function clearAllFacts() {
@@ -107,84 +92,48 @@ Flickable {
         page.confirmClear = false;
         clearConfirmTimer.stop();
         DaemonClient.apiRequest("POST", "/api/chat/memory/clear", {}, res => {
+            if (!page) return;
             page.applyMemoryResponse(res);
             page.showToast("Cleared shared memory", false);
-        }, err => page.showToast(err || "Clear failed", true));
+        }, err => {
+            if (!page) return;
+            page.showToast(err || "Clear failed", true);
+        });
     }
 
     Component.onCompleted: page.refreshAll()
 
-    ColumnLayout {
-        id: col
-        width: Math.max(320, page.width - 64)
-        x: 32
-        y: 24
-        spacing: 24
+    // Group 1: Shared Memory (memory.md)
+    SettingsGroup {
+        title: "Shared Memory (memory.md)"
+        badgeText: page.asList(page.facts).length + " facts"
+        badgeColor: Theme.textSecondary
+        subtitle: "Facts remembered across Chat and Live Voice sessions."
 
-        // Toast banner
-        Rectangle {
-            visible: page.toastText.length > 0
-            Layout.fillWidth: true
-            Layout.preferredHeight: 38
-            radius: 10
-            color: page.toastError ? Theme.surfaceErrorBg : Theme.alpha(Theme.textPrimary, 0.09)
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
-                spacing: 8
-
-                Text {
-                    text: page.toastError ? "󰅙" : "󰄬"
-                    color: page.toastError ? Theme.red : Theme.textPrimary
-                    font.family: Theme.fontIcon
-                    font.pixelSize: 14
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: page.toastText
-                    color: page.toastError ? Theme.red : Theme.textPrimary
-                    font.family: Theme.fontUI
-                    font.pixelSize: 12
-                    font.weight: Font.Medium
-                    elide: Text.ElideRight
+        headerRight: [
+            SettingsButton {
+                icon: "󰑓"
+                variant: "ghost"
+                compact: true
+                onClicked: page.refreshAll()
+            },
+            SettingsButton {
+                visible: page.asList(page.facts).length > 0
+                text: page.confirmClear ? "Confirm clear" : "Clear all"
+                variant: "danger"
+                compact: true
+                onClicked: page.clearAllFacts()
+            },
+            SettingsButton {
+                text: page.composerOpen ? "Cancel" : "+ Remember"
+                variant: page.composerOpen ? "subtle" : "primary"
+                compact: true
+                onClicked: {
+                    page.composerOpen = !page.composerOpen;
+                    if (!page.composerOpen) page.newFact = "";
                 }
             }
-        }
-
-        // Group 1: Shared Memory (memory.md)
-        SettingsGroup {
-            title: "Shared Memory (memory.md)"
-            badgeText: page._list(page.facts).length + " facts"
-            badgeColor: Theme.textSecondary
-            subtitle: "Facts remembered across Chat and Live Voice sessions."
-
-            headerRight: [
-                SettingsButton {
-                    icon: "󰑓"
-                    variant: "ghost"
-                    compact: true
-                    onClicked: page.refreshAll()
-                },
-                SettingsButton {
-                    visible: page._list(page.facts).length > 0
-                    text: page.confirmClear ? "Confirm clear" : "Clear all"
-                    variant: "danger"
-                    compact: true
-                    onClicked: page.clearAllFacts()
-                },
-                SettingsButton {
-                    text: page.composerOpen ? "Cancel" : "+ Remember"
-                    variant: page.composerOpen ? "subtle" : "primary"
-                    compact: true
-                    onClicked: {
-                        page.composerOpen = !page.composerOpen;
-                        if (!page.composerOpen) page.newFact = "";
-                    }
-                }
-            ]
+        ]
 
             // Collapsible inline Remember drawer
             Rectangle {
@@ -251,7 +200,7 @@ Flickable {
 
             // Filter bar
             Rectangle {
-                visible: page._list(page.facts).length > 0
+                visible: page.asList(page.facts).length > 0
                 Layout.fillWidth: true
                 implicitHeight: 54
                 color: "transparent"
@@ -317,7 +266,7 @@ Flickable {
 
                 Text {
                     anchors.centerIn: parent
-                    text: page._list(page.facts).length === 0
+                    text: page.asList(page.facts).length === 0
                         ? "No shared facts saved yet."
                         : "No facts match your filter."
                     color: Theme.textFeedMuted
@@ -347,7 +296,7 @@ Flickable {
 
             // Recent session recaps block
             Rectangle {
-                visible: page._list(page.recentSessions).length > 0
+                visible: page.asList(page.recentSessions).length > 0
                 Layout.fillWidth: true
                 implicitHeight: recapCol.implicitHeight + 26
                 color: "transparent"
@@ -382,7 +331,7 @@ Flickable {
                     }
 
                     Repeater {
-                        model: page._list(page.recentSessions)
+                        model: page.asList(page.recentSessions)
                         delegate: Text {
                             required property string modelData
                             Layout.fillWidth: true
@@ -400,11 +349,11 @@ Flickable {
         // Group 2: Chat & Live Voice Threads
         SettingsGroup {
             title: "Chat & Live Voice Threads"
-            badgeText: page._list(ChatService.chatThreads).length + " threads"
+            badgeText: page.asList(ChatService.chatThreads).length + " threads"
             badgeColor: Theme.textSecondary
 
             Rectangle {
-                visible: page._list(ChatService.chatThreads).length === 0
+                visible: page.asList(ChatService.chatThreads).length === 0
                 Layout.fillWidth: true
                 implicitHeight: 52
                 color: "transparent"
@@ -419,13 +368,13 @@ Flickable {
             }
 
             Repeater {
-                model: page._list(ChatService.chatThreads).slice(0, 15)
+                model: page.asList(ChatService.chatThreads).slice(0, 15)
 
                 delegate: SettingsRow {
                     required property var modelData
                     required property int index
                     readonly property bool isLive: String(modelData.id || "").indexOf("live-") === 0
-                    readonly property int msgCount: page._list(modelData.messages).length
+                    readonly property int msgCount: page.asList(modelData.messages).length
                     showDivider: index > 0
                     minHeight: 52
                     interactive: true
@@ -467,7 +416,7 @@ Flickable {
         // Group 3: Computer Use Audit Log
         SettingsGroup {
             title: "Computer Use Audit Log"
-            badgeText: page._list(page.cuAudit).length + " recent"
+            badgeText: page.asList(page.cuAudit).length + " recent"
             badgeColor: Theme.textSecondary
 
             headerRight: [
@@ -480,7 +429,7 @@ Flickable {
             ]
 
             Rectangle {
-                visible: page._list(page.cuAudit).length === 0
+                visible: page.asList(page.cuAudit).length === 0
                 Layout.fillWidth: true
                 implicitHeight: 52
                 color: "transparent"
@@ -495,7 +444,7 @@ Flickable {
             }
 
             Repeater {
-                model: page._list(page.cuAudit)
+                model: page.asList(page.cuAudit)
 
                 delegate: SettingsRow {
                     required property var modelData
@@ -544,7 +493,4 @@ Flickable {
                 onClicked: page.navigateRequested("agents", "")
             }
         }
-    }
-
-    SettingsScrollBar { flickable: page }
 }

@@ -4,13 +4,8 @@ import "../../config"
 import "../../services"
 
 // API & Providers page: grouped Gemini failover pool and expandable chat provider rows.
-Flickable {
+SettingsPageShell {
     id: page
-
-    contentWidth: width
-    contentHeight: col.implicitHeight + 48
-    clip: true
-    boundsBehavior: Flickable.StopAtBounds
 
     signal navigateRequested(string pageId, string subId)
 
@@ -24,14 +19,13 @@ Flickable {
     property bool showNewKey: false
     property string editingProvider: ""
     property bool showProvKey: false
-    property string toastText: ""
-    property bool toastError: false
     property bool loading: false
 
     readonly property int readyCount: {
         let n = 0;
-        for (let i = 0; i < page.poolKeys.length; i++) {
-            const k = page.poolKeys[i];
+        const list = page.asList(page.poolKeys);
+        for (let i = 0; i < list.length; i++) {
+            const k = list[i];
             if (k && k.enabled && Number(k.cooldownRemainingSec || 0) <= 0) n += 1;
         }
         return n;
@@ -44,30 +38,20 @@ Flickable {
         { id: "openrouter", label: "OpenRouter" }
     ]
 
-    Timer {
-        id: toastTimer
-        interval: 2600
-        onTriggered: page.toastText = ""
-    }
-
-    function showToast(msg, isErr) {
-        page.toastText = String(msg || "");
-        page.toastError = !!isErr;
-        if (page.toastText.length > 0) toastTimer.restart();
-    }
-
     function applyPoolResponse(res) {
         if (!res) return;
-        page.poolKeys = Array.isArray(res.keys) ? res.keys : [];
+        page.poolKeys = page.asList(res.keys);
         if (res.providers) page.providersStatus = res.providers;
     }
 
     function refreshPool() {
         page.loading = true;
         DaemonClient.apiRequest("GET", "/api/settings/gemini-pool", null, res => {
+            if (!page) return;
             page.loading = false;
             page.applyPoolResponse(res);
         }, err => {
+            if (!page) return;
             page.loading = false;
             page.showToast(err || "Failed loading Gemini pool", true);
         });
@@ -75,6 +59,7 @@ Flickable {
 
     function mutatePool(payload, okMsg, closeComposer) {
         DaemonClient.apiRequest("POST", "/api/settings/gemini-pool", payload, res => {
+            if (!page) return;
             if (res && res.ok === false) {
                 page.showToast(res.error || "Action failed", true);
                 return;
@@ -88,6 +73,7 @@ Flickable {
             }
             if (okMsg) page.showToast(okMsg, false);
         }, err => {
+            if (!page) return;
             page.showToast(err || "Request failed", true);
         });
     }
@@ -97,6 +83,7 @@ Flickable {
         next[id] = { testing: true, ok: false, text: "Testing…" };
         page.testResults = next;
         DaemonClient.apiRequest("POST", "/api/settings/gemini-pool", { action: "test", id: id }, res => {
+            if (!page) return;
             const upd = Object.assign({}, page.testResults);
             if (res && res.ok) {
                 upd[id] = { testing: false, ok: true, text: "✓ " + (res.latencyMs || 0) + " ms" };
@@ -106,6 +93,7 @@ Flickable {
             }
             page.testResults = upd;
         }, err => {
+            if (!page) return;
             const upd = Object.assign({}, page.testResults);
             upd[id] = { testing: false, ok: false, text: "✗ " + String(err || "Error").slice(0, 42) };
             page.testResults = upd;
@@ -114,11 +102,13 @@ Flickable {
 
     function saveOtherSecret(providerId, secretVal) {
         DaemonClient.apiRequest("POST", "/api/chat/secrets", { provider: providerId, apiKey: secretVal }, res => {
+            if (!page) return;
             if (res) page.providersStatus = res;
             page.editingProvider = "";
             page.showProvKey = false;
             page.showToast(secretVal ? ("Saved " + providerId) : ("Cleared " + providerId), false);
         }, err => {
+            if (!page) return;
             page.showToast(err || "Failed saving key", true);
         });
     }
@@ -131,47 +121,7 @@ Flickable {
 
     Component.onCompleted: page.refreshPool()
 
-    ColumnLayout {
-        id: col
-        width: Math.max(320, page.width - 64)
-        x: 32
-        y: 24
-        spacing: 24
-
-        // Toast pill banner
-        Rectangle {
-            visible: page.toastText.length > 0
-            Layout.fillWidth: true
-            Layout.preferredHeight: 38
-            radius: 10
-            color: page.toastError ? Theme.surfaceErrorBg : Theme.alpha(Theme.textPrimary, 0.09)
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
-                spacing: 8
-
-                Text {
-                    text: page.toastError ? "󰅙" : "󰄬"
-                    color: page.toastError ? Theme.red : Theme.textPrimary
-                    font.family: Theme.fontIcon
-                    font.pixelSize: 14
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: page.toastText
-                    color: page.toastError ? Theme.red : Theme.textPrimary
-                    font.family: Theme.fontUI
-                    font.pixelSize: 12
-                    font.weight: Font.Medium
-                    elide: Text.ElideRight
-                }
-            }
-        }
-
-        // Section 1: Gemini Failover Pool
+    // Section 1: Gemini Failover Pool
         SettingsGroup {
             title: "Gemini API Failover Pool"
             badgeText: page.readyCount + " / " + page.poolKeys.length + " ready"
@@ -878,7 +828,4 @@ Flickable {
                 onClicked: page.navigateRequested("agents", "")
             }
         }
-    }
-
-    SettingsScrollBar { flickable: page }
 }

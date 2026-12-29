@@ -4,29 +4,18 @@ import "../../config"
 import "../../services"
 
 // Shortcuts page (Phase C): searchable Hyprland & NOVA keybind cheat-sheet with keycap pills & copy.
-Flickable {
+SettingsPageShell {
     id: page
-
-    contentWidth: width
-    contentHeight: col.implicitHeight + 48
-    clip: true
-    boundsBehavior: Flickable.StopAtBounds
 
     signal navigateRequested(string pageId, string subId)
 
     property string searchQuery: ""
     property string categoryFilter: "All"
-    property string toastText: ""
-    property bool toastError: false
-
-    function _list(v) {
-        return (v && typeof v.length === "number") ? v : [];
-    }
 
     readonly property var filteredBinds: {
         const q = String(page.searchQuery || "").trim().toLowerCase();
         const cat = String(page.categoryFilter || "All");
-        const src = page._list(SettingsDiagService.shortcuts);
+        const src = page.asList(SettingsDiagService.shortcuts);
         const out = [];
         for (let i = 0; i < src.length; i++) {
             const b = src[i];
@@ -37,25 +26,13 @@ Flickable {
                     String(b.title || "") + " "
                     + String(b.command || "") + " "
                     + String(b.category || "") + " "
-                    + page._list(b.keys).join(" ")
+                    + page.asList(b.keys).join(" ")
                 ).toLowerCase();
                 if (hay.indexOf(q) === -1) continue;
             }
             out.push(b);
         }
         return out;
-    }
-
-    Timer {
-        id: toastTimer
-        interval: 2200
-        onTriggered: page.toastText = ""
-    }
-
-    function showToast(msg, isErr) {
-        page.toastText = String(msg || "");
-        page.toastError = !!isErr;
-        if (page.toastText.length > 0) toastTimer.restart();
     }
 
     Connections {
@@ -67,47 +44,7 @@ Flickable {
 
     Component.onCompleted: SettingsDiagService.refreshShortcuts()
 
-    ColumnLayout {
-        id: col
-        width: Math.max(320, page.width - 64)
-        x: 32
-        y: 24
-        spacing: 24
-
-        // Toast banner
-        Rectangle {
-            visible: page.toastText.length > 0
-            Layout.fillWidth: true
-            Layout.preferredHeight: 38
-            radius: 10
-            color: page.toastError ? Theme.surfaceErrorBg : Theme.alpha(Theme.textPrimary, 0.09)
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
-                spacing: 8
-
-                Text {
-                    text: page.toastError ? "󰅙" : "󰄬"
-                    color: page.toastError ? Theme.red : Theme.textPrimary
-                    font.family: Theme.fontIcon
-                    font.pixelSize: 14
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: page.toastText
-                    color: page.toastError ? Theme.red : Theme.textPrimary
-                    font.family: Theme.fontUI
-                    font.pixelSize: 12
-                    font.weight: Font.Medium
-                    elide: Text.ElideRight
-                }
-            }
-        }
-
-        // Filter bar: Search + Category pills
+    // Filter bar: Search + Category pills
         RowLayout {
             Layout.fillWidth: true
             spacing: 12
@@ -213,7 +150,7 @@ Flickable {
                     id: bindRow
                     required property var modelData
                     required property int index
-                    readonly property var keysList: page._list(modelData.keys)
+                    readonly property var keysList: page.asList(modelData.keys)
 
                     showDivider: bindRow.index > 0
                     minHeight: 52
@@ -298,7 +235,4 @@ Flickable {
                 onClicked: page.navigateRequested("diagnostics", "")
             }
         }
-    }
-
-    SettingsScrollBar { flickable: page }
 }

@@ -3,9 +3,10 @@ import QtQuick.Layouts
 import Quickshell
 import "../../config"
 import "../../services"
+import "SettingsRegistry.js" as Registry
 
 // Standalone lazy-loaded NOVA Settings window (0 MB RAM when closed).
-// Clean two-plane layout with distinct sidebar, hairline divider, and aligned detail pane.
+// Registry-driven navigation, deep sub-page search, collapsible sidebar, and single dynamic Loader.
 FloatingWindow {
     id: win
 
@@ -22,70 +23,17 @@ FloatingWindow {
     property string activeSubTab: ""
     property bool sidebarCollapsed: false
 
-    readonly property var subPageMeta: ({
-        system: {
-            display:   { label: "Display",   subtitle: "Monitors, resolution, refresh rate, scale, brightness, and Night Light" },
-            sound:     { label: "Sound",     subtitle: "Default output & input devices, volume levels, and echo cancel" },
-            network:   { label: "Network",   subtitle: "Wi-Fi networks, saved connections, and Ethernet status" },
-            bluetooth: { label: "Bluetooth", subtitle: "Paired accessories, device battery, and discovery scan" },
-            power:     { label: "Power",     subtitle: "Battery level, Power Saver, 80% charge limit, and idle controls" }
-        },
-        agents: {
-            account:    { label: "Account & Quota",          subtitle: "AGY sign-in status, account tier, and usage quota windows" },
-            models:     { label: "Models & Policies",        subtitle: "Default model, permission preset, telemetry, and hook groups" },
-            extensions: { label: "Extensions, Skills & MCP", subtitle: "Toggle plugins, inspect MCP servers, and browse installed skills" },
-            sessions:   { label: "Session History",          subtitle: "Search and clean up saved AGY CLI conversations" }
-        }
-    })
-
-    readonly property var currentSubMeta: {
-        const group = win.subPageMeta[IslandState.settingsPage];
-        if (!group || !win.activeSubTab) return null;
-        return group[win.activeSubTab] || null;
-    }
-
+    readonly property var activePage: Registry.findPage(IslandState.settingsPage)
+    readonly property var currentSubMeta: Registry.findSubPage(IslandState.settingsPage, win.activeSubTab)
     readonly property bool inSubPage: win.currentSubMeta !== null
+    readonly property var novaGroupItems: Registry.filterGroup("NOVA", win.searchQuery)
+    readonly property var systemGroupItems: Registry.filterGroup("SYSTEM", win.searchQuery)
+    readonly property var subPageMatches: Registry.searchSubPages(win.searchQuery)
 
     function navigateTo(pageId, subId) {
-        const nextPage = String(pageId || "api");
-        IslandState.settingsPage = nextPage;
-        win.activeSubTab = (nextPage === "system" || nextPage === "agents") ? String(subId || "") : "";
-    }
-
-    readonly property var navItems: [
-        { id: "api",         group: "NOVA",   icon: "󰌆", label: "API & Providers",   subtitle: "Gemini failover pool and optional chat provider keys", phase: "A" },
-        { id: "voice",       group: "NOVA",   icon: "󰍬", label: "Voice & Vision",    subtitle: "Offline wake word, barge-in tuning, and Computer Use", phase: "A" },
-        { id: "agents",      group: "NOVA",   icon: "󰚩", label: "Agents & Sessions", subtitle: "Models, effort, accounts, skills, and MCP servers",    phase: "C" },
-        { id: "memory",      group: "NOVA",   icon: "󰋚", label: "Memory & Privacy",  subtitle: "Shared memory, history cleanup, and audit log",        phase: "C" },
-        { id: "system",      group: "SYSTEM", icon: "󰒓", label: "System & Hardware", subtitle: "Monitors, audio routing, network, and power",          phase: "B" },
-        { id: "shortcuts",   group: "SYSTEM", icon: "󰌌", label: "Shortcuts",         subtitle: "Searchable Hyprland and NOVA keybinds",                phase: "C" },
-        { id: "diagnostics", group: "SYSTEM", icon: "󰨇", label: "Diagnostics",       subtitle: "Memory usage, PipeWire xruns, logs, and restarts",     phase: "C" }
-    ]
-
-    function filteredForGroup(grp) {
-        const q = String(win.searchQuery || "").trim().toLowerCase();
-        const out = [];
-        for (let i = 0; i < win.navItems.length; i++) {
-            const it = win.navItems[i];
-            if (it.group !== grp) continue;
-            if (!q
-                || it.label.toLowerCase().indexOf(q) !== -1
-                || it.subtitle.toLowerCase().indexOf(q) !== -1
-                || it.id.indexOf(q) !== -1) {
-                out.push(it);
-            }
-        }
-        return out;
-    }
-
-    readonly property var novaGroupItems: win.filteredForGroup("NOVA")
-    readonly property var systemGroupItems: win.filteredForGroup("SYSTEM")
-
-    readonly property var activeItem: {
-        for (let i = 0; i < win.navItems.length; i++) {
-            if (win.navItems[i].id === IslandState.settingsPage) return win.navItems[i];
-        }
-        return win.navItems[0];
+        const nextPage = Registry.findPage(pageId);
+        IslandState.settingsPage = nextPage.id;
+        win.activeSubTab = (nextPage.subPages && nextPage.subPages.length > 0) ? String(subId || "") : "";
     }
 
     onVisibleChanged: {
@@ -135,7 +83,6 @@ FloatingWindow {
 
         Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
-        // Crisp 3x16 left white pill on active item
         Rectangle {
             visible: navRow.selected
             width: 3
@@ -176,7 +123,6 @@ FloatingWindow {
             }
         }
 
-        // Compact icon-only content when sidebar is collapsed
         Item {
             visible: win.sidebarCollapsed
             anchors.fill: parent
@@ -454,7 +400,7 @@ FloatingWindow {
                         }
                     }
 
-                    // Grouped Navigation
+                    // Grouped Navigation + Deep Sub-Page Jump Results
                     Flickable {
                         id: navFlick
                         Layout.fillWidth: true
@@ -521,8 +467,83 @@ FloatingWindow {
                                 }
                             }
 
+                            // Direct deep-link sub-page results when searching
                             Text {
-                                visible: !win.sidebarCollapsed && win.novaGroupItems.length === 0 && win.systemGroupItems.length === 0
+                                visible: !win.sidebarCollapsed && win.subPageMatches.length > 0
+                                Layout.leftMargin: 10
+                                Layout.topMargin: 16
+                                Layout.bottomMargin: 4
+                                text: "JUMP TO"
+                                color: Theme.textFeedMuted
+                                font.family: Theme.fontUI
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                                font.letterSpacing: 0.9
+                            }
+
+                            Repeater {
+                                model: !win.sidebarCollapsed ? win.subPageMatches : []
+                                delegate: Rectangle {
+                                    id: jumpRow
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    implicitHeight: 42
+                                    radius: 8
+                                    color: jumpMouse.containsMouse ? Theme.alpha(Theme.textPrimary, 0.06) : "transparent"
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 13
+                                        anchors.rightMargin: 10
+                                        spacing: 10
+
+                                        Text {
+                                            text: String(jumpRow.modelData.icon || "")
+                                            color: jumpMouse.containsMouse ? Theme.textPrimary : Theme.textSubtext0
+                                            font.family: Theme.fontIcon
+                                            font.pixelSize: 13
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 1
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: String(jumpRow.modelData.label || "")
+                                                color: Theme.textPrimary
+                                                font.family: Theme.fontUI
+                                                font.pixelSize: 12
+                                                font.weight: Font.Medium
+                                                elide: Text.ElideRight
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: String(jumpRow.modelData.parentLabel || "")
+                                                color: Theme.textFeedMuted
+                                                font.family: Theme.fontUI
+                                                font.pixelSize: 10
+                                                elide: Text.ElideRight
+                                            }
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: jumpMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            win.navigateTo(jumpRow.modelData.pageId, jumpRow.modelData.subId);
+                                            searchInput.text = "";
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                visible: !win.sidebarCollapsed && win.novaGroupItems.length === 0 && win.systemGroupItems.length === 0 && win.subPageMatches.length === 0
                                 Layout.alignment: Qt.AlignHCenter
                                 Layout.topMargin: 24
                                 text: "No matching settings"
@@ -587,7 +608,7 @@ FloatingWindow {
                 Layout.fillHeight: true
                 spacing: 0
 
-                // Sticky 74px page header pinned left (clears center Notch pill & dead space)
+                // Sticky 74px page header with clickable breadcrumb
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 74
@@ -603,13 +624,12 @@ FloatingWindow {
                             Layout.fillWidth: true
                             spacing: 2
 
-                            // Breadcrumb title row (clickable parent when drilled into a System sub-page)
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 8
 
                                 Text {
-                                    text: win.activeItem.label
+                                    text: win.activePage.label
                                     color: win.inSubPage
                                         ? (crumbHover.containsMouse ? Theme.textPrimary : Theme.textSubtle)
                                         : Theme.textPrimary
@@ -652,7 +672,7 @@ FloatingWindow {
                                 Layout.fillWidth: true
                                 text: win.inSubPage
                                     ? String(win.currentSubMeta.subtitle || "")
-                                    : win.activeItem.subtitle
+                                    : win.activePage.subtitle
                                 color: Theme.textSubtle
                                 font.family: Theme.fontUI
                                 font.pixelSize: 12
@@ -662,8 +682,8 @@ FloatingWindow {
 
                         // Subtle borderless hover-only close button
                         Rectangle {
-                            width: 28
-                            height: 28
+                            Layout.preferredWidth: 28
+                            Layout.preferredHeight: 28
                             radius: 14
                             color: closeMouse.containsMouse
                                 ? Theme.alpha(Theme.textPrimary, 0.08)
@@ -691,20 +711,12 @@ FloatingWindow {
                     }
                 }
 
-                // Active Page Loader with smooth fade-in transition
+                // Single dynamic Loader driven by SettingsRegistry.js
                 Loader {
                     id: pageLoader
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    sourceComponent: {
-                        if (IslandState.settingsPage === "voice") return voicePageComp;
-                        if (IslandState.settingsPage === "agents") return agentsPageComp;
-                        if (IslandState.settingsPage === "memory") return memoryPageComp;
-                        if (IslandState.settingsPage === "system") return systemPageComp;
-                        if (IslandState.settingsPage === "shortcuts") return shortcutsPageComp;
-                        if (IslandState.settingsPage === "diagnostics") return diagnosticsPageComp;
-                        return apiPageComp;
-                    }
+                    source: Qt.resolvedUrl(win.activePage.source)
 
                     NumberAnimation {
                         id: pageFadeIn
@@ -718,60 +730,25 @@ FloatingWindow {
 
                     onLoaded: pageFadeIn.restart()
                 }
+
+                Binding {
+                    target: pageLoader.item
+                    property: "activeSubTab"
+                    value: win.activeSubTab
+                    when: !!(pageLoader.item && win.activePage && win.activePage.subPages && win.activePage.subPages.length > 0)
+                }
+
+                Connections {
+                    target: pageLoader.item
+                    ignoreUnknownSignals: true
+                    function onSelectSubTab(id) {
+                        win.activeSubTab = String(id || "");
+                    }
+                    function onNavigateRequested(pageId, subId) {
+                        win.navigateTo(pageId, subId);
+                    }
+                }
             }
-        }
-    }
-
-    Component {
-        id: apiPageComp
-        ApiProvidersPage {
-            onNavigateRequested: (pageId, subId) => win.navigateTo(pageId, subId)
-        }
-    }
-
-    Component {
-        id: voicePageComp
-        VoiceVisionPage {
-            onNavigateRequested: (pageId, subId) => win.navigateTo(pageId, subId)
-        }
-    }
-
-    Component {
-        id: agentsPageComp
-        AgentsSessionsPage {
-            activeSubTab: win.activeSubTab
-            onSelectSubTab: id => win.activeSubTab = id
-            onNavigateRequested: (pageId, subId) => win.navigateTo(pageId, subId)
-        }
-    }
-
-    Component {
-        id: memoryPageComp
-        MemoryPrivacyPage {
-            onNavigateRequested: (pageId, subId) => win.navigateTo(pageId, subId)
-        }
-    }
-
-    Component {
-        id: systemPageComp
-        SystemHardwarePage {
-            activeSubTab: win.activeSubTab
-            onSelectSubTab: id => win.activeSubTab = id
-            onNavigateRequested: (pageId, subId) => win.navigateTo(pageId, subId)
-        }
-    }
-
-    Component {
-        id: shortcutsPageComp
-        ShortcutsPage {
-            onNavigateRequested: (pageId, subId) => win.navigateTo(pageId, subId)
-        }
-    }
-
-    Component {
-        id: diagnosticsPageComp
-        DiagnosticsPage {
-            onNavigateRequested: (pageId, subId) => win.navigateTo(pageId, subId)
         }
     }
 }

@@ -4,46 +4,23 @@ import "../../config"
 import "../../services"
 
 // Diagnostics page (Phase C): live service RAM/status, PipeWire health, logs, restarts & report export.
-Flickable {
+SettingsPageShell {
     id: page
-
-    contentWidth: width
-    contentHeight: col.implicitHeight + 48
-    clip: true
-    boundsBehavior: Flickable.StopAtBounds
 
     signal navigateRequested(string pageId, string subId)
 
     property string logTab: "daemon"
-    property string toastText: ""
-    property bool toastError: false
 
     readonly property var dDaemon: (SettingsDiagService.diag && SettingsDiagService.diag.daemon) ? SettingsDiagService.diag.daemon : ({})
     readonly property var dQs: (SettingsDiagService.diag && SettingsDiagService.diag.quickshell) ? SettingsDiagService.diag.quickshell : ({})
     readonly property var dWake: (SettingsDiagService.diag && SettingsDiagService.diag.wakeword) ? SettingsDiagService.diag.wakeword : ({})
     readonly property var dPw: (SettingsDiagService.diag && SettingsDiagService.diag.pipewire) ? SettingsDiagService.diag.pipewire : ({})
 
-    function _list(v) {
-        return (v && typeof v.length === "number") ? v : [];
-    }
-
     readonly property string activeLogText: {
         const src = page.logTab === "qs"
-            ? page._list(SettingsDiagService.diag ? SettingsDiagService.diag.qsLogs : [])
-            : page._list(SettingsDiagService.diag ? SettingsDiagService.diag.daemonLogs : []);
+            ? page.asList(SettingsDiagService.diag ? SettingsDiagService.diag.qsLogs : [])
+            : page.asList(SettingsDiagService.diag ? SettingsDiagService.diag.daemonLogs : []);
         return src.length > 0 ? src.join("\n") : (SettingsDiagService.diagLoading ? "Loading logs…" : "No log lines available.");
-    }
-
-    Timer {
-        id: toastTimer
-        interval: 2800
-        onTriggered: page.toastText = ""
-    }
-
-    function showToast(msg, isErr) {
-        page.toastText = String(msg || "");
-        page.toastError = !!isErr;
-        if (page.toastText.length > 0) toastTimer.restart();
     }
 
     Connections {
@@ -55,47 +32,7 @@ Flickable {
 
     Component.onCompleted: SettingsDiagService.refreshDiagnostics()
 
-    ColumnLayout {
-        id: col
-        width: Math.max(320, page.width - 64)
-        x: 32
-        y: 24
-        spacing: 24
-
-        // Toast banner
-        Rectangle {
-            visible: page.toastText.length > 0
-            Layout.fillWidth: true
-            Layout.preferredHeight: 38
-            radius: 10
-            color: page.toastError ? Theme.surfaceErrorBg : Theme.alpha(Theme.textPrimary, 0.09)
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
-                spacing: 8
-
-                Text {
-                    text: page.toastError ? "󰅙" : "󰄬"
-                    color: page.toastError ? Theme.red : Theme.textPrimary
-                    font.family: Theme.fontIcon
-                    font.pixelSize: 14
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: page.toastText
-                    color: page.toastError ? Theme.red : Theme.textPrimary
-                    font.family: Theme.fontUI
-                    font.pixelSize: 12
-                    font.weight: Font.Medium
-                    elide: Text.ElideRight
-                }
-            }
-        }
-
-        // Group 1: Services & Runtime
+    // Group 1: Services & Runtime
         SettingsGroup {
             title: "Services & Runtime"
             subtitle: "Live memory, service health, and PipeWire audio engine status."
@@ -323,7 +260,4 @@ Flickable {
                 onClicked: page.navigateRequested("api", "")
             }
         }
-    }
-
-    SettingsScrollBar { flickable: page }
 }
