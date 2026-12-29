@@ -42,7 +42,7 @@ pub fn live_tool_system_hint() -> &'static str {
         "Monitor: notch_monitor supports summary, focus_metric, focus_peak (pin spike 1-3 or step prev/next/clear), set_range, filter, pause/resume, nvme_smart, list_processes, expand_process (on Monitor tab, 'expand/ขยาย <app>' = expand_process, NOT hypr_window fullscreen!), inspect_process, open_menu, and process_action (ask before end_task/end_tree confirm=true). ",
         "Agents & Chat: get_notch_state(page='agents') returns AGY lastReply & models; available Agent models include helium, neon, carbon, hydrogen, orchestrator (notch_utility(set_agent_model, model=...)); send_agy_prompt CAN dispatch coding/shell/file tasks to the Notch Agent (and desktop_files inspects files in ~); close_chat_tab(all=true) closes chat tabs into History; delete_chat needs confirm=true. ",
         "Clipboard UI filters: switching Clipboard tabs (pinned/images/text/all) uses notch_utility(action='clip_list', filter='pinned'|'images'|'text'|'all', open=true). ",
-        "GUI clicking/typing: YES, you CAN click, scroll, type, and send hotkeys inside web pages or any app. Always prefer fast keyboard shortcuts over pixel clicking when possible (e.g. zen_browser tab_control address_bar + type_text + Return, or find/back/forward/reload/switch_tab). On web pages prefer computer_use(action='scroll', dy=-8) over hotkey Page_Down. When you MUST click a visual UI element (e.g. YouTube Music playlists/buttons), call see_screen(grid=true) to read exact 0..1000 grid coordinates, aim for the center of page content elements (not the top browser URL bar), then call computer_use(action='click', x=..., y=...) — and take a fresh see_screen(grid=true) before retrying a different coordinate if a click misses. For switching/closing/reloading tabs in ANY browser (Zen, Chromium, Brave, Chrome, Firefox), ALWAYS use zen_browser(action='tab_control', ...) — NEVER click the tab bar. To close a specific tab N, call zen_browser(tab_control, command='close_tab', tab_index=N). To close an entire browser ('ปิด Chromium/Zen ทั้งหมด'), use close_window(app=..., all=true), NOT zen_browser(close_tab). Confirmations are VERBAL by voice (never a popup card): when computer_use returns requiresConfirmation=true, ask the user in 1 short sentence to approve or deny, and retry with confirm=true ONLY if they verbally approve. ",
+        "GUI clicking/typing: YES, you CAN click, scroll, type, and send hotkeys inside web pages or any app. 3-tier click workflow: (1) ALWAYS prefer fast keyboard shortcuts first (zen_browser tab_control address_bar + type_text + Return, or find/back/forward/reload/switch_tab; computer_use scroll dy=-8 over Page_Down). (2) When you MUST click a button/link, try see_screen(marks=true) first -> if marks are returned, call computer_use(action='click', element_id=N) for exact pixel center clicks. (3) For small/unmarked targets (or if marksCount=0), call see_screen(grid=true) -> see_screen(target='zoom', zoom_x=..., zoom_y=...) (~3.3x zoomed fine grid) -> computer_use(action='click', x=..., y=..., verify=true) (the verify image draws a red crosshair at the exact landing spot so you can self-correct). Aim for the center of page content elements (not the top browser URL bar). For switching/closing/reloading tabs in ANY browser (Zen, Chromium, Brave, Chrome, Firefox), ALWAYS use zen_browser(action='tab_control', ...) — NEVER click the tab bar. To close a specific tab N, call zen_browser(tab_control, command='close_tab', tab_index=N). To close an entire browser ('ปิด Chromium/Zen ทั้งหมด'), use close_window(app=..., all=true), NOT zen_browser(close_tab). Confirmations are VERBAL by voice (never a popup card): when computer_use returns requiresConfirmation=true, ask the user in 1 short sentence to approve or deny, and retry with confirm=true ONLY if they verbally approve. ",
         "Other routing: notch_system (volume/mute/brightness/toggles/panels); zen_browser (universal active browser: URLs/search/tabs/close_tab/address_bar/back/forward/find/new_window across Zen/Chromium/Brave/Chrome/Firefox; list_tabs/search_history/search_bookmarks are Zen-only); dev_apps (media play/pause/next/previous with optional count=1..10 for 'ข้าม N เพลง', seek/info, IDE/Kitty); ",
         "see_screen (default target='screen'; ONLY when asked to look at the screen); ",
         "notch_calendar (for upcoming events/holidays use list scope='month' month='YYYY-MM' which returns repeating classes, events, specials, AND Thai public holidays in 1 call; navigate(step='next_day', count=5) jumps multiple days in 1 call — never claim it only moves 1 day; 'โฟกัสวันที่ X' / navigating to any past or future date uses navigate(date='YYYY-MM-DD', view='today') — NEVER switch to the Pomodoro Focus tab and NEVER claim Calendar is locked to today; special dates belong to the person named in title, never NOVA's birthday); ",
@@ -362,12 +362,16 @@ pub fn live_function_declarations() -> Vec<Value> {
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
-                    "target": { "type": "STRING", "enum": ["screen", "active_window", "window", "all"] },
+                    "target": { "type": "STRING", "enum": ["screen", "active_window", "window", "all", "zoom"] },
                     "app": { "type": "STRING" },
                     "workspace": { "type": "INTEGER", "description": "1-10." },
                     "monitor": { "type": "STRING" },
                     "detail": { "type": "STRING", "enum": ["normal", "high"] },
-                    "grid": { "type": "BOOLEAN", "description": "Overlay 0..1000 coordinate grid for accurate clicking." }
+                    "grid": { "type": "BOOLEAN", "description": "Overlay 0..1000 coordinate grid (with 50-unit hairlines) for accurate clicking." },
+                    "zoom_x": { "type": "INTEGER", "description": "0..1000 center X on last screenshot for target='zoom'." },
+                    "zoom_y": { "type": "INTEGER", "description": "0..1000 center Y on last screenshot for target='zoom'." },
+                    "zoom_size": { "type": "INTEGER", "description": "120..600 crop span in 0..1000 units (default 300 = ~3.3x zoom)." },
+                    "marks": { "type": "BOOLEAN", "description": "Overlay numbered Set-of-Mark tags (#1, #2...) from AT-SPI clickable elements." }
                 }
             }
         }),
@@ -463,6 +467,7 @@ pub fn live_function_declarations() -> Vec<Value> {
                     },
                     "x": { "type": "INTEGER" },
                     "y": { "type": "INTEGER" },
+                    "element_id": { "type": "INTEGER", "description": "1-based Set-of-Mark element ID from see_screen(marks=true)." },
                     "coord_space": { "type": "STRING", "enum": ["normalized", "pixels"], "description": "Default normalized (0..1000 on last screenshot)." },
                     "dx": { "type": "INTEGER", "description": "-30..30." },
                     "dy": { "type": "INTEGER", "description": "-30..30." },

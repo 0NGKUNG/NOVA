@@ -41,9 +41,10 @@ pub use schema::{
 };
 #[allow(unused_imports)]
 pub use screen::{
-    build_grim_args, build_grim_geometry, last_capture_region, monitor_logical_region,
-    overlay_coordinate_grid_jpeg, parse_jpeg_dimensions, record_capture_region,
-    validate_capture_freshness, CaptureContext, CaptureRegion, GrimTarget,
+    build_grim_args, build_grim_geometry, compute_zoom_region, find_last_mark, last_capture_region,
+    monitor_logical_region, overlay_annotated_jpeg, overlay_coordinate_grid_jpeg,
+    parse_jpeg_dimensions, record_capture_context, record_capture_region,
+    validate_capture_freshness, CaptureContext, CaptureRegion, GrimTarget, ScreenMark,
 };
 #[allow(unused_imports)]
 pub use system::{build_open_target_url, resolve_project_dir_in_home, resolve_safe_app_binary};

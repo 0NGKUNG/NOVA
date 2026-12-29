@@ -1,8 +1,8 @@
 use super::hypr::{find_target_window, is_safe_hypr_address, run_hypr_dispatch, run_hypr_json};
 use super::schema::{LiveFunctionCall, LiveToolOutcome};
 use super::screen::{
-    capture_verification_image, last_capture_context, last_capture_region, monitor_logical_region,
-    validate_capture_freshness, CaptureContext, CaptureRegion,
+    capture_verification_image, find_last_mark, last_capture_context, last_capture_region,
+    monitor_logical_region, validate_capture_freshness, CaptureContext, CaptureRegion, ScreenMark,
 };
 use crate::fs_utils::nova_data_dir;
 use crate::state::AppCore;
@@ -783,8 +783,14 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
 
     // Capture context used both for stale-region guard and post-action verification.
     let capture_ctx = last_capture_context();
+    let element_id_arg = call
+        .args
+        .get("element_id")
+        .and_then(Value::as_u64)
+        .map(|v| v as u32);
+    let mut resolved_mark: Option<ScreenMark> = None;
 
-    // Resolve optional pointer coordinates against the last see_screen capture region.
+    // Resolve optional pointer coordinates against the last see_screen capture region (or Set-of-Mark ID).
     let raw_xy = match (
         call.args.get("x").and_then(Value::as_i64),
         call.args.get("y").and_then(Value::as_i64),
@@ -792,11 +798,42 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
         (Some(rx), Some(ry)) => Some((rx, ry)),
         _ => None,
     };
-    let resolved_xy: Option<(i64, i64, &'static str)> = if let Some((rx, ry)) = raw_xy {
-        if matches!(
-            action.as_str(),
-            "move_cursor" | "click" | "double_click" | "right_click" | "middle_click" | "scroll"
-        ) {
+    let resolved_xy: Option<(i64, i64, &'static str)> = if matches!(
+        action.as_str(),
+        "move_cursor" | "click" | "double_click" | "right_click" | "middle_click" | "scroll"
+    ) {
+        if let (Some(eid), None) = (element_id_arg, raw_xy) {
+            let Some(mark) = find_last_mark(eid) else {
+                let msg = format!(
+                    "Element #{eid} not found in last capture. Call see_screen(marks=true) first."
+                );
+                return err_outcome(msg.clone(), msg);
+            };
+            if let Some(ref ctx) = capture_ctx {
+                let cur_reg = current_region_for_context(ctx);
+                let cur_addr = run_hypr_json(&["activewindow", "-j"])
+                    .ok()
+                    .and_then(|w| w.get("address").and_then(Value::as_str).map(str::to_string));
+                if let Err(stale_msg) =
+                    validate_capture_freshness(ctx, cur_addr.as_deref(), cur_reg)
+                {
+                    append_audit_entry(&action, &target_class, false, false, "stale-capture");
+                    return LiveToolOutcome {
+                        response: json!({
+                            "ok": false,
+                            "staleCapture": true,
+                            "error": stale_msg,
+                        }),
+                        post_action: None,
+                        summary: "Stale capture — re-run see_screen".to_string(),
+                        inline_image: None,
+                    };
+                }
+            }
+            let (cx, cy) = mark.center();
+            resolved_mark = Some(mark);
+            Some((cx, cy, "element"))
+        } else if let Some((rx, ry)) = raw_xy {
             let last_reg = capture_ctx
                 .as_ref()
                 .map(|c| c.region)
@@ -855,7 +892,20 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
             format!("move_cursor ({lx}, {ly} {space})")
         }
         "click" | "double_click" | "right_click" | "middle_click" => {
-            if let Some((lx, ly, space)) = resolved_xy {
+            if let Some(ref m) = resolved_mark {
+                let (lx, ly, _) = resolved_xy.unwrap_or((0, 0, "element"));
+                if let Err(e) = build_cursor_move_lua(lx, ly) {
+                    return err_outcome(e.clone(), e);
+                }
+                if m.name.is_empty() {
+                    format!("{action} element #{} ({}) in {target_class}", m.id, m.role)
+                } else {
+                    format!(
+                        "{action} element #{} \"{}\" in {target_class}",
+                        m.id, m.name
+                    )
+                }
+            } else if let Some((lx, ly, space)) = resolved_xy {
                 if let Err(e) = build_cursor_move_lua(lx, ly) {
                     return err_outcome(e.clone(), e);
                 }
@@ -1073,11 +1123,27 @@ pub(super) fn exec_computer_use(core: &AppCore, call: &LiveFunctionCall) -> Live
                 approval_cmd_label
             };
             let mut inline_image = None;
+            if let Some(ref m) = resolved_mark {
+                if let Some(obj) = resp.as_object_mut() {
+                    obj.insert("elementId".to_string(), json!(m.id));
+                    obj.insert("elementName".to_string(), json!(m.name));
+                    obj.insert("elementRole".to_string(), json!(m.role));
+                }
+            }
             if verify {
                 if settle_ms > 0 {
                     std::thread::sleep(Duration::from_millis(settle_ms));
                 }
-                match capture_verification_image(capture_ctx.as_ref(), verify_grid) {
+                let clicked_marker = if matches!(
+                    action.as_str(),
+                    "move_cursor" | "click" | "double_click" | "right_click" | "middle_click"
+                ) {
+                    resolved_xy.map(|(lx, ly, _)| (lx, ly))
+                } else {
+                    None
+                };
+                match capture_verification_image(capture_ctx.as_ref(), verify_grid, clicked_marker)
+                {
                     Ok((img, _reg, grid_applied)) => {
                         if let Some(obj) = resp.as_object_mut() {
                             obj.insert("verified".to_string(), json!(true));

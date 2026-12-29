@@ -1221,6 +1221,7 @@ fn closed_loop_computer_use_settle_clamp_and_stale_capture_guard() {
         target_kind: "active_window".to_string(),
         monitor_name: None,
         window_address: Some("0xabc123".to_string()),
+        marks: Vec::new(),
     };
 
     // Same window & region -> fresh
@@ -1254,7 +1255,83 @@ fn closed_loop_computer_use_settle_clamp_and_stale_capture_guard() {
         target_kind: "screen".to_string(),
         monitor_name: Some("eDP-1".to_string()),
         window_address: None,
+        marks: Vec::new(),
     };
     assert!(validate_capture_freshness(&scr_ctx, Some("0xother"), Some(scr_region)).is_ok());
     assert!(validate_capture_freshness(&scr_ctx, Some("0xother"), Some(moved_region)).is_err());
+}
+
+#[test]
+fn precision_click_zoom_region_marks_and_schema() {
+    use live_tools::{
+        compute_zoom_region, find_last_mark, live_function_declarations, record_capture_context,
+        CaptureContext, ScreenMark,
+    };
+
+    let screen = CaptureRegion {
+        origin_x: 0,
+        origin_y: 0,
+        width: 1440,
+        height: 900,
+    };
+
+    // Centered zoom (default size 300 -> 432x270)
+    let z_mid = compute_zoom_region(screen, 500, 500, 300).unwrap();
+    assert_eq!(z_mid.width, 432);
+    assert_eq!(z_mid.height, 270);
+    assert_eq!(z_mid.origin_x, 504);
+    assert_eq!(z_mid.origin_y, 315);
+
+    // Corner clamping at (0,0) and (1000,1000)
+    let z_tl = compute_zoom_region(screen, 0, 0, 300).unwrap();
+    assert_eq!(z_tl.origin_x, 0);
+    assert_eq!(z_tl.origin_y, 0);
+    let z_br = compute_zoom_region(screen, 1000, 1000, 300).unwrap();
+    assert_eq!(z_br.origin_x + z_br.width, 1440);
+    assert_eq!(z_br.origin_y + z_br.height, 900);
+
+    // Size clamping (120..600)
+    let z_small = compute_zoom_region(screen, 500, 500, 10).unwrap();
+    assert_eq!(z_small.width, (1440.0_f64 * 0.12).round() as i64);
+    let z_large = compute_zoom_region(screen, 500, 500, 999).unwrap();
+    assert_eq!(z_large.width, (1440.0_f64 * 0.60).round() as i64);
+
+    // Out-of-range coordinates rejected
+    assert!(compute_zoom_region(screen, -5, 500, 300).is_err());
+    assert!(compute_zoom_region(screen, 500, 1001, 300).is_err());
+
+    // ScreenMark center & find_last_mark round-trip
+    let mark = ScreenMark {
+        id: 7,
+        role: "push button".to_string(),
+        name: "Play".to_string(),
+        x: 100,
+        y: 200,
+        w: 40,
+        h: 20,
+    };
+    assert_eq!(mark.center(), (120, 210));
+    record_capture_context(CaptureContext {
+        region: screen,
+        target_kind: "screen".to_string(),
+        monitor_name: Some("eDP-1".to_string()),
+        window_address: None,
+        marks: vec![mark.clone()],
+    });
+    assert_eq!(find_last_mark(7), Some(mark));
+    assert_eq!(find_last_mark(99), None);
+
+    // Schema declarations expose zoom & Set-of-Mark fields
+    let decls = live_function_declarations();
+    let see = decls.iter().find(|d| d["name"] == "see_screen").unwrap();
+    let targets = see["parameters"]["properties"]["target"]["enum"]
+        .as_array()
+        .unwrap();
+    assert!(targets.iter().any(|v| v == "zoom"));
+    assert!(see["parameters"]["properties"].get("zoom_x").is_some());
+    assert!(see["parameters"]["properties"].get("zoom_y").is_some());
+    assert!(see["parameters"]["properties"].get("marks").is_some());
+
+    let cu = decls.iter().find(|d| d["name"] == "computer_use").unwrap();
+    assert!(cu["parameters"]["properties"].get("element_id").is_some());
 }

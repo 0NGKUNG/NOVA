@@ -3,8 +3,10 @@ use super::schema::{LiveFunctionCall, LiveToolOutcome, ToolInlineImage};
 use base64::Engine;
 use serde_json::{json, Value};
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 const MAX_INLINE_IMAGE_BYTES: usize = 1_500_000;
 
@@ -17,11 +19,29 @@ pub struct CaptureRegion {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenMark {
+    pub id: u32,
+    pub role: String,
+    pub name: String,
+    pub x: i64,
+    pub y: i64,
+    pub w: i64,
+    pub h: i64,
+}
+
+impl ScreenMark {
+    pub fn center(&self) -> (i64, i64) {
+        (self.x + self.w / 2, self.y + self.h / 2)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptureContext {
     pub region: CaptureRegion,
     pub target_kind: String,
     pub monitor_name: Option<String>,
     pub window_address: Option<String>,
+    pub marks: Vec<ScreenMark>,
 }
 
 fn last_capture_store() -> &'static Mutex<Option<CaptureContext>> {
@@ -41,6 +61,7 @@ pub fn record_capture_region(region: CaptureRegion) {
         target_kind: "screen".to_string(),
         monitor_name: None,
         window_address: None,
+        marks: Vec::new(),
     });
 }
 
@@ -50,6 +71,41 @@ pub fn last_capture_context() -> Option<CaptureContext> {
 
 pub fn last_capture_region() -> Option<CaptureRegion> {
     last_capture_context().map(|c| c.region)
+}
+
+pub fn find_last_mark(id: u32) -> Option<ScreenMark> {
+    last_capture_context().and_then(|c| c.marks.into_iter().find(|m| m.id == id))
+}
+
+pub fn compute_zoom_region(
+    parent: CaptureRegion,
+    zoom_x: i64,
+    zoom_y: i64,
+    zoom_size: i64,
+) -> Result<CaptureRegion, String> {
+    if parent.width <= 0 || parent.height <= 0 {
+        return Err("Parent capture region has invalid dimensions.".to_string());
+    }
+    if !(0..=1000).contains(&zoom_x) || !(0..=1000).contains(&zoom_y) {
+        return Err("zoom_x and zoom_y must be in 0..1000.".to_string());
+    }
+    let size = zoom_size.clamp(120, 600);
+    let min_w = 60.min(parent.width);
+    let min_h = 60.min(parent.height);
+    let zw =
+        ((parent.width as f64 * size as f64 / 1000.0).round() as i64).clamp(min_w, parent.width);
+    let zh =
+        ((parent.height as f64 * size as f64 / 1000.0).round() as i64).clamp(min_h, parent.height);
+    let cx = parent.origin_x + ((zoom_x as f64 / 1000.0) * parent.width as f64).round() as i64;
+    let cy = parent.origin_y + ((zoom_y as f64 / 1000.0) * parent.height as f64).round() as i64;
+    let ox = (cx - zw / 2).clamp(parent.origin_x, parent.origin_x + parent.width - zw);
+    let oy = (cy - zh / 2).clamp(parent.origin_y, parent.origin_y + parent.height - zh);
+    Ok(CaptureRegion {
+        origin_x: ox,
+        origin_y: oy,
+        width: zw,
+        height: zh,
+    })
 }
 
 pub fn validate_capture_freshness(
@@ -89,6 +145,7 @@ pub fn validate_capture_freshness(
 pub fn capture_verification_image(
     ctx: Option<&CaptureContext>,
     grid: bool,
+    marker_logical: Option<(i64, i64)>,
 ) -> Result<(ToolInlineImage, Option<CaptureRegion>, bool), String> {
     let (target, label, updated_region) = if let Some(c) = ctx {
         match c.target_kind.as_str() {
@@ -173,18 +230,28 @@ pub fn capture_verification_image(
             jpeg = smaller;
         }
     }
+    let crosshair_norm = match (marker_logical, updated_region) {
+        (Some((lx, ly)), Some(reg)) if reg.width > 0 && reg.height > 0 => Some((
+            (lx - reg.origin_x) as f64 / reg.width as f64,
+            (ly - reg.origin_y) as f64 / reg.height as f64,
+        )),
+        _ => None,
+    };
     let mut grid_applied = false;
-    if grid {
-        if let Ok(gridded) = overlay_coordinate_grid_jpeg(&jpeg) {
-            if gridded.len() <= MAX_INLINE_IMAGE_BYTES {
-                jpeg = gridded;
-                grid_applied = true;
+    if grid || crosshair_norm.is_some() {
+        if let Ok(annotated) =
+            overlay_annotated_jpeg(&jpeg, grid, crosshair_norm, updated_region, &[])
+        {
+            if annotated.len() <= MAX_INLINE_IMAGE_BYTES {
+                jpeg = annotated;
+                grid_applied = grid;
             }
         }
     }
     if let (Some(c), Some(reg)) = (ctx, updated_region) {
         let mut next = c.clone();
         next.region = reg;
+        next.marks.clear();
         record_capture_context(next);
     } else if let Some(reg) = updated_region {
         record_capture_region(reg);
@@ -304,35 +371,107 @@ pub fn parse_jpeg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
-pub fn overlay_coordinate_grid_jpeg(jpeg: &[u8]) -> Result<Vec<u8>, String> {
-    let (w, h) = parse_jpeg_dimensions(jpeg)
-        .ok_or_else(|| "Could not parse JPEG dimensions for grid overlay.".to_string())?;
-    let mut draw_cmds = String::with_capacity(2048);
-    // Subtle 100..900 lines (center 500 slightly stronger)
-    for step in (100..=900).step_by(100) {
-        let px = ((step as f64 / 1000.0) * w as f64).round() as u32;
-        let py = ((step as f64 / 1000.0) * h as f64).round() as u32;
-        let color = if step == 500 {
-            "rgba(137,180,250,0.52)"
-        } else {
-            "rgba(137,180,250,0.32)"
-        };
-        draw_cmds.push_str(&format!(
-            "stroke {color} stroke-width 1 line {px},0 {px},{h} line 0,{py} {w},{py} "
-        ));
+pub fn overlay_annotated_jpeg(
+    jpeg: &[u8],
+    draw_grid: bool,
+    crosshair_norm: Option<(f64, f64)>,
+    region: Option<CaptureRegion>,
+    marks: &[ScreenMark],
+) -> Result<Vec<u8>, String> {
+    if !draw_grid && crosshair_norm.is_none() && marks.is_empty() {
+        return Ok(jpeg.to_vec());
     }
-    // Readable edge labels along top & left with dark stroke halo
-    draw_cmds.push_str("font-size 12 font-weight 700 ");
-    for step in (100..=900).step_by(100) {
-        let px = ((step as f64 / 1000.0) * w as f64).round() as i64;
-        let py = ((step as f64 / 1000.0) * h as f64).round() as i64;
-        let lx = (px + 3).min(w as i64 - 28).max(2);
-        let ly = (py - 3).max(14).min(h as i64 - 4);
+    let (w, h) = parse_jpeg_dimensions(jpeg)
+        .ok_or_else(|| "Could not parse JPEG dimensions for annotation overlay.".to_string())?;
+    let mut draw_cmds = String::with_capacity(4096);
+
+    if draw_grid {
+        // Subtle 50-unit minor hairlines for fine grounding
+        for step in (50..=950).step_by(100) {
+            let px = ((step as f64 / 1000.0) * w as f64).round() as u32;
+            let py = ((step as f64 / 1000.0) * h as f64).round() as u32;
+            draw_cmds.push_str(&format!(
+                "stroke rgba(137,180,250,0.14) stroke-width 1 line {px},0 {px},{h} line 0,{py} {w},{py} "
+            ));
+        }
+        // Major 100..900 lines (center 500 slightly stronger)
+        for step in (100..=900).step_by(100) {
+            let px = ((step as f64 / 1000.0) * w as f64).round() as u32;
+            let py = ((step as f64 / 1000.0) * h as f64).round() as u32;
+            let color = if step == 500 {
+                "rgba(137,180,250,0.52)"
+            } else {
+                "rgba(137,180,250,0.32)"
+            };
+            draw_cmds.push_str(&format!(
+                "stroke {color} stroke-width 1 line {px},0 {px},{h} line 0,{py} {w},{py} "
+            ));
+        }
+        // Readable edge labels along top & left with dark stroke halo
+        draw_cmds.push_str("font-size 12 font-weight 700 ");
+        for step in (100..=900).step_by(100) {
+            let px = ((step as f64 / 1000.0) * w as f64).round() as i64;
+            let py = ((step as f64 / 1000.0) * h as f64).round() as i64;
+            let lx = (px + 3).min(w as i64 - 28).max(2);
+            let ly = (py - 3).max(14).min(h as i64 - 4);
+            draw_cmds.push_str(&format!(
+                "fill rgba(205,214,244,0.95) stroke rgba(17,17,27,0.90) stroke-width 3 text {lx},14 '{step}' stroke none text {lx},14 '{step}' "
+            ));
+            draw_cmds.push_str(&format!(
+                "fill rgba(205,214,244,0.95) stroke rgba(17,17,27,0.90) stroke-width 3 text 4,{ly} '{step}' stroke none text 4,{ly} '{step}' "
+            ));
+        }
+    }
+
+    if !marks.is_empty() {
+        if let Some(reg) = region {
+            if reg.width > 0 && reg.height > 0 {
+                let sx = w as f64 / reg.width as f64;
+                let sy = h as f64 / reg.height as f64;
+                draw_cmds.push_str("font-size 11 font-weight 700 ");
+                for m in marks {
+                    let x1 = (((m.x - reg.origin_x) as f64) * sx).round() as i64;
+                    let y1 = (((m.y - reg.origin_y) as f64) * sy).round() as i64;
+                    let x2 = (((m.x + m.w - reg.origin_x) as f64) * sx).round() as i64;
+                    let y2 = (((m.y + m.h - reg.origin_y) as f64) * sy).round() as i64;
+                    let x1c = x1.clamp(0, w as i64 - 1);
+                    let y1c = y1.clamp(0, h as i64 - 1);
+                    let x2c = x2.clamp(x1c + 1, w as i64 - 1);
+                    let y2c = y2.clamp(y1c + 1, h as i64 - 1);
+                    let id_num = m.id;
+                    let id_str = id_num.to_string();
+                    let pill_w = 8 + (id_str.len() as i64) * 7;
+                    let px2 = (x1c + pill_w).min(w as i64 - 1);
+                    let py2 = (y1c + 15).min(h as i64 - 1);
+                    let tx = x1c + 3;
+                    let ty = (y1c + 11).min(h as i64 - 2);
+                    draw_cmds.push_str(&format!(
+                        "fill none stroke rgba(250,179,135,0.85) stroke-width 1.5 rectangle {x1c},{y1c} {x2c},{y2c} \
+                         fill rgba(17,17,27,0.88) stroke rgba(250,179,135,0.95) stroke-width 1 roundrectangle {x1c},{y1c} {px2},{py2} 3,3 \
+                         fill rgba(250,179,135,1.0) stroke none text {tx},{ty} '{id_num}' "
+                    ));
+                }
+            }
+        }
+    }
+
+    if let Some((nx, ny)) = crosshair_norm {
+        let cnx = nx.clamp(0.0, 1.0);
+        let cny = ny.clamp(0.0, 1.0);
+        let cx = (cnx * (w as f64)).round() as i64;
+        let cy = (cny * (h as f64)).round() as i64;
+        let cx_c = cx.clamp(0, w as i64 - 1);
+        let cy_c = cy.clamp(0, h as i64 - 1);
+        let rx = (cx_c + 10).min(w as i64 - 1);
+        let tx1 = (cx_c - 18).max(0);
+        let tx2 = (cx_c + 18).min(w as i64 - 1);
+        let ty1 = (cy_c - 18).max(0);
+        let ty2 = (cy_c + 18).min(h as i64 - 1);
         draw_cmds.push_str(&format!(
-            "fill rgba(205,214,244,0.95) stroke rgba(17,17,27,0.90) stroke-width 3 text {lx},14 '{step}' stroke none text {lx},14 '{step}' "
-        ));
-        draw_cmds.push_str(&format!(
-            "fill rgba(205,214,244,0.95) stroke rgba(17,17,27,0.90) stroke-width 3 text 4,{ly} '{step}' stroke none text 4,{ly} '{step}' "
+            "fill none stroke rgba(255,255,255,0.95) stroke-width 4 circle {cx_c},{cy_c} {rx},{cy_c} \
+             line {tx1},{cy_c} {tx2},{cy_c} line {cx_c},{ty1} {cx_c},{ty2} \
+             stroke rgba(243,139,168,0.98) stroke-width 2 circle {cx_c},{cy_c} {rx},{cy_c} \
+             line {tx1},{cy_c} {tx2},{cy_c} line {cx_c},{ty1} {cx_c},{ty2} "
         ));
     }
 
@@ -342,7 +481,7 @@ pub fn overlay_coordinate_grid_jpeg(jpeg: &[u8]) -> Result<Vec<u8>, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Failed launching magick for grid overlay: {e}"))?;
+        .map_err(|e| format!("Failed launching magick for annotation overlay: {e}"))?;
 
     if let Some(mut stdin) = child.stdin.take() {
         stdin
@@ -355,12 +494,137 @@ pub fn overlay_coordinate_grid_jpeg(jpeg: &[u8]) -> Result<Vec<u8>, String> {
     if !out.status.success() || out.stdout.is_empty() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(if stderr.is_empty() {
-            "magick failed to render coordinate grid.".to_string()
+            "magick failed to render annotation overlay.".to_string()
         } else {
-            format!("magick grid overlay failed: {stderr}")
+            format!("magick annotation overlay failed: {stderr}")
         });
     }
     Ok(out.stdout)
+}
+
+#[allow(dead_code)]
+pub fn overlay_coordinate_grid_jpeg(jpeg: &[u8]) -> Result<Vec<u8>, String> {
+    overlay_annotated_jpeg(jpeg, true, None, None, &[])
+}
+
+fn find_a11y_marks_script() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("NOVA_SHELL_DIR").filter(|v| !v.is_empty()) {
+        let p = PathBuf::from(dir)
+            .join("scripts")
+            .join("nova-a11y-marks.py");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        let p = PathBuf::from(&home).join(".config/quickshell/nova/scripts/nova-a11y-marks.py");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for anc in exe.ancestors().take(5) {
+            let p = anc.join("shell/scripts/nova-a11y-marks.py");
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn collect_atspi_marks(app_class: &str, region: CaptureRegion) -> Vec<ScreenMark> {
+    let Some(script) = find_a11y_marks_script() else {
+        return Vec::new();
+    };
+    let mut cmd = Command::new("python3");
+    super::apply_session_env(&mut cmd);
+    cmd.arg(&script)
+        .args([
+            "--app-class",
+            app_class,
+            "--win-x",
+            &region.origin_x.to_string(),
+            "--win-y",
+            &region.origin_y.to_string(),
+            "--win-w",
+            &region.width.to_string(),
+            "--win-h",
+            &region.height.to_string(),
+            "--max",
+            "60",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+
+    let Ok(mut child) = cmd.spawn() else {
+        return Vec::new();
+    };
+    let deadline = Instant::now() + Duration::from_millis(2500);
+    let mut exited = false;
+    while Instant::now() < deadline {
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                exited = true;
+                break;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Err(_) => break,
+        }
+    }
+    if !exited {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Vec::new();
+    }
+    let Ok(out) = child.wait_with_output() else {
+        return Vec::new();
+    };
+    let Ok(arr) = serde_json::from_slice::<Vec<Value>>(&out.stdout) else {
+        return Vec::new();
+    };
+    let mut marks = Vec::new();
+    for item in arr {
+        let (Some(id), Some(x), Some(y), Some(w), Some(h)) = (
+            item.get("id").and_then(Value::as_u64),
+            item.get("x").and_then(Value::as_i64),
+            item.get("y").and_then(Value::as_i64),
+            item.get("w").and_then(Value::as_i64),
+            item.get("h").and_then(Value::as_i64),
+        ) else {
+            continue;
+        };
+        if w <= 0 || h <= 0 {
+            continue;
+        }
+        let m = ScreenMark {
+            id: id as u32,
+            role: item
+                .get("role")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            name: item
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            x,
+            y,
+            w,
+            h,
+        };
+        let (cx, cy) = m.center();
+        if cx >= region.origin_x
+            && cx < region.origin_x + region.width
+            && cy >= region.origin_y
+            && cy < region.origin_y + region.height
+        {
+            marks.push(m);
+        }
+    }
+    marks
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -603,15 +867,22 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
         .unwrap_or("normal")
         .trim()
         .to_ascii_lowercase();
-    let grid = call
+    let marks_requested = call
+        .args
+        .get("marks")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mut grid = call
         .args
         .get("grid")
         .and_then(Value::as_bool)
-        .unwrap_or(false);
+        .unwrap_or(target_kind == "zoom");
     let (scale, quality) = match detail.as_str() {
         "high" => ("1.0", "85"),
         "normal" | "" => {
-            if grid {
+            if target_kind == "zoom" {
+                ("2.0", "85")
+            } else if grid || marks_requested {
                 ("1.0", "82")
             } else {
                 ("0.75", "78")
@@ -814,6 +1085,81 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
                     meta,
                 )
             }
+            "zoom" => {
+                let (Some(zx), Some(zy)) = (
+                    call.args.get("zoom_x").and_then(Value::as_i64),
+                    call.args.get("zoom_y").and_then(Value::as_i64),
+                ) else {
+                    return LiveToolOutcome {
+                        response: json!({ "ok": false, "error": "Provide integer zoom_x and zoom_y (0..1000) when target='zoom'." }),
+                        post_action: None,
+                        summary: "Missing zoom coordinates".to_string(),
+                        inline_image: None,
+                    };
+                };
+                let zsize = call
+                    .args
+                    .get("zoom_size")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(300);
+                let prev_ctx = last_capture_context();
+                let parent_opt = prev_ctx.as_ref().map(|c| c.region).or_else(|| {
+                    monitors
+                        .iter()
+                        .find(|m| m.get("focused").and_then(Value::as_bool).unwrap_or(false))
+                        .or_else(|| monitors.first())
+                        .and_then(monitor_logical_region)
+                });
+                let Some(parent) = parent_opt else {
+                    return LiveToolOutcome {
+                        response: json!({ "ok": false, "error": "No parent capture region or monitor available for zoom." }),
+                        post_action: None,
+                        summary: "No region for zoom".to_string(),
+                        inline_image: None,
+                    };
+                };
+                let zoom_reg = match compute_zoom_region(parent, zx, zy, zsize) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        return LiveToolOutcome {
+                            response: json!({ "ok": false, "error": e }),
+                            post_action: None,
+                            summary: "Invalid zoom region".to_string(),
+                            inline_image: None,
+                        };
+                    }
+                };
+                let geom = match build_grim_geometry(
+                    zoom_reg.origin_x,
+                    zoom_reg.origin_y,
+                    zoom_reg.width,
+                    zoom_reg.height,
+                ) {
+                    Ok(g) => g,
+                    Err(e) => {
+                        return LiveToolOutcome {
+                            response: json!({ "ok": false, "error": e }),
+                            post_action: None,
+                            summary: e,
+                            inline_image: None,
+                        };
+                    }
+                };
+                let meta = active_win
+                    .as_ref()
+                    .filter(|w| w.get("address").and_then(Value::as_str).is_some())
+                    .map(compact_window_meta)
+                    .unwrap_or(Value::Null);
+                let mon_name = prev_ctx.as_ref().and_then(|c| c.monitor_name.clone());
+                (
+                    GrimTarget::Geometry(geom.clone()),
+                    mon_name,
+                    Some(geom),
+                    Some(zoom_reg),
+                    format!("zoom ({zx},{zy})"),
+                    meta,
+                )
+            }
             "all" => {
                 let meta = active_win
                     .as_ref()
@@ -854,26 +1200,56 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
 
     let mut downscaled = false;
     if jpeg.len() > MAX_INLINE_IMAGE_BYTES {
-        if let Ok(smaller) = run_grim_jpeg(&grim_target, "0.75", "68") {
+        let (fb_scale, fb_quality) = if target_kind == "zoom" {
+            ("1.0", "72")
+        } else {
+            ("0.75", "68")
+        };
+        if let Ok(smaller) = run_grim_jpeg(&grim_target, fb_scale, fb_quality) {
             jpeg = smaller;
             downscaled = true;
         }
     }
 
+    let mut marks_vec: Vec<ScreenMark> = Vec::new();
+    let mut marks_applied = false;
+    let mut marks_note: Option<String> = None;
+    if marks_requested {
+        if let Some(reg) = capture_region {
+            let app_cls = active_meta
+                .get("class")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            marks_vec = collect_atspi_marks(app_cls, reg);
+            if marks_vec.is_empty() {
+                grid = true;
+                marks_note = Some(
+                    "No AT-SPI elements exposed by active window (toolkit-accessibility may be disabled); coordinate grid attached instead — use zoom/grid.".to_string(),
+                );
+            } else {
+                marks_applied = true;
+            }
+        }
+    }
+
     let mut grid_applied = false;
-    if grid {
-        match overlay_coordinate_grid_jpeg(&jpeg) {
-            Ok(gridded) if gridded.len() <= MAX_INLINE_IMAGE_BYTES => {
-                jpeg = gridded;
-                grid_applied = true;
+    if grid || marks_applied {
+        match overlay_annotated_jpeg(&jpeg, grid, None, capture_region, &marks_vec) {
+            Ok(annotated) if annotated.len() <= MAX_INLINE_IMAGE_BYTES => {
+                jpeg = annotated;
+                grid_applied = grid;
             }
             Ok(_) => {
+                marks_applied = false;
+                marks_vec.clear();
                 eprintln!(
-                    "[nova-live] see_screen grid image exceeded inline limit; using plain capture"
+                    "[nova-live] see_screen annotated image exceeded inline limit; using plain capture"
                 );
             }
             Err(e) => {
-                eprintln!("[nova-live] see_screen grid overlay skipped: {e}");
+                marks_applied = false;
+                marks_vec.clear();
+                eprintln!("[nova-live] see_screen overlay skipped: {e}");
             }
         }
     }
@@ -885,6 +1261,7 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
                 .and_then(|w| w.get("address"))
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            "zoom" => last_capture_context().and_then(|c| c.window_address),
             "window" => run_hypr_json(&["clients", "-j"]).ok().and_then(|cv| {
                 cv.as_array().and_then(|arr| {
                     arr.iter()
@@ -901,8 +1278,15 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
             target_kind: target_kind.clone(),
             monitor_name: monitor_name.clone(),
             window_address: win_addr,
+            marks: marks_vec.clone(),
         });
     }
+
+    let elements_json: Vec<Value> = marks_vec
+        .iter()
+        .map(|m| json!({ "id": m.id, "role": m.role, "name": m.name }))
+        .collect();
+    let marks_count = elements_json.len();
 
     let (img_w, img_h) = parse_jpeg_dimensions(&jpeg).unwrap_or((0, 0));
     let region_json = capture_region.map(|r| {
@@ -918,27 +1302,50 @@ pub(super) fn exec_see_screen(call: &LiveFunctionCall) -> LiveToolOutcome {
     let base64_data = base64::engine::general_purpose::STANDARD.encode(&jpeg);
     let kb = bytes.div_ceil(1024);
     let summary = format!(
-        "Captured {label}{} ({kb} KB)",
+        "Captured {label}{}{} ({kb} KB)",
+        if marks_applied {
+            format!(" + {marks_count} marks")
+        } else {
+            String::new()
+        },
         if grid_applied { " + grid" } else { "" }
     );
 
+    let mut resp = json!({
+        "ok": true,
+        "target": target_kind,
+        "monitor": monitor_name,
+        "geometry": geom_str,
+        "captureRegion": region_json,
+        "imageWidth": img_w,
+        "imageHeight": img_h,
+        "gridOverlay": grid_applied,
+        "marksApplied": marks_applied,
+        "marksCount": marks_count,
+        "coordinateSystem": "normalized_1000",
+        "activeWindow": active_meta,
+        "bytes": bytes,
+        "downscaled": downscaled,
+        "mimeType": "image/jpeg",
+        "note": if marks_applied {
+            "Numbered Set-of-Mark tags attached. Prefer computer_use(action='click', element_id=N) for exact pixel clicks."
+        } else if target_kind == "zoom" {
+            "Zoomed capture attached. Pass normalized x,y in 0..1000 relative to THIS zoomed image directly to computer_use."
+        } else {
+            "Screen capture attached. Pass normalized x,y in 0..1000 (left-to-right, top-to-bottom) relative to THIS screenshot directly to computer_use."
+        }
+    });
+    if let Some(obj) = resp.as_object_mut() {
+        if marks_applied {
+            obj.insert("elements".to_string(), json!(elements_json));
+        }
+        if let Some(note) = marks_note {
+            obj.insert("marksNote".to_string(), json!(note));
+        }
+    }
+
     LiveToolOutcome {
-        response: json!({
-            "ok": true,
-            "target": target_kind,
-            "monitor": monitor_name,
-            "geometry": geom_str,
-            "captureRegion": region_json,
-            "imageWidth": img_w,
-            "imageHeight": img_h,
-            "gridOverlay": grid_applied,
-            "coordinateSystem": "normalized_1000",
-            "activeWindow": active_meta,
-            "bytes": bytes,
-            "downscaled": downscaled,
-            "mimeType": "image/jpeg",
-            "note": "Screen capture attached. Pass normalized x,y in 0..1000 (left-to-right, top-to-bottom) relative to THIS screenshot directly to computer_use."
-        }),
+        response: resp,
         post_action: None,
         summary,
         inline_image: Some(ToolInlineImage {
