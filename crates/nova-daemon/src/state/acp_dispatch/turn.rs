@@ -1,4 +1,5 @@
 use super::*;
+use crate::agents::AgentProviderExt;
 
 impl AppCore {
     /// Dispatches a prompt turn using real native ACP (`agy.exe acp --stdio`).

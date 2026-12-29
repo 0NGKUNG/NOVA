@@ -400,12 +400,7 @@ pub(super) fn exec_system_tool(
                     };
                 }
             };
-            let agy_bin = "/home/user/.local/bin/agy";
-            let agy_path = if std::path::Path::new(agy_bin).is_file() {
-                agy_bin
-            } else {
-                "agy"
-            };
+            let agy_path = nova_platform::env::resolve_user_bin("agy");
             let prompt = call
                 .args
                 .get("prompt")
@@ -414,7 +409,7 @@ pub(super) fn exec_system_tool(
                 .filter(|s| !s.is_empty());
             let mut cmd = Command::new("setsid");
             super::apply_session_env(&mut cmd);
-            cmd.arg("-f").arg("kitty").current_dir(&dir).arg(agy_path);
+            cmd.arg("-f").arg("kitty").current_dir(&dir).arg(&agy_path);
             if let Some(p) = prompt {
                 cmd.arg("-i").arg(p);
             }

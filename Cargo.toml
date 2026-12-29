@@ -1,6 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["crates/nova-hook", "crates/nova-daemon"]
+members = [
+    "crates/nova-core",
+    "crates/nova-platform",
+    "crates/nova-voice",
+    "crates/nova-daemon",
+    "crates/nova-hook",
+]
 
 [workspace.package]
 version = "0.8.2"

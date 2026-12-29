@@ -880,6 +880,9 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "futures-util",
+ "nova-core",
+ "nova-platform",
+ "nova-voice",
  "reqwest",
  "serde",
  "serde_json",
@@ -890,12 +893,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova-core"
+version = "0.8.2"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "nova-hook"
 version = "0.8.2"
 dependencies = [
  "serde",
  "serde_json",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "nova-platform"
+version = "0.8.2"
+dependencies = [
+ "nova-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nova-voice"
+version = "0.8.2"
+dependencies = [
+ "chrono",
+ "nova-core",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

@@ -24,6 +24,39 @@ Singleton {
         refreshHypridle();
         refreshDisplays();
         refreshMonitorsFileStatus();
+        if (DaemonClient.tokenReady) refreshCapabilities();
+    }
+
+    // ---- Host Capabilities (auto-probed from nova-daemon) ----
+    property bool hasBacklight: true
+    property bool hasAutoRotate: false
+    property string chargeLimitBackend: "none" // "sysfs" | "hp-charge-limit-rs" | "none"
+    property string chargeLimitPath: ""
+    property string detectedInternalMonitor: ""
+    property string hyprConfigMode: "lua"
+
+    Connections {
+        target: DaemonClient
+        function onConnectionReady() {
+            root.refreshCapabilities();
+        }
+    }
+
+    function refreshCapabilities() {
+        DaemonClient.apiRequest("GET", "/api/system/capabilities", null, res => {
+            if (!res || !res.capabilities) return;
+            const c = res.capabilities;
+            root.hasBacklight = c.hasBacklight !== false;
+            root.hasAutoRotate = !!c.hasAutoRotate;
+            root.chargeLimitBackend = String(c.chargeLimitBackend || "none");
+            root.chargeLimitPath = String(c.chargeLimitPath || "");
+            root.detectedInternalMonitor = String(c.internalMonitor || "");
+            root.hyprConfigMode = String(c.hyprConfigMode || "conf");
+            if (root.detectedInternalMonitor && !root.internalMonitorName) {
+                root.internalMonitorName = root.detectedInternalMonitor;
+            }
+            if (root.chargeLimitBackend !== "none") root.refreshChargeLimit();
+        }, null);
     }
 
     // ---- Battery (Native UPower) ----
@@ -227,7 +260,7 @@ Singleton {
         if (root.nightLightEnabled) setNightLight(true);
     }
 
-    // ---- 80% Battery Charge Limit (hp-charge-limit-rs) ----
+    // ---- 80% Battery Charge Limit (generic sysfs threshold or hp-charge-limit-rs) ----
     property bool chargeLimitEnabled: true
     property bool chargeLimitAvailable: false
 
@@ -238,6 +271,14 @@ Singleton {
         stdout: SplitParser {
             onRead: data => {
                 const line = String(data || "").trim();
+                if (root.chargeLimitBackend === "sysfs") {
+                    const n = Number(line);
+                    if (!isNaN(n) && n > 0) {
+                        root.chargeLimitAvailable = true;
+                        root.chargeLimitEnabled = n < 95;
+                    }
+                    return;
+                }
                 if (/^bypass:\s*enabled/i.test(line)) {
                     root.chargeLimitEnabled = false;
                 } else if (/^bypass:\s*disabled/i.test(line)) {
@@ -256,18 +297,39 @@ Singleton {
     }
 
     function refreshChargeLimit() {
-        if (!chargeLimitStatusProc.running) chargeLimitStatusProc.running = true;
+        if (root.chargeLimitBackend === "none") {
+            root.chargeLimitAvailable = false;
+            return;
+        }
+        if (chargeLimitStatusProc.running) return;
+        if (root.chargeLimitBackend === "sysfs" && root.chargeLimitPath.length > 0) {
+            chargeLimitStatusProc.command = ["cat", root.chargeLimitPath];
+        } else if (root.chargeLimitBackend === "hp-charge-limit-rs") {
+            chargeLimitStatusProc.command = ["hp-charge-limit-rs", "status"];
+        } else {
+            return;
+        }
+        chargeLimitStatusProc.running = true;
     }
 
     function setChargeLimit(enabled) {
-        if (chargeLimitSetProc.running) return;
+        if (chargeLimitSetProc.running || root.chargeLimitBackend === "none") return;
         const want = !!enabled;
-        const arg = want ? "off" : "on";
         root.chargeLimitEnabled = want;
-        chargeLimitSetProc.command = [
-            "sh", "-c",
-            "sudo -n /usr/bin/hp-charge-limit-rs bypass " + arg + " >/dev/null 2>&1 || pkexec /usr/bin/hp-charge-limit-rs bypass " + arg + " >/dev/null 2>&1"
-        ];
+        if (root.chargeLimitBackend === "sysfs" && root.chargeLimitPath.length > 0) {
+            const val = want ? "80" : "100";
+            chargeLimitSetProc.command = [
+                "sh", "-c",
+                "printf '%s\\n' \"$1\" | tee \"$2\" >/dev/null 2>&1 || printf '%s\\n' \"$1\" | pkexec tee \"$2\" >/dev/null 2>&1",
+                "_", val, root.chargeLimitPath
+            ];
+        } else {
+            const arg = want ? "off" : "on";
+            chargeLimitSetProc.command = [
+                "sh", "-c",
+                "sudo -n /usr/bin/hp-charge-limit-rs bypass " + arg + " >/dev/null 2>&1 || pkexec /usr/bin/hp-charge-limit-rs bypass " + arg + " >/dev/null 2>&1"
+            ];
+        }
         chargeLimitSetProc.running = true;
     }
 
@@ -364,7 +426,7 @@ Singleton {
 
     // ---- Display Cast Mode & Live Monitor Config (via HyprlandService.dispatchMonitorLua) ----
     property var displays: []
-    property string internalMonitorName: Config.defaultInternalMonitor
+    property string internalMonitorName: root.detectedInternalMonitor || Config.defaultInternalMonitor
     property string externalMonitorName: ""
     property bool hasExternalMonitor: false
     property string displayCastMode: "laptop"
@@ -460,7 +522,7 @@ Singleton {
                     else if (!externalMon) externalMon = m;
                 }
                 root.displays = list;
-                root.internalMonitorName = internalMon ? String(internalMon.name) : Config.defaultInternalMonitor;
+                root.internalMonitorName = internalMon ? String(internalMon.name) : (root.detectedInternalMonitor || Config.defaultInternalMonitor);
                 root.externalMonitorName = externalMon ? String(externalMon.name) : "";
                 root.hasExternalMonitor = externalMon !== null;
 
@@ -598,7 +660,7 @@ Singleton {
 
     function setDisplayCastMode(mode) {
         const m = String(mode || "laptop");
-        const intName = root.internalMonitorName || Config.defaultInternalMonitor;
+        const intName = root.internalMonitorName || root.detectedInternalMonitor || Config.defaultInternalMonitor;
         const extName = root.externalMonitorName;
         if (!/^[A-Za-z0-9._-]+$/.test(intName)) return;
         if (extName && !/^[A-Za-z0-9._-]+$/.test(extName)) return;

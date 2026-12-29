@@ -360,6 +360,7 @@ ColumnLayout {
         title: "Brightness & Color"
 
         SettingsSlider {
+            visible: PowerDisplayService.hasBacklight
             showDivider: false
             label: "Screen Brightness"
             hint: "Adjusts internal backlight via brightnessctl."
@@ -372,6 +373,7 @@ ColumnLayout {
         }
 
         SettingsRow {
+            showDivider: PowerDisplayService.hasBacklight
             title: "Night Light"
             subtitle: "Reduces blue light using on-demand hyprsunset."
 
@@ -394,6 +396,7 @@ ColumnLayout {
         }
 
         SettingsRow {
+            visible: PowerDisplayService.hasAutoRotate
             title: "Auto-Rotate Screen"
             subtitle: "Automatically rotates display using auto-rotate.service."
 

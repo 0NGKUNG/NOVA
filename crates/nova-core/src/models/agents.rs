@@ -80,10 +80,34 @@ pub struct AgentPermissionOption {
     pub hint: String,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentProvider {
+    /// Antigravity's headless `agy` CLI.
+    #[default]
+    Agy,
+}
+
+impl AgentProvider {
+    /// Parses an explicitly requested provider. Unknown values fail closed.
+    pub fn parse(value: Option<&str>) -> Result<Self, String> {
+        let normalized = value
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_ascii_lowercase);
+        match normalized.as_deref() {
+            None | Some("agy") | Some("antigravity") => Ok(Self::Agy),
+            Some(other) => Err(format!(
+                "Agent provider '{other}' is not supported. Supported agents: Antigravity."
+            )),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentDescriptor {
-    pub id: crate::agents::AgentProvider,
+    pub id: AgentProvider,
     pub display_name: String,
     pub short_name: String,
     pub icon_path: String,
@@ -417,7 +441,7 @@ pub struct AgentUsageWindow {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentUsageSnapshot {
-    pub provider: crate::agents::AgentProvider,
+    pub provider: AgentProvider,
     pub windows: Vec<AgentUsageWindow>,
     pub updated_at: String,
 }

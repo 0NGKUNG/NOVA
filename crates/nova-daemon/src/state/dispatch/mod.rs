@@ -6,6 +6,7 @@ use super::{
     discover_transcript_path, humanize_model_name, read_transcript_insights,
     snapshot_logs_into_latest_turn, truncate_chars, AppCore,
 };
+use crate::agents::AgentProviderExt;
 use crate::agents::{adapter_for, agy, AgentProvider, AgentStreamEvent, AgentTurnRequest};
 use crate::models::{AgentSession, SessionTurn};
 use crate::system_tools::{

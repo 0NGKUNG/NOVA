@@ -724,6 +724,7 @@ pub struct VoiceRuntimeConfig {
     pub wake_word_model: String,
     pub prefer_atspi_marks: bool,
     pub require_click_confirm: bool,
+    pub transcription_languages: Vec<String>,
 }
 
 impl Default for VoiceRuntimeConfig {
@@ -736,6 +737,7 @@ impl Default for VoiceRuntimeConfig {
             wake_word_model: String::new(),
             prefer_atspi_marks: false,
             require_click_confirm: false,
+            transcription_languages: Vec::new(),
         }
     }
 }
@@ -749,6 +751,13 @@ impl VoiceRuntimeConfig {
         self.wake_word_cooldown_sec =
             (self.wake_word_cooldown_sec.clamp(0.5, 10.0) * 10.0).round() / 10.0;
         self.wake_word_model = self.wake_word_model.trim().chars().take(256).collect();
+        self.transcription_languages = self
+            .transcription_languages
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .take(4)
+            .collect();
         self
     }
 }
@@ -875,6 +884,7 @@ mod tests {
             wake_word_model: "  /tmp/hey_nova.onnx  ".into(),
             prefer_atspi_marks: true,
             require_click_confirm: true,
+            transcription_languages: vec![" th-TH ".into(), "".into(), "en-US".into()],
         }
         .clamped();
         assert_eq!(cfg.barge_in_rms, 0.120);

@@ -13,7 +13,7 @@ NOVA (`v0.8.2`) is a lightweight Linux desktop companion, Dynamic Island, and vo
 - **Shell UI (`shell/`):** Quickshell (Qt 6 QML + pure-JS helpers), linked from `~/.config/quickshell/nova`. Theme uses airy borderless Catppuccin Mocha frosted glass (`Theme.qml`).
 - **Daemon (`crates/nova-daemon/`):** Pure Rust (Tokio + Axum) listening exclusively on `http://127.0.0.1:47920`.
 - **Hook Relay (`crates/nova-hook/`):** Fast fail-open hook binary forwarding coding-agent events to `nova-daemon`.
-- **System Monitor (`shell/scripts/sysmon/`):** Modular C helper (`nova-sysmon`) compiled with `-fstack-protector-strong`, `-D_FORTIFY_SOURCE=3`, `PIE`, Full `RELRO`/`BIND_NOW`, and `NX`.
+- **System Monitor (`native/nova-sysmon/`):** Modular C helper (`nova-sysmon`) compiled with `-fstack-protector-strong`, `-D_FORTIFY_SOURCE=3`, `PIE`, Full `RELRO`/`BIND_NOW`, and `NX`.
 - **Optional Helper (`shell/scripts/nova-sysmon-extra.py`):** Lazy on-demand Python helper for Inspector 2.0 (`proc-details`), rootless UDisks2 NVMe SMART (`nvme-smart`), and CPU affinity (`set-affinity`).
 
 ## User Configuration

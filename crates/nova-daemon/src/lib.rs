@@ -2,14 +2,11 @@ pub(crate) mod agents;
 pub(crate) mod agy_admin;
 pub(crate) mod agy_hooks;
 pub(crate) mod chat;
-pub(crate) mod fs_utils;
-pub(crate) mod knowledge;
-pub(crate) mod models;
-pub(crate) mod monitor_store;
-pub(crate) mod risk;
 pub(crate) mod server;
 pub(crate) mod state;
 pub(crate) mod system_tools;
+
+pub(crate) use nova_core::{fs_utils, knowledge, models, monitor_store, risk};
 
 use state::AppCore;
 

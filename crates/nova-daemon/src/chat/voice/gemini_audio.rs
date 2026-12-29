@@ -642,6 +642,17 @@ pub fn build_live_setup_object(
                     }
                 });
             }
+            let transcription_langs = {
+                let cfg_langs = crate::chat::pool::load_voice_runtime_config().transcription_languages;
+                if cfg_langs.is_empty() {
+                    let env_lang = std::env::var("LC_ALL")
+                        .or_else(|_| std::env::var("LANG"))
+                        .ok();
+                    nova_platform::capabilities::detect_language_codes_from_env(env_lang.as_deref())
+                } else {
+                    cfg_langs
+                }
+            };
             let mut setup = json!({
                 "model": format!("models/{}", model.trim_start_matches("models/")),
                 "generationConfig": gen_cfg,
@@ -652,10 +663,10 @@ pub fn build_live_setup_object(
                     }
                 },
                 "inputAudioTranscription": {
-                    "languageCodes": ["th-TH", "en-US"]
+                    "languageCodes": transcription_langs.clone()
                 },
                 "outputAudioTranscription": {
-                    "languageCodes": ["th-TH", "en-US"]
+                    "languageCodes": transcription_langs
                 },
                 "contextWindowCompression": {
                     "triggerTokens": 36000,

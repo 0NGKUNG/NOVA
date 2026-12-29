@@ -4,7 +4,7 @@ LDFLAGS := -pie -Wl,-z,relro,-z,now
 LDLIBS  := -lm
 
 SHELL_DIR   := shell
-SYSMON_DIR  := $(SHELL_DIR)/scripts/sysmon
+SYSMON_DIR  := native/nova-sysmon
 SYSMON_SRCS := $(wildcard $(SYSMON_DIR)/*.c)
 SYSMON_HDRS := $(wildcard $(SYSMON_DIR)/*.h)
 SYSMON_BIN  := $(SHELL_DIR)/scripts/nova-sysmon
