@@ -17,8 +17,8 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.1` (`2026-12-29`
 
 ## `v0.2` — Monorepo & Quickshell Refactor (`Dec 27, 2026`)
 
-- **Tag `baseline-pre-monorepo` (`710e41b`)** — Pure Rust Linux daemon with voice and memory.
-- **Tag `monorepo-unified` (`37d9833`)** — Combined Quickshell UI and Rust crates into one repo.
+- **`8c2b7af`** — Pure Rust Linux headless daemon with voice and memory.
+- **`32d5d1f`** — Combined Quickshell UI and Rust crates into one monorepo.
 - **Refactor — PR #1–#5 (`c703695`..`05bd423`)** — Security and protocol fixes, shared `Theme`/`Config`/`Icons`, domain-split QML services, modular `nova-daemon`, hardened C `nova-sysmon`, `install.sh`, Arch `PKGBUILD`, and CI checks.
 
 ## `v0.3.0` — Assistant Tools & Computer Use (`Dec 27, 2026`)

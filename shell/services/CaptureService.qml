@@ -73,6 +73,7 @@ Singleton {
     property string previewMeta: ""
     property bool previewHovered: false
     property int previewSerial: 0
+    readonly property int previewDismissMs: 3500
 
     // Internal buffers & pending capture payload
     property string _monitorsBuf: ""
@@ -103,7 +104,7 @@ Singleton {
 
     Timer {
         id: previewDismissTimer
-        interval: 7000
+        interval: root.previewDismissMs
         repeat: false
         onTriggered: {
             if (!root.previewHovered && root.phase === "preview") {
