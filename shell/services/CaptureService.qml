@@ -83,7 +83,7 @@ Singleton {
 
     Timer {
         id: captureHideTimer
-        interval: 55
+        interval: 40
         repeat: false
         onTriggered: root._executePendingScreenshot()
     }
@@ -97,7 +97,7 @@ Singleton {
 
     Timer {
         id: previewDismissTimer
-        interval: 6500
+        interval: 10000
         repeat: false
         onTriggered: {
             if (!root.previewHovered && root.phase === "preview") {
@@ -479,6 +479,13 @@ Singleton {
         } else {
             Quickshell.execDetached(["swappy", "-f", p]);
         }
+        root.dismissPreview();
+    }
+
+    function openPreviewFile() {
+        const p = root.previewPath;
+        if (!p) return;
+        Quickshell.execDetached(["xdg-open", p]);
         root.dismissPreview();
     }
 

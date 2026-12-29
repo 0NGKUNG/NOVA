@@ -254,6 +254,7 @@ PanelWindow {
     Item {
         id: backdrop
         anchors.fill: parent
+        visible: CaptureService.phase !== "capturing"
 
         MouseArea {
             anchors.fill: parent

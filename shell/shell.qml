@@ -86,7 +86,7 @@ ShellRoot {
         active: root.islandMounted
 
         NovaIslandWindow {
-            visible: CaptureService.phase !== "capturing"
+            visible: true
             hiddenForFullscreen: !root.islandWanted
             screen: {
                 const fm = Hyprland.focusedMonitor;
@@ -122,7 +122,7 @@ ShellRoot {
     // 6. Lazy Full-Screen Capture Selection Overlay (0 MB RAM when idle)
     LazyLoader {
         id: captureOverlayLoader
-        active: CaptureService.phase === "picking"
+        active: CaptureService.phase === "picking" || CaptureService.phase === "capturing"
 
         CaptureOverlayWindow {}
     }

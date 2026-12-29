@@ -94,6 +94,7 @@ PanelWindow {
         id: rootItem
         anchors.fill: parent
         focus: true
+        visible: CaptureService.phase === "picking"
 
         // ---- Region Mode: 4-rect surround scrim leaving selection crystal-clear ----
         Item {
