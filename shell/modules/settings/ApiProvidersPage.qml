@@ -131,8 +131,8 @@ Flickable {
 
     ColumnLayout {
         id: col
-        width: Math.max(320, Math.min(page.width - 64, 820))
-        x: Math.max(32, Math.round((page.width - width) / 2))
+        width: Math.max(320, page.width - 64)
+        x: 32
         y: 24
         spacing: 24
 
