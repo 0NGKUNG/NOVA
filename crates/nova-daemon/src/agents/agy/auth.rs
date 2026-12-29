@@ -1,31 +1,6 @@
 use super::*;
 
-/// Returns `true` if the named Generic credential exists in Windows Credential Manager
-/// without inspecting or copying its secret blob.
-#[cfg(windows)]
-pub fn has_generic_credential_target(target_name: &str) -> bool {
-    use std::ffi::c_void;
-    use windows::core::PCWSTR;
-    use windows::Win32::Security::Credentials::{
-        CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC,
-    };
-
-    let wide: Vec<u16> = target_name
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
-    let mut cred_ptr: *mut CREDENTIALW = std::ptr::null_mut();
-    // SAFETY: `wide` is null-terminated and valid for the duration of `CredReadW`;
-    // any returned pointer is freed immediately via `CredFree` without reading `CredentialBlob`.
-    let ok =
-        unsafe { CredReadW(PCWSTR(wide.as_ptr()), CRED_TYPE_GENERIC, 0, &mut cred_ptr) }.is_ok();
-    if !cred_ptr.is_null() {
-        unsafe { CredFree(cred_ptr as *const c_void) };
-    }
-    ok
-}
-
-#[cfg(not(windows))]
+/// Returns `true` if the named credential target is available non-interactively.
 pub fn has_generic_credential_target(target_name: &str) -> bool {
     target_name == "gemini:antigravity"
 }

@@ -44,14 +44,7 @@ pub fn normalize_acp_cwd(raw: &str) -> String {
     } else {
         trimmed
     };
-    #[cfg(windows)]
-    {
-        stripped.replace('/', "\\")
-    }
-    #[cfg(not(windows))]
-    {
-        stripped.to_string()
-    }
+    stripped.to_string()
 }
 
 /// Extracts the `currentValue` of a config option by `id` or `category`.

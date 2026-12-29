@@ -19,25 +19,14 @@ pub fn open_url_or_path(target: &str) -> Result<(), String> {
         return Err("Rejected malformed or unsafe URL characters".to_string());
     }
 
-    #[cfg(windows)]
-    {
-        silent_cmd("rundll32.exe")
-            .args(["url.dll,FileProtocolHandler", trimmed])
-            .spawn()
-            .map_err(|e| format!("Failed to open URL: {e}"))?;
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        silent_cmd("xdg-open")
-            .arg(trimmed)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map_err(|e| format!("Failed to open URL: {e}"))?;
-        Ok(())
-    }
+    silent_cmd("xdg-open")
+        .arg(trimmed)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Failed to open URL: {e}"))?;
+    Ok(())
 }
 
 pub fn open_in_editor(
@@ -135,19 +124,9 @@ pub fn kill_owned_child_tree(pid: u32) -> Result<(), String> {
     if pid <= 4 || pid == std::process::id() {
         return Err("Invalid child PID".to_string());
     }
-    #[cfg(windows)]
-    {
-        let _ = silent_cmd("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .output()
-            .map_err(|e| format!("Failed to stop headless agent process: {e}"))?;
-    }
-    #[cfg(not(windows))]
-    {
-        let pid_str = pid.to_string();
-        let _ = silent_cmd("pkill").args(["-TERM", "-P", &pid_str]).output();
-        let _ = silent_cmd("kill").args(["-TERM", &pid_str]).output();
-    }
+    let pid_str = pid.to_string();
+    let _ = silent_cmd("pkill").args(["-TERM", "-P", &pid_str]).output();
+    let _ = silent_cmd("kill").args(["-TERM", &pid_str]).output();
     Ok(())
 }
 
@@ -196,9 +175,6 @@ pub fn launch_workspace_session(
     agent_cli: &str,
     initial_prompt: Option<&str>,
 ) -> Result<String, String> {
-    #[cfg(windows)]
-    let default_home = std::env::var_os("USERPROFILE");
-    #[cfg(not(windows))]
     let default_home = std::env::var_os("HOME");
 
     let dir_buf = if workspace_path.trim().is_empty() {
@@ -219,162 +195,45 @@ pub fn launch_workspace_session(
         .map(|p| p.trim())
         .filter(|p| !p.is_empty() && p.len() <= 8000);
 
-    #[cfg(not(windows))]
-    {
-        let cli_cmd = match agent_cli.trim() {
-            "antigravity" => "antigravity",
-            "claude" => "claude",
-            "codex" => "codex",
-            "gemini" => "gemini",
-            "bash" => "bash",
-            "sh" => "sh",
-            "kitty" | "terminal" => "",
-            other => return Err(format!("Unsupported agent CLI: {other}")),
-        };
+    let cli_cmd = match agent_cli.trim() {
+        "antigravity" => "antigravity",
+        "claude" => "claude",
+        "codex" => "codex",
+        "gemini" => "gemini",
+        "bash" => "bash",
+        "sh" => "sh",
+        "kitty" | "terminal" => "",
+        other => return Err(format!("Unsupported agent CLI: {other}")),
+    };
 
-        let mut cmd = Command::new("kitty");
-        cmd.arg("--directory").arg(&dir);
-        if let Some(p) = clean_prompt {
-            cmd.env("NOVA_INITIAL_PROMPT", p);
-        }
-        if !cli_cmd.is_empty() {
-            if clean_prompt.is_some() {
-                cmd.args([
-                    "sh",
-                    "-c",
-                    "exec \"$1\" \"$NOVA_INITIAL_PROMPT\"",
-                    "_",
-                    cli_cmd,
-                ]);
-            } else {
-                cmd.arg(cli_cmd);
-            }
-        }
-        cmd.stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map_err(|e| format!("Failed launching kitty terminal: {e}"))?;
-
-        Ok(format!("Launched session in kitty ({dir})"))
+    let mut cmd = Command::new("kitty");
+    cmd.arg("--directory").arg(&dir);
+    if let Some(p) = clean_prompt {
+        cmd.env("NOVA_INITIAL_PROMPT", p);
     }
-
-    #[cfg(windows)]
-    {
-        // Strict allowlist of permitted agent CLIs — never interpolate arbitrary executable names
-        let cli_cmd = match agent_cli.trim() {
-            "antigravity" => "antigravity",
-            "claude" => "claude",
-            "codex" => "codex",
-            "gemini" => "gemini",
-            "powershell" => "",
-            other => return Err(format!("Unsupported agent CLI: {other}")),
-        };
-
-        // Pass initial prompt via environment variable so user text is NEVER parsed as PowerShell syntax
-        let ps_command = if cli_cmd.is_empty() {
-            "Write-Host 'NOVA Workspace Terminal Ready' -ForegroundColor Cyan".to_string()
-        } else if clean_prompt.is_some() {
-            format!("& '{cli_cmd}' $env:NOVA_INITIAL_PROMPT")
+    if !cli_cmd.is_empty() {
+        if clean_prompt.is_some() {
+            cmd.args([
+                "sh",
+                "-c",
+                "exec \"$1\" \"$NOVA_INITIAL_PROMPT\"",
+                "_",
+                cli_cmd,
+            ]);
         } else {
-            format!("& '{cli_cmd}'")
-        };
-
-        // Prefer Windows Terminal (`wt.exe`), fallback to standalone PowerShell
-        let mut wt = silent_cmd("wt.exe");
-        if let Some(p) = clean_prompt {
-            wt.env("NOVA_INITIAL_PROMPT", p);
+            cmd.arg(cli_cmd);
         }
-        if wt
-            .args([
-                "-d",
-                &dir,
-                "powershell",
-                "-NoProfile",
-                "-NoExit",
-                "-Command",
-                &ps_command,
-            ])
-            .spawn()
-            .is_ok()
-        {
-            return Ok(format!("Launched session in Windows Terminal ({dir})"));
-        }
-
-        let mut ps = Command::new("powershell");
-        if let Some(p) = clean_prompt {
-            ps.env("NOVA_INITIAL_PROMPT", p);
-        }
-        ps.current_dir(&dir)
-            .args(["-NoProfile", "-NoExit", "-Command", &ps_command])
-            .spawn()
-            .map_err(|e| format!("Failed launching terminal: {e}"))?;
-
-        Ok(format!("Launched session in PowerShell ({dir})"))
     }
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Failed launching kitty terminal: {e}"))?;
+
+    Ok(format!("Launched session in kitty ({dir})"))
 }
 
 /// Brings the terminal or IDE window owning an agent session to the foreground.
-#[cfg(windows)]
-pub fn focus_session_window(
-    chain: &[ProcessAncestor],
-    fallback_workspace: &str,
-) -> Result<String, String> {
-    use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, ShowWindow,
-        SW_RESTORE,
-    };
-
-    let target_pids: Vec<u32> = chain
-        .iter()
-        .filter(|p| {
-            let n = p.name.to_ascii_lowercase();
-            !n.contains("nova-hook") && !n.contains("conhost") && !n.contains("cmd.exe")
-        })
-        .map(|p| p.pid)
-        .collect();
-
-    struct SearchCtx {
-        pids: Vec<u32>,
-        found: Option<HWND>,
-    }
-
-    unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        let ctx = &mut *(lparam.0 as *mut SearchCtx);
-        if !IsWindowVisible(hwnd).as_bool() {
-            return BOOL(1);
-        }
-        let mut win_pid: u32 = 0;
-        GetWindowThreadProcessId(hwnd, Some(&mut win_pid));
-        if ctx.pids.contains(&win_pid) {
-            ctx.found = Some(hwnd);
-            return BOOL(0);
-        }
-        BOOL(1)
-    }
-
-    let mut ctx = SearchCtx {
-        pids: target_pids,
-        found: None,
-    };
-
-    unsafe {
-        let _ = EnumWindows(Some(enum_cb), LPARAM(&mut ctx as *mut SearchCtx as isize));
-        if let Some(hwnd) = ctx.found {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-            let _ = SetForegroundWindow(hwnd);
-            return Ok("Focused active session window".to_string());
-        }
-    }
-
-    if !fallback_workspace.is_empty() {
-        return open_in_editor(fallback_workspace, None, Some("antigravity"), None);
-    }
-    Err("Could not locate session window".to_string())
-}
-
-#[cfg(not(windows))]
 pub fn focus_session_window(
     chain: &[ProcessAncestor],
     fallback_workspace: &str,
@@ -423,39 +282,17 @@ pub fn open_in_explorer(target_path: &str, select_file: bool) -> Result<(), Stri
     if !p.exists() {
         return Err("Path does not exist".to_string());
     }
-    #[cfg(windows)]
-    {
-        if select_file && p.is_file() {
-            silent_cmd("explorer.exe")
-                .arg(format!("/select,{trimmed}"))
-                .spawn()
-                .map_err(|e| format!("Failed opening Explorer: {e}"))?;
-        } else {
-            let dir = if p.is_file() {
-                p.parent().unwrap_or(p)
-            } else {
-                p
-            };
-            silent_cmd("explorer.exe")
-                .arg(dir)
-                .spawn()
-                .map_err(|e| format!("Failed opening Explorer: {e}"))?;
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let dir = if select_file && p.is_file() {
-            p.parent().unwrap_or(p)
-        } else {
-            p
-        };
-        silent_cmd("xdg-open")
-            .arg(dir)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map_err(|e| format!("Failed opening file manager: {e}"))?;
-    }
+    let dir = if select_file && p.is_file() {
+        p.parent().unwrap_or(p)
+    } else {
+        p
+    };
+    silent_cmd("xdg-open")
+        .arg(dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Failed opening file manager: {e}"))?;
     Ok(())
 }

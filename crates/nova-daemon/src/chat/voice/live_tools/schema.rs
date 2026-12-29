@@ -31,6 +31,26 @@ pub struct LiveToolOutcome {
     pub inline_image: Option<ToolInlineImage>,
 }
 
+impl LiveToolOutcome {
+    pub fn ok(response: Value, summary: impl Into<String>) -> Self {
+        Self {
+            response,
+            post_action: None,
+            summary: summary.into(),
+            inline_image: None,
+        }
+    }
+
+    pub fn err(error: impl Into<String>, summary: impl Into<String>) -> Self {
+        Self {
+            response: json!({ "ok": false, "error": error.into() }),
+            post_action: None,
+            summary: summary.into(),
+            inline_image: None,
+        }
+    }
+}
+
 pub fn live_tool_system_hint() -> &'static str {
     concat!(
         "VOICE TOOLS: SILENT TOOL CALLS — NEVER speak a lead-in, guess, or refusal before calling a tool; emit the tool call silently FIRST, then reply ONCE after the result (never repeat confirmations). ",

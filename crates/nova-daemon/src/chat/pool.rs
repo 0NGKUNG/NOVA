@@ -401,6 +401,53 @@ pub fn gemini_pool_ready_candidates() -> Result<Vec<(String, String)>, String> {
     gemini_pool_ready_candidates_from(&entries, &map, now)
 }
 
+pub fn shared_gemini_http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(300))
+                .build()
+                .map_err(|e| format!("HTTP client error: {e}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+/// Runs an async Gemini request across ordered `(tier, api_key)` candidates, automatically
+/// marking keys used on success and cooling down + failing over on quota errors.
+pub async fn with_gemini_pool_retry<T, F, Fut>(
+    feature: &str,
+    candidates: &[(String, String)],
+    mut op: F,
+) -> Result<T, String>
+where
+    F: FnMut(String) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let mut last_err = "No usable Gemini API key.".to_string();
+    for (ci, (tier, api_key)) in candidates.iter().enumerate() {
+        let has_fb = ci + 1 < candidates.len();
+        match op(api_key.clone()).await {
+            Ok(val) => {
+                mark_gemini_key_used(api_key);
+                eprintln!("[{feature}] tier={tier}");
+                return Ok(val);
+            }
+            Err(e) if crate::chat::voice::is_gemini_quota_error(&e) => {
+                mark_gemini_key_quota_hit(api_key, &e);
+                last_err = e;
+                if !has_fb {
+                    break;
+                }
+                eprintln!("[{feature}] {tier} key quota hit, failing over");
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last_err)
+}
+
 pub fn mark_gemini_key_quota_hit(api_key: &str, err: &str) {
     let trimmed = api_key.trim();
     if trimmed.is_empty() {
@@ -984,5 +1031,42 @@ mod tests {
         assert_eq!(rec.today.requests, 0);
         assert_eq!(rec.month.requests, 0);
         assert_eq!(rec.total.requests, 50);
+    }
+
+    #[test]
+    fn with_gemini_pool_retry_fails_over_on_quota_and_stops_on_fatal_error() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let candidates = vec![
+            ("free".to_string(), "test-key-1".to_string()),
+            ("paid".to_string(), "test-key-2".to_string()),
+        ];
+
+        // Fails over from quota-hit key 1 to key 2
+        let mut seen = Vec::new();
+        let res = rt.block_on(with_gemini_pool_retry("test-op", &candidates, |k| {
+            seen.push(k.clone());
+            async move {
+                if k == "test-key-1" {
+                    Err("HTTP 429 RESOURCE_EXHAUSTED quota exceeded".to_string())
+                } else {
+                    Ok("ok-from-2")
+                }
+            }
+        }));
+        assert_eq!(res.unwrap(), "ok-from-2");
+        assert_eq!(seen, vec!["test-key-1", "test-key-2"]);
+
+        // Stops immediately on non-quota error
+        let mut seen_fatal = Vec::new();
+        let fatal: Result<&str, String> =
+            rt.block_on(with_gemini_pool_retry("test-op", &candidates, |k| {
+                seen_fatal.push(k);
+                async move { Err("invalid argument".to_string()) }
+            }));
+        assert_eq!(fatal.unwrap_err(), "invalid argument");
+        assert_eq!(seen_fatal, vec!["test-key-1"]);
     }
 }

@@ -16,20 +16,6 @@ pub fn build_hypr_close_lua(address: Option<&str>) -> Result<String, String> {
     }
 }
 
-pub fn build_hypr_close_tab_lua(address: Option<&str>) -> Result<String, String> {
-    match address {
-        None => Ok("hl.dsp.send_shortcut({ mods = \"CTRL\", key = \"w\" })".to_string()),
-        Some(addr) => {
-            if !is_safe_hypr_address(addr) {
-                return Err("Invalid Hyprland window address.".to_string());
-            }
-            Ok(format!(
-                "hl.dsp.send_shortcut({{ mods = \"CTRL\", key = \"w\", window = \"address:{addr}\" }})"
-            ))
-        }
-    }
-}
-
 pub(super) fn is_safe_hypr_address(addr: &str) -> bool {
     addr.strip_prefix("0x")
         .map(|hex| !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit()))
@@ -1073,27 +1059,6 @@ pub(super) fn exec_hypr_tool(
                             format!("Closed {label}"),
                         ),
                         Err(e) => err_outcome(e, "Close window failed".to_string()),
-                    }
-                }
-                Err(e) => err_outcome(e.clone(), e),
-            }
-        }
-        "close_tab" => {
-            let app = call.args.get("app").and_then(Value::as_str);
-            let workspace = call.args.get("workspace").and_then(Value::as_i64);
-            match find_target_window(app, workspace) {
-                Ok(target) => {
-                    let addr = target.as_ref().map(|(a, _)| a.as_str());
-                    let label = target
-                        .as_ref()
-                        .map(|(_, l)| l.clone())
-                        .unwrap_or_else(|| "focused window".to_string());
-                    match build_hypr_close_tab_lua(addr).and_then(|expr| run_hypr_dispatch(&expr)) {
-                        Ok(()) => ok_outcome(
-                            json!({ "ok": true, "closedTabIn": label }),
-                            format!("Closed tab in {label}"),
-                        ),
-                        Err(e) => err_outcome(e, "Close tab failed".to_string()),
                     }
                 }
                 Err(e) => err_outcome(e.clone(), e),

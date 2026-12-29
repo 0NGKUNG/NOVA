@@ -76,71 +76,6 @@ fn spawn_detached_app(bin: &str) -> Result<(), String> {
         .map_err(|e| format!("Failed launching {bin}: {e}"))
 }
 
-fn percent_encode_query(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len() * 2);
-    for b in raw.trim().bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char);
-            }
-            b' ' => out.push('+'),
-            other => {
-                out.push('%');
-                out.push_str(&format!("{other:02X}"));
-            }
-        }
-    }
-    out
-}
-
-pub fn build_open_target_url(args: &Value) -> Result<String, String> {
-    if let Some(q) = args
-        .get("youtube_search")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return Ok(format!(
-            "https://www.youtube.com/results?search_query={}",
-            percent_encode_query(q)
-        ));
-    }
-    if let Some(url) = args
-        .get("url")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return Ok(url.to_string());
-    }
-    if let Some(site) = args
-        .get("site")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let mapped = match site.to_ascii_lowercase().as_str() {
-            "youtube" | "yt" | "ยูทูบ" | "ยูทูป" => "https://www.youtube.com",
-            "github" | "gh" => "https://github.com",
-            "chatgpt" => "https://chatgpt.com",
-            "gmail" | "mail" => "https://mail.google.com",
-            "google" => "https://www.google.com",
-            "docs" | "google docs" => "https://docs.google.com",
-            "drive" | "google drive" => "https://drive.google.com",
-            "maps" | "google maps" => "https://maps.google.com",
-            "netflix" => "https://www.netflix.com",
-            "spotify" => "https://open.spotify.com",
-            other => {
-                return Err(format!(
-                    "Unknown site '{other}'. Pass a full https:// URL instead."
-                ));
-            }
-        };
-        return Ok(mapped.to_string());
-    }
-    Err("Provide youtube_search, site, or an https:// url.".to_string())
-}
-
 pub fn resolve_project_dir_in_home(project: Option<&str>) -> Result<std::path::PathBuf, String> {
     let home = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
@@ -169,69 +104,6 @@ pub fn resolve_project_dir_in_home(project: Option<&str>) -> Result<std::path::P
         }
     }
     Err(format!("Project '{raw}' was not found inside ~/Projects."))
-}
-
-fn apply_wpctl_volume(args: &Value) -> Result<String, String> {
-    let mut actions = Vec::new();
-
-    if let Some(mute) = args.get("mute").and_then(Value::as_bool) {
-        let ok = Command::new("wpctl")
-            .args([
-                "set-mute",
-                "@DEFAULT_AUDIO_SINK@",
-                if mute { "1" } else { "0" },
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !ok {
-            return Err("wpctl failed changing mute state.".to_string());
-        }
-        actions.push(if mute { "muted" } else { "unmuted" }.to_string());
-    }
-
-    if let Some(pct) = args.get("percent").and_then(Value::as_i64) {
-        let clamped = pct.clamp(0, 100);
-        let val_arg = format!("{clamped}%");
-        let ok = Command::new("wpctl")
-            .args(["set-volume", "-l", "1", "@DEFAULT_AUDIO_SINK@", &val_arg])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !ok {
-            return Err("wpctl failed setting volume.".to_string());
-        }
-        actions.push(format!("volume set to {clamped}%"));
-    } else if let Some(delta) = args.get("delta_percent").and_then(Value::as_i64) {
-        let clamped = delta.clamp(-50, 50);
-        if clamped != 0 {
-            let val_arg = if clamped > 0 {
-                format!("{clamped}%+")
-            } else {
-                format!("{}%-", clamped.abs())
-            };
-            let ok = Command::new("wpctl")
-                .args(["set-volume", "-l", "1", "@DEFAULT_AUDIO_SINK@", &val_arg])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false);
-            if !ok {
-                return Err("wpctl failed adjusting volume.".to_string());
-            }
-            actions.push(format!("volume adjusted by {clamped:+}%"));
-        }
-    }
-
-    if actions.is_empty() {
-        return Err("Provide percent, delta_percent, or mute.".to_string());
-    }
-    Ok(actions.join(", "))
 }
 
 pub(super) fn exec_system_tool(
@@ -324,20 +196,6 @@ pub(super) fn exec_system_tool(
                 },
             }
         }
-        "set_volume" => match apply_wpctl_volume(&call.args) {
-            Ok(msg) => LiveToolOutcome {
-                response: json!({ "ok": true, "result": msg }),
-                post_action: None,
-                summary: msg,
-                inline_image: None,
-            },
-            Err(e) => LiveToolOutcome {
-                response: json!({ "ok": false, "error": e }),
-                post_action: None,
-                summary: e,
-                inline_image: None,
-            },
-        },
         "open_app" => {
             let app = call
                 .args
@@ -346,50 +204,19 @@ pub(super) fn exec_system_tool(
                 .unwrap_or("")
                 .trim();
             let Some(bin) = resolve_safe_app_binary(app) else {
-                return LiveToolOutcome {
-                    response: json!({ "ok": false, "error": format!("App '{app}' is not in the allowed launcher list.") }),
-                    post_action: None,
-                    summary: format!("Blocked/unknown app: {app}"),
-                    inline_image: None,
-                };
+                return LiveToolOutcome::err(
+                    format!("App '{app}' is not in the allowed launcher list."),
+                    format!("Blocked/unknown app: {app}"),
+                );
             };
             match spawn_detached_app(bin) {
-                Ok(()) => LiveToolOutcome {
-                    response: json!({ "ok": true, "launched": bin }),
-                    post_action: None,
-                    summary: format!("Opened {bin}"),
-                    inline_image: None,
-                },
-                Err(e) => LiveToolOutcome {
-                    response: json!({ "ok": false, "error": e }),
-                    post_action: None,
-                    summary: e,
-                    inline_image: None,
-                },
+                Ok(()) => LiveToolOutcome::ok(
+                    json!({ "ok": true, "launched": bin }),
+                    format!("Opened {bin}"),
+                ),
+                Err(e) => LiveToolOutcome::err(e.clone(), e),
             }
         }
-        "open_url" => match build_open_target_url(&call.args) {
-            Ok(target) => match crate::system_tools::open_url_or_path(&target) {
-                Ok(()) => LiveToolOutcome {
-                    response: json!({ "ok": true, "opened": target }),
-                    post_action: None,
-                    summary: format!("Opened URL: {target}"),
-                    inline_image: None,
-                },
-                Err(e) => LiveToolOutcome {
-                    response: json!({ "ok": false, "error": e }),
-                    post_action: None,
-                    summary: e,
-                    inline_image: None,
-                },
-            },
-            Err(e) => LiveToolOutcome {
-                response: json!({ "ok": false, "error": e }),
-                post_action: None,
-                summary: e,
-                inline_image: None,
-            },
-        },
         "open_agy_terminal" => {
             let project = call.args.get("project").and_then(Value::as_str);
             let dir = match resolve_project_dir_in_home(project) {
@@ -537,48 +364,6 @@ pub(super) fn exec_system_tool(
                     summary: format!("AGY dispatch failed: {e}"),
                     inline_image: None,
                 },
-            }
-        }
-        "media_control" => {
-            let action = call
-                .args
-                .get("action")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let pctl_arg = match action {
-                "play_pause" => "play-pause",
-                "next" => "next",
-                "previous" => "previous",
-                other => {
-                    return LiveToolOutcome {
-                        response: json!({ "ok": false, "error": format!("Unknown media action '{other}'.") }),
-                        post_action: None,
-                        summary: format!("Unknown media action: {other}"),
-                        inline_image: None,
-                    };
-                }
-            };
-            let ok = Command::new("playerctl")
-                .arg(pctl_arg)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false);
-            if ok {
-                LiveToolOutcome {
-                    response: json!({ "ok": true, "action": pctl_arg }),
-                    post_action: None,
-                    summary: format!("Media: {pctl_arg}"),
-                    inline_image: None,
-                }
-            } else {
-                LiveToolOutcome {
-                    response: json!({ "ok": false, "error": "playerctl failed or no active media player." }),
-                    post_action: None,
-                    summary: "No active media player".to_string(),
-                    inline_image: None,
-                }
             }
         }
         "stop_session" => LiveToolOutcome {
