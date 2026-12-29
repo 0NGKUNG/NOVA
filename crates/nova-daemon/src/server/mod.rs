@@ -5,6 +5,8 @@ mod agy;
 
 mod calendar;
 
+mod capture;
+
 mod chat;
 
 mod voice;
@@ -226,6 +228,11 @@ pub(crate) fn build_http_router(core: AppCore) -> Router {
             get(chat::api_get_voice_config).post(chat::api_save_voice_config),
         )
         .route("/system/capabilities", get(api_system_capabilities))
+        .route("/capture/screenshot", post(capture::api_capture_screenshot))
+        .route(
+            "/capture/file-attachment",
+            post(capture::api_capture_file_attachment),
+        )
         .route("/monitor/ingest", post(monitor::api_monitor_ingest))
         .route("/knowledge", get(knowledge::api_knowledge))
         .route("/computer-use/status", get(api_computer_use_status))

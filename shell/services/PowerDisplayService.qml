@@ -34,6 +34,9 @@ Singleton {
     property string chargeLimitPath: ""
     property string detectedInternalMonitor: ""
     property string hyprConfigMode: "lua"
+    property string screenRecorder: "none"
+    property string annotator: "none"
+    property bool hasVaapi: false
 
     Connections {
         target: DaemonClient
@@ -52,6 +55,9 @@ Singleton {
             root.chargeLimitPath = String(c.chargeLimitPath || "");
             root.detectedInternalMonitor = String(c.internalMonitor || "");
             root.hyprConfigMode = String(c.hyprConfigMode || "conf");
+            root.screenRecorder = String(c.screenRecorder || "none");
+            root.annotator = String(c.annotator || "none");
+            root.hasVaapi = !!c.hasVaapi;
             if (root.detectedInternalMonitor && !root.internalMonitorName) {
                 root.internalMonitorName = root.detectedInternalMonitor;
             }

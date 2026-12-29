@@ -13,6 +13,9 @@ Item {
 
     property bool expanded: false
     property bool keepContentAlive: false
+    property bool captureCollapsing: false
+    readonly property bool tuckFast: bar.expanded || CaptureService.phase === "picking" || CaptureService.phase === "preview"
+    readonly property bool delayReturn: bar.keepContentAlive || bar.captureCollapsing
     property real animSlowMo: 1.0
     property int foldedHeight: 26
     property int transientHeight: 26
@@ -21,6 +24,7 @@ Item {
     property bool showingVisualizer: false
     property bool showingLiveVoice: false
     property bool showingRecordingVoice: false
+    property bool showingScreenRecording: false
     property bool showingWorkspace: false
     property bool showingVolume: false
     property bool showingBrightness: false
@@ -39,8 +43,8 @@ Item {
     readonly property int wsCount: wsMorphInner.wsCount
     readonly property real wsMorphImplicitWidth: wsMorphInner.implicitWidth
     readonly property int foldedWidth: Math.round(
-        (bar.showingRecordingVoice
-            ? Math.max(bar.barContentWidth, 136)
+        ((bar.showingRecordingVoice || bar.showingScreenRecording)
+            ? Math.max(bar.barContentWidth, 148)
             : ((bar.showingLiveVoice || bar.showingVisualizer || bar.showingVolume || bar.showingBrightness || bar.showingWorkspace || bar.showingLayout)
                 ? bar.barContentWidth
                 : clockRow.targetContentW))
@@ -89,11 +93,17 @@ Item {
             function onShowingIdleChanged() {
                 clockFadeInDelayed.stop(); clockFadeInFast.stop(); clockFadeOut.stop(); clockTuckOut.stop();
                 if (bar.showingIdle) {
-                    if (bar.keepContentAlive) clockFadeInDelayed.start();
+                    if (bar.delayReturn) clockFadeInDelayed.start();
                     else clockFadeInFast.start();
                 } else {
-                    if (bar.expanded) clockTuckOut.start();
+                    if (bar.tuckFast) clockTuckOut.start();
                     else clockFadeOut.start();
+                }
+            }
+            function onTuckFastChanged() {
+                if (bar.tuckFast && !bar.showingIdle && clockRow.opacity > 0.01) {
+                    clockFadeInDelayed.stop(); clockFadeInFast.stop(); clockFadeOut.stop();
+                    clockTuckOut.start();
                 }
             }
         }
@@ -114,7 +124,7 @@ Item {
             width: clockRow.targetContentW
 
             Behavior on width {
-                enabled: clockRow.opacity > 0.01 && !bar.expanded && !bar.keepContentAlive
+                enabled: clockRow.opacity > 0.01 && !bar.tuckFast && !bar.delayReturn
                 NumberAnimation { duration: 190; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.20, 0.92, 0.26, 1.0, 1.0, 1.0] }
             }
 
@@ -357,11 +367,17 @@ Item {
             function onShowingVisualizerChanged() {
                 vizFadeInDelayed.stop(); vizFadeInFast.stop(); vizFadeOut.stop(); vizTuckOut.stop();
                 if (bar.showingVisualizer) {
-                    if (bar.keepContentAlive) vizFadeInDelayed.start();
+                    if (bar.delayReturn) vizFadeInDelayed.start();
                     else vizFadeInFast.start();
                 } else {
-                    if (bar.expanded) vizTuckOut.start();
+                    if (bar.tuckFast) vizTuckOut.start();
                     else vizFadeOut.start();
+                }
+            }
+            function onTuckFastChanged() {
+                if (bar.tuckFast && !bar.showingVisualizer && vizWrap.opacity > 0.01) {
+                    vizFadeInDelayed.stop(); vizFadeInFast.stop(); vizFadeOut.stop();
+                    vizTuckOut.start();
                 }
             }
         }
@@ -472,6 +488,79 @@ Item {
         }
     }
 
+    // 1b1s. Folded screen recording pill (pulsing red dot + REC MM:SS + one-click Stop)
+    Item {
+        id: screenRecordingWrap
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.max(bar.barContentWidth, 144)
+        height: bar.foldedHeight
+        visible: bar.showingScreenRecording || opacity > 0.01
+        opacity: bar.showingScreenRecording ? 1.0 : 0.0
+
+        Behavior on opacity {
+            NumberAnimation { duration: 180; easing.type: Easing.InOutSine }
+        }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 4
+            anchors.rightMargin: 2
+            spacing: 7
+
+            Rectangle {
+                width: 7
+                height: 7
+                radius: 3.5
+                color: Theme.red
+                Layout.alignment: Qt.AlignVCenter
+
+                SequentialAnimation on opacity {
+                    running: bar.showingScreenRecording
+                    loops: Animation.Infinite
+                    NumberAnimation { to: 0.30; duration: 600; easing.type: Easing.InOutSine }
+                    NumberAnimation { to: 1.0; duration: 600; easing.type: Easing.InOutSine }
+                }
+            }
+
+            Text {
+                Layout.alignment: Qt.AlignVCenter
+                text: "REC " + CaptureService.recordingElapsedText
+                color: Theme.textSecondary
+                font.family: Theme.fontMono
+                font.pixelSize: Theme.fontSizeBar - 1
+                font.weight: Font.DemiBold
+            }
+
+            Item { Layout.fillWidth: true }
+
+            Rectangle {
+                Layout.alignment: Qt.AlignVCenter
+                width: 18
+                height: 18
+                radius: 9
+                color: stopScrMa.containsMouse ? Theme.islandPillHover : Theme.islandPill
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 6
+                    height: 6
+                    radius: 1.5
+                    color: Theme.alpha(Theme.textPrimary, 0.85)
+                }
+
+                MouseArea {
+                    id: stopScrMa
+                    anchors.fill: parent
+                    anchors.margins: -3
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: CaptureService.stopRecording()
+                }
+            }
+        }
+    }
+
     // Click folded pill to expand; wheel to step workspaces
     MouseArea {
         id: idleMouse
@@ -511,11 +600,11 @@ Item {
             function onShowingWorkspaceChanged() {
                 wsFadeIn.stop(); wsFadeOut.stop(); wsTuckOut.stop();
                 if (bar.showingWorkspace) wsFadeIn.start();
-                else if (bar.expanded) wsTuckOut.start();
+                else if (bar.tuckFast) wsTuckOut.start();
                 else wsFadeOut.start();
             }
-            function onExpandedChanged() {
-                if (bar.expanded && wsMorphWrap.opacity > 0.01) {
+            function onTuckFastChanged() {
+                if (bar.tuckFast && wsMorphWrap.opacity > 0.01) {
                     wsFadeIn.stop(); wsFadeOut.stop(); wsTuckOut.start();
                 }
             }
@@ -546,7 +635,7 @@ Item {
         visible: opacity > 0.01
 
         Behavior on opacity {
-            NumberAnimation { duration: bar.expanded ? Math.round(45 * bar.animSlowMo) : 220; easing.type: bar.expanded ? Easing.OutQuad : Easing.InOutSine }
+            NumberAnimation { duration: bar.tuckFast ? Math.round(45 * bar.animSlowMo) : 220; easing.type: bar.tuckFast ? Easing.OutQuad : Easing.InOutSine }
         }
 
         readonly property int pct: AudioService.audioMuted ? 0 : AudioService.volumePercent
@@ -596,7 +685,7 @@ Item {
         visible: opacity > 0.01
 
         Behavior on opacity {
-            NumberAnimation { duration: bar.expanded ? Math.round(45 * bar.animSlowMo) : 220; easing.type: bar.expanded ? Easing.OutQuad : Easing.InOutSine }
+            NumberAnimation { duration: bar.tuckFast ? Math.round(45 * bar.animSlowMo) : 220; easing.type: bar.tuckFast ? Easing.OutQuad : Easing.InOutSine }
         }
 
         Text {
@@ -644,7 +733,7 @@ Item {
         readonly property bool isThai: DesktopService.keyboardLayout === "TH"
 
         Behavior on opacity {
-            NumberAnimation { duration: bar.expanded ? Math.round(45 * bar.animSlowMo) : 220; easing.type: bar.expanded ? Easing.OutQuad : Easing.InOutSine }
+            NumberAnimation { duration: bar.tuckFast ? Math.round(45 * bar.animSlowMo) : 220; easing.type: bar.tuckFast ? Easing.OutQuad : Easing.InOutSine }
         }
 
         Row {

@@ -24,6 +24,27 @@ Singleton {
     property string chatPersonaId: "general"
     property string chatProvider: "cli_agy"
     property string memoryNotice: ""
+    property var pendingAttachments: []
+
+    function addPendingAttachment(att) {
+        if (!att || !att.dataUrl) return;
+        const id = String(att.id || ("att-" + Date.now()));
+        const cur = Array.isArray(root.pendingAttachments) ? root.pendingAttachments.slice() : [];
+        for (let i = 0; i < cur.length; i++) {
+            if (cur[i] && cur[i].id === id) return;
+        }
+        cur.push(att);
+        root.pendingAttachments = cur;
+    }
+
+    function removePendingAttachment(id) {
+        const cur = Array.isArray(root.pendingAttachments) ? root.pendingAttachments : [];
+        root.pendingAttachments = cur.filter(a => a && String(a.id) !== String(id));
+    }
+
+    function clearPendingAttachments() {
+        root.pendingAttachments = [];
+    }
 
     readonly property string openTabsPath: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/nova-open-chat-tabs.json"
 
@@ -400,12 +421,14 @@ Singleton {
         }
 
         const priorMessages = Array.isArray(targetThread.messages) ? targetThread.messages.slice() : [];
+        const atts = Array.isArray(root.pendingAttachments) ? root.pendingAttachments.slice() : [];
+        root.pendingAttachments = [];
         const userMsg = {
             id: "msg-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
             role: "user",
             content: clean,
             reasoning: null,
-            attachments: [],
+            attachments: atts,
             provider: root.chatProvider,
             model: null,
             createdAt: new Date().toISOString(),
@@ -435,7 +458,7 @@ Singleton {
             cliProvider: targetThread.cliProvider || null,
             messages: priorMessages,
             prompt: clean,
-            attachments: []
+            attachments: atts
         }, res => {
             if (res && res.runId) root.chatRunId = res.runId;
         }, err => {
