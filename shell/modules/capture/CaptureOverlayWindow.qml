@@ -7,6 +7,7 @@ import "../../services"
 // Full-screen lazy-loaded selection scrim for CaptureService (0 MB RAM when idle).
 // Lives on WlrLayer.Top directly below NovaIslandWindow (WlrLayer.Overlay) so the
 // top-center notch toolbar stays crisp and interactive above the scrim.
+// Hints sit discreetly at the bottom edge so the center of the screen stays completely clear.
 PanelWindow {
     id: win
 
@@ -44,7 +45,9 @@ PanelWindow {
     property real origW: 0
     property real origH: 0
 
-    readonly property color scrimColor: Theme.alpha(Theme.glassPanel, 0.48)
+    readonly property color scrimColor: Theme.alpha(Theme.glassPanel, 0.44)
+    readonly property color frameColor: Theme.alpha(Theme.textPrimary, 0.68)
+    readonly property color handleColor: Theme.alpha(Theme.textPrimary, 0.86)
     readonly property int selX: CaptureService.selX
     readonly property int selY: CaptureService.selY
     readonly property int selW: CaptureService.selW
@@ -137,26 +140,7 @@ PanelWindow {
                 color: win.scrimColor
             }
 
-            // Minimal centered instruction before dragging
-            Rectangle {
-                visible: !win.hasSel
-                anchors.centerIn: parent
-                height: 30
-                width: hintText.implicitWidth + 24
-                radius: Theme.radiusPill
-                color: Theme.glassPanel
-
-                Text {
-                    id: hintText
-                    anchors.centerIn: parent
-                    text: "Drag to select  ·  Enter for full screen  ·  Esc to cancel"
-                    color: Theme.textSecondary
-                    font.family: Theme.fontUI
-                    font.pixelSize: 12
-                }
-            }
-
-            // Active selection frame + tiny corner handles + size badge
+            // Active selection frame + subtle rounded corner handles + size badge
             Rectangle {
                 visible: win.hasSel
                 x: win.selX
@@ -165,13 +149,13 @@ PanelWindow {
                 height: win.selH
                 color: "transparent"
                 border.width: 1
-                border.color: Theme.textPrimary
+                border.color: win.frameColor
 
-                // Corner handles
-                Rectangle { width: 6; height: 6; x: -3; y: -3; color: Theme.textPrimary }
-                Rectangle { width: 6; height: 6; x: parent.width - 3; y: -3; color: Theme.textPrimary }
-                Rectangle { width: 6; height: 6; x: -3; y: parent.height - 3; color: Theme.textPrimary }
-                Rectangle { width: 6; height: 6; x: parent.width - 3; y: parent.height - 3; color: Theme.textPrimary }
+                // Subtle rounded corner dots
+                Rectangle { width: 7; height: 7; radius: 3.5; x: -3.5; y: -3.5; color: win.handleColor }
+                Rectangle { width: 7; height: 7; radius: 3.5; x: parent.width - 3.5; y: -3.5; color: win.handleColor }
+                Rectangle { width: 7; height: 7; radius: 3.5; x: -3.5; y: parent.height - 3.5; color: win.handleColor }
+                Rectangle { width: 7; height: 7; radius: 3.5; x: parent.width - 3.5; y: parent.height - 3.5; color: win.handleColor }
 
                 // Dimension badge (flipped inside if selection touches top edge)
                 Rectangle {
@@ -180,13 +164,13 @@ PanelWindow {
                     height: 20
                     width: dimTxt.implicitWidth + 12
                     radius: Theme.radiusSm
-                    color: Theme.glassPanel
+                    color: Theme.alpha(Theme.glassPanel, 0.84)
 
                     Text {
                         id: dimTxt
                         anchors.centerIn: parent
                         text: win.selW + " × " + win.selH
-                        color: Theme.textPrimary
+                        color: Theme.textSecondary
                         font.family: Theme.fontMono
                         font.pixelSize: 10
                         font.weight: Font.DemiBold
@@ -195,7 +179,7 @@ PanelWindow {
             }
         }
 
-        // ---- Window Mode: hover highlight + click to capture window ----
+        // ---- Window Mode: soft rounded hover highlight + click to capture window ----
         Item {
             anchors.fill: parent
             visible: CaptureService.target === "window"
@@ -212,24 +196,25 @@ PanelWindow {
                 y: hw ? hw.y : 0
                 width: hw ? hw.w : 0
                 height: hw ? hw.h : 0
-                color: Theme.alpha(Theme.textPrimary, 0.06)
+                radius: Theme.radiusLg
+                color: Theme.alpha(Theme.textPrimary, 0.05)
                 border.width: 1.5
-                border.color: Theme.textPrimary
+                border.color: win.frameColor
 
                 Rectangle {
                     anchors.left: parent.left
                     anchors.top: parent.top
-                    anchors.margins: 8
+                    anchors.margins: 10
                     height: 22
-                    width: Math.min(parent.width - 16, winBadgeTxt.implicitWidth + 14)
+                    width: Math.min(parent.width - 20, winBadgeTxt.implicitWidth + 14)
                     radius: Theme.radiusSm
-                    color: Theme.glassPanel
+                    color: Theme.alpha(Theme.glassPanel, 0.86)
 
                     Text {
                         id: winBadgeTxt
                         anchors.centerIn: parent
                         text: parent.parent.hw ? String(parent.parent.hw.title || parent.parent.hw.appClass || "Window") : ""
-                        color: Theme.textPrimary
+                        color: Theme.textSecondary
                         font.family: Theme.fontUI
                         font.pixelSize: 11
                         elide: Text.ElideRight
@@ -239,34 +224,41 @@ PanelWindow {
             }
         }
 
-        // ---- Screen Mode: crisp screen outline + click anywhere ----
+        // ---- Screen Mode: soft inset frame + click anywhere ----
         Item {
             anchors.fill: parent
             visible: CaptureService.target === "screen"
 
             Rectangle {
                 anchors.fill: parent
-                color: Theme.alpha(Theme.textPrimary, 0.04)
-                border.width: 2
-                border.color: Theme.textPrimary
+                anchors.margins: 2
+                radius: Theme.radiusSm
+                color: Theme.alpha(Theme.textPrimary, 0.03)
+                border.width: 1.5
+                border.color: Theme.alpha(Theme.textPrimary, 0.48)
             }
+        }
 
-            Rectangle {
+        // Subtle bottom-edge hint pill (keeps center of screen completely unobstructed)
+        Rectangle {
+            visible: (CaptureService.target === "region" && !win.hasSel) || CaptureService.target === "screen"
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 22
+            height: 24
+            width: bottomHintTxt.implicitWidth + 20
+            radius: Theme.radiusPill
+            color: Theme.alpha(Theme.glassPanel, 0.78)
+
+            Text {
+                id: bottomHintTxt
                 anchors.centerIn: parent
-                height: 30
-                width: scrTxt.implicitWidth + 24
-                radius: Theme.radiusPill
-                color: Theme.glassPanel
-
-                Text {
-                    id: scrTxt
-                    anchors.centerIn: parent
-                    text: "Click anywhere to " + (CaptureService.mode === "record" ? "record " : "capture ")
-                        + (CaptureService.monName || "screen")
-                    color: Theme.textPrimary
-                    font.family: Theme.fontUI
-                    font.pixelSize: 12
-                }
+                text: CaptureService.target === "screen"
+                    ? ("Click anywhere to " + (CaptureService.mode === "record" ? "record " : "capture ") + (CaptureService.monName || "screen") + "  ·  Esc to cancel")
+                    : "Drag to select  ·  Enter for screen  ·  Esc"
+                color: Theme.textSubtle
+                font.family: Theme.fontUI
+                font.pixelSize: 11
             }
         }
 

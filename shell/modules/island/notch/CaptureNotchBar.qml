@@ -4,9 +4,9 @@ import "../../../config"
 import "../../../services"
 
 // Minimal notch-native UI for Screen Capture & Recording:
-//   - Picking state (44px single-row flush bar inside NOVA's top notch)
-//   - Preview state (62px rounded thumbnail + Saved & Copied + Annotate / Folder / Ask / ×)
-// Zero hardcoded hex colors, zero Process calls, zero bottom toolbar clutter.
+//   - Picking state (46px single-row flush bar inside NOVA's top notch)
+//   - Preview state (64px rounded thumbnail + Saved & Copied + Annotate / Folder / Ask / ×)
+// Soft frosted-white hierarchy, zero hardcoded hex colors, zero Process calls.
 Item {
     id: cap
 
@@ -15,10 +15,21 @@ Item {
     property real animSlowMo: 1.0
 
     readonly property bool isRecord: CaptureService.mode === "record"
-    readonly property int pickerWidth: isRecord ? 604 : 520
-    readonly property int pickerHeight: 44
-    readonly property int previewWidth: 448
-    readonly property int previewHeight: 62
+    readonly property int pickerWidth: isRecord ? 632 : 548
+    readonly property int pickerHeight: 46
+    readonly property int previewWidth: 468
+    readonly property int previewHeight: 64
+
+    readonly property color softTrack: Theme.alpha(Theme.textPrimary, 0.06)
+    readonly property color softActive: Theme.alpha(Theme.textPrimary, 0.16)
+    readonly property color softActiveSubtle: Theme.alpha(Theme.textPrimary, 0.13)
+    readonly property color softHover: Theme.alpha(Theme.textPrimary, 0.09)
+    readonly property color softDivider: Theme.alpha(Theme.textPrimary, 0.08)
+    readonly property color softBtn: Theme.alpha(Theme.textPrimary, 0.08)
+    readonly property color softBtnHover: Theme.alpha(Theme.textPrimary, 0.15)
+    readonly property color softCta: Theme.alpha(Theme.textPrimary, 0.82)
+    readonly property color softCtaHover: Theme.alpha(Theme.textPrimary, 0.92)
+    readonly property color softRecCta: Theme.alpha(Theme.red, 0.88)
 
     anchors.top: parent.top
     anchors.horizontalCenter: parent.horizontalCenter
@@ -40,17 +51,17 @@ Item {
 
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 10
-            anchors.rightMargin: 10
-            spacing: 8
+            anchors.leftMargin: 16
+            anchors.rightMargin: 16
+            spacing: 10
 
-            // Mode switch: Screenshot | Record
+            // Mode switch: Shot | Record (soft frosted glass, no harsh white block)
             Rectangle {
                 Layout.alignment: Qt.AlignVCenter
                 height: 28
                 implicitWidth: modeRow.implicitWidth + 6
                 radius: Theme.radiusPill
-                color: Theme.surfaceCard
+                color: cap.softTrack
 
                 Row {
                     id: modeRow
@@ -62,7 +73,7 @@ Item {
                         height: 22
                         implicitWidth: shotLbl.implicitWidth + 16
                         radius: Theme.radiusPill
-                        color: active ? Theme.textPrimary : (shotMa.containsMouse ? Theme.surfaceChip : "transparent")
+                        color: active ? cap.softActive : (shotMa.containsMouse ? cap.softHover : "transparent")
                         Behavior on color { ColorAnimation { duration: 110 } }
 
                         Row {
@@ -72,17 +83,17 @@ Item {
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "󰄀"
-                                color: parent.parent.active ? Theme.textOnAccent : Theme.textSubtext0
+                                color: parent.parent.active ? Theme.textSecondary : Theme.textSubtle
                                 font.family: Theme.fontIcon
                                 font.pixelSize: 12
                             }
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "Shot"
-                                color: parent.parent.active ? Theme.textOnAccent : Theme.textSubtext0
+                                color: parent.parent.active ? Theme.textSecondary : Theme.textSubtle
                                 font.family: Theme.fontUI
                                 font.pixelSize: 11
-                                font.weight: parent.parent.active ? Font.DemiBold : Font.Medium
+                                font.weight: parent.parent.active ? Font.DemiBold : Font.Normal
                             }
                         }
 
@@ -100,7 +111,7 @@ Item {
                         height: 22
                         implicitWidth: recLbl.implicitWidth + 16
                         radius: Theme.radiusPill
-                        color: active ? Theme.textPrimary : (recMa.containsMouse ? Theme.surfaceChip : "transparent")
+                        color: active ? cap.softActive : (recMa.containsMouse ? cap.softHover : "transparent")
                         Behavior on color { ColorAnimation { duration: 110 } }
 
                         Row {
@@ -110,17 +121,17 @@ Item {
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "󰕧"
-                                color: parent.parent.active ? Theme.textOnAccent : Theme.textSubtext0
+                                color: parent.parent.active ? Theme.textSecondary : Theme.textSubtle
                                 font.family: Theme.fontIcon
                                 font.pixelSize: 12
                             }
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "Record"
-                                color: parent.parent.active ? Theme.textOnAccent : Theme.textSubtext0
+                                color: parent.parent.active ? Theme.textSecondary : Theme.textSubtle
                                 font.family: Theme.fontUI
                                 font.pixelSize: 11
-                                font.weight: parent.parent.active ? Font.DemiBold : Font.Medium
+                                font.weight: parent.parent.active ? Font.DemiBold : Font.Normal
                             }
                         }
 
@@ -138,14 +149,14 @@ Item {
             Rectangle {
                 Layout.alignment: Qt.AlignVCenter
                 width: 1
-                height: 16
-                color: Theme.hairline
+                height: 14
+                color: cap.softDivider
             }
 
             // Target selector: Region | Window | Screen
             Row {
                 Layout.alignment: Qt.AlignVCenter
-                spacing: 2
+                spacing: 3
 
                 Repeater {
                     model: [
@@ -160,7 +171,7 @@ Item {
                         height: 26
                         implicitWidth: tgtRow.implicitWidth + 14
                         radius: Theme.radiusMd
-                        color: active ? Theme.islandPill : (tgtMa.containsMouse ? Theme.surfaceCard : "transparent")
+                        color: active ? cap.softActiveSubtle : (tgtMa.containsMouse ? cap.softHover : "transparent")
                         Behavior on color { ColorAnimation { duration: 110 } }
 
                         Row {
@@ -170,14 +181,14 @@ Item {
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: modelData.icon
-                                color: parent.parent.active ? Theme.textPrimary : Theme.textSubtext0
+                                color: parent.parent.active ? Theme.textSecondary : Theme.textSubtle
                                 font.family: Theme.fontIcon
                                 font.pixelSize: 12
                             }
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: modelData.label
-                                color: parent.parent.active ? Theme.textPrimary : Theme.textSubtext0
+                                color: parent.parent.active ? Theme.textSecondary : Theme.textSubtle
                                 font.family: Theme.fontUI
                                 font.pixelSize: 11
                                 font.weight: parent.parent.active ? Font.DemiBold : Font.Normal
@@ -195,13 +206,13 @@ Item {
                 }
             }
 
-            // Record-only audio toggles (kept hidden in Screenshot mode for minimal width)
+            // Record-only audio toggles
             Rectangle {
                 visible: cap.isRecord
                 Layout.alignment: Qt.AlignVCenter
                 width: 1
-                height: 16
-                color: Theme.hairline
+                height: 14
+                color: cap.softDivider
             }
 
             Row {
@@ -213,11 +224,14 @@ Item {
                     width: 26
                     height: 26
                     radius: 13
-                    color: CaptureService.recordAudioOut ? Theme.islandPill : (sysAudMa.containsMouse ? Theme.surfaceCard : "transparent")
+                    color: CaptureService.recordAudioOut
+                        ? Theme.alpha(Theme.textPrimary, 0.14)
+                        : (sysAudMa.containsMouse ? cap.softHover : "transparent")
+                    Behavior on color { ColorAnimation { duration: 110 } }
                     Text {
                         anchors.centerIn: parent
                         text: CaptureService.recordAudioOut ? "󰕾" : "󰖁"
-                        color: CaptureService.recordAudioOut ? Theme.textPrimary : Theme.textMuted
+                        color: CaptureService.recordAudioOut ? Theme.textSecondary : Theme.textFaint
                         font.family: Theme.fontIcon
                         font.pixelSize: 13
                     }
@@ -234,11 +248,14 @@ Item {
                     width: 26
                     height: 26
                     radius: 13
-                    color: CaptureService.recordAudioMic ? Theme.islandPill : (micAudMa.containsMouse ? Theme.surfaceCard : "transparent")
+                    color: CaptureService.recordAudioMic
+                        ? Theme.alpha(Theme.textPrimary, 0.14)
+                        : (micAudMa.containsMouse ? cap.softHover : "transparent")
+                    Behavior on color { ColorAnimation { duration: 110 } }
                     Text {
                         anchors.centerIn: parent
                         text: CaptureService.recordAudioMic ? "󰍬" : "󰍭"
-                        color: CaptureService.recordAudioMic ? Theme.textPrimary : Theme.textMuted
+                        color: CaptureService.recordAudioMic ? Theme.textSecondary : Theme.textFaint
                         font.family: Theme.fontIcon
                         font.pixelSize: 13
                     }
@@ -259,22 +276,24 @@ Item {
                 visible: CaptureService.recordingNotice.length > 0
                 Layout.alignment: Qt.AlignVCenter
                 text: CaptureService.recordingNotice
-                color: Theme.yellow
+                color: Theme.yellowSoft
                 font.family: Theme.fontUI
                 font.pixelSize: 11
                 maximumLineCount: 1
                 elide: Text.ElideRight
             }
 
-            // Primary action pill: white Capture or red Record
+            // Single clear primary CTA: soft off-white Capture or soft coral Record
             Rectangle {
                 Layout.alignment: Qt.AlignVCenter
                 height: 26
                 implicitWidth: goLbl.implicitWidth + 20
                 radius: Theme.radiusPill
-                opacity: (cap.isRecord && !CaptureService.hasRecorder) ? 0.55 : (goMa.containsMouse ? 0.90 : 1.0)
-                color: cap.isRecord ? Theme.red : Theme.textPrimary
-                Behavior on opacity { NumberAnimation { duration: 100 } }
+                opacity: (cap.isRecord && !CaptureService.hasRecorder) ? 0.50 : 1.0
+                color: cap.isRecord
+                    ? (goMa.containsMouse ? Theme.red : cap.softRecCta)
+                    : (goMa.containsMouse ? cap.softCtaHover : cap.softCta)
+                Behavior on color { ColorAnimation { duration: 110 } }
 
                 Text {
                     id: goLbl
@@ -301,12 +320,13 @@ Item {
                 width: 24
                 height: 24
                 radius: 12
-                color: closePickMa.containsMouse ? Theme.surfaceCard : "transparent"
+                color: closePickMa.containsMouse ? cap.softHover : "transparent"
+                Behavior on color { ColorAnimation { duration: 110 } }
 
                 Text {
                     anchors.centerIn: parent
                     text: "×"
-                    color: closePickMa.containsMouse ? Theme.textPrimary : Theme.textMuted
+                    color: closePickMa.containsMouse ? Theme.textSecondary : Theme.textFaint
                     font.family: Theme.fontUI
                     font.pixelSize: 15
                 }
@@ -338,17 +358,17 @@ Item {
 
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 12
-            anchors.rightMargin: 10
-            spacing: 10
+            anchors.leftMargin: 16
+            anchors.rightMargin: 16
+            spacing: 12
 
             // Thumbnail tile
             Rectangle {
                 Layout.alignment: Qt.AlignVCenter
-                width: 58
-                height: 40
+                width: 62
+                height: 42
                 radius: Theme.radiusMd
-                color: Theme.surfaceCard
+                color: cap.softTrack
                 clip: true
 
                 Image {
@@ -366,7 +386,7 @@ Item {
                     anchors.centerIn: parent
                     visible: CaptureService.previewKind !== "image"
                     text: "󰕧"
-                    color: Theme.textSecondary
+                    color: Theme.textSubtle
                     font.family: Theme.fontIcon
                     font.pixelSize: 18
                 }
@@ -376,12 +396,12 @@ Item {
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignVCenter
-                spacing: 1
+                spacing: 2
 
                 Text {
                     Layout.fillWidth: true
                     text: CaptureService.previewTitle
-                    color: Theme.textPrimary
+                    color: Theme.textSecondary
                     font.family: Theme.fontUI
                     font.pixelSize: 12
                     font.weight: Font.DemiBold
@@ -392,7 +412,7 @@ Item {
                 Text {
                     Layout.fillWidth: true
                     text: CaptureService.previewMeta
-                    color: Theme.textSubtext0
+                    color: Theme.textSubtle
                     font.family: Theme.fontMono
                     font.pixelSize: 10
                     elide: Text.ElideRight
@@ -407,13 +427,14 @@ Item {
                 height: 24
                 implicitWidth: annLbl.implicitWidth + 14
                 radius: Theme.radiusMd
-                color: annMa.containsMouse ? Theme.islandPill : Theme.surfaceCard
+                color: annMa.containsMouse ? cap.softBtnHover : cap.softBtn
+                Behavior on color { ColorAnimation { duration: 110 } }
 
                 Text {
                     id: annLbl
                     anchors.centerIn: parent
                     text: "Annotate"
-                    color: Theme.textSecondary
+                    color: Theme.textBody
                     font.family: Theme.fontUI
                     font.pixelSize: 11
                 }
@@ -432,13 +453,14 @@ Item {
                 height: 24
                 implicitWidth: dirLbl.implicitWidth + 14
                 radius: Theme.radiusMd
-                color: dirMa.containsMouse ? Theme.islandPill : Theme.surfaceCard
+                color: dirMa.containsMouse ? cap.softBtnHover : cap.softBtn
+                Behavior on color { ColorAnimation { duration: 110 } }
 
                 Text {
                     id: dirLbl
                     anchors.centerIn: parent
                     text: "Folder"
-                    color: Theme.textSecondary
+                    color: Theme.textBody
                     font.family: Theme.fontUI
                     font.pixelSize: 11
                 }
@@ -451,15 +473,15 @@ Item {
                 }
             }
 
-            // Crisp white Ask button (attaches screenshot to NOVA Chat)
+            // Soft off-white Ask button (attaches screenshot to NOVA Chat)
             Rectangle {
                 visible: CaptureService.previewKind === "image"
                 Layout.alignment: Qt.AlignVCenter
                 height: 24
                 implicitWidth: askLbl.implicitWidth + 16
                 radius: Theme.radiusPill
-                color: Theme.textPrimary
-                opacity: askMa.containsMouse ? 0.88 : 1.0
+                color: askMa.containsMouse ? cap.softCtaHover : cap.softCta
+                Behavior on color { ColorAnimation { duration: 110 } }
 
                 Text {
                     id: askLbl
@@ -485,12 +507,13 @@ Item {
                 width: 22
                 height: 22
                 radius: 11
-                color: dismissMa.containsMouse ? Theme.surfaceCard : "transparent"
+                color: dismissMa.containsMouse ? cap.softHover : "transparent"
+                Behavior on color { ColorAnimation { duration: 110 } }
 
                 Text {
                     anchors.centerIn: parent
                     text: "×"
-                    color: dismissMa.containsMouse ? Theme.textPrimary : Theme.textMuted
+                    color: dismissMa.containsMouse ? Theme.textSecondary : Theme.textFaint
                     font.family: Theme.fontUI
                     font.pixelSize: 14
                 }

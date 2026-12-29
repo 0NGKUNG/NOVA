@@ -511,7 +511,7 @@ Item {
             Text {
                 Layout.alignment: Qt.AlignVCenter
                 text: "REC " + CaptureService.recordingElapsedText
-                color: Theme.textPrimary
+                color: Theme.textSecondary
                 font.family: Theme.fontMono
                 font.pixelSize: Theme.fontSizeBar - 1
                 font.weight: Font.DemiBold
@@ -531,7 +531,7 @@ Item {
                     width: 6
                     height: 6
                     radius: 1.5
-                    color: Theme.textPrimary
+                    color: Theme.alpha(Theme.textPrimary, 0.85)
                 }
 
                 MouseArea {
