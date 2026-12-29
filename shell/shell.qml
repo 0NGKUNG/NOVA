@@ -136,10 +136,35 @@ ShellRoot {
         CaptureAnnotateWindow {}
     }
 
-    // 8. Lazy Visual Workspace Overview (0 MB RAM when idle)
+    // 8. Lazy Visual Workspace Overview (0 MB RAM when idle; stays mounted briefly for exit wave)
+    property bool overviewMounted: IslandState.overviewOpen
+
+    Connections {
+        target: IslandState
+        function onOverviewOpenChanged() {
+            if (IslandState.overviewOpen) {
+                overviewUnloadTimer.stop();
+                root.overviewMounted = true;
+            } else {
+                overviewUnloadTimer.restart();
+            }
+        }
+    }
+
+    Timer {
+        id: overviewUnloadTimer
+        interval: 355
+        repeat: false
+        onTriggered: {
+            if (!IslandState.overviewOpen) {
+                root.overviewMounted = false;
+            }
+        }
+    }
+
     LazyLoader {
         id: overviewLoader
-        active: IslandState.overviewOpen
+        active: root.overviewMounted
 
         WorkspaceOverviewWindow {}
     }

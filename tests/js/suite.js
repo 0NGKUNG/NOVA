@@ -554,6 +554,19 @@ function runAll(mods) {
     assertEq(OV.stepGridSelection(10, 1, 5, 0, -1), 6, "Overview 5x2 grid wraps up to bottom row");
     assertEq(OV.stepGridSelection(10, 7, 5, 0, 1), 2, "Overview 5x2 grid wraps down to top row");
 
+    // Fixed 9-slot overview (3x3 grid: 1-3, 4-6, 7-9)
+    var fixed9 = OV.buildFixedWorkspaces(ovWs, ovTls, 2, 9, "");
+    assertEq(fixed9.workspaces.length, 9, "Overview fixed builds exact 9 slots for 3x3");
+    assertEq(fixed9.workspaces[8].displayKey, "9", "Overview slot 9 uses displayKey 9");
+    assertEq(fixed9.workspaces[1].isActive, true, "Overview 3x3 marks active workspace 2");
+    assertEq(fixed9.activeCount, 2, "Overview 3x3 counts occupied workspaces");
+
+    assertEq(OV.stepGridSelection(9, 0, 3, 1, 0), 1, "Overview 3x3 grid steps right");
+    assertEq(OV.stepGridSelection(9, 0, 3, -1, 0), 8, "Overview 3x3 grid wraps left to slot 9");
+    assertEq(OV.stepGridSelection(9, 1, 3, 0, 1), 4, "Overview 3x3 grid steps down a row");
+    assertEq(OV.stepGridSelection(9, 1, 3, 0, -1), 7, "Overview 3x3 grid wraps up to bottom row");
+    assertEq(OV.stepGridSelection(9, 7, 3, 0, 1), 1, "Overview 3x3 grid wraps down to top row");
+
     var hiDpi = OV.logicalMonitorSize(2880, 1800, 2, 0);
     assert(hiDpi.w === 1440 && hiDpi.h === 900, "Overview logicalMonitorSize scales 2880x1800@2 to 1440x900");
     var frac = OV.logicalMonitorSize(2560, 1440, 1.5, 0);

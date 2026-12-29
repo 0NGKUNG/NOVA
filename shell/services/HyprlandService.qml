@@ -125,25 +125,62 @@ Singleton {
         return true;
     }
 
-    function dispatchMoveWindowToWorkspace(addr, wsId, silent) {
+    function dispatchMoveWindowToWorkspace(addr, wsId, silent, preserveCursor) {
         const cleanAddr = normalizeAddr(addr);
         const id = Math.floor(Number(wsId || 0));
         if (!cleanAddr || !(id > 0)) return false;
+        const silentBool = silent ? "true" : "false";
+        const classicCmd = (silent ? "movetoworkspacesilent " : "movetoworkspace ") + id + ",address:" + cleanAddr;
+        if (preserveCursor) {
+            if (Hyprland.usingLua) {
+                const lua = "local p = hl.get_cursor_pos(); hl.dispatch(hl.dsp.window.move({ workspace = " + id + ", silent = " + silentBool + ", window = \"address:" + cleanAddr + "\" })); if p then local x, y = p.x or p[1], p.y or p[2]; if x and y then hl.dispatch(hl.dsp.cursor.move({ x = math.floor(x), y = math.floor(y) })) end end";
+                Quickshell.execDetached(["hyprctl", "eval", lua]);
+            } else {
+                Quickshell.execDetached([
+                    "sh", "-c",
+                    "pos=$(hyprctl cursorpos 2>/dev/null | tr -d ','); set -- $pos; " +
+                    "if [ -n \"$1\" ] && [ -n \"$2\" ]; then " +
+                    "hyprctl --batch \"dispatch $3 ; dispatch movecursor $1 $2\" >/dev/null 2>&1; " +
+                    "else hyprctl dispatch \"$3\" >/dev/null 2>&1; fi",
+                    "nova-move-keep-cursor",
+                    classicCmd
+                ]);
+            }
+            return true;
+        }
         if (Hyprland.usingLua) {
-            Hyprland.dispatch("hl.dsp.window.move({ workspace = " + id + ", silent = " + (silent ? "true" : "false") + ", window = \"address:" + cleanAddr + "\" })");
+            Hyprland.dispatch("hl.dsp.window.move({ workspace = " + id + ", silent = " + silentBool + ", window = \"address:" + cleanAddr + "\" })");
         } else {
-            Hyprland.dispatch((silent ? "movetoworkspacesilent " : "movetoworkspace ") + id + ",address:" + cleanAddr);
+            Hyprland.dispatch(classicCmd);
         }
         return true;
     }
 
-    function dispatchCloseAddress(addr) {
+    function dispatchCloseAddress(addr, preserveCursor) {
         const cleanAddr = normalizeAddr(addr);
         if (!cleanAddr) return false;
+        const classicCmd = "closewindow address:" + cleanAddr;
+        if (preserveCursor) {
+            if (Hyprland.usingLua) {
+                const lua = "local p = hl.get_cursor_pos(); hl.dispatch(hl.dsp.window.close({ window = \"address:" + cleanAddr + "\" })); if p then local x, y = p.x or p[1], p.y or p[2]; if x and y then hl.dispatch(hl.dsp.cursor.move({ x = math.floor(x), y = math.floor(y) })) end end";
+                Quickshell.execDetached(["hyprctl", "eval", lua]);
+            } else {
+                Quickshell.execDetached([
+                    "sh", "-c",
+                    "pos=$(hyprctl cursorpos 2>/dev/null | tr -d ','); set -- $pos; " +
+                    "if [ -n \"$1\" ] && [ -n \"$2\" ]; then " +
+                    "hyprctl --batch \"dispatch $3 ; dispatch movecursor $1 $2\" >/dev/null 2>&1; " +
+                    "else hyprctl dispatch \"$3\" >/dev/null 2>&1; fi",
+                    "nova-close-keep-cursor",
+                    classicCmd
+                ]);
+            }
+            return true;
+        }
         if (Hyprland.usingLua) {
             Hyprland.dispatch("hl.dsp.window.close({ window = \"address:" + cleanAddr + "\" })");
         } else {
-            Hyprland.dispatch("closewindow address:" + cleanAddr);
+            Hyprland.dispatch(classicCmd);
         }
         return true;
     }
