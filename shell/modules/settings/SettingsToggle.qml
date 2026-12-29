@@ -1,7 +1,7 @@
 import QtQuick
 import "../../config"
 
-// Smooth animated pill toggle switch matching macOS / Catppuccin Mocha polish.
+// Crisp animated pill toggle switch (38x22) for Settings rows.
 Item {
     id: toggle
 
@@ -11,8 +11,8 @@ Item {
 
     signal toggled()
 
-    implicitWidth: 42
-    implicitHeight: 24
+    implicitWidth: 38
+    implicitHeight: 22
     opacity: toggle.enabled ? 1.0 : 0.45
 
     Rectangle {
@@ -20,23 +20,22 @@ Item {
         anchors.fill: parent
         radius: height / 2
         color: toggle.checked
-            ? Theme.alpha(toggle.accentColor, toggleArea.containsMouse ? 0.96 : 0.85)
-            : (toggleArea.containsMouse ? Theme.islandPillHover : Theme.trackBg)
-        border.width: 1
-        border.color: toggle.checked
-            ? Theme.alpha(toggle.accentColor, 0.5)
-            : Theme.alpha(Theme.textPrimary, 0.08)
+            ? Theme.alpha(toggle.accentColor, toggleArea.containsMouse ? 1.0 : 0.90)
+            : Theme.alpha(Theme.textPrimary, toggleArea.containsMouse ? 0.18 : 0.12)
+        border.width: toggle.checked ? 0 : 1
+        border.color: Theme.alpha(Theme.textPrimary, 0.10)
+
         Behavior on color { ColorAnimation { duration: 140; easing.type: Easing.OutCubic } }
-        Behavior on border.color { ColorAnimation { duration: 140; easing.type: Easing.OutCubic } }
 
         Rectangle {
             id: thumb
-            width: 18
-            height: 18
-            radius: 9
+            width: 16
+            height: 16
+            radius: 8
             y: 3
-            x: toggle.checked ? (track.width - width - 3) : 3
+            x: toggle.checked ? 19 : 3
             color: toggle.checked ? Theme.textOnAccent : Theme.textPrimary
+
             Behavior on x { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
             Behavior on color { ColorAnimation { duration: 140; easing.type: Easing.OutCubic } }
         }
@@ -47,7 +46,7 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         enabled: toggle.enabled
-        cursorShape: Qt.PointingHandCursor
+        cursorShape: toggle.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
         onClicked: toggle.toggled()
     }
 }

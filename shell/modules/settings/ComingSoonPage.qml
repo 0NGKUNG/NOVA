@@ -3,8 +3,8 @@ import QtQuick.Layouts
 import "../../config"
 import "../../services"
 
-// Clean preview card for upcoming Phase B & C Settings pages with quick jump to Notch tabs.
-Item {
+// Clean preview page for upcoming Phase B & C Settings sections with quick jump to Notch tabs.
+Flickable {
     id: root
 
     property string pageId: ""
@@ -14,6 +14,11 @@ Item {
     property string pagePhase: "B"
 
     signal closeWindowRequested()
+
+    contentWidth: width
+    contentHeight: col.implicitHeight + 48
+    clip: true
+    boundsBehavior: Flickable.StopAtBounds
 
     readonly property string notchTargetTab: {
         if (root.pageId === "system") return "system";
@@ -25,146 +30,96 @@ Item {
 
     readonly property var plannedItems: {
         if (root.pageId === "system") return [
-            "Display resolution, refresh rate, scale & projector presets",
-            "Default speaker/mic picker & echo-cancel settings",
-            "Wi-Fi networks, Bluetooth pairing & power/idle controls"
+            { title: "Displays & Monitors", detail: "Resolution, refresh rate, scale, layout, and projector presets." },
+            { title: "Sound & Audio",       detail: "Default speaker/mic picker and echo-cancel routing." },
+            { title: "Network & Power",     detail: "Wi-Fi networks, Bluetooth pairing, and idle controls." }
         ];
         if (root.pageId === "agents") return [
-            "Default model, effort level & permission presets",
-            "AGY / Codex / Claude accounts & quota monitors",
-            "Skills, rules, MCP servers & future multi-agent sessions"
+            { title: "Models & Policies",   detail: "Default model, effort level, and permission presets." },
+            { title: "Accounts & Quotas",   detail: "AGY, Codex, and Claude accounts with usage monitoring." },
+            { title: "Extensions & MCP",    detail: "Skills, rules, MCP servers, and multi-agent session history." }
         ];
         if (root.pageId === "memory") return [
-            "View, add, search & delete shared memory.md facts",
-            "Chat & Live session history cleanup",
-            "Full Computer Use audit trail"
+            { title: "Shared Memory",       detail: "View, add, search, and delete memory.md entries." },
+            { title: "History Cleanup",     detail: "Clear old Chat and Live Voice session records." },
+            { title: "Audit Log",           detail: "Inspect the full Computer Use action trail." }
         ];
         if (root.pageId === "shortcuts") return [
-            "Searchable Hyprland keybind cheat-sheet",
-            "NOVA Notch, Voice & Agent hotkeys",
-            "One-click copy of keybind rules"
+            { title: "Hyprland Keybinds",   detail: "Searchable cheat-sheet of active compositor shortcuts." },
+            { title: "NOVA Hotkeys",        detail: "Notch, Voice, Search, and Agent quick bindings." },
+            { title: "Quick Copy",          detail: "One-click copy of keybind rules for reference." }
         ];
         if (root.pageId === "diagnostics") return [
-            "nova-daemon & Quickshell RAM / uptime overview",
-            "PipeWire quantum & audio xrun status",
-            "Live logs, service restart buttons & config export"
+            { title: "Resource Usage",      detail: "nova-daemon and Quickshell RAM, CPU, and uptime." },
+            { title: "Audio Health",        detail: "PipeWire quantum and xrun status at a glance." },
+            { title: "Logs & Restarts",     detail: "Live service logs, restart buttons, and config export." }
         ];
         return [];
     }
 
     ColumnLayout {
-        anchors.centerIn: parent
-        width: Math.min(root.width - 56, 480)
+        id: col
+        width: Math.min(root.width - 64, 780)
+        x: Math.max(32, Math.round((root.width - width) / 2))
+        y: 24
+        spacing: 24
 
-        SettingsCard {
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 14
+        SettingsGroup {
+            title: "Planned Roadmap"
+            badgeText: "Phase " + root.pagePhase
+            badgeColor: Theme.accent
+            subtitle: "These controls are scheduled next for this standalone Settings window."
 
-                Rectangle {
-                    width: 44
-                    height: 44
-                    radius: 12
-                    color: Theme.alpha(Theme.accent, 0.16)
-                    border.width: 1
-                    border.color: Theme.alpha(Theme.accent, 0.28)
+            Repeater {
+                model: root.plannedItems
 
-                    Text {
-                        anchors.centerIn: parent
-                        text: root.pageIcon
-                        color: Theme.accent
-                        font.family: Theme.fontIcon
-                        font.pixelSize: 20
-                    }
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 3
-
-                    Text {
-                        text: root.pageLabel
-                        color: Theme.textPrimary
-                        font.family: Theme.fontUI
-                        font.pixelSize: 16
-                        font.weight: Font.Bold
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: root.pageSubtitle
-                        color: Theme.textMuted
-                        font.family: Theme.fontUI
-                        font.pixelSize: 11
-                        wrapMode: Text.Wrap
-                    }
+                delegate: SettingsRow {
+                    required property var modelData
+                    required property int index
+                    showDivider: index > 0
+                    title: modelData.title
+                    subtitle: modelData.detail
                 }
             }
 
             Rectangle {
+                visible: root.notchTargetTab.length > 0
                 Layout.fillWidth: true
-                implicitHeight: prevCol.implicitHeight + 24
-                radius: 10
-                color: Theme.surfaceInset
-                border.width: 1
-                border.color: Theme.alpha(Theme.textPrimary, 0.05)
+                implicitHeight: 54
+                color: "transparent"
 
-                ColumnLayout {
-                    id: prevCol
+                Rectangle {
+                    anchors.top: parent.top
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: 12
-                    spacing: 8
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    height: 1
+                    color: Theme.hairline
+                }
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    spacing: 12
 
                     Text {
-                        text: "PLANNED IN PHASE " + root.pagePhase
-                        color: Theme.textDim
+                        Layout.fillWidth: true
+                        text: "Basic controls are already available inside the NOVA Notch."
+                        color: Theme.textFeedMuted
                         font.family: Theme.fontUI
-                        font.pixelSize: 9
-                        font.weight: Font.Bold
-                        font.letterSpacing: 0.7
+                        font.pixelSize: 12
                     }
 
-                    Repeater {
-                        model: root.plannedItems
-                        delegate: RowLayout {
-                            required property string modelData
-                            Layout.fillWidth: true
-                            spacing: 8
-
-                            Rectangle {
-                                width: 5
-                                height: 5
-                                radius: 2.5
-                                color: Theme.accent
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: modelData
-                                color: Theme.textSecondary
-                                font.family: Theme.fontUI
-                                font.pixelSize: 11
-                                wrapMode: Text.Wrap
-                            }
+                    SettingsButton {
+                        text: "Open in Notch (" + root.notchTargetTab + ")"
+                        variant: "primary"
+                        compact: true
+                        onClicked: {
+                            root.closeWindowRequested();
+                            IslandState.openMode(root.notchTargetTab);
                         }
-                    }
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                visible: root.notchTargetTab.length > 0
-
-                Item { Layout.fillWidth: true }
-
-                SettingsButton {
-                    text: "Open in Notch (" + root.notchTargetTab + ")"
-                    variant: "primary"
-                    onClicked: {
-                        root.closeWindowRequested();
-                        IslandState.openMode(root.notchTargetTab);
                     }
                 }
             }

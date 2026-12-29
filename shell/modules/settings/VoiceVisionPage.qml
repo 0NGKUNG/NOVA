@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import "../../config"
 import "../../services"
 
-// Voice & Vision page: Wake Word tuning, Live Voice barge-in sliders, Computer Use & AT-SPI.
+// Voice & Vision page: grouped Wake Word, Live Voice Barge-In, and Computer Use controls.
 Flickable {
     id: page
 
@@ -19,6 +19,10 @@ Flickable {
     property string wakeModel: ""
     property bool preferAtspi: false
 
+    property bool wakeDirty: false
+    property bool voiceDirty: false
+    property bool loadingConfig: false
+
     property bool cuArmed: true
     property int cuRemaining: 0
     property int cuMax: 0
@@ -27,6 +31,13 @@ Flickable {
     property bool toastError: false
 
     readonly property real cuRatio: page.cuMax > 0 ? Math.max(0, Math.min(1, page.cuRemaining / page.cuMax)) : 0
+
+    readonly property string activePresetId: {
+        if (Math.abs(page.bargeInRms - 0.032) < 0.001 && page.bargeInFrames === 3) return "quiet";
+        if (Math.abs(page.bargeInRms - 0.048) < 0.001 && page.bargeInFrames === 4) return "balanced";
+        if (Math.abs(page.bargeInRms - 0.062) < 0.001 && page.bargeInFrames === 5) return "noisy";
+        return "";
+    }
 
     Timer {
         id: toastTimer
@@ -42,12 +53,16 @@ Flickable {
 
     function applyConfig(cfg) {
         if (!cfg) return;
+        page.loadingConfig = true;
         if (cfg.bargeInRms !== undefined) page.bargeInRms = Number(cfg.bargeInRms);
         if (cfg.bargeInFrames !== undefined) page.bargeInFrames = Math.round(Number(cfg.bargeInFrames));
         if (cfg.wakeWordThreshold !== undefined) page.wakeThreshold = Number(cfg.wakeWordThreshold);
         if (cfg.wakeWordCooldownSec !== undefined) page.wakeCooldown = Number(cfg.wakeWordCooldownSec);
         if (cfg.wakeWordModel !== undefined) page.wakeModel = String(cfg.wakeWordModel || "");
         if (cfg.preferAtspiMarks !== undefined) page.preferAtspi = !!cfg.preferAtspiMarks;
+        page.wakeDirty = false;
+        page.voiceDirty = false;
+        page.loadingConfig = false;
     }
 
     function refreshAll() {
@@ -75,9 +90,29 @@ Flickable {
         };
         DaemonClient.apiRequest("POST", "/api/settings/voice-config", payload, res => {
             if (res && res.config) page.applyConfig(res.config);
+            else {
+                page.wakeDirty = false;
+                page.voiceDirty = false;
+            }
             if (restartWake) VoiceService.restartWakeWordIfRunning();
             page.showToast(restartWake ? "Saved & applied to Wake Word" : "Saved — applies on next Live session", false);
         }, err => page.showToast(err || "Save failed", true));
+    }
+
+    function applyPreset(presetId) {
+        if (presetId === "quiet") {
+            page.bargeInRms = 0.032;
+            page.bargeInFrames = 3;
+        } else if (presetId === "balanced") {
+            page.bargeInRms = 0.048;
+            page.bargeInFrames = 4;
+        } else if (presetId === "noisy") {
+            page.bargeInRms = 0.062;
+            page.bargeInFrames = 5;
+        } else {
+            return;
+        }
+        page.saveConfig(false);
     }
 
     function toggleComputerUse() {
@@ -92,81 +127,74 @@ Flickable {
 
     ColumnLayout {
         id: col
-        width: Math.min(page.width - 56, 720)
-        x: Math.round((page.width - width) / 2)
+        width: Math.min(page.width - 64, 780)
+        x: Math.max(32, Math.round((page.width - width) / 2))
         y: 24
-        spacing: 18
+        spacing: 24
 
-        // Toast banner
+        // Toast pill banner
         Rectangle {
             visible: page.toastText.length > 0
             Layout.fillWidth: true
-            Layout.preferredHeight: 36
+            Layout.preferredHeight: 38
             radius: 10
             color: page.toastError ? Theme.surfaceErrorBg : Theme.surfaceNoticeBg
             border.width: 1
             border.color: page.toastError ? Theme.alpha(Theme.red, 0.35) : Theme.alpha(Theme.accent, 0.35)
 
-            Text {
-                anchors.left: parent.left
+            RowLayout {
+                anchors.fill: parent
                 anchors.leftMargin: 14
-                anchors.verticalCenter: parent.verticalCenter
-                text: page.toastText
-                color: page.toastError ? Theme.red : Theme.accent
-                font.family: Theme.fontUI
-                font.pixelSize: 12
-                font.weight: Font.Medium
+                anchors.rightMargin: 14
+                spacing: 8
+
+                Text {
+                    text: page.toastError ? "󰅙" : "󰄬"
+                    color: page.toastError ? Theme.red : Theme.accent
+                    font.family: Theme.fontIcon
+                    font.pixelSize: 14
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: page.toastText
+                    color: page.toastError ? Theme.red : Theme.accent
+                    font.family: Theme.fontUI
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
+                }
             }
         }
 
-        // Card 1: Offline Wake Word
-        SettingsCard {
+        // Section 1: Offline Wake Word
+        SettingsGroup {
             title: "Offline Wake Word"
-            subtitle: VoiceService.wakeWordError.length > 0
-                ? VoiceService.wakeWordError
-                : (VoiceService.wakeWordEnabled
-                    ? (VoiceService.wakeWordReady ? ("Listening locally · " + (VoiceService.wakeWordModel || "auto")) : "Starting PipeWire listener…")
-                    : "Off — zero mic usage and zero API calls while disabled.")
+            badgeText: VoiceService.wakeWordError.length > 0
+                ? "Error"
+                : (VoiceService.wakeWordEnabled ? "Listening" : "Off")
+            badgeColor: VoiceService.wakeWordError.length > 0
+                ? Theme.red
+                : (VoiceService.wakeWordEnabled ? Theme.green : Theme.textFeedMuted)
 
-            headerRight: [
-                Rectangle {
-                    implicitWidth: wwStRow.implicitWidth + 14
-                    implicitHeight: 22
-                    radius: 11
-                    color: VoiceService.wakeWordError.length > 0
-                        ? Theme.alpha(Theme.red, 0.18)
-                        : (VoiceService.wakeWordEnabled ? Theme.alpha(Theme.green, 0.18) : Theme.surfaceChip)
+            SettingsRow {
+                showDivider: false
+                title: "Enable Offline Wake Word"
+                subtitle: {
+                    if (VoiceService.wakeWordError.length > 0) return VoiceService.wakeWordError;
+                    if (!VoiceService.wakeWordEnabled) return "Off — zero mic usage and zero API calls while disabled.";
+                    if (!VoiceService.wakeWordReady) return "Starting PipeWire listener…";
+                    const m = String(VoiceService.wakeWordModel || "auto");
+                    const label = m.indexOf("/") !== -1 ? m.split("/").pop() : m;
+                    return "Listening locally via PipeWire · " + label;
+                }
 
-                    Row {
-                        id: wwStRow
-                        anchors.centerIn: parent
-                        spacing: 5
-                        Rectangle {
-                            width: 6
-                            height: 6
-                            radius: 3
-                            anchors.verticalCenter: parent.verticalCenter
-                            color: VoiceService.wakeWordError.length > 0
-                                ? Theme.red
-                                : (VoiceService.wakeWordEnabled ? Theme.green : Theme.textMuted)
-                        }
-                        Text {
-                            text: VoiceService.wakeWordEnabled ? "Listening" : "Off"
-                            color: VoiceService.wakeWordError.length > 0
-                                ? Theme.red
-                                : (VoiceService.wakeWordEnabled ? Theme.green : Theme.textMuted)
-                            font.family: Theme.fontUI
-                            font.pixelSize: 10
-                            font.weight: Font.DemiBold
-                        }
-                    }
-                },
                 SettingsToggle {
                     checked: VoiceService.wakeWordEnabled
                     accentColor: Theme.cyan
                     onToggled: VoiceService.toggleWakeWord()
                 }
-            ]
+            }
 
             SettingsSlider {
                 label: "Detection Threshold"
@@ -177,10 +205,11 @@ Flickable {
                 value: page.wakeThreshold
                 valueText: page.wakeThreshold.toFixed(2)
                 accentColor: Theme.cyan
-                onValueEdited: v => page.wakeThreshold = v
+                onValueEdited: v => {
+                    page.wakeThreshold = v;
+                    page.wakeDirty = true;
+                }
             }
-
-            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.hairline }
 
             SettingsSlider {
                 label: "Trigger Cooldown"
@@ -191,125 +220,120 @@ Flickable {
                 value: page.wakeCooldown
                 valueText: page.wakeCooldown.toFixed(1) + " s"
                 accentColor: Theme.cyan
-                onValueEdited: v => page.wakeCooldown = v
+                onValueEdited: v => {
+                    page.wakeCooldown = v;
+                    page.wakeDirty = true;
+                }
             }
 
-            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.hairline }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 12
-
-                Text {
-                    Layout.preferredWidth: 145
-                    text: "Custom .onnx model"
-                    color: Theme.textPrimary
-                    font.family: Theme.fontUI
-                    font.pixelSize: 12
-                    font.weight: Font.Medium
-                }
+            SettingsRow {
+                title: "Custom .onnx Model"
+                subtitle: "Leave blank for auto (hey_nova.onnx → hey_jarvis)."
 
                 Rectangle {
-                    Layout.fillWidth: true
+                    Layout.preferredWidth: 250
                     Layout.preferredHeight: 34
-                    radius: 9
-                    color: Theme.surfaceInset
+                    radius: 8
+                    color: Theme.alpha(Theme.textPrimary, 0.05)
                     border.width: 1
                     border.color: mdlIn.activeFocus
-                        ? Theme.alpha(Theme.cyan, 0.55)
-                        : Theme.alpha(Theme.textPrimary, 0.06)
+                        ? Theme.alpha(Theme.cyan, 0.65)
+                        : Theme.alpha(Theme.textPrimary, 0.08)
 
                     TextInput {
                         id: mdlIn
                         anchors.fill: parent
-                        anchors.leftMargin: 12
+                        anchors.leftMargin: 11
                         anchors.rightMargin: 10
                         verticalAlignment: TextInput.AlignVCenter
                         color: Theme.textPrimary
                         font.family: Theme.fontMono
-                        font.pixelSize: 11
+                        font.pixelSize: 12
+                        selectByMouse: true
+                        selectionColor: Theme.selectionBg
+                        selectedTextColor: Theme.textPrimary
                         clip: true
                         text: page.wakeModel
-                        onTextChanged: page.wakeModel = text
+                        onTextChanged: {
+                            if (!page.loadingConfig && text !== page.wakeModel) {
+                                page.wakeModel = text;
+                                page.wakeDirty = true;
+                            }
+                        }
 
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             visible: mdlIn.text.length === 0
-                            text: "Auto (hey_nova.onnx → hey_jarvis)"
-                            color: Theme.textDim
+                            text: "Auto-detect model"
+                            color: Theme.textFeedMuted
                             font.family: Theme.fontUI
-                            font.pixelSize: 11
+                            font.pixelSize: 12
                         }
                     }
                 }
+            }
 
-                SettingsButton {
-                    text: "Apply & Restart"
-                    variant: "primary"
-                    onClicked: page.saveConfig(true)
+            // Footer action bar
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 50
+                color: "transparent"
+
+                Rectangle {
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    height: 1
+                    color: Theme.hairline
+                }
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    spacing: 12
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Restarts the local wake-word listener if currently running."
+                        color: Theme.textFeedMuted
+                        font.family: Theme.fontUI
+                        font.pixelSize: 11
+                    }
+
+                    SettingsButton {
+                        text: "Apply & Restart"
+                        variant: page.wakeDirty ? "primary" : "subtle"
+                        compact: true
+                        onClicked: page.saveConfig(true)
+                    }
                 }
             }
         }
 
-        // Card 2: Live Voice Barge-In
-        SettingsCard {
+        // Section 2: Live Voice Barge-In
+        SettingsGroup {
             title: "Live Voice Barge-In"
-            subtitle: "Controls how loudly you must speak to interrupt NOVA mid-sentence (saved to voice_config.json)."
+            subtitle: "Controls how loudly you must speak to interrupt NOVA mid-sentence (persisted to voice_config.json)."
 
-            headerRight: [
-                Rectangle {
-                    implicitWidth: presetRow.implicitWidth + 6
-                    implicitHeight: 28
-                    radius: 8
-                    color: Theme.surfaceInset
-                    border.width: 1
-                    border.color: Theme.alpha(Theme.textPrimary, 0.06)
+            SettingsRow {
+                showDivider: false
+                title: "Environment Preset"
+                subtitle: "Quick acoustic profile for quiet rooms or fan/keyboard noise."
 
-                    Row {
-                        id: presetRow
-                        anchors.centerIn: parent
-                        spacing: 2
-
-                        Repeater {
-                            model: [
-                                { label: "Quiet",       rms: 0.032, frames: 3 },
-                                { label: "Balanced",    rms: 0.048, frames: 4 },
-                                { label: "Fan / Noisy", rms: 0.062, frames: 5 }
-                            ]
-
-                            delegate: Rectangle {
-                                required property var modelData
-                                readonly property bool active: Math.abs(page.bargeInRms - modelData.rms) < 0.002 && page.bargeInFrames === modelData.frames
-                                implicitWidth: prTxt.implicitWidth + 14
-                                height: 22
-                                radius: 6
-                                color: active ? Theme.alpha(Theme.accent, 0.22) : "transparent"
-                                Behavior on color { ColorAnimation { duration: 120 } }
-
-                                Text {
-                                    id: prTxt
-                                    anchors.centerIn: parent
-                                    text: modelData.label
-                                    color: parent.active ? Theme.accent : Theme.textMuted
-                                    font.family: Theme.fontUI
-                                    font.pixelSize: 10
-                                    font.weight: parent.active ? Font.DemiBold : Font.Medium
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        page.bargeInRms = modelData.rms;
-                                        page.bargeInFrames = modelData.frames;
-                                        page.saveConfig(false);
-                                    }
-                                }
-                            }
-                        }
-                    }
+                SettingsSegmented {
+                    compact: true
+                    currentValue: page.activePresetId
+                    model: [
+                        { id: "quiet",    label: "Quiet" },
+                        { id: "balanced", label: "Balanced" },
+                        { id: "noisy",    label: "Fan / Noisy" }
+                    ]
+                    onSelected: id => page.applyPreset(id)
                 }
-            ]
+            }
 
             SettingsSlider {
                 label: "Speech Threshold (RMS)"
@@ -320,10 +344,11 @@ Flickable {
                 value: page.bargeInRms
                 valueText: page.bargeInRms.toFixed(3)
                 accentColor: Theme.accent
-                onValueEdited: v => page.bargeInRms = v
+                onValueEdited: v => {
+                    page.bargeInRms = v;
+                    page.voiceDirty = true;
+                }
             }
-
-            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.hairline }
 
             SettingsSlider {
                 label: "Sustained Speech"
@@ -332,135 +357,116 @@ Flickable {
                 to: 7
                 stepSize: 1
                 value: page.bargeInFrames
-                valueText: (page.bargeInFrames * 20) + " ms (" + page.bargeInFrames + "f)"
+                valueText: (page.bargeInFrames * 20) + " ms"
                 accentColor: Theme.accent
-                onValueEdited: v => page.bargeInFrames = Math.round(v)
+                onValueEdited: v => {
+                    page.bargeInFrames = Math.round(v);
+                    page.voiceDirty = true;
+                }
             }
 
-            RowLayout {
+            // Footer action bar
+            Rectangle {
                 Layout.fillWidth: true
-                Layout.topMargin: 2
+                implicitHeight: 50
+                color: "transparent"
 
-                Text {
-                    Layout.fillWidth: true
-                    text: "Applies automatically on your next Live Voice session."
-                    color: Theme.textDim
-                    font.family: Theme.fontUI
-                    font.pixelSize: 10
+                Rectangle {
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    height: 1
+                    color: Theme.hairline
                 }
 
-                SettingsButton {
-                    text: "Save Voice"
-                    variant: "primary"
-                    onClicked: page.saveConfig(false)
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    spacing: 12
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Applies automatically on your next Live Voice session."
+                        color: Theme.textFeedMuted
+                        font.family: Theme.fontUI
+                        font.pixelSize: 11
+                    }
+
+                    SettingsButton {
+                        text: "Save Changes"
+                        variant: page.voiceDirty ? "primary" : "subtle"
+                        compact: true
+                        onClicked: page.saveConfig(false)
+                    }
                 }
             }
         }
 
-        // Card 3: Computer Use & Vision
-        SettingsCard {
+        // Section 3: Computer Use & Vision
+        SettingsGroup {
             title: "Computer Use & Vision"
-            subtitle: "Guardrails, rate budget, and Set-of-Mark accessibility preference."
+            badgeText: page.cuArmed ? "Armed" : "Paused"
+            badgeColor: page.cuArmed ? Theme.green : Theme.red
 
-            headerRight: [
-                Rectangle {
-                    implicitWidth: cuStRow.implicitWidth + 14
-                    implicitHeight: 22
-                    radius: 11
-                    color: page.cuArmed ? Theme.alpha(Theme.green, 0.18) : Theme.alpha(Theme.red, 0.18)
+            SettingsRow {
+                showDivider: false
+                title: "Arm Computer Use"
+                subtitle: "Allow NOVA to click, type, and navigate on screen with guardrails active."
 
-                    Row {
-                        id: cuStRow
-                        anchors.centerIn: parent
-                        spacing: 5
-                        Rectangle {
-                            width: 6
-                            height: 6
-                            radius: 3
-                            anchors.verticalCenter: parent.verticalCenter
-                            color: page.cuArmed ? Theme.green : Theme.red
-                        }
-                        Text {
-                            text: page.cuArmed ? "Armed" : "Paused"
-                            color: page.cuArmed ? Theme.green : Theme.red
-                            font.family: Theme.fontUI
-                            font.pixelSize: 10
-                            font.weight: Font.DemiBold
-                        }
-                    }
-                },
                 SettingsToggle {
                     checked: page.cuArmed
                     accentColor: Theme.green
                     onToggled: page.toggleComputerUse()
                 }
-            ]
+            }
 
-            // Rate budget slim bar
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 6
+            // Action Rate Budget aligned cleanly with the 164px slider + 74px readout rail
+            SettingsRow {
+                title: "Action Rate Budget"
+                subtitle: "Sliding per-minute action safety limit."
 
                 RowLayout {
-                    Layout.fillWidth: true
-                    Text {
-                        Layout.fillWidth: true
-                        text: "Action Rate Budget"
-                        color: Theme.textSecondary
-                        font.family: Theme.fontUI
-                        font.pixelSize: 11
-                        font.weight: Font.Medium
-                    }
-                    Text {
-                        text: page.cuRemaining + " / " + page.cuMax + " remaining"
-                        color: Theme.textMuted
-                        font.family: Theme.fontMono
-                        font.pixelSize: 10
-                    }
-                }
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 6
-                    radius: 3
-                    color: Theme.trackBg
+                    spacing: 12
 
                     Rectangle {
-                        height: parent.height
+                        Layout.preferredWidth: 164
+                        Layout.preferredHeight: 6
                         radius: 3
-                        width: parent.width * page.cuRatio
-                        color: page.cuRatio > 0.3 ? Theme.green : Theme.peach
-                        Behavior on width { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                        color: Theme.alpha(Theme.textPrimary, 0.12)
+
+                        Rectangle {
+                            height: parent.height
+                            radius: 3
+                            width: parent.width * page.cuRatio
+                            color: page.cuRatio > 0.3 ? Theme.green : Theme.peach
+                            Behavior on width { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.preferredWidth: 74
+                        implicitHeight: 26
+                        radius: 6
+                        color: Theme.alpha(Theme.textPrimary, 0.06)
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: page.cuRemaining + " / " + page.cuMax
+                            color: Theme.textSecondary
+                            font.family: Theme.fontMono
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                        }
                     }
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.hairline }
-
-            // AT-SPI Set-of-Mark toggle
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 12
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 2
-                    Text {
-                        text: "Prefer AT-SPI Set-of-Mark element IDs"
-                        color: Theme.textPrimary
-                        font.family: Theme.fontUI
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
-                    }
-                    Text {
-                        text: "Uses numbered UI tags when toolkit-accessibility is enabled; falls back to zoom + fine grid."
-                        color: Theme.textMuted
-                        font.family: Theme.fontUI
-                        font.pixelSize: 10
-                        wrapMode: Text.Wrap
-                        Layout.fillWidth: true
-                    }
-                }
+            SettingsRow {
+                title: "Prefer AT-SPI Set-of-Mark IDs"
+                subtitle: "Uses numbered accessibility tags when toolkit-accessibility is on; falls back to zoom + fine grid."
 
                 SettingsToggle {
                     checked: page.preferAtspi
@@ -472,42 +478,52 @@ Flickable {
                 }
             }
 
-            // Recessed Recent Audit box
+            // Flush Recent Activity block inside group (no nested inset box)
             Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: auditCol.implicitHeight + 24
-                radius: 10
-                color: Theme.surfaceInset
-                border.width: 1
-                border.color: Theme.alpha(Theme.textPrimary, 0.05)
+                implicitHeight: auditCol.implicitHeight + 26
+                color: "transparent"
+
+                Rectangle {
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    height: 1
+                    color: Theme.hairline
+                }
 
                 ColumnLayout {
                     id: auditCol
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.margins: 12
-                    spacing: 6
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    anchors.topMargin: 13
+                    spacing: 7
 
                     Text {
-                        text: "RECENT AUDIT"
-                        color: Theme.textDim
+                        text: "RECENT ACTIVITY"
+                        color: Theme.textFeedMuted
                         font.family: Theme.fontUI
-                        font.pixelSize: 9
+                        font.pixelSize: 10
                         font.weight: Font.Bold
-                        font.letterSpacing: 0.7
+                        font.letterSpacing: 0.8
                     }
 
                     Text {
                         visible: page.cuAudit.length === 0
                         text: "No recent computer-use actions."
-                        color: Theme.textDim
+                        color: Theme.textFeedMuted
                         font.family: Theme.fontUI
-                        font.pixelSize: 11
+                        font.pixelSize: 12
                     }
 
                     Repeater {
                         model: page.cuAudit
+
                         delegate: RowLayout {
                             required property var modelData
                             Layout.fillWidth: true
@@ -517,15 +533,15 @@ Flickable {
                                 width: 6
                                 height: 6
                                 radius: 3
-                                color: modelData.ok ? Theme.green : Theme.textMuted
+                                color: modelData.ok ? Theme.green : Theme.textFeedMuted
                             }
 
                             Text {
                                 Layout.fillWidth: true
                                 text: String(modelData.summary || modelData.action || "")
-                                color: Theme.textSecondary
+                                color: Theme.textSubtext0
                                 font.family: Theme.fontMono
-                                font.pixelSize: 10
+                                font.pixelSize: 11
                                 elide: Text.ElideRight
                             }
                         }
@@ -533,5 +549,17 @@ Flickable {
                 }
             }
         }
+    }
+
+    // Slim right-edge scroll indicator
+    Rectangle {
+        visible: page.contentHeight > page.height
+        width: 4
+        radius: 2
+        color: Theme.alpha(Theme.textPrimary, 0.16)
+        anchors.right: parent.right
+        anchors.rightMargin: 4
+        height: Math.max(28, page.height * (page.height / Math.max(1, page.contentHeight)))
+        y: (page.contentY / Math.max(1, page.contentHeight - page.height)) * (page.height - height)
     }
 }

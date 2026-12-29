@@ -5,15 +5,15 @@ import "../../config"
 import "../../services"
 
 // Standalone lazy-loaded NOVA Settings window (0 MB RAM when closed).
-// Floats centered over active workspaces without disturbing tiled layouts.
+// Clean two-plane layout with distinct sidebar, hairline divider, and aligned detail pane.
 FloatingWindow {
     id: win
 
     signal closeRequested()
 
     implicitWidth: 1020
-    implicitHeight: 660
-    minimumSize: Qt.size(820, 540)
+    implicitHeight: 680
+    minimumSize: Qt.size(840, 560)
     title: "NOVA Settings"
     color: "transparent"
     visible: true
@@ -21,13 +21,13 @@ FloatingWindow {
     property string searchQuery: ""
 
     readonly property var navItems: [
-        { id: "api",         group: "NOVA",   icon: "󰌆", label: "API & Providers",   subtitle: "Gemini failover pool & provider keys", phase: "A" },
-        { id: "voice",       group: "NOVA",   icon: "󰍬", label: "Voice & Vision",    subtitle: "Wake word, barge-in RMS & Computer Use", phase: "A" },
-        { id: "agents",      group: "NOVA",   icon: "󰚩", label: "Agents & Sessions", subtitle: "Models, effort, accounts, skills & MCP", phase: "C" },
-        { id: "memory",      group: "NOVA",   icon: "󰋚", label: "Memory & Privacy",  subtitle: "Shared memory, history & audit log", phase: "C" },
-        { id: "system",      group: "SYSTEM", icon: "󰒓", label: "System & Hardware", subtitle: "Monitors, audio, network & power", phase: "B" },
-        { id: "shortcuts",   group: "SYSTEM", icon: "󰌌", label: "Shortcuts",         subtitle: "Searchable Hyprland & NOVA keybinds", phase: "C" },
-        { id: "diagnostics", group: "SYSTEM", icon: "󰨇", label: "Diagnostics",       subtitle: "RAM, PipeWire xruns, logs & restarts", phase: "C" }
+        { id: "api",         group: "NOVA",   icon: "󰌆", label: "API & Providers",   subtitle: "Gemini failover pool and optional chat provider keys", phase: "A" },
+        { id: "voice",       group: "NOVA",   icon: "󰍬", label: "Voice & Vision",    subtitle: "Offline wake word, barge-in tuning, and Computer Use", phase: "A" },
+        { id: "agents",      group: "NOVA",   icon: "󰚩", label: "Agents & Sessions", subtitle: "Models, effort, accounts, skills, and MCP servers",    phase: "C" },
+        { id: "memory",      group: "NOVA",   icon: "󰋚", label: "Memory & Privacy",  subtitle: "Shared memory, history cleanup, and audit log",        phase: "C" },
+        { id: "system",      group: "SYSTEM", icon: "󰒓", label: "System & Hardware", subtitle: "Monitors, audio routing, network, and power",          phase: "B" },
+        { id: "shortcuts",   group: "SYSTEM", icon: "󰌌", label: "Shortcuts",         subtitle: "Searchable Hyprland and NOVA keybinds",                phase: "C" },
+        { id: "diagnostics", group: "SYSTEM", icon: "󰨇", label: "Diagnostics",       subtitle: "Memory usage, PipeWire xruns, logs, and restarts",     phase: "C" }
     ]
 
     function filteredForGroup(grp) {
@@ -67,6 +67,12 @@ FloatingWindow {
         onActivated: win.closeRequested()
     }
 
+    Shortcut {
+        sequence: "Ctrl+K"
+        context: Qt.WindowShortcut
+        onActivated: searchInput.forceActiveFocus()
+    }
+
     component NavRow: Rectangle {
         id: navRow
         property var itemData: ({ id: "", icon: "", label: "" })
@@ -74,17 +80,18 @@ FloatingWindow {
 
         Layout.fillWidth: true
         implicitHeight: 36
-        radius: 9
+        radius: 8
         color: navRow.selected
             ? Theme.alpha(Theme.accent, 0.14)
-            : (navMouse.containsMouse ? Theme.glassPillHover : "transparent")
+            : (navMouse.containsMouse ? Theme.alpha(Theme.textPrimary, 0.05) : "transparent")
+
         Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
-        // Left rounded accent pill on active item
+        // Crisp 3x16 left accent pill on active item
         Rectangle {
             visible: navRow.selected
             width: 3
-            height: 18
+            height: 16
             radius: 1.5
             color: Theme.accent
             anchors.left: parent.left
@@ -102,22 +109,24 @@ FloatingWindow {
                 text: navRow.itemData.icon
                 color: navRow.selected
                     ? Theme.accent
-                    : (navMouse.containsMouse ? Theme.textPrimary : Theme.textSecondary)
+                    : (navMouse.containsMouse ? Theme.textPrimary : Theme.textSubtext0)
                 font.family: Theme.fontIcon
-                font.pixelSize: 14
+                font.pixelSize: 15
             }
 
             Text {
                 Layout.fillWidth: true
                 text: navRow.itemData.label
-                color: navRow.selected ? Theme.textPrimary : Theme.textSecondary
+                color: navRow.selected
+                    ? Theme.textPrimary
+                    : (navMouse.containsMouse ? Theme.textSecondary : Theme.textSubtext0)
                 font.family: Theme.fontUI
-                font.pixelSize: 12
+                font.pixelSize: 13
                 font.weight: navRow.selected ? Font.DemiBold : Font.Normal
                 elide: Text.ElideRight
             }
 
-            // Live cyan wake-word indicator dot on Voice & Vision
+            // Live cyan indicator dot when offline wake word is active
             Rectangle {
                 visible: navRow.itemData.id === "voice" && VoiceService.wakeWordEnabled
                 width: 6
@@ -139,7 +148,7 @@ FloatingWindow {
     Rectangle {
         id: shellFrame
         anchors.fill: parent
-        radius: 16
+        radius: 14
         color: Theme.glassPanel
         border.width: 1
         border.color: Theme.alpha(Theme.textPrimary, 0.08)
@@ -149,33 +158,33 @@ FloatingWindow {
             anchors.fill: parent
             spacing: 0
 
-            // Left Sidebar (244px)
+            // Left Sidebar (236px, visibly elevated from canvas)
             Rectangle {
-                Layout.preferredWidth: 244
+                Layout.preferredWidth: 236
                 Layout.fillHeight: true
-                color: Theme.surfaceRecessed
+                color: Theme.alpha(Theme.textPrimary, 0.028)
 
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 14
-                    anchors.rightMargin: 14
-                    anchors.topMargin: 18
-                    anchors.bottomMargin: 14
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    anchors.topMargin: 16
+                    anchors.bottomMargin: 16
                     spacing: 14
 
-                    // App Brand Header
+                    // Brand header
                     RowLayout {
                         Layout.fillWidth: true
-                        Layout.leftMargin: 2
+                        Layout.leftMargin: 4
                         spacing: 10
 
                         Rectangle {
-                            width: 30
-                            height: 30
-                            radius: 9
-                            color: Theme.alpha(Theme.accent, 0.18)
+                            width: 28
+                            height: 28
+                            radius: 8
+                            color: Theme.alpha(Theme.accent, 0.16)
                             border.width: 1
-                            border.color: Theme.alpha(Theme.accent, 0.30)
+                            border.color: Theme.alpha(Theme.accent, 0.28)
 
                             Text {
                                 anchors.centerIn: parent
@@ -200,45 +209,48 @@ FloatingWindow {
 
                             RowLayout {
                                 spacing: 5
+
                                 Rectangle {
                                     width: 6
                                     height: 6
                                     radius: 3
                                     color: DaemonClient.connected ? Theme.green : Theme.yellow
                                 }
+
                                 Text {
-                                    text: DaemonClient.connected ? "Connected" : "Local"
-                                    color: Theme.textMuted
+                                    text: DaemonClient.connected ? "Daemon connected" : "Local mode"
+                                    color: Theme.textFeedMuted
                                     font.family: Theme.fontUI
-                                    font.pixelSize: 10
+                                    font.pixelSize: 11
                                 }
                             }
                         }
                     }
 
-                    // Pill Search Box
+                    // Search field (Ctrl+K)
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 34
-                        radius: 10
-                        color: Theme.surfaceInset
+                        radius: 9
+                        color: Theme.alpha(Theme.textPrimary, 0.055)
                         border.width: 1
                         border.color: searchInput.activeFocus
-                            ? Theme.alpha(Theme.accent, 0.55)
-                            : Theme.alpha(Theme.textPrimary, 0.06)
+                            ? Theme.alpha(Theme.accent, 0.65)
+                            : Theme.alpha(Theme.textPrimary, 0.07)
+
                         Behavior on border.color { ColorAnimation { duration: 120 } }
 
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 11
+                            anchors.leftMargin: 10
                             anchors.rightMargin: 8
                             spacing: 7
 
                             Text {
                                 text: "󰍉"
-                                color: searchInput.activeFocus ? Theme.accent : Theme.textMuted
+                                color: searchInput.activeFocus ? Theme.accent : Theme.textFeedMuted
                                 font.family: Theme.fontIcon
-                                font.pixelSize: 13
+                                font.pixelSize: 14
                             }
 
                             TextInput {
@@ -247,6 +259,9 @@ FloatingWindow {
                                 color: Theme.textPrimary
                                 font.family: Theme.fontUI
                                 font.pixelSize: 12
+                                selectByMouse: true
+                                selectionColor: Theme.selectionBg
+                                selectedTextColor: Theme.textPrimary
                                 clip: true
                                 text: win.searchQuery
                                 onTextChanged: win.searchQuery = text
@@ -259,7 +274,7 @@ FloatingWindow {
                                     anchors.verticalCenter: parent.verticalCenter
                                     visible: searchInput.text.length === 0
                                     text: "Search settings…"
-                                    color: Theme.textDim
+                                    color: Theme.textFeedMuted
                                     font.family: Theme.fontUI
                                     font.pixelSize: 12
                                 }
@@ -270,12 +285,15 @@ FloatingWindow {
                                 width: 18
                                 height: 18
                                 radius: 9
-                                color: clearSearchMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceChip
+                                color: clearSearchMouse.containsMouse
+                                    ? Theme.alpha(Theme.textPrimary, 0.14)
+                                    : Theme.alpha(Theme.textPrimary, 0.08)
 
                                 Text {
                                     anchors.centerIn: parent
                                     text: "×"
                                     color: Theme.textSecondary
+                                    font.family: Theme.fontUI
                                     font.pixelSize: 12
                                 }
 
@@ -302,19 +320,19 @@ FloatingWindow {
                         ColumnLayout {
                             id: navCol
                             width: parent.width
-                            spacing: 4
+                            spacing: 3
 
                             Text {
                                 visible: win.novaGroupItems.length > 0
                                 Layout.leftMargin: 10
                                 Layout.topMargin: 2
-                                Layout.bottomMargin: 2
+                                Layout.bottomMargin: 4
                                 text: "NOVA"
-                                color: Theme.textDim
+                                color: Theme.textFeedMuted
                                 font.family: Theme.fontUI
                                 font.pixelSize: 10
                                 font.weight: Font.Bold
-                                font.letterSpacing: 0.8
+                                font.letterSpacing: 0.9
                             }
 
                             Repeater {
@@ -328,14 +346,14 @@ FloatingWindow {
                             Text {
                                 visible: win.systemGroupItems.length > 0
                                 Layout.leftMargin: 10
-                                Layout.topMargin: 14
-                                Layout.bottomMargin: 2
+                                Layout.topMargin: 16
+                                Layout.bottomMargin: 4
                                 text: "SYSTEM"
-                                color: Theme.textDim
+                                color: Theme.textFeedMuted
                                 font.family: Theme.fontUI
                                 font.pixelSize: 10
                                 font.weight: Font.Bold
-                                font.letterSpacing: 0.8
+                                font.letterSpacing: 0.9
                             }
 
                             Repeater {
@@ -351,9 +369,9 @@ FloatingWindow {
                                 Layout.alignment: Qt.AlignHCenter
                                 Layout.topMargin: 24
                                 text: "No matching settings"
-                                color: Theme.textDim
+                                color: Theme.textFeedMuted
                                 font.family: Theme.fontUI
-                                font.pixelSize: 11
+                                font.pixelSize: 12
                             }
                         }
                     }
@@ -366,11 +384,11 @@ FloatingWindow {
                     }
 
                     Text {
-                        Layout.leftMargin: 6
+                        Layout.leftMargin: 8
                         text: "NOVA v0.5.1 · Hyprland"
-                        color: Theme.textDim
+                        color: Theme.textFeedMuted
                         font.family: Theme.fontUI
-                        font.pixelSize: 10
+                        font.pixelSize: 11
                     }
                 }
             }
@@ -379,43 +397,30 @@ FloatingWindow {
             Rectangle {
                 Layout.preferredWidth: 1
                 Layout.fillHeight: true
-                color: Theme.surfaceDivider
+                color: Theme.hairline
             }
 
             // Right Detail Pane
             ColumnLayout {
+                id: rightPane
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 0
 
-                // Open 68px Page Header
+                readonly property int contentMaxW: Math.min(rightPane.width - 64, 780)
+                readonly property int contentSidePad: Math.max(32, Math.round((rightPane.width - contentMaxW) / 2))
+
+                // Sticky 72px page header aligned to the exact same left optical axis as content below
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 68
+                    Layout.preferredHeight: 72
                     color: "transparent"
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 28
-                        anchors.rightMargin: 22
-                        spacing: 14
-
-                        Rectangle {
-                            width: 34
-                            height: 34
-                            radius: 10
-                            color: Theme.surfaceCard
-                            border.width: 1
-                            border.color: Theme.alpha(Theme.textPrimary, 0.06)
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: win.activeItem.icon
-                                color: Theme.accent
-                                font.family: Theme.fontIcon
-                                font.pixelSize: 16
-                            }
-                        }
+                        anchors.leftMargin: rightPane.contentSidePad
+                        anchors.rightMargin: 20
+                        spacing: 16
 
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -425,33 +430,38 @@ FloatingWindow {
                                 text: win.activeItem.label
                                 color: Theme.textPrimary
                                 font.family: Theme.fontUI
-                                font.pixelSize: 18
+                                font.pixelSize: 20
                                 font.weight: Font.Bold
                             }
+
                             Text {
+                                Layout.fillWidth: true
                                 text: win.activeItem.subtitle
-                                color: Theme.textMuted
+                                color: Theme.textSubtle
                                 font.family: Theme.fontUI
-                                font.pixelSize: 11
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
                             }
                         }
 
+                        // Subtle borderless hover-only close button
                         Rectangle {
-                            width: 30
-                            height: 30
-                            radius: 15
-                            color: closeMouse.containsMouse ? Theme.alpha(Theme.red, 0.22) : Theme.surfaceChip
-                            border.width: 1
-                            border.color: closeMouse.containsMouse ? Theme.alpha(Theme.red, 0.35) : Theme.alpha(Theme.textPrimary, 0.06)
+                            width: 28
+                            height: 28
+                            radius: 14
+                            color: closeMouse.containsMouse
+                                ? Theme.alpha(Theme.textPrimary, 0.08)
+                                : "transparent"
+
                             Behavior on color { ColorAnimation { duration: 120 } }
 
                             Text {
                                 anchors.centerIn: parent
                                 text: "×"
-                                color: closeMouse.containsMouse ? Theme.red : Theme.textSecondary
+                                color: closeMouse.containsMouse ? Theme.textPrimary : Theme.textSubtext0
                                 font.family: Theme.fontUI
-                                font.pixelSize: 17
-                                font.weight: Font.Medium
+                                font.pixelSize: 18
+                                font.weight: Font.Normal
                             }
 
                             MouseArea {
