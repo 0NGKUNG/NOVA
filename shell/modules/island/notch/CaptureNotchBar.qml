@@ -455,7 +455,7 @@ Item {
                 }
             }
 
-            // Section 4: Constant-width primary CTA (66px) + minimal close ×
+            // Section 4: Constant-width primary CTA (78px) + minimal close ×
             Row {
                 id: actionGroup
                 anchors.verticalCenter: parent.verticalCenter
@@ -464,7 +464,7 @@ Item {
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     height: 26
-                    width: 66
+                    width: 78
                     radius: Theme.radiusSm
                     opacity: (cap.isRecord && !CaptureService.hasRecorder) ? 0.55 : 1.0
                     scale: goMa.pressed ? 0.96 : 1.0
@@ -479,6 +479,15 @@ Item {
                         id: goRow
                         anchors.centerIn: parent
                         spacing: 5
+
+                        Text {
+                            visible: !cap.isRecord
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "󰄄"
+                            color: Theme.textOnAccent
+                            font.family: Theme.fontIcon
+                            font.pixelSize: 11
+                        }
 
                         Rectangle {
                             visible: cap.isRecord
