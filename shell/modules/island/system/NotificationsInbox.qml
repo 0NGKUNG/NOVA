@@ -121,8 +121,6 @@ Item {
                     radius: Theme.radiusLg
                     clip: true
                     color: Theme.alpha(Theme.textPrimary, 0.07)
-                    border.width: 1
-                    border.color: Theme.hairline
 
                     Rectangle {
                         anchors.left: parent.left
@@ -214,8 +212,6 @@ Item {
                             implicitHeight: apprCmdTxt.implicitHeight + 12
                             radius: 7
                             color: Theme.alpha(Theme.textOnAccent, 0.22)
-                            border.width: 1
-                            border.color: Theme.alpha(Theme.textPrimary, 0.07)
                             clip: true
 
                             Text {
@@ -339,8 +335,6 @@ Item {
                     radius: Theme.radiusLg
                     clip: true
                     color: Theme.alpha(Theme.textPrimary, 0.07)
-                    border.width: 1
-                    border.color: Theme.hairline
 
                     Rectangle {
                         anchors.left: parent.left
@@ -453,11 +447,8 @@ Item {
                                     implicitHeight: qOptRow.implicitHeight + 10
                                     radius: 7
                                     color: qOptMouse.containsMouse ? Theme.accentTint : Theme.alpha(Theme.textOnAccent, 0.20)
-                                    border.width: 1
-                                    border.color: qOptMouse.containsMouse ? Theme.alpha(Theme.accent, 0.33) : Theme.alpha(Theme.textPrimary, 0.07)
 
                                     Behavior on color { ColorAnimation { duration: 110 } }
-                                    Behavior on border.color { ColorAnimation { duration: 110 } }
 
                                     RowLayout {
                                         id: qOptRow

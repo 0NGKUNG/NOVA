@@ -117,7 +117,6 @@ PanelWindow {
     property int fileDropTargetWsId: -1
     property var _cardRefs: ({})
     property var _dragCardRects: []
-    property var _iconCache: ({})
 
     readonly property int slotCount: 9
     readonly property int gridCols: 3
@@ -207,15 +206,7 @@ PanelWindow {
     }
 
     function iconPathForClass(cls) {
-        const c = String(cls || "").trim();
-        if (!c) return "";
-        if (Object.prototype.hasOwnProperty.call(win._iconCache, c)) {
-            return win._iconCache[c];
-        }
-        const entry = DesktopEntries.heuristicLookup(c);
-        const resolved = (entry && entry.icon) ? (Quickshell.iconPath(String(entry.icon), true) || "") : "";
-        win._iconCache[c] = resolved;
-        return resolved;
+        return StateUtils.iconPathForClass(cls);
     }
 
     function registerCard(wsId, item) {

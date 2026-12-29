@@ -1,16 +1,11 @@
 .pragma library
+.import "../../../utils/Formatters.js" as Fmt
 
 // Lightweight Markdown -> Qt RichText HTML converter tailored for Qt 6 QTextDocument.
 // Avoids regex lookbehinds so Qt V4 JS engine executes cleanly.
 // All colors are passed via opts (from Theme.mdHtmlColors()).
 
-function escapeHtml(s) {
-    return String(s || "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-}
+function escapeHtml(s) { return Fmt.escapeHtml(s); }
 
 function isSafeUrl(url) {
     const u = String(url || "").trim().toLowerCase();

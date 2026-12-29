@@ -121,24 +121,11 @@ Singleton {
     }
 
     // ---- Clipboard Copy helper ----
-    Process {
-        id: copyProc
-        running: false
-        onExited: code => {
-            root.actionToast(code === 0, code === 0 ? "Copied to clipboard" : "Copy failed");
-        }
-    }
-
     function copyText(val) {
-        if (copyProc.running) return;
         const s = String(val || "");
         if (!s) return;
-        copyProc.environment = ({ "NOVA_COPY_TEXT": s });
-        copyProc.command = [
-            "python3", "-c",
-            "import os, subprocess; subprocess.run(['wl-copy'], input=os.environ.get('NOVA_COPY_TEXT','').encode('utf-8'), check=True)"
-        ];
-        copyProc.running = true;
+        ClipboardService.copyText(s);
+        root.actionToast(true, "Copied to clipboard");
     }
 
     // ---- Diagnostics Collector ----

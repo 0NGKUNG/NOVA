@@ -10,6 +10,19 @@ Singleton {
     id: root
 
     readonly property string homeDir: Config.homeDir
+    property var _iconCache: ({})
+
+    function iconPathForClass(cls) {
+        const c = String(cls || "").trim();
+        if (!c) return "";
+        if (Object.prototype.hasOwnProperty.call(root._iconCache, c)) {
+            return root._iconCache[c];
+        }
+        const entry = DesktopEntries.heuristicLookup(c);
+        const resolved = (entry && entry.icon) ? (Quickshell.iconPath(String(entry.icon), true) || "") : "";
+        root._iconCache[c] = resolved;
+        return resolved;
+    }
 
     function asList(v) {
         return (v && typeof v.length === "number") ? v : [];

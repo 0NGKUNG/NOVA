@@ -1,4 +1,5 @@
 .pragma library
+.import "../../../utils/Formatters.js" as Fmt
 
 // Shared stateless helpers for the NOVA Agent tab (effort, tokens, time, roles, keys).
 // All colors live in shell/config/Theme.qml.
@@ -28,13 +29,7 @@ function effortFillFraction(eff, count) {
     return Math.max(0.25, Math.min(1.0, lvl / max));
 }
 
-function formatCompactTokens(n) {
-    const v = Number(n);
-    if (!v || isNaN(v) || v < 0) return "0";
-    if (v >= 1000000) return (v / 1000000).toFixed(1).replace(/\.0$/, "") + "M";
-    if (v >= 1000) return Math.round(v / 1000) + "k";
-    return String(Math.round(v));
-}
+function formatCompactTokens(n) { return Fmt.formatCompactTokens(n); }
 
 function effortIndex(efforts, cur) {
     const list = (efforts && typeof efforts.length === "number") ? efforts : [];
@@ -49,34 +44,11 @@ function effortIndex(efforts, cur) {
     return -1;
 }
 
-function expandHome(raw, homeDir) {
-    const s = String(raw || "");
-    const h = String(homeDir || "");
-    if (!h) return s;
-    return s.replace(/^~(?=$|\/)/, h);
-}
+function expandHome(raw, homeDir) { return Fmt.expandHome(raw, homeDir); }
 
-function formatDurationMs(ms) {
-    const v = Number(ms);
-    if (!v || isNaN(v) || v < 0) return "";
-    if (v < 1000) return Math.round(v) + "ms";
-    const s = v / 1000;
-    if (s < 9.95) return s.toFixed(1) + "s";
-    const rounded = Math.round(s);
-    if (rounded < 60) return rounded + "s";
-    const m = Math.floor(rounded / 60);
-    const rem = rounded % 60;
-    return rem > 0 ? (m + "m " + rem + "s") : (m + "m");
-}
+function formatDurationMs(ms) { return Fmt.formatDurationMs(ms); }
 
-function formatElapsed(startedAt, completedAt, nowMs) {
-    if (!startedAt) return "";
-    const t0 = Date.parse(String(startedAt));
-    if (isNaN(t0)) return "";
-    const t1 = completedAt ? Date.parse(String(completedAt)) : (nowMs || Date.now());
-    if (isNaN(t1) || t1 < t0) return "";
-    return formatDurationMs(t1 - t0);
-}
+function formatElapsed(startedAt, completedAt, nowMs) { return Fmt.formatElapsed(startedAt, completedAt, nowMs); }
 
 function extractRoleEffort(slug, fallbackRole) {
     const s = String(slug || "");
@@ -131,12 +103,7 @@ function modelHint(m) {
     return "";
 }
 
-function basename(p) {
-    const clean = String(p || "").replace(/[\/\\]+$/, "");
-    if (!clean) return "";
-    const idx = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
-    return idx >= 0 ? clean.slice(idx + 1) : clean;
-}
+function basename(p) { return Fmt.basename(p); }
 
 function relPath(p, workspacePath) {
     const full = String(p || "").replace(/\\/g, "/");

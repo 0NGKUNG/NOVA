@@ -437,17 +437,12 @@ Item {
                         implicitHeight: optRowInner.implicitHeight + 14
                         radius: Theme.radiusMd
                         color: optRow.isFocused
-                            ? Theme.alpha(Theme.textPrimary, optRow.isPicked ? 0.21 : 0.15)
+                            ? Theme.alpha(Theme.accent, optRow.isPicked ? 0.26 : 0.18)
                             : (optRow.isPicked
                                 ? Theme.alpha(Theme.textPrimary, 0.16)
                                 : (optRowMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceCard))
-                        border.width: optRow.isFocused ? 1.5 : (optRow.isPicked ? 1 : 0)
-                        border.color: optRow.isFocused
-                            ? Theme.alpha(Theme.accent, 0.80)
-                            : (optRow.isPicked ? Theme.alpha(Theme.textPrimary, 0.28) : "transparent")
 
                         Behavior on color { ColorAnimation { duration: 110 } }
-                        Behavior on border.color { ColorAnimation { duration: 110 } }
 
                         MouseArea {
                             id: optRowMouse
@@ -476,9 +471,7 @@ Item {
                                 width: 20
                                 height: 20
                                 radius: card.isMulti ? 5 : 10
-                                color: optRow.isPicked ? Theme.accent : Theme.alpha(Theme.textPrimary, optRow.isRecommended ? 0.13 : 0.11)
-                                border.width: (card.isMulti && !optRow.isPicked) ? 1 : 0
-                                border.color: Theme.alpha(Theme.textSecondary, 0.27)
+                                color: optRow.isPicked ? Theme.accent : Theme.alpha(Theme.textPrimary, optRow.isRecommended ? 0.16 : 0.14)
 
                                 Text {
                                     anchors.centerIn: parent
@@ -526,17 +519,12 @@ Item {
                     implicitHeight: Math.max(34, otherRowInner.implicitHeight + 14)
                     radius: Theme.radiusMd
                     color: otherOptRow.isFocused
-                        ? Theme.alpha(Theme.textPrimary, otherOptRow.isPicked ? 0.21 : 0.15)
+                        ? Theme.alpha(Theme.accent, otherOptRow.isPicked ? 0.26 : 0.18)
                         : (otherOptRow.isPicked
                             ? Theme.alpha(Theme.textPrimary, 0.16)
                             : (otherRowMouse.containsMouse ? Theme.islandPillHover : Theme.surfaceCard))
-                    border.width: otherOptRow.isFocused ? 1.5 : (otherOptRow.isPicked ? 1 : 0)
-                    border.color: otherOptRow.isFocused
-                        ? Theme.alpha(Theme.accent, 0.80)
-                        : (otherOptRow.isPicked ? Theme.alpha(Theme.textPrimary, 0.28) : "transparent")
 
                     Behavior on color { ColorAnimation { duration: 110 } }
-                    Behavior on border.color { ColorAnimation { duration: 110 } }
 
                     MouseArea {
                         id: otherRowMouse
@@ -564,9 +552,7 @@ Item {
                             width: 20
                             height: 20
                             radius: card.isMulti ? 5 : 10
-                            color: otherOptRow.isPicked ? Theme.accent : Theme.alpha(Theme.textPrimary, 0.11)
-                            border.width: (card.isMulti && !otherOptRow.isPicked) ? 1 : 0
-                            border.color: Theme.alpha(Theme.textSecondary, 0.27)
+                            color: otherOptRow.isPicked ? Theme.accent : Theme.alpha(Theme.textPrimary, 0.14)
 
                             Text {
                                 anchors.centerIn: parent

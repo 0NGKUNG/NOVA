@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import "../../../config"
+import "../../../services"
 import "AgentMarkdownHtml.js" as MdHtml
 
 // Rich Markdown renderer that splits fenced code blocks into dark frosted cards
@@ -182,7 +183,7 @@ Column {
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: {
-                                            Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" | wl-copy", "_", blk.bodyText]);
+                                            ClipboardService.copyText(blk.bodyText);
                                             codeCard.justCopied = true;
                                             copyResetTimer.restart();
                                             mdView.copied("Copied code");

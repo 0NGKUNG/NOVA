@@ -250,8 +250,6 @@ Item {
                 Layout.fillHeight: true
                 radius: 8
                 color: Theme.surfaceInset
-                border.width: 1
-                border.color: Theme.alpha(Theme.textSecondary, 0.10)
 
                 ColumnLayout {
                     anchors.fill: parent

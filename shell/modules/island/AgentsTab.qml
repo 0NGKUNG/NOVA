@@ -415,7 +415,7 @@ Item {
         if (id === "copy") {
             const out = root.session ? String(root.session.latestOutput || "") : "";
             if (out) {
-                Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" | wl-copy", "_", out]);
+                ClipboardService.copyText(out);
                 root.showCliToast("Copied reply");
             }
             root.focusComposer("");

@@ -8,12 +8,19 @@ const { runAll } = require("./suite.js");
 
 const root = path.resolve(__dirname, "..", "..");
 
-function loadPragmaModule(relPath, exportNames) {
-    const abs = path.join(root, relPath);
+function loadPragmaModule(relPath, exportNames, cache) {
+    const abs = path.resolve(root, relPath);
+    const memo = cache || Object.create(null);
+    if (memo[abs] && !exportNames) return memo[abs];
     const raw = fs.readFileSync(abs, "utf8");
-    const stripped = raw.replace(/^\s*\.pragma\s+library\s*\r?\n/, "");
-    const suffix = "\n({ " + exportNames.map(n => n + ": " + n).join(", ") + " });\n";
-    const ctx = vm.createContext({
+    const importLines = [];
+    const stripped = raw
+        .replace(/^\s*\.pragma\s+library\s*\r?\n/, "")
+        .replace(/^\s*\.import\s+"([^"]+)"\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\s*$/gm, (_, depRel, alias) => {
+            importLines.push({ depRel, alias });
+            return "";
+        });
+    const ctxObj = {
         Math,
         Date,
         JSON,
@@ -28,8 +35,23 @@ function loadPragmaModule(relPath, exportNames) {
         isFinite,
         encodeURIComponent,
         decodeURIComponent
-    });
-    return vm.runInContext(stripped + suffix, ctx, { filename: abs });
+    };
+    for (const imp of importLines) {
+        const depAbs = path.resolve(path.dirname(abs), imp.depRel);
+        const depRelFromRoot = path.relative(root, depAbs);
+        ctxObj[imp.alias] = loadPragmaModule(depRelFromRoot, null, memo);
+    }
+    const suffix = exportNames
+        ? "\n({ " + exportNames.map(n => n + ": " + n).join(", ") + " });\n"
+        : "\n(function() { var __exp = {}; " +
+          [...stripped.matchAll(/^function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/gm)]
+              .map(m => `__exp.${m[1]} = ${m[1]};`)
+              .join(" ") +
+          " return __exp; })();\n";
+    const ctx = vm.createContext(ctxObj);
+    const loaded = vm.runInContext(stripped + suffix, ctx, { filename: abs });
+    if (!exportNames) memo[abs] = loaded;
+    return loaded;
 }
 
 const mods = {
@@ -106,6 +128,27 @@ const mods = {
         "buildFixedWorkspaces",
         "stepGridSelection",
         "logicalMonitorSize"
+    ]),
+    Formatters: loadPragmaModule("shell/utils/Formatters.js", [
+        "formatCpu",
+        "formatRam",
+        "formatRateShort",
+        "formatRateOrZero",
+        "formatUptime",
+        "formatDurationMs",
+        "formatCompactTokens",
+        "formatElapsed",
+        "formatRelativeTime",
+        "formatRelativeTimeCompact",
+        "formatMediaTime",
+        "basename",
+        "expandHome",
+        "escapeHtml",
+        "cpuHeatLevel",
+        "ramHeatLevel",
+        "diskHeatLevel",
+        "netHeatLevel",
+        "gpuHeatLevel"
     ])
 };
 

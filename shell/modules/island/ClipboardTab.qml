@@ -417,10 +417,8 @@ Item {
                     radius: Theme.radiusLg
                     clip: true
                     color: clipCell.selected
-                        ? Theme.islandPill
+                        ? Theme.accentTint
                         : (clipCell.hovered ? Theme.glassPillHover : Theme.surfaceCard)
-                    border.width: clipCell.selected ? 1 : 0
-                    border.color: clipCell.selected ? Theme.alpha(Theme.textPrimary, 0.33) : "transparent"
                     Behavior on color { ColorAnimation { duration: 100 } }
 
                     MouseArea {

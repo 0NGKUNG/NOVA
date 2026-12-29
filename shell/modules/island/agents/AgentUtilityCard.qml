@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import "../../../config"
+import "../../../services"
 import "AgentThemeUtils.js" as U
 
 // Dismissible inline card above the composer for /btw side-questions and !cmd shell output.
@@ -23,11 +24,7 @@ Rectangle {
 
     visible: !!utilCard.payload
     radius: 10
-    color: Theme.alpha(Theme.glassPanel, 0.85)
-    border.width: 1
-    border.color: utilCard.isShell
-        ? (utilCard.isLoading ? Theme.accentTint : (utilCard.exitCode === 0 ? Theme.successTint : Theme.dangerTintHover))
-        : Theme.alpha(Theme.mauve, 0.18)
+    color: Theme.alpha(Theme.glassPanel, 0.88)
     implicitHeight: Math.min(220, utilCol.implicitHeight + 16)
 
     ColumnLayout {
@@ -91,7 +88,7 @@ Rectangle {
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
                         const out = (utilCard.mainText + (utilCard.errText ? ("\n" + utilCard.errText) : "")).trim();
-                        Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" | wl-copy", "_", out]);
+                        ClipboardService.copyText(out);
                         utilCard.toastRequested("Copied output");
                     }
                 }

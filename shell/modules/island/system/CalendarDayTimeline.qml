@@ -258,12 +258,10 @@ Item {
                         spacing: 4
 
                         Rectangle {
-                            width: 11
-                            height: 11
-                            radius: 5.5
-                            color: todoChip.isDone ? todoChip.chipCol : "transparent"
-                            border.width: todoChip.isDone ? 0 : 1
-                            border.color: todoChip.chipCol
+                            width: 12
+                            height: 12
+                            radius: 6
+                            color: todoChip.isDone ? todoChip.chipCol : Theme.alpha(todoChip.chipCol, 0.28)
 
                             Text {
                                 visible: todoChip.isDone
