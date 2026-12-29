@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.2` (`2026-12-29`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.3` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -117,3 +117,9 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.2` (`2026-12-29`
 
 - **Faster Capture Preview (`5b9d93f`)** — Shortened post-capture notification auto-dismiss from `7 s` to `3.5 s` via a shared `CaptureService.previewDismissMs` property synced with `CaptureNotchBar.qml`'s progress bar.
 - **Release Tag Hygiene (`5b9d93f`)** — Standardized all version tag annotations (`v0.0.0`–`v0.11.2`) to a compact rollback-friendly format with ≤ 60-char subjects and removed legacy non-semver checkpoint tags (`baseline-pre-monorepo`, `monorepo-unified`).
+
+## `v0.11.3` — Critical Safety, Live Voice & Sysmon Fixes (`Dec 30, 2026`)
+
+- **Core & Daemon** — Implemented POSIX-atomic unique temp writes with `0600` creation mode for secrets (`fs_utils.rs`), added `SIGTERM`/`SIGINT` graceful shutdown with voice/child cleanup (`server/mod.rs`, `lib.rs`), replaced the Windows-only `launch_workspace_session` path on Linux with `kitty` + env-passed prompt (`launch.rs`), and moved `scripts/nova-voice` tokens/API keys from `argv` to stdin (`curl -K -`).
+- **NOVA Live** — Honored user-configured `voice.json` barge-in thresholds, prioritized `nova_voice_clean` for Live echo-cancellation (`resolve_live_mic_target`), guarded failed startup flush from entering the main loop, cancelled reconnects immediately on `Stop`, restored `mic_auto_unmuted` on forced abort, and fixed missing `brave`/`google-chrome-stable`/`vivaldi` binary matching in `live_tools/system.rs`.
+- **IPC, Audio & Sysmon** — Fixed classic Hyprland `preserveCursor` `$1` overwrite (`HyprlandService.qml`), fixed `IslandIpc.qml` `audio_sink` property names and `signal_process` confirmation + `-KILL` mapping, added `PR_SET_PDEATHSIG` orphan protection to `nova-wakeword.py` and `nova-viz.py`, quantized `nova-sysmon` `qsort()` comparators to eliminate UB, added `printf` format checking to `buf_printf`, and added AMD `k10temp`/`zenpower` temperature probing.
