@@ -4,6 +4,7 @@ mod files;
 mod hypr;
 mod notch;
 mod notch_actions;
+mod registry;
 mod schema;
 mod screen;
 mod system;
@@ -37,6 +38,8 @@ pub use notch::update_notch_context;
 #[cfg(test)]
 pub use notch::{normalize_notch_page, notch_context_snapshot};
 pub use nova_platform::wayland::discover_wayland_socket;
+#[allow(unused_imports)]
+pub use registry::VoiceTool;
 pub use schema::{
     live_function_declarations, live_tool_system_hint, LiveFunctionCall, LivePostAction,
     LiveToolOutcome,
@@ -137,56 +140,5 @@ pub(super) fn apply_session_env(cmd: &mut std::process::Command) {
 }
 
 pub fn execute_live_tool(core: &crate::state::AppCore, call: &LiveFunctionCall) -> LiveToolOutcome {
-    match call.name.as_str() {
-        "nova_knowledge" => {
-            let topic = call.args.get("topic").and_then(|v| v.as_str());
-            let query = call.args.get("query").and_then(|v| v.as_str());
-            let response = crate::knowledge::query_knowledge(topic, query, 10, false);
-            let ok = response
-                .get("ok")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let summary = if ok {
-                if let Some(q) = query.filter(|s| !s.trim().is_empty()) {
-                    format!("Looked up NOVA wiki for '{q}'")
-                } else {
-                    format!(
-                        "Loaded NOVA wiki topic '{}'",
-                        topic.unwrap_or("list").trim()
-                    )
-                }
-            } else {
-                response
-                    .get("error")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("Knowledge lookup failed")
-                    .to_string()
-            };
-            LiveToolOutcome {
-                response,
-                post_action: None,
-                summary,
-                inline_image: None,
-            }
-        }
-        "control_notch" => notch::exec_control_notch(call),
-        "get_notch_state" => notch::exec_get_notch_state(call),
-        "notch_system" | "notch_focus" | "notch_calendar" | "notch_monitor" | "notch_utility" => {
-            notch_actions::exec_notch_action_tool(call)
-        }
-        "list_workspaces" | "switch_workspace" | "close_window" | "hypr_window"
-        | "hypr_monitor" => hypr::exec_hypr_tool(core, call),
-        "see_screen" => screen::exec_see_screen(call),
-        "desktop_files" | "voice_notes" => files::exec_files_tool(call),
-        "zen_browser" | "dev_apps" => apps::exec_apps_tool(call),
-        "computer_use" => computer_use::exec_computer_use(core, call),
-        "start_recording" | "remember_fact" | "forget_memory" | "open_app"
-        | "open_agy_terminal" | "send_agy_prompt" | "stop_session" => {
-            system::exec_system_tool(core, call)
-        }
-        other => LiveToolOutcome::err(
-            format!("Unknown tool '{other}'."),
-            format!("Unknown tool {other}"),
-        ),
-    }
+    registry::VoiceToolRegistry::global().execute(core, call)
 }

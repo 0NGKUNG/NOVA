@@ -78,6 +78,10 @@ pub fn live_tool_system_hint() -> &'static str {
 }
 
 pub fn live_function_declarations() -> Vec<Value> {
+    super::registry::VoiceToolRegistry::global().declarations()
+}
+
+pub(super) fn raw_live_function_declarations() -> Vec<Value> {
     vec![
         json!({
             "name": "start_recording",

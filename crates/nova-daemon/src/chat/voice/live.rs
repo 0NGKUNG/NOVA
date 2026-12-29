@@ -1,7 +1,4 @@
-use super::audio_io::{
-    resolve_echo_cancel_sink, resolve_live_mic_target, spawn_live_pcm_player_with_sink,
-    spawn_live_pcm_recorder_with_target, write_markdown_note,
-};
+use super::audio_io::write_markdown_note;
 use super::gemini_audio::{
     build_live_setup_object, gemini_api_key_candidates, is_gemini_quota_error,
 };
@@ -9,15 +6,18 @@ use super::live_tools::{execute_live_tool, LiveFunctionCall, LivePostAction};
 use super::modes::{VoiceModeKind, VoiceModePreset};
 use crate::state::AppCore;
 use base64::Engine;
-use futures_util::{SinkExt, StreamExt};
+pub use nova_voice::dsp::{
+    compute_pcm16_bands, wrap_pcm16_as_wav, BandSmoother, BargeInDetector, SilenceGate,
+    SilenceGateAction, LIVE_BAND_COUNT,
+};
+#[cfg(test)]
+pub use nova_voice::dsp::{compute_pcm16_level, compute_pcm16_rms, extract_startup_speech_chunks};
+use nova_voice::transport::{AudioBridge, LiveFrame, WsLiveConnection, DEFAULT_LIVE_WS_URL};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
-use tokio_tungstenite::tungstenite::Message;
 
-const LIVE_WS_BASE: &str = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 /// 100 ms of 16 kHz, 16-bit LE mono PCM = 1600 samples * 2 bytes.
 const PCM_CHUNK_BYTES: usize = 3200;
 
@@ -168,195 +168,50 @@ pub fn parse_live_server_message(raw: &str) -> Vec<ParsedLiveEvent> {
     events
 }
 
-pub const LIVE_BAND_COUNT: usize = 18;
-
-/// Computes normalized RMS amplitude (`0.0..=1.0`) for s16le mono PCM.
-pub fn compute_pcm16_rms(pcm: &[u8]) -> f64 {
-    let mut sum_sq = 0.0f64;
-    let mut count = 0usize;
-    for chunk in pcm.as_chunks::<2>().0 {
-        let s = i16::from_le_bytes(*chunk) as f64 / 32768.0;
-        sum_sq += s * s;
-        count += 1;
-    }
-    if count == 0 {
-        0.0
-    } else {
-        (sum_sq / count as f64).sqrt()
-    }
-}
-
-/// Splits PCM chunks captured during the Live WebSocket handshake into speech chunks to flush
-/// immediately on connect (including `preroll_chunks` before onset) or a primed silence pre-roll.
-pub fn extract_startup_speech_chunks(
-    chunks: &VecDeque<Vec<u8>>,
-    speech_rms: f64,
-    preroll_chunks: usize,
-) -> (Vec<Vec<u8>>, VecDeque<Vec<u8>>) {
-    if let Some(first_speech) = chunks
-        .iter()
-        .position(|c| compute_pcm16_rms(c) >= speech_rms)
-    {
-        let start = first_speech.saturating_sub(preroll_chunks);
-        let to_send = chunks.iter().skip(start).cloned().collect();
-        (to_send, VecDeque::new())
-    } else {
-        let keep_from = chunks.len().saturating_sub(preroll_chunks);
-        let preroll = chunks.iter().skip(keep_from).cloned().collect();
-        (Vec::new(), preroll)
-    }
-}
-
-/// Computes 18 real frequency-band magnitudes (`0..=1000`) from s16le mono PCM using a
-/// Hann-windowed Goertzel filter bank across human speech frequencies (110 Hz - 5.5 kHz).
-/// Returns all zeros on silence or quiet room hiss so bars stay completely still when idle.
-pub fn compute_pcm16_bands(pcm: &[u8], sample_rate_hz: f64) -> [u16; LIVE_BAND_COUNT] {
-    let mut out = [0u16; LIVE_BAND_COUNT];
-    let total_samples = pcm.len() / 2;
-    if total_samples < 64 || sample_rate_hz <= 0.0 {
-        return out;
-    }
-
-    // Use up to the latest 512 samples for snappy frequency resolution & tiny CPU cost.
-    let win_len = total_samples.min(512);
-    let start_byte = (total_samples - win_len) * 2;
-    let slice = &pcm[start_byte..start_byte + win_len * 2];
-
-    let mut samples = Vec::with_capacity(win_len);
-    let mut sum_sq = 0.0f64;
-    for chunk in slice.as_chunks::<2>().0 {
-        let s = i16::from_le_bytes(*chunk) as f64 / 32768.0;
-        sum_sq += s * s;
-        samples.push(s);
-    }
-
-    let rms = (sum_sq / win_len as f64).sqrt();
-    // Echo-cancelled 16 kHz mic input is much quieter than 24 kHz NOVA TTS; give mic calibrated gain.
-    let is_mic = sample_rate_hz <= 17000.0;
-    let noise_floor_rms = if is_mic { 0.010 } else { 0.022 };
-    let input_gain = if is_mic { 4.2 } else { 1.0 };
-    let curve_scale = if is_mic { 1.65 } else { 1.30 };
-    if rms <= noise_floor_rms {
-        return out;
-    }
-
-    // Apply Hann window to eliminate spectral leakage between speech harmonics.
-    let denom = (win_len - 1).max(1) as f64;
-    for (i, s) in samples.iter_mut().enumerate() {
-        let w = 0.5 * (1.0 - (2.0 * std::f64::consts::PI * i as f64 / denom).cos());
-        *s *= w;
-    }
-
-    // Log-spaced speech center frequencies (symmetric center-out: lowest warm tones in center).
-    const HALF: usize = LIVE_BAND_COUNT / 2;
-    let f_min = 120.0f64;
-    let f_max = 4200.0f64.min(sample_rate_hz * 0.45);
-    let ratio = f_max / f_min;
-    let mut half_vals = [0u16; HALF];
-
-    for (b, slot) in half_vals.iter_mut().enumerate() {
-        let frac = b as f64 / (HALF - 1).max(1) as f64;
-        let freq = f_min * ratio.powf(frac);
-        let omega = 2.0 * std::f64::consts::PI * freq / sample_rate_hz;
-        let coeff = 2.0 * omega.cos();
-        let mut s_prev = 0.0f64;
-        let mut s_prev2 = 0.0f64;
-        for &x in &samples {
-            let s = x + coeff * s_prev - s_prev2;
-            s_prev2 = s_prev;
-            s_prev = s;
+fn audio_payload_json(pcm: &[u8]) -> String {
+    let b64 = base64::engine::general_purpose::STANDARD.encode(pcm);
+    json!({
+        "realtimeInput": {
+            "audio": {
+                "data": b64,
+                "mimeType": "audio/pcm;rate=16000"
+            }
         }
-        let power = (s_prev2 * s_prev2 + s_prev * s_prev - coeff * s_prev * s_prev2).max(0.0);
-        let mag = power.sqrt() / (win_len as f64 * 0.20);
-        // Gentle tilt + soft-knee compression so both user mic and NOVA wave smoothly without clipping.
-        let tilt = 1.0 + frac * 0.45;
-        let x = (mag * input_gain * tilt).powf(0.68) * curve_scale;
-        let soft = x / (1.0 + 0.50 * x);
-        let gated = if soft < 0.04 {
-            0.0
-        } else {
-            ((soft - 0.04) / 0.96).clamp(0.0, 1.0)
-        };
-        *slot = (gated * 1000.0).round() as u16;
-    }
-
-    // Place bass/vowel energy at the center and treble/consonants toward both outer edges.
-    for i in 0..HALF {
-        out[HALF - 1 - i] = half_vals[i];
-        out[HALF + i] = half_vals[i];
-    }
-    out
+    })
+    .to_string()
 }
 
-/// Wraps raw s16le mono PCM bytes in a standard 44-byte RIFF/WAVE header.
-pub fn wrap_pcm16_as_wav(pcm: &[u8], sample_rate_hz: u32) -> Vec<u8> {
-    let data_len = pcm.len() as u32;
-    let byte_rate = sample_rate_hz * 2; // mono, 16-bit
-    let riff_len = 36u32.saturating_add(data_len);
-    let mut wav = Vec::with_capacity(44 + pcm.len());
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&riff_len.to_le_bytes());
-    wav.extend_from_slice(b"WAVE");
-    wav.extend_from_slice(b"fmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes()); // PCM fmt chunk size
-    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM format
-    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
-    wav.extend_from_slice(&sample_rate_hz.to_le_bytes());
-    wav.extend_from_slice(&byte_rate.to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes()); // block align
-    wav.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_len.to_le_bytes());
-    wav.extend_from_slice(pcm);
-    wav
+fn audio_stream_end_json() -> String {
+    json!({ "realtimeInput": { "audioStreamEnd": true } }).to_string()
 }
 
-/// Connects to `BidiGenerateContent` and completes setup, trying `gemini_free` first and
-/// falling back to Paid `gemini` only on quota / rate-limit errors.
+/// Connects to `BidiGenerateContent` using `x-goog-api-key` header auth and completes setup,
+/// trying ready pool candidates in order and falling back only on quota/rate-limit errors.
 async fn connect_live_ws_with_setup(
+    ws_url: &str,
+    candidates: &[(String, String)],
     setup: &Value,
     label: &str,
-) -> Result<
-    (
-        String,
-        String,
-        futures_util::stream::SplitSink<
-            tokio_tungstenite::WebSocketStream<
-                tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-            >,
-            Message,
-        >,
-        futures_util::stream::SplitStream<
-            tokio_tungstenite::WebSocketStream<
-                tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-            >,
-        >,
-    ),
-    String,
-> {
-    let candidates = gemini_api_key_candidates()?;
+) -> Result<(String, String, WsLiveConnection), String> {
     let setup_msg = json!({ "setup": setup }).to_string();
     let mut last_err = String::new();
     for (idx, (tier, api_key)) in candidates.iter().enumerate() {
         let has_fallback = idx + 1 < candidates.len();
-        let ws_url = format!("{LIVE_WS_BASE}?key={api_key}");
-        let attempt: Result<_, String> = async {
-            let (ws_stream, _) = tokio::time::timeout(
+        let attempt: Result<WsLiveConnection, String> = async {
+            let mut conn = WsLiveConnection::connect_with_header_auth(
+                ws_url,
+                api_key,
                 Duration::from_secs(15),
-                tokio_tungstenite::connect_async(&ws_url),
             )
             .await
-            .map_err(|_| format!("{label} connect timed out."))?
-            .map_err(|e| format!("{label} connect failed: {e}"))?;
-            let (mut ws_write, mut ws_read) = ws_stream.split();
-            ws_write
-                .send(Message::Text(setup_msg.clone()))
+            .map_err(|e| format!("{label} {e}"))?;
+            conn.send_text(setup_msg.clone())
                 .await
                 .map_err(|e| format!("{label} setup send failed: {e}"))?;
-            let setup_res = tokio::time::timeout(Duration::from_secs(15), async {
-                while let Some(frame) = ws_read.next().await {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                while let Some(frame) = conn.recv_frame().await {
                     match frame {
-                        Ok(Message::Text(t)) => {
+                        Ok(LiveFrame::Text(t)) => {
                             if parse_live_server_message(&t)
                                 .iter()
                                 .any(|e| matches!(e, ParsedLiveEvent::SetupComplete))
@@ -364,39 +219,29 @@ async fn connect_live_ws_with_setup(
                                 return Ok(());
                             }
                         }
-                        Ok(Message::Binary(b)) => {
-                            if let Ok(t) = String::from_utf8(b) {
-                                if parse_live_server_message(&t)
-                                    .iter()
-                                    .any(|e| matches!(e, ParsedLiveEvent::SetupComplete))
-                                {
-                                    return Ok(());
-                                }
-                            }
-                        }
-                        Ok(Message::Close(cf)) => {
-                            let reason = cf
-                                .map(|c| format!("WS {} {}", c.code, c.reason))
-                                .unwrap_or_else(|| "closed by server".to_string());
-                            return Err(format!("{label} rejected during setup: {reason}"));
+                        Ok(LiveFrame::Close { code, reason }) => {
+                            let desc = if code == 0 && reason.is_empty() {
+                                "closed by server".to_string()
+                            } else {
+                                format!("WS {code} {reason}")
+                            };
+                            return Err(format!("{label} rejected during setup: {desc}"));
                         }
                         Err(e) => return Err(format!("{label} setup error: {e}")),
-                        _ => {}
                     }
                 }
                 Err(format!("{label} closed before setupComplete."))
             })
             .await
-            .map_err(|_| format!("{label} timed out waiting for setupComplete."))?;
-            setup_res?;
-            Ok((ws_write, ws_read))
+            .map_err(|_| format!("{label} timed out waiting for setupComplete."))??;
+            Ok(conn)
         }
         .await;
 
         match attempt {
-            Ok((ws_write, ws_read)) => {
+            Ok(conn) => {
                 crate::chat::pool::clear_gemini_key_state(api_key);
-                return Ok((tier.clone(), api_key.clone(), ws_write, ws_read));
+                return Ok((tier.clone(), api_key.clone(), conn));
             }
             Err(e) => {
                 if is_gemini_quota_error(&e) {
@@ -428,49 +273,45 @@ pub async fn synthesize_live_preview_wav(
     text: &str,
 ) -> Result<(Vec<u8>, String), String> {
     let setup = build_live_setup_object(mode, None, None, Some(voice))?;
-    let (_tier, _api_key, mut ws_write, mut ws_read) =
-        connect_live_ws_with_setup(&setup, "Live preview").await?;
+    let candidates = gemini_api_key_candidates()?;
+    let (_tier, _api_key, mut conn) =
+        connect_live_ws_with_setup(DEFAULT_LIVE_WS_URL, &candidates, &setup, "Live preview")
+            .await?;
 
-    // Ask Gemini Live to read the exact preview sentence verbatim.
     let prompt = format!("พูดประโยคนี้ประโยคเดียวให้ฟังหน่อยค่ะ ไม่ต้องเติมอะไรเพิ่ม: \"{text}\"");
     let text_msg = json!({ "realtimeInput": { "text": prompt } }).to_string();
-    ws_write
-        .send(Message::Text(text_msg))
+    conn.send_text(text_msg)
         .await
         .map_err(|e| format!("Live preview text send failed: {e}"))?;
 
     let mut pcm_out = Vec::<u8>::new();
     let mut transcript = String::new();
     let _ = tokio::time::timeout(Duration::from_secs(20), async {
-        while let Some(frame) = ws_read.next().await {
-            let txt_opt = match frame {
-                Ok(Message::Text(t)) => Some(t),
-                Ok(Message::Binary(b)) => String::from_utf8(b).ok(),
-                Ok(Message::Close(_)) | Err(_) => break,
-                _ => None,
+        while let Some(frame) = conn.recv_frame().await {
+            let txt = match frame {
+                Ok(LiveFrame::Text(t)) => t,
+                Ok(LiveFrame::Close { .. }) | Err(_) => break,
             };
-            if let Some(txt) = txt_opt {
-                let mut done = false;
-                for ev in parse_live_server_message(&txt) {
-                    match ev {
-                        ParsedLiveEvent::AudioChunk(chunk) => pcm_out.extend_from_slice(&chunk),
-                        ParsedLiveEvent::OutputTranscript(t) => transcript.push_str(&t),
-                        ParsedLiveEvent::TurnComplete => {
-                            done = true;
-                            break;
-                        }
-                        _ => {}
+            let mut done = false;
+            for ev in parse_live_server_message(&txt) {
+                match ev {
+                    ParsedLiveEvent::AudioChunk(chunk) => pcm_out.extend_from_slice(&chunk),
+                    ParsedLiveEvent::OutputTranscript(t) => transcript.push_str(&t),
+                    ParsedLiveEvent::TurnComplete => {
+                        done = true;
+                        break;
                     }
+                    _ => {}
                 }
-                if done {
-                    break;
-                }
+            }
+            if done {
+                break;
             }
         }
     })
     .await;
 
-    let _ = ws_write.close().await;
+    conn.close().await;
     if pcm_out.is_empty() {
         return Err(format!(
             "Gemini Live 1 returned no preview audio for voice '{voice}'."
@@ -480,30 +321,6 @@ pub async fn synthesize_live_preview_wav(
         wrap_pcm16_as_wav(&pcm_out, 24000),
         transcript.trim().to_string(),
     ))
-}
-
-/// Computes normalized RMS loudness (`0.0..=1.0`) from little-endian s16 mono PCM bytes,
-/// applying a small noise-floor gate so quiet room hiss doesn't jitter the notch visualizer.
-#[allow(dead_code)] // Utility for scalar notch visualizer level calculation
-pub fn compute_pcm16_level(pcm: &[u8]) -> f32 {
-    let samples = pcm.len() / 2;
-    if samples == 0 {
-        return 0.0;
-    }
-    let mut sum_sq = 0.0f64;
-    for chunk in pcm.as_chunks::<2>().0 {
-        let s = i16::from_le_bytes(*chunk) as f64 / 32768.0;
-        sum_sq += s * s;
-    }
-    let rms = (sum_sq / samples as f64).sqrt();
-    // Gate out quiet background floor (~ -36 dBFS) before perceptual boost.
-    const NOISE_FLOOR_RMS: f64 = 0.015;
-    if rms <= NOISE_FLOOR_RMS {
-        return 0.0;
-    }
-    let gated = ((rms - NOISE_FLOOR_RMS) / (1.0 - NOISE_FLOOR_RMS)).clamp(0.0, 1.0);
-    let boosted = (gated.sqrt() * 2.1).clamp(0.0, 1.0);
-    (boosted * 1000.0).round() as f32 / 1000.0
 }
 
 fn emit_live_event(core: &AppCore, payload: Value) {
@@ -525,7 +342,34 @@ pub fn spawn_live_session(
     voice: Option<String>,
     on_finish: LiveFinishCallback,
 ) -> Result<LiveSessionHandle, String> {
-    let _ = gemini_api_key_candidates()?;
+    let candidates = gemini_api_key_candidates()?;
+    spawn_live_session_with_runtime(
+        core,
+        mode,
+        topic,
+        target_language_code,
+        voice,
+        DEFAULT_LIVE_WS_URL.to_string(),
+        candidates,
+        None,
+        None,
+        on_finish,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_live_session_with_runtime(
+    core: AppCore,
+    mode: VoiceModePreset,
+    topic: Option<String>,
+    target_language_code: Option<String>,
+    voice: Option<String>,
+    ws_url: String,
+    api_candidates: Vec<(String, String)>,
+    audio_override: Option<AudioBridge>,
+    barge_override: Option<(f64, u8)>,
+    on_finish: LiveFinishCallback,
+) -> Result<LiveSessionHandle, String> {
     let setup = build_live_setup_object(
         &mode,
         topic.as_deref(),
@@ -545,58 +389,41 @@ pub fn spawn_live_session(
         let mut end_error: Option<String> = None;
         let started_at = std::time::Instant::now();
 
-        let voice_cfg = crate::chat::pool::load_voice_runtime_config();
-        let barge_in_rms = voice_cfg.barge_in_rms;
-        let barge_in_frames_needed = voice_cfg.barge_in_frames;
+        let (barge_in_rms, barge_in_frames_needed) = barge_override.unwrap_or_else(|| {
+            let cfg = crate::chat::pool::load_voice_runtime_config();
+            (cfg.barge_in_rms, cfg.barge_in_frames)
+        });
         const ECHO_TAIL_MS: u64 = 350;
         const SPEECH_SEND_RMS: f64 = 0.012;
         const SILENCE_HANGOVER_MS: u64 = 650;
-        const SILENCE_PREROLL_CHUNKS: usize = 3; // 300 ms pre-roll so word starts aren't clipped
-        const STARTUP_MAX_CHUNKS: usize = 50; // max 5 s buffered during WS handshake
-        const BARGE_PREROLL_MAX_FRAMES: usize = 10; // ~200 ms pre-roll so first syllable isn't clipped
+        const SILENCE_PREROLL_CHUNKS: usize = 3;
+        const STARTUP_MAX_CHUNKS: usize = 50;
+        const BARGE_PREROLL_MAX_FRAMES: usize = 10;
         const POST_START_GUARD_MS: u64 = 200;
         const USER_VIS_BYTES: usize = 1056; // 33 ms at 16 kHz s16 mono
         const NOVA_VIS_BYTES: usize = 1584; // 33 ms at 24 kHz s16 mono
 
-        // Resolve PipeWire targets once on the blocking pool so neither startup nor
-        // mid-sentence barge-in shells out to `pactl` on a Tokio worker thread.
-        let (live_mic_target, echo_cancel_sink) =
-            tokio::task::spawn_blocking(|| (resolve_live_mic_target(), resolve_echo_cancel_sink()))
-                .await
-                .unwrap_or((None, None));
-        let echo_cancel_active = live_mic_target.as_deref() == Some("nova_voice_clean");
-
-        // Start PipeWire mic/speaker in parallel with the Gemini WebSocket handshake so audio
-        // hardware wakes up immediately and early speech isn't lost during the ~1.5-2.5s connect.
-        let mut recorder = match spawn_live_pcm_recorder_with_target(live_mic_target.as_deref()) {
-            Ok(c) => c,
-            Err(e) => {
-                on_finish(session_id, None, None, Some(e), None);
-                return;
-            }
+        let mut audio = match audio_override {
+            Some(a) => a,
+            None => match AudioBridge::open_pipewire().await {
+                Ok(a) => a,
+                Err(e) => {
+                    on_finish(session_id, None, None, Some(e), None);
+                    return;
+                }
+            },
         };
-        let mut rec_stdout = recorder.stdout.take();
-
-        let mut player = match spawn_live_pcm_player_with_sink(echo_cancel_sink.as_deref()) {
-            Ok(c) => Some(c),
-            Err(e) => {
-                let _ = recorder.kill().await;
-                on_finish(session_id, None, None, Some(e), None);
-                return;
-            }
-        };
-        let mut play_stdin = player.as_mut().and_then(|c| c.stdin.take());
+        let echo_cancel_active = audio.echo_cancel_active();
 
         let mut pcm_buf = vec![0u8; 640]; // 20 ms reads at 16 kHz s16 mono
         let mut pcm_accum = Vec::<u8>::with_capacity(PCM_CHUNK_BYTES * 2);
         let mut user_vis_accum = Vec::<u8>::with_capacity(2112);
         let mut user_band_queue = VecDeque::<[u16; LIVE_BAND_COUNT]>::new();
-        // ~33 ms (30 Hz) band queues paced evenly so BOTH your mic and NOVA's voice stay smooth at low GPU cost.
         let mut nova_band_queue = VecDeque::<[u16; LIVE_BAND_COUNT]>::new();
         let mut nova_vis_accum = Vec::<u8>::with_capacity(6336);
         let mut vis_tick = tokio::time::interval(Duration::from_millis(33));
         vis_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut smoothed_bands = [0.0f32; LIVE_BAND_COUNT];
+        let mut band_smoother = BandSmoother::new();
         let mut last_emitted_nonzero = false;
         let mut user_active_sent = false;
         let mut startup_chunks = VecDeque::<Vec<u8>>::with_capacity(STARTUP_MAX_CHUNKS);
@@ -606,20 +433,18 @@ pub fn spawn_live_session(
             .unwrap_or("gemini-live-1")
             .trim_start_matches("models/")
             .to_string();
-        let connect_fut = connect_live_ws_with_setup(&setup, "Live session");
+
+        // Connect WebSocket while capturing early mic speech in parallel.
+        let connect_fut =
+            connect_live_ws_with_setup(&ws_url, &api_candidates, &setup, "Live session");
         tokio::pin!(connect_fut);
-        let (key_tier, mut active_api_key, mut ws_write, mut ws_read) = loop {
+        let (key_tier, mut active_api_key, mut conn) = loop {
             tokio::select! {
                 conn_res = &mut connect_fut => {
                     match conn_res {
                         Ok(res) => break res,
                         Err(msg) => {
-                            drop(rec_stdout);
-                            let _ = recorder.kill().await;
-                            drop(play_stdin);
-                            if let Some(mut p) = player.take() {
-                                let _ = p.kill().await;
-                            }
+                            audio.shutdown().await;
                             eprintln!("[nova-live] setup failed mode={}: {msg}", mode.id);
                             emit_live_event(
                                 &core,
@@ -638,31 +463,14 @@ pub fn spawn_live_session(
                 }
                 ctrl = rx.recv() => {
                     if matches!(ctrl, Some(LiveControlMsg::Stop) | None) {
-                        drop(rec_stdout);
-                        let _ = recorder.kill().await;
-                        drop(play_stdin);
-                        if let Some(mut p) = player.take() {
-                            let _ = p.kill().await;
-                        }
+                        audio.shutdown().await;
                         on_finish(session_id, None, None, None, None);
                         return;
                     }
                 }
                 _ = vis_tick.tick() => {
                     if let Some(raw_bands) = user_band_queue.pop_front() {
-                        let mut out = [0u16; LIVE_BAND_COUNT];
-                        for i in 0..LIVE_BAND_COUNT {
-                            let t = raw_bands[i] as f32;
-                            let prev = smoothed_bands[i];
-                            let next = if t >= prev {
-                                prev * 0.35 + t * 0.65
-                            } else {
-                                prev * 0.58 + t * 0.42
-                            };
-                            let clamped = if next < 8.0 { 0.0 } else { next.min(1000.0) };
-                            smoothed_bands[i] = clamped;
-                            out[i] = clamped.round() as u16;
-                        }
+                        let out = band_smoother.smooth(&raw_bands);
                         let peak = out.iter().copied().max().unwrap_or(0) as f32 / 1000.0;
                         if peak > 0.0 || user_active_sent || last_emitted_nonzero {
                             user_active_sent = peak > 0.0;
@@ -678,15 +486,10 @@ pub fn spawn_live_session(
                         }
                     }
                 }
-                read_res = async {
-                    match rec_stdout.as_mut() {
-                        Some(out) => out.read(&mut pcm_buf).await,
-                        None => std::future::pending().await,
-                    }
-                } => {
+                read_res = audio.read_mic(&mut pcm_buf) => {
                     if let Ok(n) = read_res {
                         if n == 0 {
-                            rec_stdout = None;
+                            audio.disable_mic();
                             continue;
                         }
                         user_vis_accum.extend_from_slice(&pcm_buf[..n]);
@@ -709,6 +512,7 @@ pub fn spawn_live_session(
                 }
             }
         };
+
         let connect_ms = started_at.elapsed().as_millis();
         let buffered_count = startup_chunks.len();
         eprintln!(
@@ -728,76 +532,49 @@ pub fn spawn_live_session(
             }),
         );
 
-        let mut nova_speaking_until = std::time::Instant::now();
-        let mut nova_turn_started_at = std::time::Instant::now();
+        let now_init = std::time::Instant::now();
+        let mut nova_speaking_until = now_init;
+        let mut nova_turn_started_at = now_init;
         let mut was_nova_speaking = false;
         let mut pending_post_action: Option<LivePostAction> = None;
         let mut post_action_deadline: Option<std::time::Instant> = None;
         let mut post_action_turn_done = false;
-        // Full-duplex voice barge-in enabled whenever `nova_voice_clean` is active (already computed above).
-        let mut barge_preroll = VecDeque::<Vec<u8>>::new();
-        let mut barge_loud_frames: u8 = 0;
-        let mut barge_cooldown_until = std::time::Instant::now();
         let mut barge_ignore_audio_until: Option<std::time::Instant> = None;
-        // Silence gating for LiveTalk/Quiz (skips dead-air billing + context bloat; LiveTranslate stays continuous).
+        let mut barge_detector = BargeInDetector::new(
+            barge_in_rms,
+            barge_in_frames_needed,
+            Duration::from_millis(POST_START_GUARD_MS),
+            Duration::from_millis(400),
+            BARGE_PREROLL_MAX_FRAMES,
+            now_init,
+        );
         let silence_gate_enabled = mode.kind != VoiceModeKind::LiveTranslate;
-        let mut mic_stream_open = !silence_gate_enabled;
-        let mut last_voice_at = std::time::Instant::now()
-            .checked_sub(Duration::from_secs(10))
-            .unwrap_or_else(std::time::Instant::now);
-        let mut silence_preroll = VecDeque::<Vec<u8>>::new();
-        let mut gated_silence_chunks: u64 = 0;
+        let mut silence_gate = SilenceGate::new(
+            silence_gate_enabled,
+            SPEECH_SEND_RMS,
+            Duration::from_millis(SILENCE_HANGOVER_MS),
+            SILENCE_PREROLL_CHUNKS,
+            now_init,
+        );
         let mut sent_audio_chunks: u64 = 0;
-        // Token usage tracking from server usageMetadata frames.
         let mut usage_turns: u64 = 0;
         let mut usage_prompt_sum: u64 = 0;
         let mut usage_cached_sum: u64 = 0;
         let mut usage_response_sum: u64 = 0;
         let mut last_usage: Option<Value> = None;
-        // Seamless auto-reconnect state (keeps pw-record & pw-play alive across GoAway / drops).
         const MAX_AUTO_RECONNECTS: u8 = 6;
         let mut resumption_handle: Option<String> = None;
         let mut pending_go_away_reconnect = false;
         let mut reconnect_count: u8 = 0;
         let mut should_reconnect_now = false;
 
-        // Flush any speech captured during the WebSocket handshake immediately so the first words aren't clipped.
-        if !startup_chunks.is_empty() {
-            let to_flush = if !silence_gate_enabled {
-                startup_chunks.drain(..).collect::<Vec<_>>()
-            } else {
-                let (speech, preroll) = extract_startup_speech_chunks(
-                    &startup_chunks,
-                    SPEECH_SEND_RMS,
-                    SILENCE_PREROLL_CHUNKS,
-                );
-                let skipped = startup_chunks.len().saturating_sub(speech.len());
-                gated_silence_chunks += skipped as u64;
-                if speech.is_empty() {
-                    silence_preroll = preroll;
-                } else {
-                    mic_stream_open = true;
-                    last_voice_at = std::time::Instant::now();
-                }
-                startup_chunks.clear();
-                speech
-            };
-            for chunk in to_flush {
-                let b64 = base64::engine::general_purpose::STANDARD.encode(&chunk);
-                let payload = json!({
-                    "realtimeInput": {
-                        "audio": {
-                            "data": b64,
-                            "mimeType": "audio/pcm;rate=16000"
-                        }
-                    }
-                })
-                .to_string();
-                sent_audio_chunks += 1;
-                if let Err(e) = ws_write.send(Message::Text(payload)).await {
-                    end_error = Some(format!("Live startup audio flush failed: {e}"));
-                    break;
-                }
+        // Flush speech buffered during WebSocket handshake immediately so first words aren't clipped.
+        for chunk in silence_gate.seed_from_startup(&mut startup_chunks, std::time::Instant::now())
+        {
+            sent_audio_chunks += 1;
+            if let Err(e) = conn.send_text(audio_payload_json(&chunk)).await {
+                end_error = Some(format!("Live startup audio flush failed: {e}"));
+                break;
             }
         }
 
@@ -835,7 +612,7 @@ pub fn spawn_live_session(
                             }
                         })
                         .to_string();
-                        if let Err(e) = ws_write.send(Message::Text(resp_msg)).await {
+                        if let Err(e) = conn.send_text(resp_msg).await {
                             end_error = Some(format!("Failed sending toolResponse: {e}"));
                             break;
                         }
@@ -847,40 +624,20 @@ pub fn spawn_live_session(
                                     let msg = json!({
                                         "realtimeInput": { "text": text }
                                     }).to_string();
-                                    let _ = ws_write.send(Message::Text(msg)).await;
+                                    let _ = conn.send_text(msg).await;
                                     transcript_log.push(format!("**You (text):** {}", text.trim()));
                                 }
                             }
                             Some(LiveControlMsg::Stop) | None => {
-                                let end_msg = json!({
-                                    "realtimeInput": { "audioStreamEnd": true }
-                                }).to_string();
-                                let _ = ws_write.send(Message::Text(end_msg)).await;
-                                let _ = ws_write.close().await;
+                                let _ = conn.send_text(audio_stream_end_json()).await;
+                                conn.close().await;
                                 break;
                             }
                         }
                     }
                     _ = vis_tick.tick() => {
-                        let apply_smooth = |target: &[u16; LIVE_BAND_COUNT], state: &mut [f32; LIVE_BAND_COUNT]| -> [u16; LIVE_BAND_COUNT] {
-                            let mut out = [0u16; LIVE_BAND_COUNT];
-                            for i in 0..LIVE_BAND_COUNT {
-                                let t = target[i] as f32;
-                                let prev = state[i];
-                                let next = if t >= prev {
-                                    prev * 0.35 + t * 0.65
-                                } else {
-                                    prev * 0.58 + t * 0.42
-                                };
-                                let clamped = if next < 8.0 { 0.0 } else { next.min(1000.0) };
-                                state[i] = clamped;
-                                out[i] = clamped.round() as u16;
-                            }
-                            out
-                        };
-
                         if let Some(raw_bands) = nova_band_queue.pop_front() {
-                            let bands = apply_smooth(&raw_bands, &mut smoothed_bands);
+                            let bands = band_smoother.smooth(&raw_bands);
                             let peak = bands.iter().copied().max().unwrap_or(0) as f32 / 1000.0;
                             last_emitted_nonzero = peak > 0.0;
                             emit_live_event(&core, json!({
@@ -892,7 +649,7 @@ pub fn spawn_live_session(
                                 "bands": bands,
                             }));
                         } else if let Some(raw_bands) = user_band_queue.pop_front() {
-                            let bands = apply_smooth(&raw_bands, &mut smoothed_bands);
+                            let bands = band_smoother.smooth(&raw_bands);
                             let peak = bands.iter().copied().max().unwrap_or(0) as f32 / 1000.0;
                             if peak > 0.0 || user_active_sent || last_emitted_nonzero {
                                 user_active_sent = peak > 0.0;
@@ -907,11 +664,12 @@ pub fn spawn_live_session(
                                 }));
                             }
                         } else if last_emitted_nonzero {
-                            let zeros_raw = [0u16; LIVE_BAND_COUNT];
-                            let bands = apply_smooth(&zeros_raw, &mut smoothed_bands);
+                            let bands = band_smoother.decay_to_zero();
                             let peak = bands.iter().copied().max().unwrap_or(0) as f32 / 1000.0;
                             last_emitted_nonzero = peak > 0.0;
-                            let speaker = if was_nova_speaking && std::time::Instant::now() < (nova_speaking_until + Duration::from_millis(ECHO_TAIL_MS)) {
+                            let speaker = if was_nova_speaking
+                                && std::time::Instant::now() < (nova_speaking_until + Duration::from_millis(ECHO_TAIL_MS))
+                            {
                                 "nova"
                             } else {
                                 if was_nova_speaking {
@@ -949,49 +707,32 @@ pub fn spawn_live_session(
                             let speech_done = post_action_turn_done
                                 && nova_band_queue.is_empty()
                                 && now >= (nova_speaking_until + Duration::from_millis(120));
-                            let timed_out = post_action_deadline
-                                .map(|dl| now >= dl)
-                                .unwrap_or(false);
+                            let timed_out = post_action_deadline.is_some_and(|dl| now >= dl);
                             if speech_done || timed_out {
-                                let end_msg = json!({
-                                    "realtimeInput": { "audioStreamEnd": true }
-                                }).to_string();
-                                let _ = ws_write.send(Message::Text(end_msg)).await;
-                                let _ = ws_write.close().await;
+                                let _ = conn.send_text(audio_stream_end_json()).await;
+                                conn.close().await;
                                 break;
                             }
                         }
                     }
-                    read_res = async {
-                        match rec_stdout.as_mut() {
-                            Some(out) => out.read(&mut pcm_buf).await,
-                            None => std::future::pending().await,
-                        }
-                    } => {
+                    read_res = audio.read_mic(&mut pcm_buf) => {
                         match read_res {
                             Ok(0) => {
-                                let end_msg = json!({
-                                    "realtimeInput": { "audioStreamEnd": true }
-                                }).to_string();
-                                let _ = ws_write.send(Message::Text(end_msg)).await;
+                                let _ = conn.send_text(audio_stream_end_json()).await;
                                 break;
                             }
                             Ok(n) => {
                                 let now = std::time::Instant::now();
                                 let is_nova_playing = now < (nova_speaking_until + Duration::from_millis(ECHO_TAIL_MS));
 
-                                // During goodbye/recording handoff, keep mic suppressed so handoff finishes cleanly.
                                 if pending_post_action.is_some() {
                                     user_vis_accum.clear();
                                     user_band_queue.clear();
                                     pcm_accum.clear();
-                                    barge_preroll.clear();
-                                    barge_loud_frames = 0;
+                                    barge_detector.clear();
                                     continue;
                                 }
 
-                                // While NOVA is speaking, allow natural mid-sentence barge-in / steering when
-                                // PipeWire WebRTC echo-cancel (`nova_voice_clean` + `nova_voice_echo_ref`) is active.
                                 if is_nova_playing {
                                     if !echo_cancel_active {
                                         user_vis_accum.clear();
@@ -999,84 +740,35 @@ pub fn spawn_live_session(
                                         pcm_accum.clear();
                                         continue;
                                     }
-                                    let effective_barge_rms = barge_in_rms;
-                                    let effective_barge_frames = barge_in_frames_needed;
-                                    let can_barge = now >= (nova_turn_started_at + Duration::from_millis(POST_START_GUARD_MS))
-                                        && now >= barge_cooldown_until;
-                                    if can_barge {
-                                        let rms = compute_pcm16_rms(&pcm_buf[..n]);
-                                        if rms >= effective_barge_rms {
-                                            barge_loud_frames = barge_loud_frames.saturating_add(1);
-                                        } else {
-                                            barge_loud_frames = barge_loud_frames.saturating_sub(1);
-                                        }
-                                    } else {
-                                        barge_loud_frames = 0;
-                                    }
-
-                                    if barge_loud_frames < effective_barge_frames {
-                                        if barge_preroll.len() >= BARGE_PREROLL_MAX_FRAMES {
-                                            barge_preroll.pop_front();
-                                        }
-                                        barge_preroll.push_back(pcm_buf[..n].to_vec());
+                                    let Some(barge_burst) = barge_detector.feed_frame(&pcm_buf[..n], now, nova_turn_started_at) else {
                                         user_vis_accum.clear();
                                         user_band_queue.clear();
                                         pcm_accum.clear();
                                         continue;
-                                    }
+                                    };
 
-                                    // Barge-in triggered: flush speaker playback immediately and forward
-                                    // buffered pre-roll + current frame right away so Gemini hears syllable 0.
-                                    drop(play_stdin.take());
-                                    if let Some(mut old_p) = player.take() {
-                                        let _ = old_p.kill().await;
-                                    }
-                                    if let Ok(mut new_p) = spawn_live_pcm_player_with_sink(echo_cancel_sink.as_deref()) {
-                                        play_stdin = new_p.stdin.take();
-                                        player = Some(new_p);
-                                    }
-                                    nova_speaking_until = now
-                                        .checked_sub(Duration::from_secs(1))
-                                        .unwrap_or(now);
+                                    // Barge-in triggered: flush speaker and send pre-roll + current frame immediately.
+                                    audio.flush_speaker_restart().await;
+                                    nova_speaking_until = now.checked_sub(Duration::from_secs(1)).unwrap_or(now);
                                     nova_band_queue.clear();
                                     nova_vis_accum.clear();
                                     was_nova_speaking = false;
-                                    barge_loud_frames = 0;
-                                    barge_cooldown_until = now + Duration::from_millis(400);
                                     barge_ignore_audio_until = Some(now + Duration::from_millis(1500));
-                                    let mut barge_burst = Vec::with_capacity(barge_preroll.len() * n + n);
-                                    while let Some(prev) = barge_preroll.pop_front() {
-                                        barge_burst.extend_from_slice(&prev);
-                                        user_vis_accum.extend_from_slice(&prev);
-                                    }
-                                    barge_burst.extend_from_slice(&pcm_buf[..n]);
                                     if !barge_burst.is_empty() {
-                                        let b64 = base64::engine::general_purpose::STANDARD.encode(&barge_burst);
-                                        let payload = json!({
-                                            "realtimeInput": {
-                                                "audio": {
-                                                    "data": b64,
-                                                    "mimeType": "audio/pcm;rate=16000"
-                                                }
-                                            }
-                                        }).to_string();
+                                        user_vis_accum.extend_from_slice(&barge_burst);
                                         sent_audio_chunks += 1;
-                                        let _ = ws_write.send(Message::Text(payload)).await;
+                                        let _ = conn.send_text(audio_payload_json(&barge_burst)).await;
                                     }
-                                    mic_stream_open = true;
-                                    last_voice_at = now;
+                                    silence_gate.mark_speech(now);
                                     emit_live_event(&core, json!({
                                         "type": "voice_live",
                                         "event": "interrupted",
                                         "sessionId": session_id,
                                     }));
                                 } else {
-                                    barge_preroll.clear();
-                                    barge_loud_frames = 0;
+                                    barge_detector.clear();
                                 }
 
-                                // Slice mic bytes into 20 ms frames and pace evenly on vis_tick (cap at 4 frames
-                                // so PipeWire bursts stay smooth without adding noticeable visual delay).
                                 user_vis_accum.extend_from_slice(&pcm_buf[..n]);
                                 while user_vis_accum.len() >= USER_VIS_BYTES {
                                     let slice: Vec<u8> = user_vis_accum.drain(..USER_VIS_BYTES).collect();
@@ -1086,71 +778,31 @@ pub fn spawn_live_session(
                                     user_band_queue.push_back(compute_pcm16_bands(&slice, 16000.0));
                                 }
 
-                                // Batch 100 ms chunks for Gemini Live WebSocket sends (silence-gated on LiveTalk/Quiz).
                                 pcm_accum.extend_from_slice(&pcm_buf[..n]);
                                 while pcm_accum.len() >= PCM_CHUNK_BYTES {
                                     let chunk: Vec<u8> = pcm_accum.drain(..PCM_CHUNK_BYTES).collect();
-                                    if silence_gate_enabled {
-                                        let chunk_rms = compute_pcm16_rms(&chunk);
-                                        let is_speech = chunk_rms >= SPEECH_SEND_RMS;
-                                        if is_speech {
-                                            last_voice_at = now;
-                                            if !mic_stream_open {
-                                                mic_stream_open = true;
-                                                while let Some(pre) = silence_preroll.pop_front() {
-                                                    let pre_b64 = base64::engine::general_purpose::STANDARD.encode(&pre);
-                                                    let pre_payload = json!({
-                                                        "realtimeInput": {
-                                                            "audio": {
-                                                                "data": pre_b64,
-                                                                "mimeType": "audio/pcm;rate=16000"
-                                                            }
-                                                        }
-                                                    }).to_string();
-                                                    sent_audio_chunks += 1;
-                                                    if let Err(e) = ws_write.send(Message::Text(pre_payload)).await {
-                                                        end_error = Some(format!("Live audio send failed: {e}"));
-                                                        break;
-                                                    }
-                                                }
-                                                if end_error.is_some() {
+                                    match silence_gate.process_chunk(chunk, now) {
+                                        SilenceGateAction::Send { preroll, chunk } => {
+                                            for pre in preroll {
+                                                sent_audio_chunks += 1;
+                                                if let Err(e) = conn.send_text(audio_payload_json(&pre)).await {
+                                                    end_error = Some(format!("Live audio send failed: {e}"));
                                                     break;
                                                 }
                                             }
-                                        } else if mic_stream_open
-                                            && now.duration_since(last_voice_at)
-                                                >= Duration::from_millis(SILENCE_HANGOVER_MS)
-                                        {
-                                            mic_stream_open = false;
-                                            silence_preroll.clear();
-                                            let end_msg = json!({
-                                                "realtimeInput": { "audioStreamEnd": true }
-                                            }).to_string();
-                                            let _ = ws_write.send(Message::Text(end_msg)).await;
-                                            gated_silence_chunks += 1;
-                                            continue;
-                                        } else if !mic_stream_open {
-                                            if silence_preroll.len() >= SILENCE_PREROLL_CHUNKS {
-                                                silence_preroll.pop_front();
+                                            if end_error.is_some() {
+                                                break;
                                             }
-                                            silence_preroll.push_back(chunk);
-                                            gated_silence_chunks += 1;
-                                            continue;
-                                        }
-                                    }
-                                    let b64 = base64::engine::general_purpose::STANDARD.encode(&chunk);
-                                    let payload = json!({
-                                        "realtimeInput": {
-                                            "audio": {
-                                                "data": b64,
-                                                "mimeType": "audio/pcm;rate=16000"
+                                            sent_audio_chunks += 1;
+                                            if let Err(e) = conn.send_text(audio_payload_json(&chunk)).await {
+                                                end_error = Some(format!("Live audio send failed: {e}"));
+                                                break;
                                             }
                                         }
-                                    }).to_string();
-                                    sent_audio_chunks += 1;
-                                    if let Err(e) = ws_write.send(Message::Text(payload)).await {
-                                        end_error = Some(format!("Live audio send failed: {e}"));
-                                        break;
+                                        SilenceGateAction::CloseStream => {
+                                            let _ = conn.send_text(audio_stream_end_json()).await;
+                                        }
+                                        SilenceGateAction::BufferSilence => {}
                                     }
                                 }
                                 if end_error.is_some() {
@@ -1163,20 +815,12 @@ pub fn spawn_live_session(
                             }
                         }
                     }
-                    ws_msg = ws_read.next() => {
+                    ws_msg = conn.recv_frame() => {
                         let frame_text = match ws_msg {
-                            Some(Ok(Message::Text(txt))) => Some(txt),
-                            Some(Ok(Message::Binary(bin))) => String::from_utf8(bin).ok(),
-                            Some(Ok(Message::Close(cf))) => {
-                                let (code_u16, reason) = match cf {
-                                    Some(frame) => {
-                                        let c: u16 = frame.code.into();
-                                        (c, frame.reason.to_string())
-                                    }
-                                    None => (0, String::new()),
-                                };
+                            Some(Ok(LiveFrame::Text(txt))) => Some(txt),
+                            Some(Ok(LiveFrame::Close { code, reason })) => {
                                 eprintln!(
-                                    "[nova-live] ws closed code={code_u16} reason={reason} has_handle={}",
+                                    "[nova-live] ws closed code={code} reason={reason} has_handle={}",
                                     resumption_handle.is_some()
                                 );
                                 if pending_post_action.is_none()
@@ -1186,8 +830,8 @@ pub fn spawn_live_session(
                                     should_reconnect_now = true;
                                     None
                                 } else {
-                                    if code_u16 != 1000 && !reason.is_empty() {
-                                        end_error = Some(format!("Live closed ({code_u16}): {reason}"));
+                                    if code != 1000 && !reason.is_empty() {
+                                        end_error = Some(format!("Live closed ({code}): {reason}"));
                                     }
                                     break;
                                 }
@@ -1223,7 +867,6 @@ pub fn spawn_live_session(
                                     break;
                                 }
                             }
-                            _ => None,
                         };
 
                         if let Some(txt) = frame_text {
@@ -1231,15 +874,11 @@ pub fn spawn_live_session(
                                 match ev {
                                     ParsedLiveEvent::AudioChunk(pcm) => {
                                         let now = std::time::Instant::now();
-                                        if barge_ignore_audio_until.map(|t| now < t).unwrap_or(false) {
+                                        if barge_ignore_audio_until.is_some_and(|t| now < t) {
                                             continue;
                                         }
                                         barge_ignore_audio_until = None;
-                                        if let Some(stdin) = play_stdin.as_mut() {
-                                            let _ = stdin.write_all(&pcm).await;
-                                        }
-                                        // 24 kHz s16 mono => 48 bytes/ms; accumulate queued playback duration
-                                        // because Gemini sends audio chunks faster than real time.
+                                        audio.write_speaker(&pcm).await;
                                         let dur_ms = (pcm.len() as u64).div_ceil(48);
                                         if !was_nova_speaking {
                                             nova_turn_started_at = now;
@@ -1248,7 +887,6 @@ pub fn spawn_live_session(
                                         nova_speaking_until = queue_base + Duration::from_millis(dur_ms);
                                         was_nova_speaking = true;
 
-                                        // Slice into 20 ms frames and queue for paced real-time visualizer playback.
                                         nova_vis_accum.extend_from_slice(&pcm);
                                         while nova_vis_accum.len() >= NOVA_VIS_BYTES {
                                             let slice: Vec<u8> = nova_vis_accum.drain(..NOVA_VIS_BYTES).collect();
@@ -1274,16 +912,8 @@ pub fn spawn_live_session(
                                         }));
                                     }
                                     ParsedLiveEvent::Interrupted => {
-                                        // Flush buffered playback immediately on barge-in.
                                         barge_ignore_audio_until = None;
-                                        drop(play_stdin.take());
-                                        if let Some(mut old_p) = player.take() {
-                                            let _ = old_p.kill().await;
-                                        }
-                                        if let Ok(mut new_p) = spawn_live_pcm_player_with_sink(echo_cancel_sink.as_deref()) {
-                                            play_stdin = new_p.stdin.take();
-                                            player = Some(new_p);
-                                        }
+                                        audio.flush_speaker_restart().await;
                                         nova_speaking_until = std::time::Instant::now()
                                             .checked_sub(Duration::from_secs(1))
                                             .unwrap_or_else(std::time::Instant::now);
@@ -1319,12 +949,10 @@ pub fn spawn_live_session(
                                                 })
                                                 .await
                                                 .unwrap_or_else(|e| {
-                                                    super::live_tools::LiveToolOutcome {
-                                                        response: json!({ "ok": false, "error": format!("Tool task panicked: {e}") }),
-                                                        post_action: None,
-                                                        summary: format!("Tool execution failed: {e}"),
-                                                        inline_image: None,
-                                                    }
+                                                    super::live_tools::LiveToolOutcome::err(
+                                                        format!("Tool task panicked: {e}"),
+                                                        format!("Tool execution failed: {e}"),
+                                                    )
                                                 });
                                                 let ok = outcome
                                                     .response
@@ -1399,7 +1027,6 @@ pub fn spawn_live_session(
                                             "event": "turn_complete",
                                             "sessionId": session_id,
                                         }));
-                                        // Only drop back to listening immediately if queued playback already finished.
                                         if std::time::Instant::now() >= nova_speaking_until {
                                             was_nova_speaking = false;
                                             emit_live_event(&core, json!({
@@ -1466,10 +1093,14 @@ pub fn spawn_live_session(
                         reconnect_count = reconnect_count.saturating_add(1);
                         let mut resume_setup = setup.clone();
                         resume_setup["sessionResumption"] = json!({ "handle": handle });
-                        let _ = ws_write.close().await;
+                        conn.close().await;
                         let resume_res = {
-                            let resume_fut =
-                                connect_live_ws_with_setup(&resume_setup, "Live resume");
+                            let resume_fut = connect_live_ws_with_setup(
+                                &ws_url,
+                                &api_candidates,
+                                &resume_setup,
+                                "Live resume",
+                            );
                             tokio::pin!(resume_fut);
                             let mut stopped_during_resume = false;
                             let out = loop {
@@ -1492,14 +1123,13 @@ pub fn spawn_live_session(
                             out.expect("resume result")
                         };
                         match resume_res {
-                            Ok((new_tier, new_api_key, new_write, new_read)) => {
+                            Ok((new_tier, new_api_key, new_conn)) => {
                                 active_api_key = new_api_key;
-                                ws_write = new_write;
-                                ws_read = new_read;
+                                conn = new_conn;
                                 pending_go_away_reconnect = false;
                                 eprintln!(
-                                "[nova-live] session resumed attempt={reconnect_count} tier={new_tier}"
-                            );
+                                    "[nova-live] session resumed attempt={reconnect_count} tier={new_tier}"
+                                );
                                 emit_live_event(
                                     &core,
                                     json!({
@@ -1522,20 +1152,12 @@ pub fn spawn_live_session(
                     }
                 }
             }
-        } // if end_error.is_none()
+        }
 
-        // Abort any in-flight background tool calls so stopped sessions never leak work.
         for tool_jh in in_flight_tools.drain(..) {
             tool_jh.abort();
         }
-
-        // Always close local audio processes cleanly.
-        drop(rec_stdout);
-        let _ = recorder.kill().await;
-        drop(play_stdin);
-        if let Some(mut p) = player.take() {
-            let _ = p.kill().await;
-        }
+        audio.shutdown().await;
 
         flush_buffers(&mut cur_user_buf, &mut cur_model_buf, &mut transcript_log);
         let full_transcript = (!transcript_log.is_empty()).then(|| transcript_log.join("\n\n"));
@@ -1558,9 +1180,10 @@ pub fn spawn_live_session(
             None => None,
         };
 
+        let silence_skipped = silence_gate.gated_silence_chunks();
         let elapsed_secs = started_at.elapsed().as_secs_f64();
         eprintln!(
-            "[nova-live] session summary mode={} tier={key_tier} dur={elapsed_secs:.1}s turns={usage_turns} prompt_sum={usage_prompt_sum} cached_sum={usage_cached_sum} response_sum={usage_response_sum} audio_sent={sent_audio_chunks} silence_skipped={gated_silence_chunks}",
+            "[nova-live] session summary mode={} tier={key_tier} dur={elapsed_secs:.1}s turns={usage_turns} prompt_sum={usage_prompt_sum} cached_sum={usage_cached_sum} response_sum={usage_response_sum} audio_sent={sent_audio_chunks} silence_skipped={silence_skipped}",
             mode.id
         );
         emit_live_event(
@@ -1579,7 +1202,7 @@ pub fn spawn_live_session(
                     "cachedTokensSum": usage_cached_sum,
                     "responseTokensSum": usage_response_sum,
                     "audioChunksSent": sent_audio_chunks,
-                    "silenceChunksSkipped": gated_silence_chunks,
+                    "silenceChunksSkipped": silence_skipped,
                     "last": last_usage,
                 },
             }),
@@ -1601,4 +1224,351 @@ pub fn spawn_live_session(
         tx,
         abort_handle: join.abort_handle(),
     })
+}
+
+#[cfg(test)]
+mod live_session_tests {
+    use super::*;
+    use crate::chat::voice::modes::find_voice_mode;
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpListener;
+    use tokio::sync::oneshot;
+    use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+    use tokio_tungstenite::tungstenite::Message;
+
+    fn loud_pcm(samples: usize) -> Vec<u8> {
+        let mut out = Vec::with_capacity(samples * 2);
+        for _ in 0..samples {
+            out.extend_from_slice(&4000i16.to_le_bytes());
+        }
+        out
+    }
+
+    fn make_duplex_audio(echo_cancel: bool) -> (AudioBridge, tokio::io::DuplexStream) {
+        let (mic_tx, mic_rx) = tokio::io::duplex(64 * 1024);
+        let (spk_tx, _spk_rx) = tokio::io::duplex(64 * 1024);
+        let bridge = AudioBridge::from_streams(Box::new(mic_rx), Box::new(spk_tx), echo_cancel);
+        (bridge, mic_tx)
+    }
+
+    #[tokio::test]
+    async fn live_session_flushes_startup_speech_and_records_transcript() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let ws_url = format!("ws://{addr}/live");
+        let (done_tx, done_rx) = oneshot::channel();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut got_header = None;
+            #[allow(clippy::result_large_err)]
+            let ws =
+                tokio_tungstenite::accept_hdr_async(stream, |req: &Request, resp: Response| {
+                    got_header = req
+                        .headers()
+                        .get("x-goog-api-key")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string);
+                    Ok(resp)
+                })
+                .await
+                .unwrap();
+            let (mut write, mut read) = ws.split();
+            let setup = read.next().await.unwrap().unwrap().into_text().unwrap();
+            assert!(setup.contains("\"setup\""));
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            write
+                .send(Message::Text(json!({ "setupComplete": {} }).to_string()))
+                .await
+                .unwrap();
+
+            let mut saw_startup_audio = false;
+            for _ in 0..5 {
+                if let Ok(Some(Ok(Message::Text(t)))) =
+                    tokio::time::timeout(Duration::from_millis(500), read.next()).await
+                {
+                    if t.contains("\"audio\"") {
+                        saw_startup_audio = true;
+                        break;
+                    }
+                }
+            }
+            let reply = json!({
+                "serverContent": {
+                    "outputTranscription": { "text": "Hello from mock!" },
+                    "turnComplete": true
+                }
+            });
+            write.send(Message::Text(reply.to_string())).await.unwrap();
+            let _ = tokio::time::timeout(Duration::from_secs(2), read.next()).await;
+            (got_header, saw_startup_audio)
+        });
+
+        let (audio, mut mic_tx) = make_duplex_audio(true);
+        mic_tx.write_all(&loud_pcm(1600)).await.unwrap();
+
+        let core = AppCore::new();
+        let mode = find_voice_mode("live").unwrap();
+        let handle = spawn_live_session_with_runtime(
+            core,
+            mode,
+            Some("test".into()),
+            None,
+            None,
+            ws_url,
+            vec![("free:mock".into(), "mock-key-123".into())],
+            Some(audio),
+            Some((0.028, 3)),
+            Box::new(move |_sid, transcript, _note, err, _pa| {
+                let _ = done_tx.send((transcript, err));
+            }),
+        )
+        .unwrap();
+
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        handle.tx.send(LiveControlMsg::Stop).await.unwrap();
+
+        let (transcript, err) = tokio::time::timeout(Duration::from_secs(3), done_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        let (got_header, saw_startup_audio) = server.await.unwrap();
+        assert_eq!(got_header.as_deref(), Some("mock-key-123"));
+        assert!(saw_startup_audio);
+        assert!(err.is_none());
+        assert!(transcript.unwrap_or_default().contains("Hello from mock!"));
+    }
+
+    #[tokio::test]
+    async fn live_session_triggers_barge_in_with_configured_thresholds() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let ws_url = format!("ws://{addr}/live");
+        let (done_tx, done_rx) = oneshot::channel();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let (mut write, mut read) = ws.split();
+            let _ = read.next().await;
+            write
+                .send(Message::Text(json!({ "setupComplete": {} }).to_string()))
+                .await
+                .unwrap();
+
+            // Send 2 seconds of 24 kHz audio (96,000 bytes) so NOVA stays in speaking state
+            let fake_tts = base64::engine::general_purpose::STANDARD.encode(vec![0u8; 96_000]);
+            let tts_msg = json!({
+                "serverContent": {
+                    "modelTurn": {
+                        "parts": [{ "inlineData": { "data": fake_tts } }]
+                    }
+                }
+            });
+            write
+                .send(Message::Text(tts_msg.to_string()))
+                .await
+                .unwrap();
+
+            let mut saw_barge_audio = false;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+            while tokio::time::Instant::now() < deadline {
+                if let Ok(Some(Ok(Message::Text(t)))) =
+                    tokio::time::timeout(Duration::from_millis(400), read.next()).await
+                {
+                    if t.contains("\"audio\"") {
+                        saw_barge_audio = true;
+                        break;
+                    }
+                }
+            }
+            // Keep connection alive until client stops so barge-in test finishes cleanly.
+            let _ = tokio::time::timeout(Duration::from_secs(1), read.next()).await;
+            saw_barge_audio
+        });
+
+        let core = AppCore::new();
+        let mut ev_rx = core.events_tx.subscribe();
+        let (audio, mut mic_tx) = make_duplex_audio(true);
+        let mode = find_voice_mode("live").unwrap();
+        let handle = spawn_live_session_with_runtime(
+            core,
+            mode,
+            None,
+            None,
+            None,
+            ws_url,
+            vec![("free:mock".into(), "mock-key".into())],
+            Some(audio),
+            Some((0.028, 3)),
+            Box::new(move |_sid, _tr, _note, err, _pa| {
+                let _ = done_tx.send(err);
+            }),
+        )
+        .unwrap();
+
+        // Wait past post-start guard (200 ms), then feed 4 loud 20 ms frames
+        tokio::time::sleep(Duration::from_millis(260)).await;
+        for _ in 0..4 {
+            mic_tx.write_all(&loud_pcm(320)).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        let mut saw_interrupted = false;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while tokio::time::Instant::now() < deadline {
+            if let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(300), ev_rx.recv()).await
+            {
+                if ev.get("event").and_then(Value::as_str) == Some("interrupted") {
+                    saw_interrupted = true;
+                    break;
+                }
+            }
+        }
+        handle.tx.send(LiveControlMsg::Stop).await.unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(2), done_rx).await;
+        let saw_barge_audio = server.await.unwrap();
+        assert!(saw_interrupted, "expected voice_live interrupted event");
+        assert!(saw_barge_audio, "expected barge-in audio burst sent to WS");
+    }
+
+    #[tokio::test]
+    async fn live_session_resumes_seamlessly_on_go_away() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let ws_url = format!("ws://{addr}/live");
+        let (done_tx, done_rx) = oneshot::channel();
+
+        let server = tokio::spawn(async move {
+            // Connection #1
+            let (s1, _) = listener.accept().await.unwrap();
+            let ws1 = tokio_tungstenite::accept_async(s1).await.unwrap();
+            let (mut w1, mut r1) = ws1.split();
+            let _ = r1.next().await;
+            w1.send(Message::Text(json!({ "setupComplete": {} }).to_string()))
+                .await
+                .unwrap();
+            w1.send(Message::Text(
+                json!({
+                    "sessionResumptionUpdate": {
+                        "resumable": true,
+                        "newHandle": "resume-tok-42"
+                    }
+                })
+                .to_string(),
+            ))
+            .await
+            .unwrap();
+            w1.send(Message::Text(
+                json!({ "goAway": { "timeLeft": "5s" } }).to_string(),
+            ))
+            .await
+            .unwrap();
+            w1.send(Message::Text(
+                json!({ "serverContent": { "turnComplete": true } }).to_string(),
+            ))
+            .await
+            .unwrap();
+
+            // Connection #2 must present the resumption handle
+            let (s2, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            let ws2 = tokio_tungstenite::accept_async(s2).await.unwrap();
+            let (mut w2, mut r2) = ws2.split();
+            let setup2 = r2.next().await.unwrap().unwrap().into_text().unwrap();
+            w2.send(Message::Text(json!({ "setupComplete": {} }).to_string()))
+                .await
+                .unwrap();
+            setup2
+        });
+
+        let core = AppCore::new();
+        let mut ev_rx = core.events_tx.subscribe();
+        let (audio, _mic_tx) = make_duplex_audio(true);
+        let mode = find_voice_mode("live").unwrap();
+        let handle = spawn_live_session_with_runtime(
+            core,
+            mode,
+            None,
+            None,
+            None,
+            ws_url,
+            vec![("free:mock".into(), "mock-key".into())],
+            Some(audio),
+            Some((0.028, 3)),
+            Box::new(move |_sid, _tr, _note, err, _pa| {
+                let _ = done_tx.send(err);
+            }),
+        )
+        .unwrap();
+
+        let mut saw_reconnected = false;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while tokio::time::Instant::now() < deadline {
+            if let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(300), ev_rx.recv()).await
+            {
+                if ev.get("event").and_then(Value::as_str) == Some("reconnected") {
+                    saw_reconnected = true;
+                    break;
+                }
+            }
+        }
+        handle.tx.send(LiveControlMsg::Stop).await.unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(2), done_rx).await;
+        let setup2 = server.await.unwrap();
+        assert!(setup2.contains("resume-tok-42"));
+        assert!(saw_reconnected);
+    }
+
+    #[tokio::test]
+    async fn live_session_stop_terminates_cleanly_without_hanging() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let ws_url = format!("ws://{addr}/live");
+        let (done_tx, done_rx) = oneshot::channel();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let (mut write, mut read) = ws.split();
+            let _ = read.next().await;
+            write
+                .send(Message::Text(json!({ "setupComplete": {} }).to_string()))
+                .await
+                .unwrap();
+            let _ = tokio::time::timeout(Duration::from_secs(2), read.next()).await;
+        });
+
+        let core = AppCore::new();
+        let (audio, _mic_tx) = make_duplex_audio(true);
+        let mode = find_voice_mode("live").unwrap();
+        let handle = spawn_live_session_with_runtime(
+            core,
+            mode,
+            None,
+            None,
+            None,
+            ws_url,
+            vec![("free:mock".into(), "mock-key".into())],
+            Some(audio),
+            Some((0.028, 3)),
+            Box::new(move |_sid, _tr, _note, err, _pa| {
+                let _ = done_tx.send(err);
+            }),
+        )
+        .unwrap();
+
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        handle.tx.send(LiveControlMsg::Stop).await.unwrap();
+
+        let err = tokio::time::timeout(Duration::from_secs(1), done_rx)
+            .await
+            .expect("session should stop within 1s")
+            .unwrap();
+        assert!(err.is_none());
+        let _ = server.await;
+    }
 }
