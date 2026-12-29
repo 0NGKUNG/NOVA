@@ -31,9 +31,11 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
   - `monitor_store.rs` — Tiered `3m / 15m / 1h / 24h` telemetry ring buffers persisted to `monitor_history.json`.
   - `risk.rs` — Command/edit risk analyzer and unified diff preview generator.
   - `models/{mod,agents,chat,hook,session,settings}.rs` — Shared serde models (incl. `NormalizedHookEnvelope`, `HookRelayResponse`, `ProcessAncestor` shared with `nova-hook`).
-- **`crates/nova-platform/`** — Host & Wayland abstraction:
-  - `capabilities.rs` — `HostCapabilities` probe (backlight, charge limit, internal monitor, `hyprConfigMode`, recorder, VA-API).
+- **`crates/nova-platform/`** — Host, compositor socket, native D-Bus & Wayland abstraction:
+  - `capabilities.rs` — `HostCapabilities` probe (backlight, charge limit, internal monitor via socket, `hyprConfigMode`, recorder, VA-API, `nativeHyprSocket`, `nativeDbus`).
   - `compositor.rs` — `HyprlandAdapter` supporting both `hyprland.lua` and `hyprland.conf`.
+  - `hyprland_socket.rs` — Direct `.socket.sock` requests (`j/*`, `dispatch`, `[[BATCH]]`, `eval`, `keyword`, `switchxkblayout`, `reload`, cursor-preserving move/close) and `.socket2.sock` live event listener.
+  - `dbus/{mod,backlight,bluetooth,inhibit,mpris,network,notifications,power,udisks}.rs` — Native `zbus` system/session services (backlight, BlueZ Agent1, logind idle inhibit, MPRIS2, NetworkManager Wi-Fi, Notifications, PowerProfiles + Power Saver preset, UDisks2 NVMe SMART).
   - `env.rs` — Binary path resolution (`PATH`, `~/.local/bin`).
   - `wayland/{mod,capture,input}.rs` — Socket discovery (`discover_wayland_socket`), pure-Rust screencopy capture, and virtual pointer/keyboard helpers.
 - **`crates/nova-voice/`** — Shared voice, DSP, transport & PipeWire I/O primitives:
@@ -52,7 +54,7 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
   - `chat/{mod,memory,pool,providers,sse,storage,tools}.rs` — Multi-provider chat streaming, shared cross-mode memory, Gemini key pool + `shared_gemini_http_client()` + `with_gemini_pool_retry()`, `VoiceRuntimeConfig`, chat tool definitions.
   - `chat/voice/{mod,commands,gemini_audio,live,tests}.rs` — Recording/STT/TTS pipeline, Jarvis command dispatch, Gemini Live WebSocket session loop built on `nova_voice::{dsp, transport}` with `spawn_live_session_with_runtime` and async mock-WS tests (startup flush, barge-in, `GoAway` resumption, clean stop).
   - `chat/voice/live_tools/{mod,registry,apps,computer_use,files,hypr,notch,notch_actions,schema,screen,system,vision_grounder}.rs` — Unified `VoiceTool` trait + `VoiceToolRegistry` (`registry.rs`, single registration + schema-vs-dispatch parity tests), declarations (`schema.rs` + `LiveToolOutcome::ok/err`), dispatch (`mod.rs`), desktop/app/screen/vision executors (`vision_grounder.rs` uses shared `reqwest::Client` and runtime-safe `run_async`).
-  - `server/{mod,agy,calendar,capture,chat,http,knowledge,monitor,sessions,voice,workspace,tests}.rs` — HTTP/WS router, auth middleware, CORS loopback guard, `_shutdown` instant graceful teardown, 30 s TTL cache on `/api/system/capabilities`, compact NDJSON `/api/events` stream.
+  - `server/{mod,agy,calendar,capture,chat,http,knowledge,monitor,sessions,system,voice,workspace,tests}.rs` — HTTP/WS router, auth middleware, CORS loopback guard, `_shutdown` instant graceful teardown, native `/api/system/*` socket/D-Bus routes (incl. 30 s TTL cache on `/api/system/capabilities`), compact NDJSON `/api/events` stream.
   - `state/{mod,background,cli_stream,formatting,git_utils,past_sessions,rewind,session_merge,session_ops,transcripts,warm_pool,worktree}.rs` + subdirs `acp_dispatch/`, `dispatch/`, `hook_handler/`.
   - `system_tools/{mod,attachments,clipboard,launch,workspace_exec}.rs` — Linux URL/editor/kitty launchers, attachments, workspace execution.
 
@@ -87,7 +89,7 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
 - **Pure-JS Utilities (`shell/utils/`):**
   - `CalendarLogic.js`, `Formatters.js` (single source of truth for CPU/RAM/rate/time/HTML/heatmap helpers), `MathEval.js`, `OverviewLogic.js`, `ThaiHolidays.js`.
 - **Scripts & Assets (`shell/scripts/`, `shell/assets/wakeword/`):**
-  - `nova-sysmon` (compiled binary), `_nova_common.py`, `crop-art-border.py`, `fetch-lyrics.py`, `nova-a11y-marks.py`, `nova-bt-helper.py`, `nova-hypr-binds.py`, `nova-sysmon-extra.py`, `nova-viz.py`, `nova-wakeword.py`, `nova-wifi-helper.py`, `sync-th-holidays.py`.
+  - `nova-sysmon` (compiled binary), `_nova_common.py`, `crop-art-border.py`, `fetch-lyrics.py`, `nova-a11y-marks.py`, `nova-hypr-binds.py`, `nova-sysmon-extra.py`, `nova-viz.py`, `nova-wakeword.py`, `sync-th-holidays.py`.
   - Bundled model: `hey_nova.onnx`, `hey_nova.onnx.data`.
 
 ### Tests, Tooling, Packaging & Docs
@@ -110,7 +112,9 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
 |---|---|---|
 | `/api/events` (NDJSON SSE), `/ws`, `_shutdown` | `DaemonClient.qml` | `server::tests::ndjson_events_stream_*`, `<1 s` `systemctl --user restart nova-daemon.service` |
 | `/api/snapshot`, `_snapshot_dirty` | `DaemonClient.qml`, `MissionControlService.qml`, `AgentService.qml` | Compact diff stripping & live approval updates |
-| `/api/system/capabilities` (30 s TTL cache) | `PowerDisplayService.qml`, `CaptureService.qml` | `caps #2` warm latency `<1 ms`; `hyprConfigMode` updates `refreshMonitorsFileStatus()` |
+| `/api/system/capabilities` (30 s TTL cache) | `PowerDisplayService.qml`, `CaptureService.qml` | `caps #2` warm latency `<1 ms`; `nativeHyprSocket` / `nativeDbus` flags; `hyprConfigMode` updates `refreshMonitorsFileStatus()` |
+| `/api/system/hypr/*`, `hypr_event` | `HyprlandService.qml`, `DesktopService.qml`, `PowerDisplayService.qml`, `CaptureService.qml`, `SearchService.qml` | Direct `.socket.sock` queries/dispatches & `.socket2.sock` live push |
+| `/api/system/{brightness,power-saver,inhibit,notify,wifi/*,bluetooth/action,nvme-smart}` | `PowerDisplayService.qml`, `NetworkService.qml`, `BluetoothService.qml`, `ShellCoordinator.qml`, `FocusService.qml`, `TaskMonitor.qml` | Zero external CLI wrappers; live D-Bus responses & clean error handling |
 | `/api/capture/screenshot`, `/api/capture/file-attachment` | `CaptureService.qml`, `ChatService.qml` | Region/window/screen capture, preview dismiss (`3500 ms`), Ask NOVA attachment |
 | `/api/monitor/ingest`, `/api/monitor/history` | `TaskMonitor.qml`, `MonitorFocusView.qml` | `3m / 15m / 1h / 24h` chart hydration & spike pins |
 | `/api/chat/*`, `/api/chat/voice/*`, `voice_state`, `voice_live`, `voice_job` | `ChatService.qml`, `VoiceService.qml`, `LiveVoiceBars.qml` | Recording, TTS, Live talk/translate, mid-talk steering |

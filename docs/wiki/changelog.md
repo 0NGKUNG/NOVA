@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.12.2` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.13.0` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -169,3 +169,17 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.12.2` (`2026-12-30`
 
 - **Background Tab Pre-Instantiation (`NovaIsland.qml`)** — Upgraded idle pre-warming to instantiate all 7 `tabSlotLoader` entries sequentially via `asynchronous: true` while closed, switched active user-opened cold loads to synchronous (`asynchronous: !(root.expanded && slotTab === IslandState.activeTab)`), and removed the 60 s `idleEvictTimer` so tabs stay hot with zero black-panel wait on first expand.
 - **Hidden-Tab Startup Guards** — Guarded `AppsTab`, `AgentsTab`, `SystemTab`, and `ClipboardTab` so background pre-instantiation consumes zero `initialQuery` tokens, spawns zero hardware/`cliphist` probes at boot, and pauses `AppsTab` model syncing while hidden (`onVisibleChanged` refreshes immediately on open).
+
+## `v0.13.0` — Native Hyprland Socket & D-Bus System Stack (`Dec 30, 2026`)
+
+- **Direct Hyprland Unix Sockets (`nova-platform/src/hyprland_socket.rs`)** — Connected directly to `.socket.sock` (`j/monitors`, `j/clients`, `j/devices`, `dispatch`, `[[BATCH]]`, `eval`, `keyword`, `switchxkblayout`, `reload`, cursor-preserving moves/closes) and `.socket2.sock` (live event broadcast with auto-reconnect); retired `hyprctl` spawning from `capabilities.rs`, `live_tools/hypr.rs`, `system_tools/launch.rs`, `HyprlandService.qml`, `DesktopService.qml`, `PowerDisplayService.qml`, `CaptureService.qml`, and `SearchService.qml`.
+- **Native Rust `zbus 6.10` D-Bus Services (`nova-platform/src/dbus/`)** — Replaced external wrappers with pure Rust implementations:
+  - `backlight.rs` (`sysfs` read + `login1.Session.SetBrightness`, retired `brightnessctl`)
+  - `power.rs` (`UPower.PowerProfiles` + native Power Saver preset, retired `powerprofilesctl`)
+  - `inhibit.rs` (`login1.Manager.Inhibit` `OwnedFd`, retired `systemd-inhibit`)
+  - `notifications.rs` (`org.freedesktop.Notifications.Notify`, retired `notify-send`)
+  - `mpris.rs` (`org.mpris.MediaPlayer2`, retired `busctl` and `playerctl`)
+  - `udisks.rs` (`UDisks2.NVMe.Controller` SMART, retired `busctl` in `nova-sysmon-extra.py`)
+  - `network.rs` (`NetworkManager` D-Bus rescan/connect/PSK/disconnect/forget, retired `nmcli` and `nova-wifi-helper.py`)
+  - `bluetooth.rs` (`BlueZ` + scoped temporary `Agent1` pairing, retired `bluetoothctl` and `nova-bt-helper.py`)
+- **Daemon API & Event Push (`nova-daemon/src/server/system.rs`)** — Exposed `/api/system/{hypr/*,brightness,power-saver,inhibit,notify,wifi/*,bluetooth/action,nvme-smart}`, added `hypr_event` NDJSON push with capabilities cache invalidation on monitor/config changes, and added `nativeHyprSocket` / `nativeDbus` to `/api/system/capabilities`.
