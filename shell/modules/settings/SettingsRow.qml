@@ -8,6 +8,8 @@ Rectangle {
 
     property string title: ""
     property string subtitle: ""
+    property string icon: ""
+    property color iconColor: Theme.textSubtext0
     property bool showDivider: true
     property bool interactive: false
     property int minHeight: 56
@@ -43,7 +45,25 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         anchors.leftMargin: 16
         anchors.rightMargin: 16
-        spacing: 16
+        spacing: 14
+
+        // Optional borderless left icon badge (consistent across Sound/Network/Bluetooth rows)
+        Rectangle {
+            visible: row.icon.length > 0
+            Layout.preferredWidth: 30
+            Layout.preferredHeight: 30
+            Layout.alignment: Qt.AlignVCenter
+            radius: 8
+            color: Theme.alpha(Theme.textPrimary, 0.06)
+
+            Text {
+                anchors.centerIn: parent
+                text: row.icon
+                color: row.iconColor
+                font.family: Theme.fontIcon
+                font.pixelSize: 14
+            }
+        }
 
         ColumnLayout {
             Layout.fillWidth: true

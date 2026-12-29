@@ -13,12 +13,13 @@ FloatingWindow {
 
     implicitWidth: 1020
     implicitHeight: 680
-    minimumSize: Qt.size(840, 560)
+    minimumSize: Qt.size(900, 580)
     title: "NOVA Settings"
     color: "transparent"
     visible: true
 
     property string searchQuery: ""
+    property string systemSubTab: "display"
 
     readonly property var navItems: [
         { id: "api",         group: "NOVA",   icon: "󰌆", label: "API & Providers",   subtitle: "Gemini failover pool and optional chat provider keys", phase: "A" },
@@ -440,6 +441,22 @@ FloatingWindow {
                             }
                         }
 
+                        // Sticky sub-tab switcher for System & Hardware (keeps page start y identical across all tabs)
+                        SettingsSegmented {
+                            visible: IslandState.settingsPage === "system"
+                            Layout.alignment: Qt.AlignVCenter
+                            compact: true
+                            currentValue: win.systemSubTab
+                            model: [
+                                { id: "display",   label: "Display" },
+                                { id: "sound",     label: "Sound" },
+                                { id: "network",   label: "Network" },
+                                { id: "bluetooth", label: "Bluetooth" },
+                                { id: "power",     label: "Power" }
+                            ]
+                            onSelected: id => win.systemSubTab = id
+                        }
+
                         // Subtle borderless hover-only close button
                         Rectangle {
                             width: 28
@@ -471,7 +488,7 @@ FloatingWindow {
                     }
                 }
 
-                // Active Page Loader
+                // Active Page Loader with smooth fade-in transition
                 Loader {
                     id: pageLoader
                     Layout.fillWidth: true
@@ -482,6 +499,18 @@ FloatingWindow {
                         if (IslandState.settingsPage === "system") return systemPageComp;
                         return comingSoonComp;
                     }
+
+                    NumberAnimation {
+                        id: pageFadeIn
+                        target: pageLoader
+                        property: "opacity"
+                        from: 0.0
+                        to: 1.0
+                        duration: 140
+                        easing.type: Easing.OutCubic
+                    }
+
+                    onLoaded: pageFadeIn.restart()
                 }
             }
         }
@@ -499,7 +528,9 @@ FloatingWindow {
 
     Component {
         id: systemPageComp
-        SystemHardwarePage {}
+        SystemHardwarePage {
+            activeSubTab: win.systemSubTab
+        }
     }
 
     Component {

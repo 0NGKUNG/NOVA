@@ -59,6 +59,14 @@ Flickable {
     }
 
     // ---- Monitor draft helpers ----
+    function _modesOf(m) {
+        const raw = (m && m.availableModes) ? m.availableModes : null;
+        if (!raw || raw.length === undefined || raw.length === 0) return [];
+        const out = [];
+        for (let i = 0; i < raw.length; i++) out.push(raw[i]);
+        return out;
+    }
+
     function _defaultDraftFor(m) {
         const mode = (m.width > 0 && m.height > 0)
             ? (m.width + "x" + m.height + "@" + Number(m.refreshRate || 60).toFixed(2))
@@ -74,7 +82,7 @@ Flickable {
     }
 
     function _matchAvailableMode(m, fallback) {
-        const modes = Array.isArray(m.availableModes) ? m.availableModes : [];
+        const modes = page._modesOf(m);
         for (let i = 0; i < modes.length; i++) {
             if (modes[i].w === m.width && modes[i].h === m.height && Math.abs(modes[i].hz - m.refreshRate) <= 1) {
                 return modes[i].mode;
@@ -137,7 +145,21 @@ Flickable {
         return String(best);
     }
 
-    onActiveSubTabChanged: page._syncRadioPanels()
+    NumberAnimation {
+        id: subTabFade
+        target: col
+        property: "opacity"
+        from: 0.0
+        to: 1.0
+        duration: 130
+        easing.type: Easing.OutCubic
+    }
+
+    onActiveSubTabChanged: {
+        page.contentY = 0;
+        page._syncRadioPanels();
+        subTabFade.restart();
+    }
 
     Component.onCompleted: {
         page.refreshAll();
@@ -183,27 +205,8 @@ Flickable {
         id: col
         width: Math.max(320, page.width - 64)
         x: 32
-        y: 20
-        spacing: 20
-
-        // Top Sub-Tab Switcher
-        RowLayout {
-            Layout.fillWidth: true
-
-            SettingsSegmented {
-                currentValue: page.activeSubTab
-                model: [
-                    { id: "display",   label: "Display" },
-                    { id: "sound",     label: "Sound" },
-                    { id: "network",   label: "Network" },
-                    { id: "bluetooth", label: "Bluetooth" },
-                    { id: "power",     label: "Power" }
-                ]
-                onSelected: id => page.activeSubTab = id
-            }
-
-            Item { Layout.fillWidth: true }
-        }
+        y: 24
+        spacing: 24
 
         // Toast pill banner
         Rectangle {
@@ -244,7 +247,7 @@ Flickable {
         ColumnLayout {
             visible: page.activeSubTab === "display"
             Layout.fillWidth: true
-            spacing: 22
+            spacing: 24
 
             SettingsGroup {
                 title: "Displays & Monitors"
@@ -316,7 +319,7 @@ Flickable {
                         required property int index
                         readonly property var draft: page.draftFor(monWrap.modelData)
                         readonly property bool dirty: page.isDraftDirty(monWrap.modelData)
-                        readonly property var modes: Array.isArray(monWrap.modelData.availableModes) ? monWrap.modelData.availableModes : []
+                        readonly property var modes: page._modesOf(monWrap.modelData)
                         readonly property bool canToggleDisable: PowerDisplayService.displays.length > 1
 
                         Layout.fillWidth: true
@@ -382,13 +385,14 @@ Flickable {
                             subtitle: "Select a mode reported by this display."
 
                             SettingsSegmented {
-                                visible: monWrap.modes.length <= 4
+                                visible: monWrap.modes.length > 0 && monWrap.modes.length <= 4
                                 compact: true
                                 currentValue: String(monWrap.draft.mode || "")
                                 model: {
                                     const out = [];
                                     for (let i = 0; i < monWrap.modes.length; i++) {
-                                        out.push({ id: monWrap.modes[i].mode, label: monWrap.modes[i].label });
+                                        const lbl = String(monWrap.modes[i].label || "").replace(" @ ", " · ");
+                                        out.push({ id: monWrap.modes[i].mode, label: lbl });
                                     }
                                     return out;
                                 }
@@ -415,7 +419,7 @@ Flickable {
                                         Text {
                                             id: modeLbl
                                             anchors.centerIn: parent
-                                            text: modelData.label
+                                            text: String(modelData.label || "").replace(" @ ", " · ")
                                             color: parent.sel ? Theme.textPrimary : Theme.textSubtext0
                                             font.family: Theme.fontUI
                                             font.pixelSize: 11
@@ -547,7 +551,7 @@ Flickable {
         ColumnLayout {
             visible: page.activeSubTab === "sound"
             Layout.fillWidth: true
-            spacing: 22
+            spacing: 24
 
             SettingsGroup {
                 title: "Output (Speakers & Headphones)"
@@ -592,26 +596,45 @@ Flickable {
                     model: AudioService.audioSinks
 
                     delegate: SettingsRow {
+                        id: sinkRow
                         required property var modelData
+                        readonly property bool isVirtual: String(modelData.name || "") === "nova_voice_echo_ref"
+
                         showDivider: true
                         interactive: true
+                        icon: AudioService.audioSinkIcon(modelData)
+                        iconColor: modelData.isDefault ? Theme.textPrimary : Theme.textSubtext0
                         title: String(modelData.label || "Output")
-                        subtitle: String(modelData.description || modelData.name || "")
+                        subtitle: sinkRow.isVirtual
+                            ? "Echo-cancel reference sink for voice calls"
+                            : String(modelData.description || modelData.name || "")
+
+                        titleRight: [
+                            Rectangle {
+                                visible: sinkRow.isVirtual
+                                implicitWidth: vSinkTxt.implicitWidth + 12
+                                implicitHeight: 18
+                                radius: 9
+                                color: Theme.alpha(Theme.textPrimary, 0.10)
+
+                                Text {
+                                    id: vSinkTxt
+                                    anchors.centerIn: parent
+                                    text: "Virtual"
+                                    color: Theme.textSecondary
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 10
+                                    font.weight: Font.Medium
+                                }
+                            }
+                        ]
 
                         Row {
                             spacing: 8
                             Layout.alignment: Qt.AlignVCenter
 
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: AudioService.audioSinkIcon(modelData)
-                                color: modelData.isDefault ? Theme.textPrimary : Theme.textFeedMuted
-                                font.family: Theme.fontIcon
-                                font.pixelSize: 15
-                            }
-
                             Rectangle {
-                                visible: !!modelData.isDefault
+                                visible: !!sinkRow.modelData.isDefault
                                 anchors.verticalCenter: parent.verticalCenter
                                 implicitWidth: sinkActTxt.implicitWidth + 14
                                 implicitHeight: 22
@@ -630,11 +653,11 @@ Flickable {
                             }
 
                             SettingsButton {
-                                visible: !modelData.isDefault
+                                visible: !sinkRow.modelData.isDefault
                                 text: "Use"
                                 variant: "subtle"
                                 compact: true
-                                onClicked: AudioService.setDefaultAudioSink(modelData.name)
+                                onClicked: AudioService.setDefaultAudioSink(sinkRow.modelData.name)
                             }
                         }
                     }
@@ -679,6 +702,8 @@ Flickable {
                         required property var modelData
                         showDivider: true
                         interactive: true
+                        icon: AudioService.audioSourceIcon(modelData)
+                        iconColor: modelData.isDefault ? Theme.textPrimary : Theme.textSubtext0
                         title: String(modelData.label || "Microphone")
                         subtitle: String(modelData.description || modelData.name || "")
 
@@ -705,14 +730,6 @@ Flickable {
                         Row {
                             spacing: 8
                             Layout.alignment: Qt.AlignVCenter
-
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: AudioService.audioSourceIcon(modelData)
-                                color: modelData.isDefault ? Theme.textPrimary : Theme.textFeedMuted
-                                font.family: Theme.fontIcon
-                                font.pixelSize: 15
-                            }
 
                             Rectangle {
                                 visible: !!modelData.isDefault
@@ -752,7 +769,7 @@ Flickable {
         ColumnLayout {
             visible: page.activeSubTab === "network"
             Layout.fillWidth: true
-            spacing: 22
+            spacing: 24
 
             SettingsGroup {
                 title: "Wi-Fi & Ethernet"
@@ -928,19 +945,12 @@ Flickable {
 
                         showDivider: true
                         interactive: true
+                        icon: NetworkService.wifiSignalIcon(netRow.modelData)
+                        iconColor: netRow.modelData.connected ? Theme.green : Theme.textSubtext0
                         title: netRow.ssid
                         subtitle: netRow.isBusy
                             ? (NetworkService.wifiBusyAction || "Working…")
                             : (NetworkService.wifiSecurityLabel(modelData) + " · " + netRow.sigPct + "%" + (modelData.known ? " · Saved" : ""))
-
-                        titleRight: [
-                            Text {
-                                text: NetworkService.wifiSignalIcon(netRow.modelData)
-                                color: netRow.modelData.connected ? Theme.green : Theme.textSubtext0
-                                font.family: Theme.fontIcon
-                                font.pixelSize: 14
-                            }
-                        ]
 
                         Row {
                             spacing: 6
@@ -1003,7 +1013,7 @@ Flickable {
         ColumnLayout {
             visible: page.activeSubTab === "bluetooth"
             Layout.fillWidth: true
-            spacing: 22
+            spacing: 24
 
             SettingsGroup {
                 title: "Bluetooth Devices"
@@ -1059,6 +1069,8 @@ Flickable {
 
                         showDivider: btRow.index > 0
                         interactive: true
+                        icon: BluetoothService.btDeviceIcon(btRow.modelData)
+                        iconColor: btRow.modelData.connected ? Theme.green : Theme.textSubtext0
                         title: btRow.devName
                         subtitle: {
                             if (btRow.isBusy) return BluetoothService.btBusyAction || "Working…";
@@ -1066,15 +1078,6 @@ Flickable {
                             if (btRow.isPaired) return "Paired";
                             return "Available";
                         }
-
-                        titleRight: [
-                            Text {
-                                text: BluetoothService.btDeviceIcon(btRow.modelData)
-                                color: btRow.modelData.connected ? Theme.green : Theme.textSubtext0
-                                font.family: Theme.fontIcon
-                                font.pixelSize: 14
-                            }
-                        ]
 
                         Row {
                             spacing: 6
@@ -1127,7 +1130,7 @@ Flickable {
         ColumnLayout {
             visible: page.activeSubTab === "power"
             Layout.fillWidth: true
-            spacing: 22
+            spacing: 24
 
             SettingsGroup {
                 title: "Battery & Efficiency"
