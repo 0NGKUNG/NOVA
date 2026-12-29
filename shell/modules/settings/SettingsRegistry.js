@@ -89,6 +89,13 @@ var PAGES = [
                 keywords: "monitor resolution refresh hz scale rotate brightness night light gamma color temperature cast projector"
             },
             {
+                id: "appearance",
+                icon: "󰸉",
+                label: "Appearance & Wallpaper",
+                subtitle: "Native wallpaper renderer, picker, and dynamic accent palette",
+                keywords: "wallpaper background theme palette accent color catppuccin auto kmeans"
+            },
+            {
                 id: "sound",
                 icon: "󰕾",
                 label: "Sound",

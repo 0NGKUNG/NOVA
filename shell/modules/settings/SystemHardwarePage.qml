@@ -14,6 +14,7 @@ SettingsPageShell {
 
     function _subSource(id) {
         if (id === "display") return Qt.resolvedUrl("system/DisplaySubPage.qml");
+        if (id === "appearance") return Qt.resolvedUrl("system/AppearanceSubPage.qml");
         if (id === "sound") return Qt.resolvedUrl("system/SoundSubPage.qml");
         if (id === "network") return Qt.resolvedUrl("system/NetworkSubPage.qml");
         if (id === "bluetooth") return Qt.resolvedUrl("system/BluetoothSubPage.qml");
@@ -67,6 +68,14 @@ SettingsPageShell {
                     return PowerDisplayService.brightnessPercent + "%";
                 }
                 onClicked: page.selectSubTab("display")
+            }
+
+            SettingsNavRow {
+                icon: "󰸉"
+                title: "Appearance & Wallpaper"
+                subtitle: "Native background wallpaper renderer, picker, and dynamic accent palette"
+                statusText: WallpaperService.accentMode === "auto" ? "Auto" : WallpaperService.accentPreset
+                onClicked: page.selectSubTab("appearance")
             }
 
             SettingsNavRow {

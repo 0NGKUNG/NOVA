@@ -39,6 +39,7 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
   - `env.rs` — Binary path resolution (`PATH`, `~/.local/bin`).
   - `hypr_binds.rs` — Native Hyprland Lua/conf keybind parser, mutator, and pure-Rust Lua syntax validator (retires `nova-hypr-binds.py` and `luac`).
   - `imaging.rs` — Pure-Rust album-art border cropper and JPEG grid/Set-of-Marks/crosshair overlay renderer (retires `crop-art-border.py` and `magick`).
+  - `wallpaper.rs` — Wallpaper directory scanner, validator, and pure-Rust 6-cluster k-means accent palette extractor.
   - `wayland/{mod,capture,clipboard,gamma,input}.rs` — Socket discovery (`discover_wayland_socket`), pure-Rust screencopy capture, `zwlr_data_control_manager_v1` clipboard manager & store, `zwlr_gamma_control_manager_v1` night light ramps, and virtual pointer/keyboard helpers.
 - **`crates/nova-voice/`** — Shared voice, DSP, transport & PipeWire I/O primitives:
   - `audio_io.rs` — `detect_audio_tools`, `wpctl` mute helpers, `resolve_live_mic_target` (`nova_voice_clean` > `rnnoise_source`), `resolve_echo_cancel_sink`, `spawn_live_pcm_recorder_with_target`, `spawn_live_pcm_player_with_sink`, WAV duration/MP3 compression/chunking, `write_markdown_note`.
@@ -81,6 +82,7 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
   - `bar/` — `TopBar`, `Workspaces`, `StatusRight`.
   - `capture/` — `CaptureOverlayWindow`, `CaptureAnnotateWindow` (+ `AnnotateDraw.js`, `AnnotateStage`, `AnnotateBottomDock`).
   - `overview/` — `WorkspaceOverviewWindow` (borderless 3×3 floating grid).
+  - `wallpaper/` — `WallpaperLayer` (`WlrLayer.Background` crossfade renderer), `WallpaperPickerWindow` (lazy borderless grid + palette switcher).
   - `settings/` — `NovaSettingsWindow` (+ `SettingsSidebar`), `SettingsRegistry.js`, shared controls (`Settings{Button,Group,NavRow,PageShell,Row,ScrollBar,Segmented,Slider,Toggle}`), pages (`AgentsSessionsPage`, `ApiProvidersPage`, `DiagnosticsPage`, `MemoryPrivacyPage`, `ShortcutsPage`, `SystemHardwarePage`, `VoiceVisionPage`), plus `agents/{Account,Extensions,Models,Sessions}SubPage` and `system/{Bluetooth,Display,Network,Power,Sound}SubPage`.
   - `island/` — `NovaIslandWindow`, `NovaIsland`, `LiveVoiceBars`, `MediaPalette`, `NotchBars`, 7 tabs (`SearchTab`, `AgentsTab`, `ChatTab`, `SystemTab`, `AppsTab`, `FocusTab`, `ClipboardTab`), plus domain subdirs:
     - `agents/` (32 files: drawers, cards, diff viewer, `AgentKeyRouter.js`, `AgentMarkdownHtml.js`, `AgentSlashCatalog.js`, `AgentThemeUtils.js`).
@@ -116,7 +118,7 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
 | `/api/snapshot`, `_snapshot_dirty` | `DaemonClient.qml`, `MissionControlService.qml`, `AgentService.qml` | Compact diff stripping & live approval updates |
 | `/api/system/capabilities` (30 s TTL cache) | `PowerDisplayService.qml`, `CaptureService.qml` | `caps #2` warm latency `<1 ms`; `nativeHyprSocket` / `nativeDbus` flags; `hyprConfigMode` updates `refreshMonitorsFileStatus()` |
 | `/api/system/hypr/*`, `hypr_event` | `HyprlandService.qml`, `DesktopService.qml`, `PowerDisplayService.qml`, `CaptureService.qml`, `SearchService.qml` | Direct `.socket.sock` queries/dispatches & `.socket2.sock` live push |
-| `/api/system/{brightness,power-saver,inhibit,notify,wifi/*,bluetooth/action,nvme-smart,night-light,clipboard*,shortcuts*,media/crop-art}`, `clipboard_changed` | `PowerDisplayService.qml`, `NetworkService.qml`, `BluetoothService.qml`, `ClipboardService.qml`, `CaptureService.qml`, `SettingsDiagService.qml`, `MediaArtService.qml`, `ShellCoordinator.qml`, `FocusService.qml`, `TaskMonitor.qml` | Zero external CLI wrappers; live D-Bus, Wayland & native Rust imaging/bind responses |
+| `/api/system/{brightness,power-saver,inhibit,notify,wifi/*,bluetooth/action,nvme-smart,night-light,clipboard*,shortcuts*,media/crop-art,wallpaper*}`, `clipboard_changed`, `wallpaper_changed` | `PowerDisplayService.qml`, `NetworkService.qml`, `BluetoothService.qml`, `ClipboardService.qml`, `CaptureService.qml`, `SettingsDiagService.qml`, `MediaArtService.qml`, `WallpaperService.qml`, `ShellCoordinator.qml`, `FocusService.qml`, `TaskMonitor.qml` | Zero external CLI wrappers; live D-Bus, Wayland, imaging, binds & wallpaper palette |
 | `/api/capture/screenshot`, `/api/capture/file-attachment` | `CaptureService.qml`, `ChatService.qml` | Region/window/screen capture, preview dismiss (`3500 ms`), Ask NOVA attachment |
 | `/api/monitor/ingest`, `/api/monitor/history` | `TaskMonitor.qml`, `MonitorFocusView.qml` | `3m / 15m / 1h / 24h` chart hydration & spike pins |
 | `/api/chat/*`, `/api/chat/voice/*`, `voice_state`, `voice_live`, `voice_job` | `ChatService.qml`, `VoiceService.qml`, `LiveVoiceBars.qml` | Recording, TTS, Live talk/translate, mid-talk steering |

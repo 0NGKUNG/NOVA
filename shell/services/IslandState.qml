@@ -23,6 +23,7 @@ Singleton {
         root.settingsSubPage = (subPage !== undefined && subPage !== null) ? String(subPage).trim().toLowerCase() : "";
         root.settingsNavSerial += 1;
         root.overviewOpen = false;
+        WallpaperService.closePicker();
         root.close();
         root.settingsOpen = true;
     }
@@ -34,6 +35,7 @@ Singleton {
     function openOverview() {
         root.close();
         root.closeSettings();
+        WallpaperService.closePicker();
         root.overviewOpen = true;
     }
 
@@ -177,6 +179,7 @@ Singleton {
         root.navZone = spec.navZone;
         root.questionFocused = false;
         root.overviewOpen = false;
+        WallpaperService.closePicker();
         root.open = true;
         root.clearTransient();
         root.openSerial += 1;

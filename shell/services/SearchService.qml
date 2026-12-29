@@ -65,6 +65,13 @@ Singleton {
             cmd: "overview:open"
         },
         {
+            title: "Wallpaper & Palette",
+            subtitle: "Pick wallpaper & switch Catppuccin / Auto accent",
+            glyph: "󰸉",
+            badge: "CMD",
+            cmd: "wallpaper:picker"
+        },
+        {
             title: "Screenshot Area",
             subtitle: "Pick region, window, or screen inside NOVA notch",
             glyph: "󰹑",
@@ -340,6 +347,7 @@ Singleton {
             if (item.payload === "powersaver") PowerDisplayService.togglePowerSaver();
             else if (item.payload === "hypr:reload") DaemonClient.apiRequest("POST", "/api/system/hypr/dispatch", { mode: "reload" }, null, null);
             else if (item.payload === "overview:open") IslandState.openOverview();
+            else if (item.payload === "wallpaper:picker") WallpaperService.openPicker();
             else if (typeof item.payload === "string" && item.payload.indexOf("capture:") === 0) {
                 const sub = item.payload.slice(8);
                 if (sub === "record") CaptureService.openPicker("record", "region");

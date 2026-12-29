@@ -281,6 +281,12 @@ pub(crate) fn build_http_router(core: AppCore) -> Router {
             post(system::api_shortcuts_delete),
         )
         .route("/system/media/crop-art", post(system::api_media_crop_art))
+        .route("/system/wallpaper", get(system::api_wallpaper_get))
+        .route("/system/wallpaper/set", post(system::api_wallpaper_set))
+        .route(
+            "/system/wallpaper/rescan",
+            post(system::api_wallpaper_rescan),
+        )
         .route("/capture/screenshot", post(capture::api_capture_screenshot))
         .route(
             "/capture/file-attachment",

@@ -49,9 +49,24 @@ Singleton {
     readonly property color railAccent:      alpha(accent, 0.22)
     readonly property color railThink:       "#30cba6f7"
 
-    // Accents (Catppuccin Mocha)
+    // Accents (Catppuccin Mocha + optional runtime wallpaper-derived override)
+    property string accentOverrideMode: ""    // "" | "preset" | "auto"
+    property string accentOverridePreset: ""
+    property string dynamicAccentHex: ""
+    readonly property var accentPresetNames: [
+        "blue", "mauve", "lavender", "teal", "cyan",
+        "green", "peach", "pink", "yellow", "red"
+    ]
     readonly property color blue:            "#89b4fa"   // Blue
-    readonly property color accent:          accentColorFor(Config.accentPreset)
+    readonly property color accent: {
+        if (root.accentOverrideMode === "auto" && /^#[0-9a-fA-F]{6}$/.test(root.dynamicAccentHex)) {
+            return root.dynamicAccentHex;
+        }
+        if (root.accentOverrideMode === "preset" && root.accentOverridePreset.length > 0) {
+            return root.accentColorFor(root.accentOverridePreset);
+        }
+        return root.accentColorFor(Config.accentPreset);
+    }
     readonly property color accentSoft:      "#24ffffff" // Frosted white glass active workspace pill
     readonly property color cyan:            "#89dceb"   // Sky
     readonly property color green:           "#a6e3a1"   // Green
