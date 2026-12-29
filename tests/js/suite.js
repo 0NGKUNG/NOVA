@@ -535,6 +535,25 @@ function runAll(mods) {
     assert(hit1 && hit1.wsId === 6 && hit1.isNew === true, "Overview hitWorkspaceCard hits +New card");
     assertEq(OV.hitWorkspaceCard(5, 5, rects), null, "Overview hitWorkspaceCard returns null outside cards");
 
+    // Fixed 10-slot overview (5x2 grid: 1-5, 6-9, 0)
+    var fixed = OV.buildFixedWorkspaces(ovWs, ovTls, 2, 10, "");
+    assertEq(fixed.workspaces.length, 10, "Overview fixed builds exact 10 slots");
+    assertEq(fixed.workspaces[9].displayKey, "0", "Overview slot 10 uses displayKey 0");
+    assertEq(fixed.workspaces[1].isActive, true, "Overview fixed marks active workspace 2");
+    assertEq(fixed.activeCount, 2, "Overview fixed counts occupied workspaces");
+
+    var fixedFilt = OV.buildFixedWorkspaces(ovWs, ovTls, 2, 10, "disc");
+    assertEq(fixedFilt.workspaces.length, 10, "Overview fixed keeps all 10 slots while filtering");
+    assertEq(fixedFilt.workspaces[1].hasMatch, true, "Overview fixed tags matching workspace 2");
+    assertEq(fixedFilt.workspaces[0].hasMatch, false, "Overview fixed tags non-matching workspace 1");
+    assertEq(fixedFilt.workspaces[1].windows[0].matchesFilter, true, "Overview fixed tags matching window");
+
+    assertEq(OV.stepGridSelection(10, 0, 5, 1, 0), 1, "Overview 5x2 grid steps right");
+    assertEq(OV.stepGridSelection(10, 0, 5, -1, 0), 9, "Overview 5x2 grid wraps left to slot 0");
+    assertEq(OV.stepGridSelection(10, 1, 5, 0, 1), 6, "Overview 5x2 grid steps down a row");
+    assertEq(OV.stepGridSelection(10, 1, 5, 0, -1), 6, "Overview 5x2 grid wraps up to bottom row");
+    assertEq(OV.stepGridSelection(10, 7, 5, 0, 1), 2, "Overview 5x2 grid wraps down to top row");
+
     return { passed: passed, failed: failed, failures: failures };
 }
 

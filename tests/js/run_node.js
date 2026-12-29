@@ -102,7 +102,9 @@ const mods = {
         "buildWorkspaces",
         "computeMiniLayout",
         "stepSelection",
-        "hitWorkspaceCard"
+        "hitWorkspaceCard",
+        "buildFixedWorkspaces",
+        "stepGridSelection"
     ])
 };
 

@@ -267,3 +267,92 @@ function hitWorkspaceCard(dropX, dropY, rects) {
     }
     return null;
 }
+
+function buildFixedWorkspaces(workspaces, toplevels, activeWsId, slotCount, filterText) {
+    const count = Math.max(1, Math.floor(Number(slotCount || 10)));
+    const q = String(filterText || "").trim().toLowerCase();
+    const filtering = q.length > 0;
+    const activeId = Math.floor(Number(activeWsId || 0));
+
+    const wsMap = {};
+    const slots = [];
+    for (let id = 1; id <= count; id++) {
+        const entry = {
+            id: id,
+            displayKey: id === 10 ? "0" : String(id),
+            name: String(id),
+            isActive: id === activeId,
+            windows: [],
+            matchedCount: 0,
+            hasMatch: !filtering
+        };
+        wsMap[id] = entry;
+        slots.push(entry);
+    }
+
+    const wsArr = _toWsArray(workspaces);
+    for (let i = 0; i < wsArr.length; i++) {
+        const w = wsArr[i];
+        if (!w) continue;
+        const id = Math.floor(Number(w.id || 0));
+        if (wsMap[id] && w.name) wsMap[id].name = String(w.name);
+    }
+
+    const tlArr = _toWsArray(toplevels);
+    let totalWindows = 0;
+    let activeCount = 0;
+    for (let i = 0; i < tlArr.length; i++) {
+        const nw = _normWindow(tlArr[i]);
+        if (!nw) continue;
+        const entry = wsMap[nw.workspaceId];
+        if (!entry) continue;
+        const hay = (nw.title + " " + nw.appClass).toLowerCase();
+        nw.matchesFilter = !filtering || hay.indexOf(q) !== -1;
+        entry.windows.push(nw);
+        totalWindows += 1;
+        if (nw.matchesFilter) entry.matchedCount += 1;
+    }
+
+    for (let i = 0; i < slots.length; i++) {
+        const ws = slots[i];
+        ws.hasMatch = !filtering || ws.matchedCount > 0;
+        if (ws.windows.length > 0) activeCount += 1;
+        ws.windows.sort(function (a, b) {
+            if (a.floating !== b.floating) return a.floating ? 1 : -1;
+            if (a.focusHistoryID !== b.focusHistoryID) return a.focusHistoryID - b.focusHistoryID;
+            return a.title.localeCompare(b.title);
+        });
+    }
+
+    return {
+        workspaces: slots,
+        totalWindows: totalWindows,
+        activeCount: activeCount,
+        filtering: filtering
+    };
+}
+
+function stepGridSelection(wsCount, curIdx, cols, dx, dy) {
+    const n = Math.floor(Number(wsCount || 0));
+    if (n <= 0) return -1;
+    const c = Math.max(1, Math.floor(Number(cols || 5)));
+    let idx = Math.floor(Number(curIdx === undefined || curIdx === null ? 0 : curIdx));
+    if (idx < 0 || idx >= n) idx = 0;
+    const stepX = Math.floor(Number(dx || 0));
+    const stepY = Math.floor(Number(dy || 0));
+
+    if (stepX !== 0) {
+        return ((idx + stepX) % n + n) % n;
+    }
+    if (stepY !== 0) {
+        const target = idx + stepY * c;
+        if (target >= 0 && target < n) return target;
+        const rows = Math.ceil(n / c);
+        const col = idx % c;
+        let row = Math.floor(idx / c);
+        row = ((row + stepY) % rows + rows) % rows;
+        const wrapped = row * c + col;
+        return wrapped < n ? wrapped : (n - 1);
+    }
+    return idx;
+}

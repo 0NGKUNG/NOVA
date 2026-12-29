@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Io
 
 // Centralized, input-validated Hyprland Lua/classic dispatcher and window tracker.
 Singleton {
@@ -10,8 +11,57 @@ Singleton {
 
     property string lastActiveWindowAddr: ""
     property int lastActiveWorkspaceId: 0
+    property string wallpaperPath: ""
     property string _followUpFocusAddr: ""
     property int _followUpFocusWsId: 0
+
+    Process {
+        id: wallpaperProc
+        running: false
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const p = String(this.text || "").trim().split("\n")[0].trim();
+                if (p && p !== root.wallpaperPath) {
+                    root.wallpaperPath = p;
+                }
+            }
+        }
+    }
+
+    function refreshWallpaper(monitorName) {
+        if (wallpaperProc.running) return;
+        const mon = String(monitorName || "").replace(/[^A-Za-z0-9._-]/g, "");
+        wallpaperProc.command = [
+            "sh", "-c",
+            "mon=\"$1\"\n" +
+            "if command -v hyprctl >/dev/null 2>&1; then\n" +
+            "  out=$(hyprctl hyprpaper listactive 2>/dev/null)\n" +
+            "  if [ -n \"$out\" ]; then\n" +
+            "    if [ -n \"$mon\" ]; then\n" +
+            "      p=$(printf '%s\\n' \"$out\" | awk -F': ' -v m=\"$mon\" '$1==m{print substr($0, length($1)+3); exit}')\n" +
+            "    fi\n" +
+            "    [ -z \"$p\" ] && p=$(printf '%s\\n' \"$out\" | head -n1 | sed 's/^[^:]*: //')\n" +
+            "    [ -f \"$p\" ] && { printf '%s\\n' \"$p\"; exit 0; }\n" +
+            "  fi\n" +
+            "fi\n" +
+            "for tool in swww awww; do\n" +
+            "  if command -v \"$tool\" >/dev/null 2>&1; then\n" +
+            "    p=$(\"$tool\" query 2>/dev/null | sed -n 's/.*image: //p' | head -n1)\n" +
+            "    [ -f \"$p\" ] && { printf '%s\\n' \"$p\"; exit 0; }\n" +
+            "  fi\n" +
+            "done\n" +
+            "cfg=\"${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprpaper.conf\"\n" +
+            "if [ -f \"$cfg\" ]; then\n" +
+            "  p=$(sed -n 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*//p' \"$cfg\" | head -n1)\n" +
+            "  [ -z \"$p\" ] && p=$(sed -n 's/^[[:space:]]*wallpaper[[:space:]]*=[[:space:]]*[^,]*,[[:space:]]*//p' \"$cfg\" | head -n1)\n" +
+            "  p=$(printf '%s' \"$p\" | sed \"s|^~|$HOME|\")\n" +
+            "  [ -f \"$p\" ] && { printf '%s\\n' \"$p\"; exit 0; }\n" +
+            "fi\n",
+            "nova-wallpaper",
+            mon
+        ];
+        wallpaperProc.running = true;
+    }
 
     function normalizeAddr(raw) {
         const s = String(raw || "").trim();
