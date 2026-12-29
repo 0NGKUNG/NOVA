@@ -259,41 +259,16 @@ FloatingWindow {
                             }
                         }
 
-                        ColumnLayout {
+                        Text {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
-                            spacing: 1
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: "Settings"
-                                color: Theme.textPrimary
-                                font.family: Theme.fontUI
-                                font.pixelSize: 14
-                                font.weight: Font.Bold
-                                elide: Text.ElideRight
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 5
-
-                                Rectangle {
-                                    Layout.preferredWidth: 6
-                                    Layout.preferredHeight: 6
-                                    radius: 3
-                                    color: DaemonClient.connected ? Theme.green : Theme.yellow
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: DaemonClient.connected ? "Daemon connected" : "Local mode"
-                                    color: Theme.textFeedMuted
-                                    font.family: Theme.fontUI
-                                    font.pixelSize: 11
-                                    elide: Text.ElideRight
-                                }
-                            }
+                            Layout.alignment: Qt.AlignVCenter
+                            text: "Settings"
+                            color: Theme.textPrimary
+                            font.family: Theme.fontUI
+                            font.pixelSize: 15
+                            font.weight: Font.Bold
+                            elide: Text.ElideRight
                         }
 
                         Rectangle {
@@ -567,13 +542,36 @@ FloatingWindow {
                     }
 
                     // Sidebar Footer
-                    Text {
+                    RowLayout {
                         visible: !win.sidebarCollapsed
-                        Layout.leftMargin: 8
-                        text: "NOVA v0.5.1 · Hyprland"
-                        color: Theme.textFeedMuted
-                        font.family: Theme.fontUI
-                        font.pixelSize: 11
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 6
+                        Layout.rightMargin: 4
+                        spacing: 6
+
+                        Rectangle {
+                            Layout.preferredWidth: 6
+                            Layout.preferredHeight: 6
+                            radius: 3
+                            color: DaemonClient.connected ? Theme.green : Theme.yellow
+                        }
+
+                        Text {
+                            text: "NOVA v0.5.1"
+                            color: Theme.textSubtle
+                            font.family: Theme.fontUI
+                            font.pixelSize: 11
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Text {
+                            text: DaemonClient.connected ? "Online" : "Offline"
+                            color: DaemonClient.connected ? Theme.textFeedMuted : Theme.yellow
+                            font.family: Theme.fontUI
+                            font.pixelSize: 10
+                            font.weight: Font.Medium
+                        }
                     }
 
                     Rectangle {
