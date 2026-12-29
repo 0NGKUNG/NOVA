@@ -9,6 +9,7 @@ Singleton {
 
     property bool open: false
     property bool settingsOpen: false
+    property bool overviewOpen: false
     property string settingsPage: "api" // "api" | "voice" | "system" | "agents" | "memory" | "shortcuts" | "diagnostics"
 
     property string settingsSubPage: ""
@@ -20,12 +21,28 @@ Singleton {
         }
         root.settingsSubPage = (subPage !== undefined && subPage !== null) ? String(subPage).trim().toLowerCase() : "";
         root.settingsNavSerial += 1;
+        root.overviewOpen = false;
         root.close();
         root.settingsOpen = true;
     }
 
     function closeSettings() {
         root.settingsOpen = false;
+    }
+
+    function openOverview() {
+        root.close();
+        root.closeSettings();
+        root.overviewOpen = true;
+    }
+
+    function closeOverview() {
+        root.overviewOpen = false;
+    }
+
+    function toggleOverview() {
+        if (root.overviewOpen) root.closeOverview();
+        else root.openOverview();
     }
 
     readonly property string mode: open ? "expanded" : "idle"
@@ -155,6 +172,7 @@ Singleton {
         root.initialQuery = spec.query;
         root.navZone = spec.navZone;
         root.questionFocused = false;
+        root.overviewOpen = false;
         root.open = true;
         root.clearTransient();
         root.openSerial += 1;

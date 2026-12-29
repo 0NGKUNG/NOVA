@@ -9,6 +9,7 @@ import "./modules/bar"
 import "./modules/island"
 import "./modules/settings"
 import "./modules/capture"
+import "./modules/overview"
 
 // NOVA Shell Entry Point: Thin bootstrap composing TopBar, IslandHost, and IPC
 ShellRoot {
@@ -133,5 +134,38 @@ ShellRoot {
         active: CaptureService.annotating
 
         CaptureAnnotateWindow {}
+    }
+
+    // 8. Lazy Visual Workspace Overview (0 MB RAM when idle; stays mounted briefly for exit wave)
+    property bool overviewMounted: IslandState.overviewOpen
+
+    Connections {
+        target: IslandState
+        function onOverviewOpenChanged() {
+            if (IslandState.overviewOpen) {
+                overviewUnloadTimer.stop();
+                root.overviewMounted = true;
+            } else {
+                overviewUnloadTimer.restart();
+            }
+        }
+    }
+
+    Timer {
+        id: overviewUnloadTimer
+        interval: 355
+        repeat: false
+        onTriggered: {
+            if (!IslandState.overviewOpen) {
+                root.overviewMounted = false;
+            }
+        }
+    }
+
+    LazyLoader {
+        id: overviewLoader
+        active: root.overviewMounted
+
+        WorkspaceOverviewWindow {}
     }
 }

@@ -744,8 +744,8 @@ pub struct VoiceRuntimeConfig {
 impl Default for VoiceRuntimeConfig {
     fn default() -> Self {
         Self {
-            barge_in_rms: 0.056,
-            barge_in_frames: 5,
+            barge_in_rms: 0.028,
+            barge_in_frames: 3,
             wake_word_threshold: 0.40,
             wake_word_cooldown_sec: 2.5,
             wake_word_model: String::new(),
@@ -758,7 +758,7 @@ impl Default for VoiceRuntimeConfig {
 
 impl VoiceRuntimeConfig {
     pub fn clamped(mut self) -> Self {
-        self.barge_in_rms = (self.barge_in_rms.clamp(0.015, 0.120) * 1000.0).round() / 1000.0;
+        self.barge_in_rms = (self.barge_in_rms.clamp(0.012, 0.120) * 1000.0).round() / 1000.0;
         self.barge_in_frames = self.barge_in_frames.clamp(1, 10);
         self.wake_word_threshold =
             (self.wake_word_threshold.clamp(0.15, 0.90) * 100.0).round() / 100.0;

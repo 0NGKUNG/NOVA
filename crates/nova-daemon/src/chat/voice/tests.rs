@@ -413,6 +413,15 @@ fn parses_wav_duration_including_extra_chunks_and_validates_ids() {
         high_bands[0] > high_bands[8] + 200,
         "high_bands={high_bands:?}"
     );
+    // Realistic quiet-to-normal echo-cancelled mic speech (~0.030 RMS, amp 1400) should animate vividly.
+    let mut mic_pcm = Vec::with_capacity(1024);
+    for i in 0..512 {
+        let s = (2.0 * std::f64::consts::PI * 260.0 * i as f64 / 16000.0).sin();
+        mic_pcm.extend_from_slice(&((s * 1400.0) as i16).to_le_bytes());
+    }
+    let mic_bands = compute_pcm16_bands(&mic_pcm, 16000.0);
+    let mic_peak = mic_bands.iter().copied().max().unwrap_or(0);
+    assert!(mic_peak >= 300, "mic_bands={mic_bands:?} peak={mic_peak}");
     let wrapped = wrap_pcm16_as_wav(&[0u8; 48000], 24000);
     assert!((parse_wav_duration_bytes(&wrapped).unwrap() - 1.0).abs() < 0.001);
     assert!(find_voice_mode("live").is_some());

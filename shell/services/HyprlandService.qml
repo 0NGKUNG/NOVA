@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Io
 
 // Centralized, input-validated Hyprland Lua/classic dispatcher and window tracker.
 Singleton {
@@ -10,8 +11,57 @@ Singleton {
 
     property string lastActiveWindowAddr: ""
     property int lastActiveWorkspaceId: 0
+    property string wallpaperPath: ""
     property string _followUpFocusAddr: ""
     property int _followUpFocusWsId: 0
+
+    Process {
+        id: wallpaperProc
+        running: false
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const p = String(this.text || "").trim().split("\n")[0].trim();
+                if (p && p !== root.wallpaperPath) {
+                    root.wallpaperPath = p;
+                }
+            }
+        }
+    }
+
+    function refreshWallpaper(monitorName) {
+        if (wallpaperProc.running) return;
+        const mon = String(monitorName || "").replace(/[^A-Za-z0-9._-]/g, "");
+        wallpaperProc.command = [
+            "sh", "-c",
+            "mon=\"$1\"\n" +
+            "if command -v hyprctl >/dev/null 2>&1; then\n" +
+            "  out=$(hyprctl hyprpaper listactive 2>/dev/null)\n" +
+            "  if [ -n \"$out\" ]; then\n" +
+            "    if [ -n \"$mon\" ]; then\n" +
+            "      p=$(printf '%s\\n' \"$out\" | awk -F': ' -v m=\"$mon\" '$1==m{print substr($0, length($1)+3); exit}')\n" +
+            "    fi\n" +
+            "    [ -z \"$p\" ] && p=$(printf '%s\\n' \"$out\" | head -n1 | sed 's/^[^:]*: //')\n" +
+            "    [ -f \"$p\" ] && { printf '%s\\n' \"$p\"; exit 0; }\n" +
+            "  fi\n" +
+            "fi\n" +
+            "for tool in swww awww; do\n" +
+            "  if command -v \"$tool\" >/dev/null 2>&1; then\n" +
+            "    p=$(\"$tool\" query 2>/dev/null | sed -n 's/.*image: //p' | head -n1)\n" +
+            "    [ -f \"$p\" ] && { printf '%s\\n' \"$p\"; exit 0; }\n" +
+            "  fi\n" +
+            "done\n" +
+            "cfg=\"${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprpaper.conf\"\n" +
+            "if [ -f \"$cfg\" ]; then\n" +
+            "  p=$(sed -n 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*//p' \"$cfg\" | head -n1)\n" +
+            "  [ -z \"$p\" ] && p=$(sed -n 's/^[[:space:]]*wallpaper[[:space:]]*=[[:space:]]*[^,]*,[[:space:]]*//p' \"$cfg\" | head -n1)\n" +
+            "  p=$(printf '%s' \"$p\" | sed \"s|^~|$HOME|\")\n" +
+            "  [ -f \"$p\" ] && { printf '%s\\n' \"$p\"; exit 0; }\n" +
+            "fi\n",
+            "nova-wallpaper",
+            mon
+        ];
+        wallpaperProc.running = true;
+    }
 
     function normalizeAddr(raw) {
         const s = String(raw || "").trim();
@@ -71,6 +121,66 @@ Singleton {
             Hyprland.dispatch("hl.dsp.focus({ window = \"address:" + cleanAddr + "\" })");
         } else {
             Hyprland.dispatch("focuswindow address:" + cleanAddr);
+        }
+        return true;
+    }
+
+    function dispatchMoveWindowToWorkspace(addr, wsId, silent, preserveCursor) {
+        const cleanAddr = normalizeAddr(addr);
+        const id = Math.floor(Number(wsId || 0));
+        if (!cleanAddr || !(id > 0)) return false;
+        const silentBool = silent ? "true" : "false";
+        const classicCmd = (silent ? "movetoworkspacesilent " : "movetoworkspace ") + id + ",address:" + cleanAddr;
+        if (preserveCursor) {
+            if (Hyprland.usingLua) {
+                const lua = "local p = hl.get_cursor_pos(); hl.dispatch(hl.dsp.window.move({ workspace = " + id + ", silent = " + silentBool + ", window = \"address:" + cleanAddr + "\" })); if p then local x, y = p.x or p[1], p.y or p[2]; if x and y then hl.dispatch(hl.dsp.cursor.move({ x = math.floor(x), y = math.floor(y) })) end end";
+                Quickshell.execDetached(["hyprctl", "eval", lua]);
+            } else {
+                Quickshell.execDetached([
+                    "sh", "-c",
+                    "pos=$(hyprctl cursorpos 2>/dev/null | tr -d ','); set -- $pos; " +
+                    "if [ -n \"$1\" ] && [ -n \"$2\" ]; then " +
+                    "hyprctl --batch \"dispatch $3 ; dispatch movecursor $1 $2\" >/dev/null 2>&1; " +
+                    "else hyprctl dispatch \"$3\" >/dev/null 2>&1; fi",
+                    "nova-move-keep-cursor",
+                    classicCmd
+                ]);
+            }
+            return true;
+        }
+        if (Hyprland.usingLua) {
+            Hyprland.dispatch("hl.dsp.window.move({ workspace = " + id + ", silent = " + silentBool + ", window = \"address:" + cleanAddr + "\" })");
+        } else {
+            Hyprland.dispatch(classicCmd);
+        }
+        return true;
+    }
+
+    function dispatchCloseAddress(addr, preserveCursor) {
+        const cleanAddr = normalizeAddr(addr);
+        if (!cleanAddr) return false;
+        const classicCmd = "closewindow address:" + cleanAddr;
+        if (preserveCursor) {
+            if (Hyprland.usingLua) {
+                const lua = "local p = hl.get_cursor_pos(); hl.dispatch(hl.dsp.window.close({ window = \"address:" + cleanAddr + "\" })); if p then local x, y = p.x or p[1], p.y or p[2]; if x and y then hl.dispatch(hl.dsp.cursor.move({ x = math.floor(x), y = math.floor(y) })) end end";
+                Quickshell.execDetached(["hyprctl", "eval", lua]);
+            } else {
+                Quickshell.execDetached([
+                    "sh", "-c",
+                    "pos=$(hyprctl cursorpos 2>/dev/null | tr -d ','); set -- $pos; " +
+                    "if [ -n \"$1\" ] && [ -n \"$2\" ]; then " +
+                    "hyprctl --batch \"dispatch $3 ; dispatch movecursor $1 $2\" >/dev/null 2>&1; " +
+                    "else hyprctl dispatch \"$3\" >/dev/null 2>&1; fi",
+                    "nova-close-keep-cursor",
+                    classicCmd
+                ]);
+            }
+            return true;
+        }
+        if (Hyprland.usingLua) {
+            Hyprland.dispatch("hl.dsp.window.close({ window = \"address:" + cleanAddr + "\" })");
+        } else {
+            Hyprland.dispatch(classicCmd);
         }
         return true;
     }

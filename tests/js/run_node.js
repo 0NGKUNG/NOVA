@@ -97,6 +97,15 @@ const mods = {
         "indexFromX",
         "findIndexByTs",
         "updateAnomalyTracker"
+    ]),
+    OverviewLogic: loadPragmaModule("shell/utils/OverviewLogic.js", [
+        "buildWorkspaces",
+        "computeMiniLayout",
+        "stepSelection",
+        "hitWorkspaceCard",
+        "buildFixedWorkspaces",
+        "stepGridSelection",
+        "logicalMonitorSize"
     ])
 };
 
