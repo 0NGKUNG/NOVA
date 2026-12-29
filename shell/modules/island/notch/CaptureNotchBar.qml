@@ -74,25 +74,60 @@ Item {
             anchors.centerIn: parent
             spacing: 10
 
-            // Section 1: [ Screenshot | Record ]
+            // Section 1: [ Screenshot | Record ] (matches middle frosted-glass style with sliding pill)
             Rectangle {
+                id: modeContainer
                 anchors.verticalCenter: parent.verticalCenter
                 height: 30
                 width: modeRow.implicitWidth + 6
                 radius: Theme.radiusMd
                 color: Theme.surfaceCard
 
+                readonly property Item activeBtn: cap.isRecord ? recBtn : shotBtn
+                readonly property bool sliderReady: cap.showingPicker && modeContainer.activeBtn.width > 0
+
+                Rectangle {
+                    id: modeSlider
+                    z: 0
+                    y: 3
+                    height: 24
+                    radius: Theme.radiusSm
+                    color: Theme.islandPillHover
+                    x: 3 + modeContainer.activeBtn.x
+                    width: modeContainer.activeBtn.width
+                    visible: width > 0
+
+                    Behavior on x {
+                        enabled: modeContainer.sliderReady
+                        NumberAnimation {
+                            duration: 190
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+                        }
+                    }
+                    Behavior on width {
+                        enabled: modeContainer.sliderReady
+                        NumberAnimation {
+                            duration: 190
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+                        }
+                    }
+                }
+
                 Row {
                     id: modeRow
+                    z: 1
                     anchors.centerIn: parent
                     spacing: 2
 
                     Rectangle {
+                        id: shotBtn
                         readonly property bool active: !cap.isRecord
                         height: 24
                         width: shotLbl.implicitWidth + 16
                         radius: Theme.radiusSm
-                        color: active ? Theme.textPrimary : (shotMa.containsMouse ? Theme.glassPillHover : "transparent")
+                        color: (!active && shotMa.containsMouse) ? Theme.glassPillHover : "transparent"
                         Behavior on color { ColorAnimation { duration: 110 } }
 
                         Row {
@@ -102,17 +137,19 @@ Item {
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "󰄀"
-                                color: parent.parent.active ? Theme.textOnAccent : Theme.textSecondary
+                                color: shotBtn.active ? Theme.textPrimary : Theme.textSecondary
                                 font.family: Theme.fontIcon
                                 font.pixelSize: 12
+                                Behavior on color { ColorAnimation { duration: 140 } }
                             }
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "Screenshot"
-                                color: parent.parent.active ? Theme.textOnAccent : Theme.textSecondary
+                                color: shotBtn.active ? Theme.textPrimary : Theme.textSecondary
                                 font.family: Theme.fontUI
                                 font.pixelSize: 11
-                                font.weight: parent.parent.active ? Font.DemiBold : Font.Medium
+                                font.weight: shotBtn.active ? Font.DemiBold : Font.Medium
+                                Behavior on color { ColorAnimation { duration: 140 } }
                             }
                         }
 
@@ -126,11 +163,12 @@ Item {
                     }
 
                     Rectangle {
+                        id: recBtn
                         readonly property bool active: cap.isRecord
                         height: 24
                         width: recLbl.implicitWidth + 16
                         radius: Theme.radiusSm
-                        color: active ? Theme.textPrimary : (recMa.containsMouse ? Theme.glassPillHover : "transparent")
+                        color: (!active && recMa.containsMouse) ? Theme.glassPillHover : "transparent"
                         Behavior on color { ColorAnimation { duration: 110 } }
 
                         Row {
@@ -140,17 +178,19 @@ Item {
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "󰕧"
-                                color: parent.parent.active ? Theme.textOnAccent : Theme.textSecondary
+                                color: recBtn.active ? Theme.textPrimary : Theme.textSecondary
                                 font.family: Theme.fontIcon
                                 font.pixelSize: 12
+                                Behavior on color { ColorAnimation { duration: 140 } }
                             }
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "Record"
-                                color: parent.parent.active ? Theme.textOnAccent : Theme.textSecondary
+                                color: recBtn.active ? Theme.textPrimary : Theme.textSecondary
                                 font.family: Theme.fontUI
                                 font.pixelSize: 11
-                                font.weight: parent.parent.active ? Font.DemiBold : Font.Medium
+                                font.weight: recBtn.active ? Font.DemiBold : Font.Medium
+                                Behavior on color { ColorAnimation { duration: 140 } }
                             }
                         }
 
@@ -173,20 +213,56 @@ Item {
                 color: Theme.alpha(Theme.textPrimary, 0.14)
             }
 
-            // Section 2: [ Region  Window  Screen ]
+            // Section 2: [ Region  Window  Screen ] (with sliding highlight pill)
             Rectangle {
+                id: tgtContainer
                 anchors.verticalCenter: parent.verticalCenter
                 height: 30
                 width: tgtGroupRow.implicitWidth + 6
                 radius: Theme.radiusMd
                 color: Theme.surfaceCard
 
+                readonly property int activeTargetIdx: CaptureService.target === "window" ? 1 : (CaptureService.target === "screen" ? 2 : 0)
+                readonly property Item activeTargetItem: tgtRepeater.count > activeTargetIdx ? tgtRepeater.itemAt(activeTargetIdx) : null
+                readonly property bool sliderReady: cap.showingPicker && activeTargetItem !== null && tgtSlider.width > 0
+
+                Rectangle {
+                    id: tgtSlider
+                    z: 0
+                    y: 3
+                    height: 24
+                    radius: Theme.radiusSm
+                    color: Theme.islandPillHover
+                    x: 3 + (tgtContainer.activeTargetItem ? tgtContainer.activeTargetItem.x : 0)
+                    width: tgtContainer.activeTargetItem ? tgtContainer.activeTargetItem.width : 0
+                    visible: width > 0
+
+                    Behavior on x {
+                        enabled: tgtContainer.sliderReady
+                        NumberAnimation {
+                            duration: 190
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+                        }
+                    }
+                    Behavior on width {
+                        enabled: tgtContainer.sliderReady
+                        NumberAnimation {
+                            duration: 190
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+                        }
+                    }
+                }
+
                 Row {
                     id: tgtGroupRow
+                    z: 1
                     anchors.centerIn: parent
                     spacing: 2
 
                     Repeater {
+                        id: tgtRepeater
                         model: [
                             { id: "region", icon: "󰩭", label: "Region" },
                             { id: "window", icon: "󱂬", label: "Window" },
@@ -194,12 +270,13 @@ Item {
                         ]
 
                         delegate: Rectangle {
+                            id: tgtBtn
                             required property var modelData
                             readonly property bool active: CaptureService.target === modelData.id
                             height: 24
                             width: tgtRow.implicitWidth + 14
                             radius: Theme.radiusSm
-                            color: active ? Theme.islandPillHover : (tgtMa.containsMouse ? Theme.glassPillHover : "transparent")
+                            color: (!active && tgtMa.containsMouse) ? Theme.glassPillHover : "transparent"
                             Behavior on color { ColorAnimation { duration: 110 } }
 
                             Row {
@@ -209,17 +286,19 @@ Item {
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: modelData.icon
-                                    color: parent.parent.active ? Theme.textPrimary : Theme.textSecondary
+                                    color: tgtBtn.active ? Theme.textPrimary : Theme.textSecondary
                                     font.family: Theme.fontIcon
                                     font.pixelSize: 12
+                                    Behavior on color { ColorAnimation { duration: 140 } }
                                 }
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: modelData.label
-                                    color: parent.parent.active ? Theme.textPrimary : Theme.textSecondary
+                                    color: tgtBtn.active ? Theme.textPrimary : Theme.textSecondary
                                     font.family: Theme.fontUI
                                     font.pixelSize: 11
-                                    font.weight: parent.parent.active ? Font.DemiBold : Font.Medium
+                                    font.weight: tgtBtn.active ? Font.DemiBold : Font.Medium
+                                    Behavior on color { ColorAnimation { duration: 140 } }
                                 }
                             }
 
