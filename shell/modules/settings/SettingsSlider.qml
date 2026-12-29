@@ -10,7 +10,7 @@ Rectangle {
     property real from: 0
     property real to: 1
     property real stepSize: 0.01
-    property color accentColor: Theme.accent
+    property color accentColor: Theme.textPrimary
     property string label: ""
     property string hint: ""
     property string valueText: ""
@@ -109,13 +109,13 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     height: 4
                     radius: 2
-                    color: Theme.alpha(Theme.textPrimary, 0.12)
+                    color: Theme.alpha(Theme.textPrimary, 0.14)
 
                     Rectangle {
                         height: parent.height
                         radius: 2
                         width: Math.max(4, parent.width * slider.normPos)
-                        color: slider.accentColor
+                        color: Theme.alpha(slider.accentColor, 0.88)
                     }
                 }
 
@@ -126,7 +126,7 @@ Rectangle {
                     radius: 11
                     anchors.verticalCenter: parent.verticalCenter
                     x: Math.max(-4, Math.min(bgTrack.width - 18, bgTrack.width * slider.normPos - 11))
-                    color: Theme.alpha(slider.accentColor, (dragArea.containsMouse || dragArea.pressed) ? 0.24 : 0.0)
+                    color: Theme.alpha(slider.accentColor, (dragArea.containsMouse || dragArea.pressed) ? 0.20 : 0.0)
                     Behavior on color { ColorAnimation { duration: 120 } }
                 }
 
@@ -169,11 +169,13 @@ Rectangle {
                 implicitHeight: 26
                 radius: 6
                 color: Theme.alpha(Theme.textPrimary, 0.06)
+                border.width: 1
+                border.color: Theme.alpha(Theme.textPrimary, 0.08)
 
                 Text {
                     anchors.centerIn: parent
                     text: slider.valueText
-                    color: Theme.textSecondary
+                    color: Theme.textPrimary
                     font.family: Theme.fontMono
                     font.pixelSize: 11
                     font.weight: Font.DemiBold

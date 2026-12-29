@@ -67,7 +67,7 @@ Flickable {
         SettingsGroup {
             title: "Planned Roadmap"
             badgeText: "Phase " + root.pagePhase
-            badgeColor: Theme.accent
+            badgeColor: Theme.textSecondary
             subtitle: "These controls are scheduled next for this standalone Settings window."
 
             Repeater {

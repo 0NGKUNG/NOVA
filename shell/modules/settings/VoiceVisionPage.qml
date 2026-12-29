@@ -138,9 +138,9 @@ Flickable {
             Layout.fillWidth: true
             Layout.preferredHeight: 38
             radius: 10
-            color: page.toastError ? Theme.surfaceErrorBg : Theme.surfaceNoticeBg
+            color: page.toastError ? Theme.surfaceErrorBg : Theme.alpha(Theme.textPrimary, 0.08)
             border.width: 1
-            border.color: page.toastError ? Theme.alpha(Theme.red, 0.35) : Theme.alpha(Theme.accent, 0.35)
+            border.color: page.toastError ? Theme.alpha(Theme.red, 0.35) : Theme.alpha(Theme.textPrimary, 0.22)
 
             RowLayout {
                 anchors.fill: parent
@@ -150,7 +150,7 @@ Flickable {
 
                 Text {
                     text: page.toastError ? "󰅙" : "󰄬"
-                    color: page.toastError ? Theme.red : Theme.accent
+                    color: page.toastError ? Theme.red : Theme.textPrimary
                     font.family: Theme.fontIcon
                     font.pixelSize: 14
                 }
@@ -158,7 +158,7 @@ Flickable {
                 Text {
                     Layout.fillWidth: true
                     text: page.toastText
-                    color: page.toastError ? Theme.red : Theme.accent
+                    color: page.toastError ? Theme.red : Theme.textPrimary
                     font.family: Theme.fontUI
                     font.pixelSize: 12
                     font.weight: Font.Medium
@@ -191,7 +191,6 @@ Flickable {
 
                 SettingsToggle {
                     checked: VoiceService.wakeWordEnabled
-                    accentColor: Theme.cyan
                     onToggled: VoiceService.toggleWakeWord()
                 }
             }
@@ -204,7 +203,6 @@ Flickable {
                 stepSize: 0.05
                 value: page.wakeThreshold
                 valueText: page.wakeThreshold.toFixed(2)
-                accentColor: Theme.cyan
                 onValueEdited: v => {
                     page.wakeThreshold = v;
                     page.wakeDirty = true;
@@ -219,7 +217,6 @@ Flickable {
                 stepSize: 0.5
                 value: page.wakeCooldown
                 valueText: page.wakeCooldown.toFixed(1) + " s"
-                accentColor: Theme.cyan
                 onValueEdited: v => {
                     page.wakeCooldown = v;
                     page.wakeDirty = true;
@@ -237,8 +234,8 @@ Flickable {
                     color: Theme.alpha(Theme.textPrimary, 0.05)
                     border.width: 1
                     border.color: mdlIn.activeFocus
-                        ? Theme.alpha(Theme.cyan, 0.65)
-                        : Theme.alpha(Theme.textPrimary, 0.08)
+                        ? Theme.alpha(Theme.textPrimary, 0.36)
+                        : Theme.alpha(Theme.textPrimary, 0.09)
 
                     TextInput {
                         id: mdlIn
@@ -343,7 +340,6 @@ Flickable {
                 stepSize: 0.002
                 value: page.bargeInRms
                 valueText: page.bargeInRms.toFixed(3)
-                accentColor: Theme.accent
                 onValueEdited: v => {
                     page.bargeInRms = v;
                     page.voiceDirty = true;
@@ -358,7 +354,6 @@ Flickable {
                 stepSize: 1
                 value: page.bargeInFrames
                 valueText: (page.bargeInFrames * 20) + " ms"
-                accentColor: Theme.accent
                 onValueEdited: v => {
                     page.bargeInFrames = Math.round(v);
                     page.voiceDirty = true;
@@ -418,7 +413,6 @@ Flickable {
 
                 SettingsToggle {
                     checked: page.cuArmed
-                    accentColor: Theme.green
                     onToggled: page.toggleComputerUse()
                 }
             }
@@ -435,13 +429,13 @@ Flickable {
                         Layout.preferredWidth: 164
                         Layout.preferredHeight: 6
                         radius: 3
-                        color: Theme.alpha(Theme.textPrimary, 0.12)
+                        color: Theme.alpha(Theme.textPrimary, 0.14)
 
                         Rectangle {
                             height: parent.height
                             radius: 3
                             width: parent.width * page.cuRatio
-                            color: page.cuRatio > 0.3 ? Theme.green : Theme.peach
+                            color: page.cuRatio > 0.3 ? Theme.textPrimary : Theme.peach
                             Behavior on width { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
                         }
                     }
@@ -451,11 +445,13 @@ Flickable {
                         implicitHeight: 26
                         radius: 6
                         color: Theme.alpha(Theme.textPrimary, 0.06)
+                        border.width: 1
+                        border.color: Theme.alpha(Theme.textPrimary, 0.08)
 
                         Text {
                             anchors.centerIn: parent
                             text: page.cuRemaining + " / " + page.cuMax
-                            color: Theme.textSecondary
+                            color: Theme.textPrimary
                             font.family: Theme.fontMono
                             font.pixelSize: 11
                             font.weight: Font.DemiBold
@@ -470,7 +466,6 @@ Flickable {
 
                 SettingsToggle {
                     checked: page.preferAtspi
-                    accentColor: Theme.accent
                     onToggled: {
                         page.preferAtspi = !page.preferAtspi;
                         page.saveConfig(false);

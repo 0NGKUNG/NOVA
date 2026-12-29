@@ -9,7 +9,7 @@ ColumnLayout {
     property string title: ""
     property string subtitle: ""
     property string badgeText: ""
-    property color badgeColor: Theme.accent
+    property color badgeColor: Theme.textPrimary
     default property alias content: bodyCol.data
     property alias headerRight: headerRightSlot.data
 
@@ -29,7 +29,7 @@ ColumnLayout {
             Text {
                 visible: group.title.length > 0
                 text: group.title
-                color: Theme.textSecondary
+                color: Theme.textPrimary
                 font.family: Theme.fontUI
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
@@ -80,9 +80,9 @@ ColumnLayout {
         Layout.fillWidth: true
         implicitHeight: bodyCol.implicitHeight
         radius: 12
-        color: Theme.alpha(Theme.textPrimary, 0.045)
+        color: Theme.alpha(Theme.textPrimary, 0.04)
         border.width: 1
-        border.color: Theme.alpha(Theme.textPrimary, 0.08)
+        border.color: Theme.alpha(Theme.textPrimary, 0.09)
         clip: true
 
         ColumnLayout {

@@ -142,9 +142,9 @@ Flickable {
             Layout.fillWidth: true
             Layout.preferredHeight: 38
             radius: 10
-            color: page.toastError ? Theme.surfaceErrorBg : Theme.surfaceNoticeBg
+            color: page.toastError ? Theme.surfaceErrorBg : Theme.alpha(Theme.textPrimary, 0.08)
             border.width: 1
-            border.color: page.toastError ? Theme.alpha(Theme.red, 0.35) : Theme.alpha(Theme.accent, 0.35)
+            border.color: page.toastError ? Theme.alpha(Theme.red, 0.35) : Theme.alpha(Theme.textPrimary, 0.22)
 
             RowLayout {
                 anchors.fill: parent
@@ -154,7 +154,7 @@ Flickable {
 
                 Text {
                     text: page.toastError ? "󰅙" : "󰄬"
-                    color: page.toastError ? Theme.red : Theme.accent
+                    color: page.toastError ? Theme.red : Theme.textPrimary
                     font.family: Theme.fontIcon
                     font.pixelSize: 14
                 }
@@ -162,7 +162,7 @@ Flickable {
                 Text {
                     Layout.fillWidth: true
                     text: page.toastText
-                    color: page.toastError ? Theme.red : Theme.accent
+                    color: page.toastError ? Theme.red : Theme.textPrimary
                     font.family: Theme.fontUI
                     font.pixelSize: 12
                     font.weight: Font.Medium
@@ -269,13 +269,13 @@ Flickable {
                             height: 24
                             radius: 12
                             color: keyRow.modelData.enabled
-                                ? Theme.alpha(Theme.accent, 0.16)
-                                : Theme.alpha(Theme.textPrimary, 0.06)
+                                ? Theme.alpha(Theme.textPrimary, 0.11)
+                                : Theme.alpha(Theme.textPrimary, 0.05)
 
                             Text {
                                 anchors.centerIn: parent
                                 text: String(keyRow.index + 1)
-                                color: keyRow.modelData.enabled ? Theme.accent : Theme.textFeedMuted
+                                color: keyRow.modelData.enabled ? Theme.textPrimary : Theme.textFeedMuted
                                 font.family: Theme.fontMono
                                 font.pixelSize: 11
                                 font.weight: Font.Bold
@@ -301,20 +301,23 @@ Flickable {
                                     Layout.maximumWidth: 260
                                 }
 
-                                // Tier pill
+                                // Tier pill (monochrome)
                                 Rectangle {
+                                    readonly property bool isPaid: keyRow.modelData.tier === "paid"
                                     implicitWidth: tierLbl.implicitWidth + 12
                                     implicitHeight: 18
                                     radius: 9
-                                    color: keyRow.modelData.tier === "paid"
-                                        ? Theme.alpha(Theme.yellow, 0.16)
-                                        : Theme.alpha(Theme.cyan, 0.16)
+                                    color: isPaid
+                                        ? Theme.alpha(Theme.textPrimary, 0.14)
+                                        : Theme.alpha(Theme.textPrimary, 0.07)
+                                    border.width: isPaid ? 1 : 0
+                                    border.color: Theme.alpha(Theme.textPrimary, 0.18)
 
                                     Text {
                                         id: tierLbl
                                         anchors.centerIn: parent
-                                        text: keyRow.modelData.tier === "paid" ? "Paid" : "Free"
-                                        color: keyRow.modelData.tier === "paid" ? Theme.yellow : Theme.cyan
+                                        text: parent.isPaid ? "Paid" : "Free"
+                                        color: parent.isPaid ? Theme.textPrimary : Theme.textSubtext0
                                         font.family: Theme.fontUI
                                         font.pixelSize: 10
                                         font.weight: Font.DemiBold
@@ -480,7 +483,6 @@ Flickable {
 
                             SettingsToggle {
                                 checked: !!keyRow.modelData.enabled
-                                accentColor: Theme.accent
                                 onToggled: page.mutatePool({
                                     action: "update",
                                     id: keyRow.modelData.id,
@@ -537,8 +539,8 @@ Flickable {
                             color: Theme.alpha(Theme.textPrimary, 0.05)
                             border.width: 1
                             border.color: lblIn.activeFocus
-                                ? Theme.alpha(Theme.accent, 0.65)
-                                : Theme.alpha(Theme.textPrimary, 0.08)
+                                ? Theme.alpha(Theme.textPrimary, 0.36)
+                                : Theme.alpha(Theme.textPrimary, 0.09)
 
                             TextInput {
                                 id: lblIn
@@ -567,12 +569,12 @@ Flickable {
                             }
                         }
 
-                        // Segmented Free / Paid tier control
+                        // Segmented Free / Paid tier control (monochrome)
                         SettingsSegmented {
                             currentValue: page.newTier
                             model: [
-                                { id: "free", label: "Free", accent: Theme.cyan },
-                                { id: "paid", label: "Paid", accent: Theme.yellow }
+                                { id: "free", label: "Free" },
+                                { id: "paid", label: "Paid" }
                             ]
                             onSelected: id => page.newTier = id
                         }
@@ -590,8 +592,8 @@ Flickable {
                             color: Theme.alpha(Theme.textPrimary, 0.05)
                             border.width: 1
                             border.color: keyIn.activeFocus
-                                ? Theme.alpha(Theme.accent, 0.65)
-                                : Theme.alpha(Theme.textPrimary, 0.08)
+                                ? Theme.alpha(Theme.textPrimary, 0.36)
+                                : Theme.alpha(Theme.textPrimary, 0.09)
 
                             RowLayout {
                                 anchors.fill: parent
@@ -794,8 +796,8 @@ Flickable {
                                 color: Theme.alpha(Theme.textPrimary, 0.05)
                                 border.width: 1
                                 border.color: provInput.activeFocus
-                                    ? Theme.alpha(Theme.accent, 0.65)
-                                    : Theme.alpha(Theme.textPrimary, 0.08)
+                                    ? Theme.alpha(Theme.textPrimary, 0.36)
+                                    : Theme.alpha(Theme.textPrimary, 0.09)
 
                                 RowLayout {
                                     anchors.fill: parent

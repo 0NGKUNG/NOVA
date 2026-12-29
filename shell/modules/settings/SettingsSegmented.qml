@@ -39,12 +39,14 @@ Rectangle {
                     if (pill.isActive) {
                         return pill.hasAccent
                             ? Theme.alpha(pill.modelData.accent, 0.22)
-                            : Theme.alpha(Theme.textPrimary, 0.14);
+                            : Theme.alpha(Theme.textPrimary, 0.16);
                     }
                     return pillMouse.containsMouse
                         ? Theme.alpha(Theme.textPrimary, 0.06)
                         : "transparent";
                 }
+                border.width: (pill.isActive && !pill.hasAccent) ? 1 : 0
+                border.color: Theme.alpha(Theme.textPrimary, 0.14)
 
                 Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 

@@ -29,8 +29,8 @@ Rectangle {
     color: {
         if (isPrimary) {
             return btnArea.pressed
-                ? Theme.alpha(Theme.accent, 0.80)
-                : (btnArea.containsMouse ? Theme.alpha(Theme.accent, 0.92) : Theme.accent);
+                ? Theme.alpha(Theme.textPrimary, 0.76)
+                : (btnArea.containsMouse ? Theme.alpha(Theme.textPrimary, 0.88) : Theme.textPrimary);
         }
         if (isDanger) {
             return btnArea.containsMouse
@@ -43,12 +43,12 @@ Rectangle {
                 : "transparent";
         }
         return btnArea.containsMouse
-            ? Theme.alpha(Theme.textPrimary, 0.12)
+            ? Theme.alpha(Theme.textPrimary, 0.13)
             : Theme.alpha(Theme.textPrimary, 0.07);
     }
 
     border.width: (isPrimary || isGhost || isDanger) ? 0 : 1
-    border.color: Theme.alpha(Theme.textPrimary, 0.08)
+    border.color: Theme.alpha(Theme.textPrimary, 0.10)
 
     Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 

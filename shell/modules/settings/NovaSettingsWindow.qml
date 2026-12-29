@@ -81,19 +81,21 @@ FloatingWindow {
         Layout.fillWidth: true
         implicitHeight: 36
         radius: 8
+        border.width: navRow.selected ? 1 : 0
+        border.color: Theme.alpha(Theme.textPrimary, 0.10)
         color: navRow.selected
-            ? Theme.alpha(Theme.accent, 0.14)
+            ? Theme.alpha(Theme.textPrimary, 0.11)
             : (navMouse.containsMouse ? Theme.alpha(Theme.textPrimary, 0.05) : "transparent")
 
         Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
-        // Crisp 3x16 left accent pill on active item
+        // Crisp 3x16 left white pill on active item
         Rectangle {
             visible: navRow.selected
             width: 3
             height: 16
             radius: 1.5
-            color: Theme.accent
+            color: Theme.textPrimary
             anchors.left: parent.left
             anchors.leftMargin: 4
             anchors.verticalCenter: parent.verticalCenter
@@ -108,7 +110,7 @@ FloatingWindow {
             Text {
                 text: navRow.itemData.icon
                 color: navRow.selected
-                    ? Theme.accent
+                    ? Theme.textPrimary
                     : (navMouse.containsMouse ? Theme.textPrimary : Theme.textSubtext0)
                 font.family: Theme.fontIcon
                 font.pixelSize: 15
@@ -126,13 +128,13 @@ FloatingWindow {
                 elide: Text.ElideRight
             }
 
-            // Live cyan indicator dot when offline wake word is active
+            // Live green indicator dot when offline wake word is active
             Rectangle {
                 visible: navRow.itemData.id === "voice" && VoiceService.wakeWordEnabled
                 width: 6
                 height: 6
                 radius: 3
-                color: Theme.cyan
+                color: Theme.green
             }
         }
 
@@ -151,7 +153,7 @@ FloatingWindow {
         radius: 14
         color: Theme.glassPanel
         border.width: 1
-        border.color: Theme.alpha(Theme.textPrimary, 0.08)
+        border.color: Theme.alpha(Theme.textPrimary, 0.10)
         clip: true
 
         RowLayout {
@@ -182,14 +184,14 @@ FloatingWindow {
                             width: 28
                             height: 28
                             radius: 8
-                            color: Theme.alpha(Theme.accent, 0.16)
+                            color: Theme.alpha(Theme.textPrimary, 0.09)
                             border.width: 1
-                            border.color: Theme.alpha(Theme.accent, 0.28)
+                            border.color: Theme.alpha(Theme.textPrimary, 0.14)
 
                             Text {
                                 anchors.centerIn: parent
                                 text: "󰒓"
-                                color: Theme.accent
+                                color: Theme.textPrimary
                                 font.family: Theme.fontIcon
                                 font.pixelSize: 15
                             }
@@ -235,8 +237,8 @@ FloatingWindow {
                         color: Theme.alpha(Theme.textPrimary, 0.055)
                         border.width: 1
                         border.color: searchInput.activeFocus
-                            ? Theme.alpha(Theme.accent, 0.65)
-                            : Theme.alpha(Theme.textPrimary, 0.07)
+                            ? Theme.alpha(Theme.textPrimary, 0.36)
+                            : Theme.alpha(Theme.textPrimary, 0.08)
 
                         Behavior on border.color { ColorAnimation { duration: 120 } }
 
@@ -248,7 +250,7 @@ FloatingWindow {
 
                             Text {
                                 text: "󰍉"
-                                color: searchInput.activeFocus ? Theme.accent : Theme.textFeedMuted
+                                color: searchInput.activeFocus ? Theme.textPrimary : Theme.textFeedMuted
                                 font.family: Theme.fontIcon
                                 font.pixelSize: 14
                             }
@@ -277,6 +279,24 @@ FloatingWindow {
                                     color: Theme.textFeedMuted
                                     font.family: Theme.fontUI
                                     font.pixelSize: 12
+                                }
+                            }
+
+                            Rectangle {
+                                visible: searchInput.text.length === 0 && !searchInput.activeFocus
+                                implicitWidth: kbdTxt.implicitWidth + 10
+                                implicitHeight: 19
+                                radius: 5
+                                color: Theme.alpha(Theme.textPrimary, 0.07)
+
+                                Text {
+                                    id: kbdTxt
+                                    anchors.centerIn: parent
+                                    text: "^K"
+                                    color: Theme.textFeedMuted
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 10
+                                    font.weight: Font.Medium
                                 }
                             }
 

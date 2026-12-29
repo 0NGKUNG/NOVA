@@ -6,7 +6,7 @@ Item {
     id: toggle
 
     property bool checked: false
-    property color accentColor: Theme.accent
+    property color accentColor: Theme.textPrimary
     property bool enabled: true
 
     signal toggled()
@@ -20,10 +20,10 @@ Item {
         anchors.fill: parent
         radius: height / 2
         color: toggle.checked
-            ? Theme.alpha(toggle.accentColor, toggleArea.containsMouse ? 1.0 : 0.90)
-            : Theme.alpha(Theme.textPrimary, toggleArea.containsMouse ? 0.18 : 0.12)
+            ? Theme.alpha(toggle.accentColor, toggleArea.containsMouse ? 1.0 : 0.92)
+            : Theme.alpha(Theme.textPrimary, toggleArea.containsMouse ? 0.20 : 0.13)
         border.width: toggle.checked ? 0 : 1
-        border.color: Theme.alpha(Theme.textPrimary, 0.10)
+        border.color: Theme.alpha(Theme.textPrimary, 0.12)
 
         Behavior on color { ColorAnimation { duration: 140; easing.type: Easing.OutCubic } }
 
