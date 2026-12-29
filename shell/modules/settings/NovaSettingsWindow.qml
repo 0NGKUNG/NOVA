@@ -13,13 +13,14 @@ FloatingWindow {
 
     implicitWidth: 1020
     implicitHeight: 680
-    minimumSize: Qt.size(900, 580)
+    minimumSize: Qt.size(680, 540)
     title: "NOVA Settings"
     color: "transparent"
     visible: true
 
     property string searchQuery: ""
     property string systemSubTab: ""
+    property bool sidebarCollapsed: false
 
     readonly property var systemSubMeta: ({
         display:   { label: "Display",   subtitle: "Monitors, resolution, refresh rate, scale, brightness, and Night Light" },
@@ -89,7 +90,20 @@ FloatingWindow {
     Shortcut {
         sequence: "Ctrl+K"
         context: Qt.WindowShortcut
-        onActivated: searchInput.forceActiveFocus()
+        onActivated: {
+            if (win.sidebarCollapsed) {
+                win.sidebarCollapsed = false;
+                Qt.callLater(() => searchInput.forceActiveFocus());
+            } else {
+                searchInput.forceActiveFocus();
+            }
+        }
+    }
+
+    Shortcut {
+        sequence: "Ctrl+B"
+        context: Qt.WindowShortcut
+        onActivated: win.sidebarCollapsed = !win.sidebarCollapsed
     }
 
     component NavRow: Rectangle {
@@ -119,6 +133,7 @@ FloatingWindow {
         }
 
         RowLayout {
+            visible: !win.sidebarCollapsed
             anchors.fill: parent
             anchors.leftMargin: 13
             anchors.rightMargin: 10
@@ -155,6 +170,34 @@ FloatingWindow {
             }
         }
 
+        // Compact icon-only content when sidebar is collapsed
+        Item {
+            visible: win.sidebarCollapsed
+            anchors.fill: parent
+
+            Text {
+                anchors.centerIn: parent
+                text: navRow.itemData.icon
+                color: navRow.selected
+                    ? Theme.textPrimary
+                    : (navMouse.containsMouse ? Theme.textPrimary : Theme.textSubtext0)
+                font.family: Theme.fontIcon
+                font.pixelSize: 16
+            }
+
+            Rectangle {
+                visible: navRow.itemData.id === "voice" && VoiceService.wakeWordEnabled
+                width: 6
+                height: 6
+                radius: 3
+                color: Theme.green
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.topMargin: 6
+                anchors.rightMargin: 6
+            }
+        }
+
         MouseArea {
             id: navMouse
             anchors.fill: parent
@@ -175,22 +218,28 @@ FloatingWindow {
             anchors.fill: parent
             spacing: 0
 
-            // Left Sidebar (236px, visibly elevated borderless plane)
+            // Left Sidebar (236px expanded <-> 64px compact icon rail, Ctrl+B)
             Rectangle {
-                Layout.preferredWidth: 236
+                Layout.preferredWidth: win.sidebarCollapsed ? 64 : 236
                 Layout.fillHeight: true
                 color: Theme.alpha(Theme.textPrimary, 0.035)
+                clip: true
+
+                Behavior on Layout.preferredWidth {
+                    NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                }
 
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
+                    anchors.leftMargin: win.sidebarCollapsed ? 10 : 12
+                    anchors.rightMargin: win.sidebarCollapsed ? 10 : 12
                     anchors.topMargin: 16
                     anchors.bottomMargin: 16
                     spacing: 14
 
-                    // Brand header
+                    // Brand header + Collapse toggle (expanded)
                     RowLayout {
+                        visible: !win.sidebarCollapsed
                         Layout.fillWidth: true
                         Layout.leftMargin: 4
                         spacing: 10
@@ -220,6 +269,7 @@ FloatingWindow {
                                 font.family: Theme.fontUI
                                 font.pixelSize: 14
                                 font.weight: Font.Bold
+                                elide: Text.ElideRight
                             }
 
                             RowLayout {
@@ -237,13 +287,105 @@ FloatingWindow {
                                     color: Theme.textFeedMuted
                                     font.family: Theme.fontUI
                                     font.pixelSize: 11
+                                    elide: Text.ElideRight
                                 }
+                            }
+                        }
+
+                        Rectangle {
+                            width: 28
+                            height: 28
+                            radius: 7
+                            color: collapseMouse.containsMouse
+                                ? Theme.alpha(Theme.textPrimary, 0.10)
+                                : "transparent"
+
+                            Behavior on color { ColorAnimation { duration: 120 } }
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰍜"
+                                color: collapseMouse.containsMouse ? Theme.textPrimary : Theme.textSubtext0
+                                font.family: Theme.fontIcon
+                                font.pixelSize: 15
+                            }
+
+                            MouseArea {
+                                id: collapseMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: win.sidebarCollapsed = true
                             }
                         }
                     }
 
-                    // Search field (Ctrl+K)
+                    // Expand button (collapsed)
                     Rectangle {
+                        visible: win.sidebarCollapsed
+                        Layout.alignment: Qt.AlignHCenter
+                        width: 36
+                        height: 36
+                        radius: 8
+                        color: expandMouse.containsMouse
+                            ? Theme.alpha(Theme.textPrimary, 0.11)
+                            : Theme.alpha(Theme.textPrimary, 0.06)
+
+                        Behavior on color { ColorAnimation { duration: 120 } }
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "󰍜"
+                            color: expandMouse.containsMouse ? Theme.textPrimary : Theme.textSubtext0
+                            font.family: Theme.fontIcon
+                            font.pixelSize: 16
+                        }
+
+                        MouseArea {
+                            id: expandMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: win.sidebarCollapsed = false
+                        }
+                    }
+
+                    // Search button (collapsed -> expands and focuses input)
+                    Rectangle {
+                        visible: win.sidebarCollapsed
+                        Layout.alignment: Qt.AlignHCenter
+                        width: 36
+                        height: 34
+                        radius: 9
+                        color: searchIconMouse.containsMouse
+                            ? Theme.alpha(Theme.textPrimary, 0.11)
+                            : Theme.alpha(Theme.textPrimary, 0.06)
+
+                        Behavior on color { ColorAnimation { duration: 120 } }
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "󰍉"
+                            color: searchIconMouse.containsMouse ? Theme.textPrimary : Theme.textSubtext0
+                            font.family: Theme.fontIcon
+                            font.pixelSize: 15
+                        }
+
+                        MouseArea {
+                            id: searchIconMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                win.sidebarCollapsed = false;
+                                Qt.callLater(() => searchInput.forceActiveFocus());
+                            }
+                        }
+                    }
+
+                    // Search field (Ctrl+K, expanded)
+                    Rectangle {
+                        visible: !win.sidebarCollapsed
                         Layout.fillWidth: true
                         Layout.preferredHeight: 34
                         radius: 9
@@ -355,7 +497,7 @@ FloatingWindow {
                             spacing: 3
 
                             Text {
-                                visible: win.novaGroupItems.length > 0
+                                visible: !win.sidebarCollapsed && win.novaGroupItems.length > 0
                                 Layout.leftMargin: 10
                                 Layout.topMargin: 2
                                 Layout.bottomMargin: 4
@@ -376,7 +518,7 @@ FloatingWindow {
                             }
 
                             Text {
-                                visible: win.systemGroupItems.length > 0
+                                visible: !win.sidebarCollapsed && win.systemGroupItems.length > 0
                                 Layout.leftMargin: 10
                                 Layout.topMargin: 16
                                 Layout.bottomMargin: 4
@@ -388,6 +530,16 @@ FloatingWindow {
                                 font.letterSpacing: 0.9
                             }
 
+                            Rectangle {
+                                visible: win.sidebarCollapsed && win.novaGroupItems.length > 0 && win.systemGroupItems.length > 0
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.topMargin: 8
+                                Layout.bottomMargin: 8
+                                width: 24
+                                height: 1
+                                color: Theme.hairline
+                            }
+
                             Repeater {
                                 model: win.systemGroupItems
                                 delegate: NavRow {
@@ -397,7 +549,7 @@ FloatingWindow {
                             }
 
                             Text {
-                                visible: win.novaGroupItems.length === 0 && win.systemGroupItems.length === 0
+                                visible: !win.sidebarCollapsed && win.novaGroupItems.length === 0 && win.systemGroupItems.length === 0
                                 Layout.alignment: Qt.AlignHCenter
                                 Layout.topMargin: 24
                                 text: "No matching settings"
@@ -412,11 +564,22 @@ FloatingWindow {
 
                     // Sidebar Footer
                     Text {
+                        visible: !win.sidebarCollapsed
                         Layout.leftMargin: 8
                         text: "NOVA v0.5.1 · Hyprland"
                         color: Theme.textFeedMuted
                         font.family: Theme.fontUI
                         font.pixelSize: 11
+                    }
+
+                    Rectangle {
+                        visible: win.sidebarCollapsed
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.bottomMargin: 4
+                        width: 6
+                        height: 6
+                        radius: 3
+                        color: DaemonClient.connected ? Theme.green : Theme.yellow
                     }
                 }
             }
