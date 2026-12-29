@@ -47,12 +47,14 @@ Item {
     }
 
     Component.onCompleted: {
-        refreshNow(IslandState.hasPendingCalendarCommand);
-        if (!root.consumePendingSystemPanel()) {
-            rightPanel.resetPanel();
-        }
-        if (IslandState.hasPendingCalendarCommand) {
-            Qt.callLater(() => calendarCard.drainExternalCommands());
+        if (IslandState.open && IslandState.activeTab === "system") {
+            refreshNow(IslandState.hasPendingCalendarCommand);
+            if (!root.consumePendingSystemPanel()) {
+                rightPanel.resetPanel();
+            }
+            if (IslandState.hasPendingCalendarCommand) {
+                Qt.callLater(() => calendarCard.drainExternalCommands());
+            }
         }
     }
 

@@ -755,7 +755,9 @@ Item {
     }
 
     Component.onCompleted: {
-        root.applyInitialQuery();
+        if (IslandState.open && IslandState.activeTab === "agents") {
+            root.applyInitialQuery();
+        }
         Qt.callLater(() => feedView.scrollToBottom());
     }
 

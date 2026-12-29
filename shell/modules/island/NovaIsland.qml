@@ -36,17 +36,16 @@ Rectangle {
     property int lastTabIndex: 0
     property var lastTabSize: ({})
     property bool isTabSwitching: false
-    property var _precompiledTabs: []
     property int _prewarmIdx: 0
     readonly property var _prewarmOrder: ["search", "system", "apps", "chat", "agents", "focus", "clip"]
     readonly property var activeLoader: tabSlots.itemAt(activeTabIndex)
     readonly property int activeTabIndex: tabIndexFor(IslandState.activeTab)
     readonly property var displayedLoader: tabSlots.itemAt(tabIndexFor(root.displayedTab))
 
-    // Staggered background QML pre-compiler (compiles bytecode only; zero UI instantiation or onCompleted side effects)
+    // Staggered background pre-instantiation: warms all 7 tabs smoothly while closed so first expand has 0ms black wait
     Timer {
         id: prewarmTimer
-        interval: 500
+        interval: 450
         running: true
         repeat: false
         onTriggered: {
@@ -56,17 +55,20 @@ Rectangle {
                 prewarmTimer.restart();
                 return;
             }
-            const tabId = root._prewarmOrder[root._prewarmIdx];
-            const meta = root.tabMeta[root.tabIndexFor(tabId)];
-            if (meta && meta.src) {
-                const comp = Qt.createComponent(Qt.resolvedUrl(meta.src), Component.Asynchronous);
-                const next = root._precompiledTabs.slice();
-                next.push(comp);
-                root._precompiledTabs = next;
+            if (root._prewarmIdx > 0) {
+                const prevLoader = root.loaderForTab(root._prewarmOrder[root._prewarmIdx - 1]);
+                if (prevLoader && prevLoader.active && prevLoader.status === Loader.Loading) {
+                    prewarmTimer.interval = 100;
+                    prewarmTimer.restart();
+                    return;
+                }
             }
+            const tabId = root._prewarmOrder[root._prewarmIdx];
+            const loader = root.loaderForTab(tabId);
+            if (loader && !loader.active) loader.active = true;
             root._prewarmIdx += 1;
             if (root._prewarmIdx < root._prewarmOrder.length) {
-                prewarmTimer.interval = 140;
+                prewarmTimer.interval = 180;
                 prewarmTimer.restart();
             }
         }
@@ -166,30 +168,6 @@ Rectangle {
             expandedEnterAnim.start();
             Qt.callLater(() => { if (root.expanded) root.handleSlotLoaded(root.activeLoader); });
         }
-    }
-
-    // Reclaim idle tab RAM 60s after closing the Island (keeps live agent/streaming chat tabs)
-    Timer {
-        id: idleEvictTimer
-        interval: 60000
-        repeat: false
-        onTriggered: root.evictIdleTabs()
-    }
-
-    function evictIdleTabs() {
-        if (root.expanded) return;
-        let evicted = false;
-        for (let i = 0; i < root.tabMeta.length; i++) {
-            const loader = tabSlots.itemAt(i);
-            if (!loader || !loader.active) continue;
-            const id = root.tabMeta[i].id;
-            if (id === "agents" && MissionControlService.activeSessionCount > 0) continue;
-            if (id === "chat" && ChatService.chatStreaming) continue;
-            root.recordTabSize(id, loader.item);
-            loader.active = false;
-            evicted = true;
-        }
-        if (evicted && typeof gc === "function") gc();
     }
 
     function focusNavHost() {
@@ -641,10 +619,8 @@ Rectangle {
             target: root
             function onExpandedChanged() {
                 if (root.expanded) {
-                    idleEvictTimer.stop();
                     expandedBody.startExpandContent();
                 } else {
-                    idleEvictTimer.restart();
                     revealLeadTimer.stop(); revealSafetyTimer.stop();
                     expandedEnterAnim.stop(); tabSwitchSizingTimer.stop();
                     root.pendingExpandReveal = false;
@@ -685,7 +661,7 @@ Rectangle {
                     width: Math.min(root.maxWidth, (item && item.preferredWidth) ? item.preferredWidth : root.fallbackWidthForTab(slotTab))
                     height: item ? item.preferredHeight : root.fallbackHeightForTab(slotTab)
                     source: modelData.src
-                    asynchronous: true
+                    asynchronous: !(root.expanded && slotTab === IslandState.activeTab)
                     active: false
                     z: isDisplayed ? 2 : 1
                     opacity: isDisplayed ? 1.0 : 0.0

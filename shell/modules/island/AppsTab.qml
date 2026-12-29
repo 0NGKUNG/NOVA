@@ -177,7 +177,7 @@ Item {
     Connections {
         target: TaskMonitor
         function onSampleUpdated() {
-            if (!root.listMoving && root.focusedMetric === "") {
+            if (root.visible && !root.listMoving && root.focusedMetric === "") {
                 root.syncUnifiedModel();
             }
         }
@@ -188,7 +188,7 @@ Item {
         interval: 200
         repeat: false
         onTriggered: {
-            if (root.focusedMetric === "") root.syncUnifiedModel();
+            if (root.visible && root.focusedMetric === "") root.syncUnifiedModel();
         }
     }
 
@@ -218,7 +218,12 @@ Item {
     onGroupAppsOpenChanged: root.syncUnifiedModel()
     onGroupBgOpenChanged: root.syncUnifiedModel()
     onExpandedAppPidsChanged: root.syncUnifiedModel()
-    onWindowTrayEpochChanged: if (!root.paused && !root.listMoving) root.syncUnifiedModel()
+    onWindowTrayEpochChanged: if (root.visible && !root.paused && !root.listMoving) root.syncUnifiedModel()
+    onVisibleChanged: {
+        if (visible && root.focusedMetric === "") {
+            root.syncUnifiedModel();
+        }
+    }
 
     // -------- Model Builder (delegated to pure-JS TaskModelBuilder.js) --------
     function syncUnifiedModel() {
@@ -395,8 +400,10 @@ Item {
         Hyprland.refreshToplevels();
         TaskMonitor.ensureRunning();
         root.applyExternalMonitorCommand();
-        root.syncUnifiedModel();
-        toplevelSyncTimer.restart();
+        if (root.visible) {
+            root.syncUnifiedModel();
+            toplevelSyncTimer.restart();
+        }
     }
 
     Connections {
