@@ -473,9 +473,9 @@ PanelWindow {
                             id: wsCard
                             anchors.fill: parent
                             radius: Theme.radiusXl
-                            color: Theme.alpha(Theme.glassPanel, wsSlot.isEmpty ? 0.42 : 0.72)
+                            color: Theme.glassPanel
 
-                            // Cached live desktop wallpaper (quiet on empty tiles, vibrant on occupied)
+                            // Cached live desktop wallpaper (opaque on every card; dimmed via scrim when empty)
                             Image {
                                 anchors.fill: parent
                                 visible: win.wallpaperUrl.length > 0
@@ -484,12 +484,10 @@ PanelWindow {
                                 asynchronous: true
                                 cache: true
                                 smooth: true
-                                opacity: wsSlot.isEmpty ? 0.24 : 0.92
                                 sourceSize: Qt.size(640, 400)
-                                Behavior on opacity { NumberAnimation { duration: 130 } }
                             }
 
-                            // Clean tonal scrim so occupied thumbnails pop and empty cards rest calmly
+                            // Clean tonal scrim so empty cards look solidly dimmed and occupied cards pop
                             Rectangle {
                                 anchors.fill: parent
                                 color: wsSlot.isDropTarget
@@ -497,8 +495,8 @@ PanelWindow {
                                     : Theme.alpha(
                                         Theme.glassPanel,
                                         wsSlot.isEmpty
-                                            ? ((wsSlot.isActiveWs || wsSlot.isHoveredWs || wsSlot.isSelectedWs) ? 0.28 : 0.42)
-                                            : (wsSlot.isActiveWs ? 0.10 : ((wsSlot.isHoveredWs || wsSlot.isSelectedWs) ? 0.16 : 0.22))
+                                            ? ((wsSlot.isActiveWs || wsSlot.isHoveredWs || wsSlot.isSelectedWs) ? 0.52 : 0.72)
+                                            : (wsSlot.isActiveWs ? 0.08 : ((wsSlot.isHoveredWs || wsSlot.isSelectedWs) ? 0.14 : 0.20))
                                     )
                                 Behavior on color { ColorAnimation { duration: 130 } }
                             }
@@ -557,7 +555,7 @@ PanelWindow {
                                 text: wsSlot.displayKey
                                 color: Theme.alpha(
                                     Theme.textPrimary,
-                                    (wsSlot.isActiveWs || wsSlot.isHoveredWs || wsSlot.isSelectedWs) ? 0.65 : 0.22
+                                    (wsSlot.isActiveWs || wsSlot.isHoveredWs || wsSlot.isSelectedWs) ? 0.78 : 0.36
                                 )
                                 font.family: Theme.fontMono
                                 font.pixelSize: 24
