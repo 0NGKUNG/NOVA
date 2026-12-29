@@ -500,7 +500,7 @@ pub(super) async fn api_nvme_smart() -> Response {
 pub(super) async fn api_night_light_get(State(core): State<AppCore>) -> Response {
     let st = tokio::task::spawn_blocking(move || core.night_light.status())
         .await
-        .unwrap_or_else(|_| nova_platform::wayland::gamma::NightLightStatus {
+        .unwrap_or(nova_platform::wayland::gamma::NightLightStatus {
             enabled: false,
             temperature: nova_platform::wayland::gamma::DEFAULT_TEMP_K,
             supported: false,
@@ -594,12 +594,7 @@ pub(super) async fn api_clipboard_copy_native(
 ) -> Response {
     let res = if let Some(id) = req.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         core.clipboard.copy_item(id)
-    } else if let Some(raw_path) = req
-        .path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    } else if let Some(raw_path) = req.path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let owned_path = raw_path.to_string();
         let cb = core.clipboard.clone();
         match tokio::task::spawn_blocking(move || -> Result<(), String> {

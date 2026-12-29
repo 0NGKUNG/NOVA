@@ -173,7 +173,12 @@ pub fn select_offer_mime(mimes: &[String]) -> Option<String> {
             }
         }
     }
-    for txt in ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING"] {
+    for txt in [
+        "text/plain;charset=utf-8",
+        "text/plain",
+        "UTF8_STRING",
+        "STRING",
+    ] {
         if has(txt) {
             return Some(txt.to_string());
         }
@@ -196,7 +201,12 @@ fn select_image_mime(mimes: &[String]) -> Option<String> {
 }
 
 fn select_text_mime(mimes: &[String]) -> Option<String> {
-    for txt in ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING"] {
+    for txt in [
+        "text/plain;charset=utf-8",
+        "text/plain",
+        "UTF8_STRING",
+        "STRING",
+    ] {
         if mimes.iter().any(|m| m == txt) {
             return Some(txt.to_string());
         }
@@ -354,7 +364,10 @@ impl ClipboardStore {
         let (preview, text, blob_file) = if is_image {
             let fname = format!("{id}.{}", ext_for_mime(norm_mime));
             let _ = write_private_blob(&self.blobs_dir.join(&fname), bytes);
-            let label = format!("Image ({})", norm_mime.trim_start_matches("image/").to_uppercase());
+            let label = format!(
+                "Image ({})",
+                norm_mime.trim_start_matches("image/").to_uppercase()
+            );
             (label, None, Some(fname))
         } else {
             let s = String::from_utf8_lossy(bytes).to_string();
@@ -452,7 +465,7 @@ impl ClipboardStore {
             }
         }
         pinned.extend(unpinned);
-        pinned.truncate(limit.max(1).min(MAX_HISTORY_ITEMS + 100));
+        pinned.truncate(limit.clamp(1, MAX_HISTORY_ITEMS + 100));
         pinned
     }
 
@@ -777,7 +790,10 @@ struct ClipWlState {
     seat: Option<wl_seat::WlSeat>,
     device: Option<zwlr_data_control_device_v1::ZwlrDataControlDeviceV1>,
     pending_offers: HashMap<ObjectId, Vec<String>>,
-    current_offer: Option<(zwlr_data_control_offer_v1::ZwlrDataControlOfferV1, Vec<String>)>,
+    current_offer: Option<(
+        zwlr_data_control_offer_v1::ZwlrDataControlOfferV1,
+        Vec<String>,
+    )>,
     active_sources: HashMap<
         ObjectId,
         (
@@ -966,12 +982,11 @@ impl Dispatch<zwlr_data_control_device_v1::ZwlrDataControlDeviceV1, ()> for Clip
             zwlr_data_control_device_v1::Event::DataOffer { id } => {
                 state.pending_offers.insert(id.id(), Vec::new());
             }
-            zwlr_data_control_device_v1::Event::PrimarySelection { id } => {
-                if let Some(offer) = id {
-                    state.pending_offers.remove(&offer.id());
-                    offer.destroy();
-                }
+            zwlr_data_control_device_v1::Event::PrimarySelection { id: Some(offer) } => {
+                state.pending_offers.remove(&offer.id());
+                offer.destroy();
             }
+            zwlr_data_control_device_v1::Event::PrimarySelection { id: None } => {}
             zwlr_data_control_device_v1::Event::Selection { id } => {
                 if let Some((old, _)) = state.current_offer.take() {
                     old.destroy();
@@ -1157,22 +1172,19 @@ mod tests {
 
     #[test]
     fn mime_selection_skips_self_and_password_hints_and_prioritizes_cleanly() {
-        let self_mimes = vec![
-            "text/plain".to_string(),
-            SELF_MARKER_MIME.to_string(),
-        ];
+        let self_mimes = vec!["text/plain".to_string(), SELF_MARKER_MIME.to_string()];
         assert_eq!(select_offer_mime(&self_mimes), None);
 
-        let secret_mimes = vec![
-            "text/plain".to_string(),
-            PASSWORD_HINT_MIME.to_string(),
-        ];
+        let secret_mimes = vec!["text/plain".to_string(), PASSWORD_HINT_MIME.to_string()];
         assert_eq!(select_offer_mime(&secret_mimes), None);
 
         let img_only = vec!["image/jpeg".to_string(), "image/png".to_string()];
         assert_eq!(select_offer_mime(&img_only).as_deref(), Some("image/png"));
 
-        let text_and_img = vec!["image/png".to_string(), "text/plain;charset=utf-8".to_string()];
+        let text_and_img = vec![
+            "image/png".to_string(),
+            "text/plain;charset=utf-8".to_string(),
+        ];
         assert_eq!(
             select_offer_mime(&text_and_img).as_deref(),
             Some("text/plain;charset=utf-8")
@@ -1272,8 +1284,12 @@ mod tests {
         let items = store.list(10);
         assert_eq!(items.len(), 2);
         assert!(items.iter().all(|i| i.pinned));
-        assert!(items.iter().any(|i| !i.is_image && i.preview == "full saved note"));
-        assert!(items.iter().any(|i| i.is_image && i.thumb_path.starts_with("file://")));
+        assert!(items
+            .iter()
+            .any(|i| !i.is_image && i.preview == "full saved note"));
+        assert!(items
+            .iter()
+            .any(|i| i.is_image && i.thumb_path.starts_with("file://")));
         assert!(root.join("clip-pins.json").is_file());
 
         let _ = fs::remove_dir_all(&root);

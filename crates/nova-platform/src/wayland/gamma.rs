@@ -95,8 +95,8 @@ struct WorkerHandle {
 
 impl WorkerHandle {
     fn poke(&self) {
-        let mut f = self.wake_tx.as_fd();
-        let _ = rustix::io::write(&mut f, &[1u8]);
+        let f = self.wake_tx.as_fd();
+        let _ = rustix::io::write(f, &[1u8]);
     }
 }
 
@@ -247,13 +247,7 @@ impl NightLightController {
         let join = std::thread::Builder::new()
             .name("nova-night-light".to_string())
             .spawn(move || {
-                run_gamma_worker(
-                    target_temp,
-                    cmd_rx,
-                    wake_rx,
-                    init_tx,
-                    shared_out_thread,
-                );
+                run_gamma_worker(target_temp, cmd_rx, wake_rx, init_tx, shared_out_thread);
             })
             .map_err(|e| format!("Failed spawning night light worker: {e}"))?;
 
