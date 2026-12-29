@@ -35,7 +35,9 @@ PanelWindow {
 
     WlrLayershell.namespace: "nova-workspace-overview"
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: win.closing ? WlrKeyboardFocus.None : WlrKeyboardFocus.Exclusive
+    WlrLayershell.keyboardFocus: win._focusStage === "ondemand"
+        ? WlrKeyboardFocus.OnDemand
+        : WlrKeyboardFocus.None
     exclusiveZone: -1
 
     anchors {
@@ -43,6 +45,65 @@ PanelWindow {
         bottom: true
         left: true
         right: true
+    }
+
+    // 2-step Hyprland 0.57 focus release (OnDemand + emptyMask for 35ms -> None) prevents
+    // refocusLastWindow() from focusing a stale window and snapping back to the old workspace.
+    mask: Region {
+        item: win.closing ? emptyMask : rootOverlay
+    }
+
+    Item {
+        id: emptyMask
+        width: 0
+        height: 0
+    }
+
+    property string _focusStage: "ondemand" // "ondemand" | "none"
+
+    HyprlandFocusGrab {
+        id: openFocusGrab
+        windows: [ win ]
+        active: false
+        onCleared: {
+            active = false;
+        }
+    }
+
+    Timer {
+        id: grabActivateTimer
+        interval: 16
+        repeat: false
+        onTriggered: {
+            if (!win.closing) openFocusGrab.active = true;
+        }
+    }
+
+    Timer {
+        id: refocusAfterGrabTimer
+        interval: 32
+        repeat: false
+        onTriggered: {
+            if (!win.closing) keyHost.forceActiveFocus();
+        }
+    }
+
+    Timer {
+        id: releaseFocusTimer
+        interval: 35
+        repeat: false
+        onTriggered: {
+            if (win.closing) win._focusStage = "none";
+        }
+    }
+
+    function pulseFocusForOpen() {
+        if (win.closing) return;
+        releaseFocusTimer.stop();
+        win._focusStage = "ondemand";
+        openFocusGrab.active = false;
+        grabActivateTimer.restart();
+        refocusAfterGrabTimer.restart();
     }
 
     // HiDPI scale-aware logical monitor size so client at/size coordinates fill each card 1:1
@@ -72,9 +133,14 @@ PanelWindow {
     readonly property string wallpaperUrl: HyprlandService.wallpaperPath.length > 0
         ? ("file://" + HyprlandService.wallpaperPath)
         : ""
+    readonly property size wallpaperSourceSize: Qt.size(
+        Math.min(768, Math.max(256, Math.round(win.cardW * win.monScale))),
+        Math.min(480, Math.max(160, Math.round(win.cardH * win.monScale)))
+    )
 
     property bool entered: false
     property bool closing: !IslandState.overviewOpen
+    property int _openedWsId: 0
     property int selectedWsIdx: 0
     property int selectedWinIdx: -1
     property int hoveredWsId: -1
@@ -90,7 +156,9 @@ PanelWindow {
     property real dragY: 0
     property int dropTargetWsId: -1
     property int fileDropTargetWsId: -1
-    property var cardItems: ({})
+    property var _cardRefs: ({})
+    property var _dragCardRects: []
+    property var _iconCache: ({})
 
     readonly property int slotCount: 9
     readonly property int gridCols: 3
@@ -108,13 +176,13 @@ PanelWindow {
     readonly property int panelW: win.cardW * win.gridCols + win.gridGap * (win.gridCols - 1)
     readonly property int panelH: win.chromeH + win.cardH * win.gridRows
 
-    // Freeze wsList on close and keep it independent of activeWsId so
-    // ScreencopyView delegates never recreate during open, switch, or exit wave.
+    // Keep wsList frozen on close and independent of Hyprland.workspaces / activeWsId so
+    // ScreencopyView delegates never recreate during Super+1..9, scroll, or exit wave.
     property var _lastModel: ({ workspaces: [], totalWindows: 0, activeCount: 0 })
     readonly property var _liveModel: win.closing
         ? win._lastModel
         : OverviewLogic.buildFixedWorkspaces(
-            Hyprland.workspaces ? Hyprland.workspaces.values : [],
+            [],
             Hyprland.toplevels ? Hyprland.toplevels.values : [],
             0,
             win.slotCount,
@@ -127,9 +195,33 @@ PanelWindow {
     }
     readonly property var wsList: win._liveModel.workspaces || []
 
+    onActiveWsIdChanged: {
+        if (!win.entered || win.closing) return;
+        if (win._openedWsId <= 0) {
+            win._openedWsId = win.activeWsId;
+            return;
+        }
+        if (win.activeWsId >= 1 && win.activeWsId <= win.slotCount) {
+            win.selectedWsIdx = win.activeWsId - 1;
+            win.selectedWinIdx = -1;
+        }
+        if (win.activeWsId > 0 && win.activeWsId !== win._openedWsId) {
+            win.closeAndDispatch(null);
+        }
+    }
+
     function beginClose() {
         if (win.closing) return;
         win.closing = true;
+        grabActivateTimer.stop();
+        refocusAfterGrabTimer.stop();
+        openFocusGrab.active = false;
+        if (win._focusStage !== "none") {
+            win._focusStage = "ondemand";
+            releaseFocusTimer.restart();
+        } else {
+            releaseFocusTimer.stop();
+        }
         fileDropSwitchTimer.stop();
         win.fileDropTargetWsId = -1;
         if (win.dragging) win.endDrag(false);
@@ -138,9 +230,10 @@ PanelWindow {
     function reopenDuringExit() {
         win.closing = false;
         win.entered = true;
-        Hyprland.refreshWorkspaces();
+        win._openedWsId = win.activeWsId;
         Hyprland.refreshToplevels();
         win.syncInitialSelection();
+        win.pulseFocusForOpen();
         keyHost.forceActiveFocus();
     }
 
@@ -165,29 +258,34 @@ PanelWindow {
     function iconPathForClass(cls) {
         const c = String(cls || "").trim();
         if (!c) return "";
+        if (Object.prototype.hasOwnProperty.call(win._iconCache, c)) {
+            return win._iconCache[c];
+        }
         const entry = DesktopEntries.heuristicLookup(c);
-        if (!entry || !entry.icon) return "";
-        return Quickshell.iconPath(String(entry.icon), true) || "";
+        const resolved = (entry && entry.icon) ? (Quickshell.iconPath(String(entry.icon), true) || "") : "";
+        win._iconCache[c] = resolved;
+        return resolved;
     }
 
     function registerCard(wsId, item) {
-        const next = Object.assign({}, win.cardItems);
-        if (item) next[String(wsId)] = item;
-        else delete next[String(wsId)];
-        win.cardItems = next;
+        const key = String(wsId);
+        if (item) win._cardRefs[key] = item;
+        else delete win._cardRefs[key];
+    }
+
+    function snapshotCardRects() {
+        const rects = [];
+        for (let wsId = 1; wsId <= win.slotCount; wsId++) {
+            const item = win._cardRefs[String(wsId)];
+            if (!item) continue;
+            const pt = item.mapToItem(rootOverlay, 0, 0);
+            rects.push({ wsId: wsId, isNew: false, x: pt.x, y: pt.y, w: item.width, h: item.height });
+        }
+        win._dragCardRects = rects;
     }
 
     function findDropTarget(px, py) {
-        const rects = [];
-        const list = win.wsList;
-        for (let i = 0; i < list.length; i++) {
-            const ws = list[i];
-            const item = win.cardItems[String(ws.id)];
-            if (!item) continue;
-            const pt = item.mapToItem(rootOverlay, 0, 0);
-            rects.push({ wsId: ws.id, isNew: false, x: pt.x, y: pt.y, w: item.width, h: item.height });
-        }
-        const hit = OverviewLogic.hitWorkspaceCard(px, py, rects);
+        const hit = OverviewLogic.hitWorkspaceCard(px, py, win._dragCardRects);
         return hit ? hit.wsId : -1;
     }
 
@@ -203,6 +301,7 @@ PanelWindow {
         win.dragWaylandHandle = null;
         win.dragFromWsId = -1;
         win.dropTargetWsId = -1;
+        win._dragCardRects = [];
         if (commit && addr && toWs > 0 && toWs !== fromWs) {
             HyprlandService.dispatchMoveWindowToWorkspace(addr, toWs, true, true);
             refreshTimer.restart();
@@ -279,7 +378,6 @@ PanelWindow {
         repeat: false
         onTriggered: {
             if (win.closing) return;
-            Hyprland.refreshWorkspaces();
             Hyprland.refreshToplevels();
         }
     }
@@ -297,13 +395,14 @@ PanelWindow {
     }
 
     Component.onCompleted: {
+        win._openedWsId = win.activeWsId;
         win.entered = !win.closing;
         win._lastModel = win._liveModel;
-        Hyprland.refreshWorkspaces();
         Hyprland.refreshToplevels();
         HyprlandService.refreshWallpaper(win.targetMon ? String(win.targetMon.name || "") : "");
         win.syncInitialSelection();
         if (!win.closing) {
+            win.pulseFocusForOpen();
             keyHost.forceActiveFocus();
         }
     }
@@ -354,8 +453,8 @@ PanelWindow {
                     event.accepted = true;
                     return;
                 }
-                const noMods = (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) === 0;
-                if (noMods && event.key >= Qt.Key_1 && event.key <= Qt.Key_9) {
+                const noCtrlAlt = (event.modifiers & (Qt.ControlModifier | Qt.AltModifier)) === 0;
+                if (noCtrlAlt && event.key >= Qt.Key_1 && event.key <= Qt.Key_9) {
                     const targetWs = event.key - Qt.Key_0;
                     win.closeAndDispatch(() => HyprlandService.dispatchWorkspace(targetWs));
                     event.accepted = true;
@@ -369,7 +468,7 @@ PanelWindow {
             id: backdrop
             anchors.fill: parent
             opacity: (win.entered && !win.closing) ? 1.0 : 0.0
-            color: Theme.alpha(Theme.glassPanel, 0.36)
+            color: Theme.alpha(Theme.glassPanel, 0.52)
             Behavior on opacity {
                 NumberAnimation {
                     duration: win.closing ? 200 : 260
@@ -395,29 +494,27 @@ PanelWindow {
             columnSpacing: win.gridGap
 
             Repeater {
-                model: win.wsList
+                model: win.slotCount
 
                 delegate: Item {
                     id: wsSlot
                     required property int index
-                    required property var modelData
-                    readonly property int wsId: wsSlot.modelData.id
-                    readonly property string displayKey: wsSlot.modelData.displayKey
+                    readonly property int wsId: wsSlot.index + 1
+                    readonly property string displayKey: String(wsSlot.wsId)
+                    readonly property var wsData: (win.wsList && wsSlot.index < win.wsList.length) ? win.wsList[wsSlot.index] : null
                     readonly property bool isActiveWs: wsSlot.wsId === win.activeWsId
                     readonly property bool isSelectedWs: win.selectedWsIdx === wsSlot.index
                     readonly property bool isHoveredWs: wsBgMa.containsMouse || win.hoveredWsId === wsSlot.wsId
                     readonly property bool isFileDropTarget: win.fileDropTargetWsId === wsSlot.wsId
                     readonly property bool isDropTarget: (win.dragging && win.dropTargetWsId === wsSlot.wsId && win.dragFromWsId !== wsSlot.wsId) || wsSlot.isFileDropTarget
-                    readonly property var wsWindows: wsSlot.modelData.windows || []
+                    readonly property var wsWindows: (wsSlot.wsData && wsSlot.wsData.windows) ? wsSlot.wsData.windows : []
                     readonly property bool isEmpty: wsSlot.wsWindows.length === 0
                     // Diagonal index: 0 (1), 1 (2,4), 2 (3,5,7), 3 (6,8), 4 (9)
                     readonly property int waveDiag: Math.floor(wsSlot.index / win.gridCols) + (wsSlot.index % win.gridCols)
 
                     width: win.cardW
                     height: win.cardH
-                    scale: (!win.dragging && !win.closing && (wsSlot.isHoveredWs || wsSlot.isDropTarget)) ? 1.018 : 1.0
                     z: (wsSlot.isDropTarget || wsSlot.isHoveredWs) ? 20 : (wsSlot.isActiveWs ? 10 : 1)
-                    Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
 
                     Component.onCompleted: {
                         win.registerCard(wsSlot.wsId, wsSlot);
@@ -474,8 +571,12 @@ PanelWindow {
                             anchors.fill: parent
                             radius: Theme.radiusXl
                             color: Theme.glassPanel
+                            opacity: wsSlot.isEmpty
+                                ? ((wsSlot.isActiveWs || wsSlot.isHoveredWs || wsSlot.isSelectedWs || wsSlot.isDropTarget) ? 0.95 : 0.90)
+                                : 1.0
+                            Behavior on opacity { NumberAnimation { duration: 120 } }
 
-                            // Cached live desktop wallpaper (opaque on every card; dimmed via scrim when empty)
+                            // Single shared wallpaper texture across all 9 cards (dimmed via scrim when empty)
                             Image {
                                 anchors.fill: parent
                                 visible: win.wallpaperUrl.length > 0
@@ -484,10 +585,10 @@ PanelWindow {
                                 asynchronous: true
                                 cache: true
                                 smooth: true
-                                sourceSize: Qt.size(640, 400)
+                                sourceSize: win.wallpaperSourceSize
                             }
 
-                            // Clean tonal scrim so empty cards look solidly dimmed and occupied cards pop
+                            // Clean tonal scrim so empty cards look sleek and dimmed and occupied cards pop
                             Rectangle {
                                 anchors.fill: parent
                                 color: wsSlot.isDropTarget
@@ -495,7 +596,7 @@ PanelWindow {
                                     : Theme.alpha(
                                         Theme.glassPanel,
                                         wsSlot.isEmpty
-                                            ? ((wsSlot.isActiveWs || wsSlot.isHoveredWs || wsSlot.isSelectedWs) ? 0.52 : 0.72)
+                                            ? ((wsSlot.isActiveWs || wsSlot.isHoveredWs || wsSlot.isSelectedWs) ? 0.44 : 0.64)
                                             : (wsSlot.isActiveWs ? 0.08 : ((wsSlot.isHoveredWs || wsSlot.isSelectedWs) ? 0.14 : 0.20))
                                     )
                                 Behavior on color { ColorAnimation { duration: 130 } }
@@ -572,8 +673,6 @@ PanelWindow {
                                 width: dropPillTxt.implicitWidth + 24
                                 radius: Theme.radiusPill
                                 color: Theme.alpha(Theme.glassPanel, 0.88)
-                                border.width: 1
-                                border.color: Theme.accent
 
                                 Text {
                                     id: dropPillTxt
@@ -593,13 +692,16 @@ PanelWindow {
                                 id: stage
                                 anchors.fill: parent
                                 anchors.margins: 7
+                                visible: !wsSlot.isEmpty
                                 z: 5
 
-                                readonly property var laidOut: OverviewLogic.computeMiniLayout(
-                                    wsSlot.wsWindows,
-                                    win.monX, win.monY, win.monW, win.monH,
-                                    stage.width, stage.height, 5
-                                )
+                                readonly property var laidOut: wsSlot.isEmpty
+                                    ? []
+                                    : OverviewLogic.computeMiniLayout(
+                                        wsSlot.wsWindows,
+                                        win.monX, win.monY, win.monW, win.monH,
+                                        stage.width, stage.height, 5
+                                    )
 
                                 Repeater {
                                     model: stage.laidOut
@@ -635,9 +737,7 @@ PanelWindow {
                                         height: winTile.modelData.h
                                         z: (winTile.isSelected || winTile.isHovered) ? 40 : winTile.modelData.zOrder
                                         opacity: winTile.isBeingDragged ? 0.25 : 1.0
-                                        scale: (!win.dragging && !win.closing && winTile.isHovered) ? 1.028 : 1.0
                                         Behavior on opacity { NumberAnimation { duration: 100 } }
-                                        Behavior on scale { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
                                         ClippingRectangle {
                                             anchors.fill: parent
@@ -673,8 +773,8 @@ PanelWindow {
                                                     anchors.horizontalCenter: parent.horizontalCenter
                                                     width: Math.min(28, Math.max(16, Math.round(winTile.height * 0.34)))
                                                     height: width
-                                                    visible: winTile.iconSrc.length > 0
-                                                    source: winTile.iconSrc
+                                                    source: (winTile.showFallback && !scView.hasContent) ? winTile.iconSrc : ""
+                                                    visible: source.length > 0
                                                     smooth: true
                                                 }
 
@@ -700,18 +800,6 @@ PanelWindow {
                                             }
                                         }
 
-                                        // Crisp 1px hairline border separating tiled panes cleanly
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            radius: Theme.radiusMd
-                                            color: "transparent"
-                                            border.width: 1
-                                            border.color: (winTile.isHovered || winTile.isSelected)
-                                                ? Theme.alpha(Theme.textPrimary, 0.45)
-                                                : Theme.alpha(Theme.textPrimary, 0.12)
-                                            Behavior on border.color { ColorAnimation { duration: 90 } }
-                                        }
-
                                         // Click to focus, middle-click to close, drag for live mini ghost move
                                         MouseArea {
                                             id: tileMa
@@ -733,6 +821,12 @@ PanelWindow {
                                                 }
                                             }
 
+                                            onExited: {
+                                                if (!wsBgMa.containsMouse && win.hoveredWsId === wsSlot.wsId) {
+                                                    win.hoveredWsId = -1;
+                                                }
+                                            }
+
                                             onPressed: mouse => {
                                                 if (mouse.button === Qt.MiddleButton) return;
                                                 tileMa.pressX = mouse.x;
@@ -746,6 +840,7 @@ PanelWindow {
                                                 const dy = mouse.y - tileMa.pressY;
                                                 if (!tileMa.didDrag && (dx * dx + dy * dy) > 100) {
                                                     if (!winTile.wData.address) return;
+                                                    win.snapshotCardRects();
                                                     tileMa.didDrag = true;
                                                     win.dragging = true;
                                                     win.dragAddr = winTile.wData.address;
@@ -856,94 +951,81 @@ PanelWindow {
                                 }
                             }
                         }
-
-                        // Crisp outer hairline / active accent ring around card
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: Theme.radiusXl
-                            color: "transparent"
-                            z: 55
-                            border.width: (wsSlot.isActiveWs || wsSlot.isDropTarget) ? 2 : 1
-                            border.color: wsSlot.isDropTarget
-                                ? Theme.accent
-                                : (wsSlot.isActiveWs
-                                    ? Theme.alpha(Theme.accent, 0.85)
-                                    : ((wsSlot.isHoveredWs || wsSlot.isSelectedWs)
-                                        ? Theme.alpha(Theme.textPrimary, 0.32)
-                                        : Theme.alpha(Theme.textPrimary, 0.10)))
-                            Behavior on border.color { ColorAnimation { duration: 120 } }
-                        }
                     }
                 }
             }
         }
 
-        // Miniature live ScreencopyView drag ghost
-        ClippingRectangle {
-            id: dragGhost
+        // Lazy-loaded miniature live ScreencopyView drag ghost (0 overhead unless dragging)
+        Loader {
+            id: dragGhostLoader
             z: 99
-            visible: win.dragging && !win.closing
-            width: 144
-            height: 90
-            radius: Theme.radiusMd
-            color: Theme.alpha(Theme.glassPanel, 0.92)
-            x: Math.max(8, Math.min(rootOverlay.width - width - 8, win.dragX - width * 0.5))
-            y: Math.max(8, Math.min(rootOverlay.height - height - 8, win.dragY - height * 0.5))
+            active: win.dragging && !win.closing
 
-            ScreencopyView {
-                id: ghostSc
-                anchors.fill: parent
-                captureSource: (win.dragging && !win.closing) ? win.dragWaylandHandle : null
-                live: win.dragging && !win.closing
-                paintCursor: false
-                constraintSize: Qt.size(288, 180)
-            }
+            sourceComponent: ClippingRectangle {
+                id: dragGhost
+                width: 144
+                height: 90
+                radius: Theme.radiusMd
+                color: Theme.alpha(Theme.glassPanel, 0.92)
+                x: Math.max(8, Math.min(rootOverlay.width - width - 8, win.dragX - width * 0.5))
+                y: Math.max(8, Math.min(rootOverlay.height - height - 8, win.dragY - height * 0.5))
 
-            IconImage {
-                readonly property string ic: win.iconPathForClass(win.dragAppClass)
-                anchors.centerIn: parent
-                anchors.verticalCenterOffset: -8
-                width: 24
-                height: 24
-                visible: !ghostSc.hasContent && ic.length > 0
-                source: ic
-                smooth: true
-            }
-
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: 22
-                color: Theme.alpha(Theme.glassPanel, 0.88)
-
-                Row {
+                ScreencopyView {
+                    id: ghostSc
                     anchors.fill: parent
-                    anchors.leftMargin: 6
-                    anchors.rightMargin: 6
-                    spacing: 5
+                    captureSource: win.dragWaylandHandle
+                    live: true
+                    paintCursor: false
+                    constraintSize: Qt.size(288, 180)
+                }
 
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: Math.max(20, parent.width - (dragDestLbl.visible ? (dragDestLbl.implicitWidth + 6) : 0))
-                        text: win.dragTitle
-                        color: Theme.textPrimary
-                        font.family: Theme.fontUI
-                        font.pixelSize: 9
-                        font.weight: Font.Medium
-                        elide: Text.ElideRight
-                        maximumLineCount: 1
-                    }
+                IconImage {
+                    readonly property string ic: win.iconPathForClass(win.dragAppClass)
+                    anchors.centerIn: parent
+                    anchors.verticalCenterOffset: -8
+                    width: 24
+                    height: 24
+                    source: !ghostSc.hasContent ? ic : ""
+                    visible: source.length > 0
+                    smooth: true
+                }
 
-                    Text {
-                        id: dragDestLbl
-                        visible: win.dropTargetWsId > 0 && win.dropTargetWsId !== win.dragFromWsId
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "→ " + String(win.dropTargetWsId)
-                        color: Theme.accent
-                        font.family: Theme.fontMono
-                        font.pixelSize: 9
-                        font.weight: Font.Bold
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 22
+                    color: Theme.alpha(Theme.glassPanel, 0.88)
+
+                    Row {
+                        anchors.fill: parent
+                        anchors.leftMargin: 6
+                        anchors.rightMargin: 6
+                        spacing: 5
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.max(20, parent.width - (dragDestLbl.visible ? (dragDestLbl.implicitWidth + 6) : 0))
+                            text: win.dragTitle
+                            color: Theme.textPrimary
+                            font.family: Theme.fontUI
+                            font.pixelSize: 9
+                            font.weight: Font.Medium
+                            elide: Text.ElideRight
+                            maximumLineCount: 1
+                        }
+
+                        Text {
+                            id: dragDestLbl
+                            visible: win.dropTargetWsId > 0 && win.dropTargetWsId !== win.dragFromWsId
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "→ " + String(win.dropTargetWsId)
+                            color: Theme.accent
+                            font.family: Theme.fontMono
+                            font.pixelSize: 9
+                            font.weight: Font.Bold
+                        }
                     }
                 }
             }

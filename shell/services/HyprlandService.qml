@@ -12,6 +12,7 @@ Singleton {
     property string lastActiveWindowAddr: ""
     property int lastActiveWorkspaceId: 0
     property string wallpaperPath: ""
+    property double _lastWallpaperCheckMs: 0
     property string _followUpFocusAddr: ""
     property int _followUpFocusWsId: 0
 
@@ -28,8 +29,13 @@ Singleton {
         }
     }
 
-    function refreshWallpaper(monitorName) {
+    function refreshWallpaper(monitorName, force) {
         if (wallpaperProc.running) return;
+        const now = Date.now();
+        if (!force && root.wallpaperPath.length > 0 && (now - root._lastWallpaperCheckMs) < 30000) {
+            return;
+        }
+        root._lastWallpaperCheckMs = now;
         const mon = String(monitorName || "").replace(/[^A-Za-z0-9._-]/g, "");
         wallpaperProc.command = [
             "sh", "-c",
@@ -98,6 +104,9 @@ Singleton {
     function dispatchWorkspace(wsId) {
         const id = Math.floor(Number(wsId || 0));
         if (!(id > 0)) return;
+        followUpFocusTimer.stop();
+        root._followUpFocusAddr = "";
+        root._followUpFocusWsId = 0;
         if (Hyprland.usingLua) {
             Hyprland.dispatch("hl.dsp.focus({ workspace = " + id + " })");
         } else {
@@ -107,6 +116,9 @@ Singleton {
 
     function dispatchWorkspaceStep(dir) {
         if (dir !== "e-1" && dir !== "e+1") return;
+        followUpFocusTimer.stop();
+        root._followUpFocusAddr = "";
+        root._followUpFocusWsId = 0;
         if (Hyprland.usingLua) {
             Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + dir + "\" })");
         } else {

@@ -10,6 +10,7 @@ Singleton {
     property bool open: false
     property bool settingsOpen: false
     property bool overviewOpen: false
+    property double _lastOverviewToggleMs: 0
     property string settingsPage: "api" // "api" | "voice" | "system" | "agents" | "memory" | "shortcuts" | "diagnostics"
 
     property string settingsSubPage: ""
@@ -41,6 +42,9 @@ Singleton {
     }
 
     function toggleOverview() {
+        const now = Date.now();
+        if (now - root._lastOverviewToggleMs < 220) return;
+        root._lastOverviewToggleMs = now;
         if (root.overviewOpen) root.closeOverview();
         else root.openOverview();
     }
