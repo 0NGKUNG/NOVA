@@ -12,6 +12,8 @@ Flickable {
     clip: true
     boundsBehavior: Flickable.StopAtBounds
 
+    signal navigateRequested(string pageId, string subId)
+
     property var poolKeys: []
     property var providersStatus: ({ configured: ({}), masked: ({}) })
     property var testResults: ({})
@@ -854,6 +856,26 @@ Flickable {
                         }
                     }
                 }
+            }
+        }
+
+        // Related Settings
+        SettingsGroup {
+            title: "Related Settings"
+
+            SettingsNavRow {
+                showDivider: false
+                icon: "󰍬"
+                title: "Voice & Vision"
+                subtitle: "Offline wake word, barge-in RMS, and Computer Use"
+                onClicked: page.navigateRequested("voice", "")
+            }
+
+            SettingsNavRow {
+                icon: "󰚩"
+                title: "Agents & Sessions"
+                subtitle: "Models, effort, accounts, skills, and MCP servers"
+                onClicked: page.navigateRequested("agents", "")
             }
         }
     }

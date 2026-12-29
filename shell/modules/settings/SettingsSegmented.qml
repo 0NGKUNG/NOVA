@@ -30,7 +30,16 @@ Rectangle {
                 readonly property bool isActive: seg.currentValue === String(modelData.id)
                 readonly property bool hasAccent: modelData.accent !== undefined && modelData.accent !== null
 
-                implicitWidth: lbl.implicitWidth + (seg.compact ? 18 : 22)
+                // Lock width at DemiBold so switching active pill never shifts neighboring labels
+                TextMetrics {
+                    id: pillMetrics
+                    font.family: Theme.fontUI
+                    font.pixelSize: seg.compact ? 11 : 12
+                    font.weight: Font.DemiBold
+                    text: String(pill.modelData.label || "")
+                }
+
+                implicitWidth: Math.ceil(pillMetrics.width) + (seg.compact ? 18 : 22)
                 height: seg.implicitHeight - 6
                 radius: 6
                 color: {

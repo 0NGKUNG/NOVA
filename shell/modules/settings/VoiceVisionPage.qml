@@ -12,6 +12,9 @@ Flickable {
     clip: true
     boundsBehavior: Flickable.StopAtBounds
 
+    signal navigateRequested(string pageId, string subId)
+
+    property bool _barReady: false
     property real bargeInRms: 0.048
     property int bargeInFrames: 4
     property real wakeThreshold: 0.40
@@ -123,7 +126,10 @@ Flickable {
         }, err => page.showToast(err || "Toggle failed", true));
     }
 
-    Component.onCompleted: page.refreshAll()
+    Component.onCompleted: {
+        page.refreshAll();
+        Qt.callLater(() => page._barReady = true);
+    }
 
     ColumnLayout {
         id: col
@@ -434,7 +440,10 @@ Flickable {
                             radius: 3
                             width: parent.width * page.cuRatio
                             color: page.cuRatio > 0.3 ? Theme.textPrimary : Theme.peach
-                            Behavior on width { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                            Behavior on width {
+                                enabled: page._barReady
+                                NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
+                            }
                         }
                     }
 
@@ -538,6 +547,26 @@ Flickable {
                         }
                     }
                 }
+            }
+        }
+
+        // Related Settings
+        SettingsGroup {
+            title: "Related Settings"
+
+            SettingsNavRow {
+                showDivider: false
+                icon: "󰕾"
+                title: "Sound"
+                subtitle: "Default speaker, microphone, and echo cancel routing"
+                onClicked: page.navigateRequested("system", "sound")
+            }
+
+            SettingsNavRow {
+                icon: "󰌆"
+                title: "API & Providers"
+                subtitle: "Gemini failover pool and optional chat provider keys"
+                onClicked: page.navigateRequested("api", "")
             }
         }
     }

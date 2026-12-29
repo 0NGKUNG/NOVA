@@ -19,7 +19,22 @@ FloatingWindow {
     visible: true
 
     property string searchQuery: ""
-    property string systemSubTab: "display"
+    property string systemSubTab: ""
+
+    readonly property var systemSubMeta: ({
+        display:   { label: "Display",   subtitle: "Monitors, resolution, refresh rate, scale, brightness, and Night Light" },
+        sound:     { label: "Sound",     subtitle: "Default output & input devices, volume levels, and echo cancel" },
+        network:   { label: "Network",   subtitle: "Wi-Fi networks, saved connections, and Ethernet status" },
+        bluetooth: { label: "Bluetooth", subtitle: "Paired accessories, device battery, and discovery scan" },
+        power:     { label: "Power",     subtitle: "Battery level, Power Saver, 80% charge limit, and idle controls" }
+    })
+
+    readonly property bool inSystemSubPage: IslandState.settingsPage === "system" && win.systemSubTab.length > 0 && !!win.systemSubMeta[win.systemSubTab]
+
+    function navigateTo(pageId, subId) {
+        IslandState.settingsPage = String(pageId || "api");
+        win.systemSubTab = (pageId === "system") ? String(subId || "") : "";
+    }
 
     readonly property var navItems: [
         { id: "api",         group: "NOVA",   icon: "󰌆", label: "API & Providers",   subtitle: "Gemini failover pool and optional chat provider keys", phase: "A" },
@@ -65,7 +80,10 @@ FloatingWindow {
         sequence: "Escape"
         context: Qt.WindowShortcut
         enabled: !searchInput.activeFocus
-        onActivated: win.closeRequested()
+        onActivated: {
+            if (win.inSystemSubPage) win.systemSubTab = "";
+            else win.closeRequested();
+        }
     }
 
     Shortcut {
@@ -142,7 +160,7 @@ FloatingWindow {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: IslandState.settingsPage = navRow.itemData.id
+            onClicked: win.navigateTo(navRow.itemData.id, "")
         }
     }
 
@@ -423,38 +441,61 @@ FloatingWindow {
                             Layout.fillWidth: true
                             spacing: 2
 
-                            Text {
-                                text: win.activeItem.label
-                                color: Theme.textPrimary
-                                font.family: Theme.fontUI
-                                font.pixelSize: 20
-                                font.weight: Font.Bold
+                            // Breadcrumb title row (clickable parent when drilled into a System sub-page)
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                Text {
+                                    text: win.activeItem.label
+                                    color: win.inSystemSubPage
+                                        ? (crumbHover.containsMouse ? Theme.textPrimary : Theme.textSubtle)
+                                        : Theme.textPrimary
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 20
+                                    font.weight: Font.Bold
+
+                                    MouseArea {
+                                        id: crumbHover
+                                        anchors.fill: parent
+                                        enabled: win.inSystemSubPage
+                                        hoverEnabled: win.inSystemSubPage
+                                        cursorShape: win.inSystemSubPage ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                        onClicked: win.systemSubTab = ""
+                                    }
+                                }
+
+                                Text {
+                                    visible: win.inSystemSubPage
+                                    text: "›"
+                                    color: Theme.textFeedMuted
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 18
+                                    font.weight: Font.Normal
+                                }
+
+                                Text {
+                                    visible: win.inSystemSubPage
+                                    text: win.inSystemSubPage ? String(win.systemSubMeta[win.systemSubTab].label || "") : ""
+                                    color: Theme.textPrimary
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 20
+                                    font.weight: Font.Bold
+                                }
+
+                                Item { Layout.fillWidth: true }
                             }
 
                             Text {
                                 Layout.fillWidth: true
-                                text: win.activeItem.subtitle
+                                text: win.inSystemSubPage
+                                    ? String(win.systemSubMeta[win.systemSubTab].subtitle || "")
+                                    : win.activeItem.subtitle
                                 color: Theme.textSubtle
                                 font.family: Theme.fontUI
                                 font.pixelSize: 12
                                 elide: Text.ElideRight
                             }
-                        }
-
-                        // Sticky sub-tab switcher for System & Hardware (keeps page start y identical across all tabs)
-                        SettingsSegmented {
-                            visible: IslandState.settingsPage === "system"
-                            Layout.alignment: Qt.AlignVCenter
-                            compact: true
-                            currentValue: win.systemSubTab
-                            model: [
-                                { id: "display",   label: "Display" },
-                                { id: "sound",     label: "Sound" },
-                                { id: "network",   label: "Network" },
-                                { id: "bluetooth", label: "Bluetooth" },
-                                { id: "power",     label: "Power" }
-                            ]
-                            onSelected: id => win.systemSubTab = id
                         }
 
                         // Subtle borderless hover-only close button
@@ -518,18 +559,24 @@ FloatingWindow {
 
     Component {
         id: apiPageComp
-        ApiProvidersPage {}
+        ApiProvidersPage {
+            onNavigateRequested: (pageId, subId) => win.navigateTo(pageId, subId)
+        }
     }
 
     Component {
         id: voicePageComp
-        VoiceVisionPage {}
+        VoiceVisionPage {
+            onNavigateRequested: (pageId, subId) => win.navigateTo(pageId, subId)
+        }
     }
 
     Component {
         id: systemPageComp
         SystemHardwarePage {
             activeSubTab: win.systemSubTab
+            onSelectSubTab: id => win.systemSubTab = id
+            onNavigateRequested: (pageId, subId) => win.navigateTo(pageId, subId)
         }
     }
 
