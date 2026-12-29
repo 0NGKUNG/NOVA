@@ -36,8 +36,10 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
   - `compositor.rs` — `HyprlandAdapter` supporting both `hyprland.lua` and `hyprland.conf`.
   - `env.rs` — Binary path resolution (`PATH`, `~/.local/bin`).
   - `wayland/{mod,capture,input}.rs` — Socket discovery (`discover_wayland_socket`), pure-Rust screencopy capture, and virtual pointer/keyboard helpers.
-- **`crates/nova-voice/`** — Shared voice & PipeWire I/O primitives:
+- **`crates/nova-voice/`** — Shared voice, DSP, transport & PipeWire I/O primitives:
   - `audio_io.rs` — `detect_audio_tools`, `wpctl` mute helpers, `resolve_live_mic_target` (`nova_voice_clean` > `rnnoise_source`), `resolve_echo_cancel_sink`, `spawn_live_pcm_recorder_with_target`, `spawn_live_pcm_player_with_sink`, WAV duration/MP3 compression/chunking, `write_markdown_note`.
+  - `dsp.rs` — Pure PCM/Goertzel helpers, `BandSmoother`, `SilenceGate` (`SilenceGateAction`), `BargeInDetector` (exact `voice.json` thresholds, zero hidden clamping).
+  - `transport.rs` — `DEFAULT_LIVE_WS_URL`, `LiveFrame`, `WsLiveConnection::connect_with_header_auth` (`x-goog-api-key`), `AudioBridge` (PipeWire + `from_streams` test seam).
   - `modes.rs` — Built-in & custom voice mode presets (`note-record`, `meeting`, `ptt`, `live`, `quiz`, `translate`).
 - **`crates/nova-hook/`** — Standalone fail-open CLI hook relay:
   - `main.rs` — Reuses `nova_core::models` hook structs; enforces 100 ms connect timeout and exits cleanly when daemon is offline.
@@ -48,8 +50,8 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
   - `agy_admin/{mod,customizations,login,ops,plugins_mcp,settings}.rs` — Agent admin, skills, MCP, plugins, OAuth login.
   - `agy_hooks.rs` — Hook installation/sync and backup pruning.
   - `chat/{mod,memory,pool,providers,sse,storage,tools}.rs` — Multi-provider chat streaming, shared cross-mode memory, Gemini key pool + `shared_gemini_http_client()` + `with_gemini_pool_retry()`, `VoiceRuntimeConfig`, chat tool definitions.
-  - `chat/voice/{mod,commands,gemini_audio,live,tests}.rs` — Recording/STT/TTS pipeline, Jarvis command dispatch, Gemini Live WebSocket session loop (silence gate, barge-in pre-roll, reconnect, tool batching).
-  - `chat/voice/live_tools/{mod,apps,computer_use,files,hypr,notch,notch_actions,schema,screen,system,vision_grounder}.rs` — Live tool declarations (`schema.rs` + `LiveToolOutcome::ok/err`), dispatch (`mod.rs`), desktop/app/screen/vision executors (`vision_grounder.rs` uses shared `reqwest::Client` and runtime-safe `run_async`).
+  - `chat/voice/{mod,commands,gemini_audio,live,tests}.rs` — Recording/STT/TTS pipeline, Jarvis command dispatch, Gemini Live WebSocket session loop built on `nova_voice::{dsp, transport}` with `spawn_live_session_with_runtime` and async mock-WS tests (startup flush, barge-in, `GoAway` resumption, clean stop).
+  - `chat/voice/live_tools/{mod,registry,apps,computer_use,files,hypr,notch,notch_actions,schema,screen,system,vision_grounder}.rs` — Unified `VoiceTool` trait + `VoiceToolRegistry` (`registry.rs`, single registration + schema-vs-dispatch parity tests), declarations (`schema.rs` + `LiveToolOutcome::ok/err`), dispatch (`mod.rs`), desktop/app/screen/vision executors (`vision_grounder.rs` uses shared `reqwest::Client` and runtime-safe `run_async`).
   - `server/{mod,agy,calendar,capture,chat,http,knowledge,monitor,sessions,voice,workspace,tests}.rs` — HTTP/WS router, auth middleware, CORS loopback guard, `_shutdown` instant graceful teardown, 30 s TTL cache on `/api/system/capabilities`, compact NDJSON `/api/events` stream.
   - `state/{mod,background,cli_stream,formatting,git_utils,past_sessions,rewind,session_merge,session_ops,transcripts,warm_pool,worktree}.rs` + subdirs `acp_dispatch/`, `dispatch/`, `hook_handler/`.
   - `system_tools/{mod,attachments,clipboard,launch,workspace_exec}.rs` — Linux URL/editor/kitty launchers, attachments, workspace execution.
@@ -67,21 +69,21 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
   - `Icons.qml` — Centralized Nerd Font / icon helpers.
 - **Shared Components (`shell/components/`):**
   - `ActionPillButton.qml`, `BadgePill.qml`, `DrawerShell.qml`, `FilterChip.qml`, `HoverActionIcon.qml`, `HyprlandFocusController.qml`, `IslandComposerFrame.qml`, `IslandSearchField.qml`, `SearchableDrawer.qml`, `StickyScrollController.qml` (registered in `qmldir`).
-- **Services (`shell/services/` — 27 singletons + 2 coordinators):**
-  - Core/daemon: `DaemonClient`, `MissionControlService`, `StateUtils` (`iconPathForClass` cache), `ShellCoordinator`, `IslandIpc`, `IslandState`, `PromptController`, `SettingsDiagService`.
+- **Services (`shell/services/` — 27 singletons + coordinators/IPC helpers):**
+  - Core/daemon: `DaemonClient`, `MissionControlService`, `StateUtils` (`iconPathForClass` cache), `ShellCoordinator`, `IslandIpc` (coordinator + `IpcSnapshotBuilder`, `IpcSystemHandler`, `IpcCalendarHandler`, `IpcMonitorHandler`, `IpcUtilityHandler`), `IslandState`, `PromptController`, `SettingsDiagService`.
   - Desktop/hardware: `HyprlandService`, `DesktopService`, `AudioService`, `NetworkService`, `BluetoothService`, `PowerDisplayService`, `NotifService`, `ClipboardService` (`copyText` + pin/delete queues), `TaskMonitor` (`sysmonProc` backoff + split `procDetailsProc`/`nvmeSmartProc`).
   - Features: `SearchService`, `AgentService`, `AgyAuthUsageService`, `ChatService`, `VoiceService`, `FocusService`, `CalendarService`, `HolidayService`, `CaptureService`, `LyricsService`, `MediaArtService`, `MediaViz`.
 - **UI Modules (`shell/modules/`):**
   - `bar/` — `TopBar`, `Workspaces`, `StatusRight`.
-  - `capture/` — `CaptureOverlayWindow`, `CaptureAnnotateWindow`.
+  - `capture/` — `CaptureOverlayWindow`, `CaptureAnnotateWindow` (+ `AnnotateDraw.js`, `AnnotateStage`, `AnnotateBottomDock`).
   - `overview/` — `WorkspaceOverviewWindow` (borderless 3×3 floating grid).
-  - `settings/` — `NovaSettingsWindow`, `SettingsRegistry.js`, shared controls (`Settings{Button,Group,NavRow,PageShell,Row,ScrollBar,Segmented,Slider,Toggle}`), pages (`AgentsSessionsPage`, `ApiProvidersPage`, `DiagnosticsPage`, `MemoryPrivacyPage`, `ShortcutsPage`, `SystemHardwarePage`, `VoiceVisionPage`), plus `agents/{Account,Extensions,Models,Sessions}SubPage` and `system/{Bluetooth,Display,Network,Power,Sound}SubPage`.
+  - `settings/` — `NovaSettingsWindow` (+ `SettingsSidebar`), `SettingsRegistry.js`, shared controls (`Settings{Button,Group,NavRow,PageShell,Row,ScrollBar,Segmented,Slider,Toggle}`), pages (`AgentsSessionsPage`, `ApiProvidersPage`, `DiagnosticsPage`, `MemoryPrivacyPage`, `ShortcutsPage`, `SystemHardwarePage`, `VoiceVisionPage`), plus `agents/{Account,Extensions,Models,Sessions}SubPage` and `system/{Bluetooth,Display,Network,Power,Sound}SubPage`.
   - `island/` — `NovaIslandWindow`, `NovaIsland`, `LiveVoiceBars`, `MediaPalette`, `NotchBars`, 7 tabs (`SearchTab`, `AgentsTab`, `ChatTab`, `SystemTab`, `AppsTab`, `FocusTab`, `ClipboardTab`), plus domain subdirs:
     - `agents/` (32 files: drawers, cards, diff viewer, `AgentKeyRouter.js`, `AgentMarkdownHtml.js`, `AgentSlashCatalog.js`, `AgentThemeUtils.js`).
     - `chat/` (`ChatComposerDock`, `ChatFeedView`, `ChatHistoryDrawer`, `ChatMessageDelegate`, `ChatStreamingCard`, `ChatTopBar`).
-    - `notch/` (`ApprovalCard`, `CaptureNotchBar`, `CollapsedPillBar`, `ConcaveEar`, `IslandHeaderTabs`, `QuestionCard`, `ToastPill`).
+    - `notch/` (`ApprovalCard`, `CaptureNotchBar`, `CapturePickerBar`, `CapturePreviewCard`, `CollapsedPillBar`, `ConcaveEar`, `IslandHeaderTabs`, `QuestionCard`, `ToastPill`).
     - `system/` (22 files: Bento calendar, quick controls, Wi-Fi/BT/Sound/Display overlays, notifications inbox, media player & synced lyrics).
-    - `tasks/` (10 files: `MonitorFocusView`, `MonitorHistory.js`, `TaskChartUtils.js`, `TaskModelBuilder.js`, process list/rows/inspector/menu, spark strip, system info pane).
+    - `tasks/` (14 files: `MonitorFocusView`, `MonitorHardwareBreakdown`, `MonitorMomentSidebar`, `MonitorHistory.js`, `TaskChartUtils.js`, `TaskModelBuilder.js`, `TaskProcessActions`, `TaskCommandRouter`, process list/rows/inspector/menu, spark strip, system info pane).
 - **Pure-JS Utilities (`shell/utils/`):**
   - `CalendarLogic.js`, `Formatters.js` (single source of truth for CPU/RAM/rate/time/HTML/heatmap helpers), `MathEval.js`, `OverviewLogic.js`, `ThaiHolidays.js`.
 - **Scripts & Assets (`shell/scripts/`, `shell/assets/wakeword/`):**
