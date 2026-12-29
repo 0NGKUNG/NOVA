@@ -8,6 +8,7 @@ import "./services"
 import "./modules/bar"
 import "./modules/island"
 import "./modules/settings"
+import "./modules/capture"
 
 // NOVA Shell Entry Point: Thin bootstrap composing TopBar, IslandHost, and IPC
 ShellRoot {
@@ -51,7 +52,7 @@ ShellRoot {
         }
     }
 
-    readonly property bool islandWanted: Config.enableBuiltinIsland && (!DesktopService.fullscreenActive || IslandState.open)
+    readonly property bool islandWanted: Config.enableBuiltinIsland && (!DesktopService.fullscreenActive || IslandState.open || CaptureService.phase !== "idle")
     property bool islandMounted: true
 
     Component.onCompleted: {
@@ -85,7 +86,7 @@ ShellRoot {
         active: root.islandMounted
 
         NovaIslandWindow {
-            visible: true
+            visible: CaptureService.phase !== "capturing"
             hiddenForFullscreen: !root.islandWanted
             screen: {
                 const fm = Hyprland.focusedMonitor;
@@ -116,5 +117,13 @@ ShellRoot {
         NovaSettingsWindow {
             onCloseRequested: IslandState.closeSettings()
         }
+    }
+
+    // 6. Lazy Full-Screen Capture Selection Overlay (0 MB RAM when idle)
+    LazyLoader {
+        id: captureOverlayLoader
+        active: CaptureService.phase === "picking"
+
+        CaptureOverlayWindow {}
     }
 }

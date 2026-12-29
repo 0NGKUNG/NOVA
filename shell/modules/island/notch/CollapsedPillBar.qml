@@ -21,6 +21,7 @@ Item {
     property bool showingVisualizer: false
     property bool showingLiveVoice: false
     property bool showingRecordingVoice: false
+    property bool showingScreenRecording: false
     property bool showingWorkspace: false
     property bool showingVolume: false
     property bool showingBrightness: false
@@ -39,8 +40,8 @@ Item {
     readonly property int wsCount: wsMorphInner.wsCount
     readonly property real wsMorphImplicitWidth: wsMorphInner.implicitWidth
     readonly property int foldedWidth: Math.round(
-        (bar.showingRecordingVoice
-            ? Math.max(bar.barContentWidth, 136)
+        ((bar.showingRecordingVoice || bar.showingScreenRecording)
+            ? Math.max(bar.barContentWidth, 148)
             : ((bar.showingLiveVoice || bar.showingVisualizer || bar.showingVolume || bar.showingBrightness || bar.showingWorkspace || bar.showingLayout)
                 ? bar.barContentWidth
                 : clockRow.targetContentW))
@@ -469,6 +470,79 @@ Item {
             font.family: Theme.fontUI
             font.pixelSize: Theme.fontSizeBar - 1
             font.weight: Font.Medium
+        }
+    }
+
+    // 1b1s. Folded screen recording pill (pulsing red dot + REC MM:SS + one-click Stop)
+    Item {
+        id: screenRecordingWrap
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.max(bar.barContentWidth, 144)
+        height: bar.foldedHeight
+        visible: bar.showingScreenRecording || opacity > 0.01
+        opacity: bar.showingScreenRecording ? 1.0 : 0.0
+
+        Behavior on opacity {
+            NumberAnimation { duration: 180; easing.type: Easing.InOutSine }
+        }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 4
+            anchors.rightMargin: 2
+            spacing: 7
+
+            Rectangle {
+                width: 7
+                height: 7
+                radius: 3.5
+                color: Theme.red
+                Layout.alignment: Qt.AlignVCenter
+
+                SequentialAnimation on opacity {
+                    running: bar.showingScreenRecording
+                    loops: Animation.Infinite
+                    NumberAnimation { to: 0.30; duration: 600; easing.type: Easing.InOutSine }
+                    NumberAnimation { to: 1.0; duration: 600; easing.type: Easing.InOutSine }
+                }
+            }
+
+            Text {
+                Layout.alignment: Qt.AlignVCenter
+                text: "REC " + CaptureService.recordingElapsedText
+                color: Theme.textPrimary
+                font.family: Theme.fontMono
+                font.pixelSize: Theme.fontSizeBar - 1
+                font.weight: Font.DemiBold
+            }
+
+            Item { Layout.fillWidth: true }
+
+            Rectangle {
+                Layout.alignment: Qt.AlignVCenter
+                width: 18
+                height: 18
+                radius: 9
+                color: stopScrMa.containsMouse ? Theme.islandPillHover : Theme.islandPill
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 6
+                    height: 6
+                    radius: 1.5
+                    color: Theme.textPrimary
+                }
+
+                MouseArea {
+                    id: stopScrMa
+                    anchors.fill: parent
+                    anchors.margins: -3
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: CaptureService.stopRecording()
+                }
+            }
         }
     }
 

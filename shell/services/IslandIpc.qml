@@ -1577,8 +1577,49 @@ QtObject {
         }
 
         function close(): string {
+            if (CaptureService.phase === "picking" || CaptureService.phase === "preview") {
+                CaptureService.cancel();
+            }
             IslandState.close();
             return "closed";
+        }
+
+        function capture(mode: string): string {
+            const m = String(mode || "region").trim().toLowerCase();
+            if (m === "stop" || m === "cancel") {
+                if (CaptureService.phase === "recording") {
+                    CaptureService.stopRecording();
+                    return "stopping";
+                }
+                CaptureService.cancel();
+                return "idle";
+            }
+            if (m === "toggle") {
+                if (CaptureService.phase === "recording") {
+                    CaptureService.stopRecording();
+                    return "stopping";
+                }
+                if (CaptureService.phase === "picking") {
+                    CaptureService.cancel();
+                    return "idle";
+                }
+                CaptureService.openPicker("screenshot", "region");
+                return "picking";
+            }
+            if (m === "record") {
+                if (CaptureService.phase === "recording") {
+                    CaptureService.stopRecording();
+                    return "stopping";
+                }
+                CaptureService.openPicker("record", "region");
+                return "picking:record";
+            }
+            if (m === "window" || m === "screen" || m === "region") {
+                CaptureService.openPicker("screenshot", m);
+                return "picking:" + m;
+            }
+            CaptureService.openPicker("screenshot", "region");
+            return "picking:region";
         }
 
         function openSettings(page: string): string {

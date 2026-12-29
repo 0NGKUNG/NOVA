@@ -93,6 +93,7 @@ Item {
     readonly property int preferredWidth: 920
     readonly property int preferredHeight: {
         const chrome = topBar.height + composerDock.implicitHeight
+            + (pendingAttBar.visible ? pendingAttBar.implicitHeight : 0)
             + (root.anyDrawerOpen ? inlineDrawer.implicitHeight : 0);
         if (root.chatStarted) return root.maxHeight;
         if (!root.hasMessagesOrState) return Math.min(root.maxHeight, chrome);
@@ -605,6 +606,90 @@ Item {
                 maxListHeight: 178
                 items: root.filteredSlashItems
                 selectedIndex: root.slashSelectedIndex
+            }
+        }
+
+        // Pending screenshot / image attachments queued from Capture HUD
+        Item {
+            id: pendingAttBar
+            visible: Array.isArray(ChatService.pendingAttachments) && ChatService.pendingAttachments.length > 0
+            Layout.fillWidth: true
+            implicitHeight: visible ? 38 : 0
+
+            Rectangle {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: 1
+                color: Theme.surfaceDivider
+            }
+
+            Row {
+                anchors.left: parent.left
+                anchors.leftMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 6
+
+                Repeater {
+                    model: ChatService.pendingAttachments
+
+                    delegate: Rectangle {
+                        required property var modelData
+                        height: 26
+                        width: attRow.implicitWidth + 14
+                        radius: Theme.radiusMd
+                        color: Theme.surfaceCard
+
+                        Row {
+                            id: attRow
+                            anchors.centerIn: parent
+                            spacing: 6
+
+                            Rectangle {
+                                width: 18
+                                height: 18
+                                radius: 4
+                                color: Theme.surfaceRecessed
+                                clip: true
+                                anchors.verticalCenter: parent.verticalCenter
+
+                                Image {
+                                    anchors.fill: parent
+                                    source: String(modelData.dataUrl || "")
+                                    fillMode: Image.PreserveAspectCrop
+                                    asynchronous: true
+                                }
+                            }
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: String(modelData.name || "image")
+                                color: Theme.textSecondary
+                                font.family: Theme.fontUI
+                                font.pixelSize: 11
+                                elide: Text.ElideMiddle
+                                maximumLineCount: 1
+                            }
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "×"
+                                color: attCloseMa.containsMouse ? Theme.red : Theme.textMuted
+                                font.family: Theme.fontUI
+                                font.pixelSize: 13
+
+                                MouseArea {
+                                    id: attCloseMa
+                                    anchors.fill: parent
+                                    anchors.margins: -4
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: ChatService.removePendingAttachment(modelData.id)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 

@@ -59,17 +59,24 @@ Singleton {
         },
         {
             title: "Screenshot Area",
-            subtitle: "Save to ~/Pictures/capture & copy image",
+            subtitle: "Pick region, window, or screen inside NOVA notch",
             glyph: "󰹑",
             badge: "CMD",
-            cmd: ["bash", "-c", "dir=\"$HOME/Pictures/capture\"; mkdir -p \"$dir\"; rdir=\"${XDG_RUNTIME_DIR:-/tmp}/nova\"; mkdir -p -m 700 \"$rdir\"; region=$(slurp) || exit 0; f=\"$dir/shot_$(date +%Y%m%d_%H%M%S).png\"; grim -g \"$region\" \"$f\" && { printf '%s' \"$f\" > \"$rdir/last_capture_path\"; wl-copy --type image/png < \"$f\"; }"]
+            cmd: "capture:region"
         },
         {
             title: "Screenshot Full",
-            subtitle: "Capture full screen to clipboard",
+            subtitle: "Capture full screen & copy to clipboard",
             glyph: Icons.display,
             badge: "CMD",
-            cmd: ["bash", "-c", "grim - | wl-copy"]
+            cmd: "capture:screen"
+        },
+        {
+            title: "Screen Record",
+            subtitle: "Record region or screen from NOVA notch",
+            glyph: "󰕧",
+            badge: "CMD",
+            cmd: "capture:record"
         },
         {
             title: "Audio Mixer",
@@ -324,6 +331,11 @@ Singleton {
             if (item.payload) ClipboardService.copyText(String(item.payload));
         } else if (item.kind === "cmd") {
             if (item.payload === "powersaver") PowerDisplayService.togglePowerSaver();
+            else if (typeof item.payload === "string" && item.payload.indexOf("capture:") === 0) {
+                const sub = item.payload.slice(8);
+                if (sub === "record") CaptureService.openPicker("record", "region");
+                else CaptureService.openPicker("screenshot", sub || "region");
+            }
             else if (typeof item.payload === "string" && item.payload.indexOf("settings:") === 0) {
                 IslandState.openSettings(item.payload.slice(9));
             } else Quickshell.execDetached(item.payload);
