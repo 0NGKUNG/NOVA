@@ -9,7 +9,6 @@ Flickable {
 
     property string pageId: ""
     property string pageIcon: "󰒓"
-    property color pageTint: Theme.textSecondary
     property string pageLabel: ""
     property string pageSubtitle: ""
     property string pagePhase: "B"
@@ -67,10 +66,8 @@ Flickable {
 
         SettingsGroup {
             title: "Planned Roadmap"
-            icon: root.pageIcon
-            iconTint: root.pageTint
             badgeText: "Phase " + root.pagePhase
-            badgeColor: root.pageTint
+            badgeColor: Theme.textSecondary
             subtitle: "These controls are scheduled next for this standalone Settings window."
 
             Repeater {

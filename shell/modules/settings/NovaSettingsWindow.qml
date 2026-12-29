@@ -21,13 +21,13 @@ FloatingWindow {
     property string searchQuery: ""
 
     readonly property var navItems: [
-        { id: "api",         group: "NOVA",   icon: "󰌆", tint: Theme.yellow,   label: "API & Providers",   subtitle: "Gemini failover pool and optional chat provider keys", phase: "A" },
-        { id: "voice",       group: "NOVA",   icon: "󰍬", tint: Theme.cyan,     label: "Voice & Vision",    subtitle: "Offline wake word, barge-in tuning, and Computer Use", phase: "A" },
-        { id: "agents",      group: "NOVA",   icon: "󰚩", tint: Theme.mauve,    label: "Agents & Sessions", subtitle: "Models, effort, accounts, skills, and MCP servers",    phase: "C" },
-        { id: "memory",      group: "NOVA",   icon: "󰋚", tint: Theme.teal,     label: "Memory & Privacy",  subtitle: "Shared memory, history cleanup, and audit log",        phase: "C" },
-        { id: "system",      group: "SYSTEM", icon: "󰒓", tint: Theme.lavender, label: "System & Hardware", subtitle: "Monitors, audio routing, network, and power",          phase: "B" },
-        { id: "shortcuts",   group: "SYSTEM", icon: "󰌌", tint: Theme.peach,    label: "Shortcuts",         subtitle: "Searchable Hyprland and NOVA keybinds",                phase: "C" },
-        { id: "diagnostics", group: "SYSTEM", icon: "󰨇", tint: Theme.green,    label: "Diagnostics",       subtitle: "Memory usage, PipeWire xruns, logs, and restarts",     phase: "C" }
+        { id: "api",         group: "NOVA",   icon: "󰌆", label: "API & Providers",   subtitle: "Gemini failover pool and optional chat provider keys", phase: "A" },
+        { id: "voice",       group: "NOVA",   icon: "󰍬", label: "Voice & Vision",    subtitle: "Offline wake word, barge-in tuning, and Computer Use", phase: "A" },
+        { id: "agents",      group: "NOVA",   icon: "󰚩", label: "Agents & Sessions", subtitle: "Models, effort, accounts, skills, and MCP servers",    phase: "C" },
+        { id: "memory",      group: "NOVA",   icon: "󰋚", label: "Memory & Privacy",  subtitle: "Shared memory, history cleanup, and audit log",        phase: "C" },
+        { id: "system",      group: "SYSTEM", icon: "󰒓", label: "System & Hardware", subtitle: "Monitors, audio routing, network, and power",          phase: "B" },
+        { id: "shortcuts",   group: "SYSTEM", icon: "󰌌", label: "Shortcuts",         subtitle: "Searchable Hyprland and NOVA keybinds",                phase: "C" },
+        { id: "diagnostics", group: "SYSTEM", icon: "󰨇", label: "Diagnostics",       subtitle: "Memory usage, PipeWire xruns, logs, and restarts",     phase: "C" }
     ]
 
     function filteredForGroup(grp) {
@@ -75,12 +75,11 @@ FloatingWindow {
 
     component NavRow: Rectangle {
         id: navRow
-        property var itemData: ({ id: "", icon: "", label: "", tint: Theme.textSecondary })
+        property var itemData: ({ id: "", icon: "", label: "" })
         readonly property bool selected: IslandState.settingsPage === itemData.id
-        readonly property color itemTint: itemData.tint || Theme.textSecondary
 
         Layout.fillWidth: true
-        implicitHeight: 38
+        implicitHeight: 36
         radius: 8
         color: navRow.selected
             ? Theme.alpha(Theme.textPrimary, 0.11)
@@ -102,28 +101,17 @@ FloatingWindow {
 
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 11
+            anchors.leftMargin: 13
             anchors.rightMargin: 10
             spacing: 10
 
-            // Sleek tinted icon badge (System-tab palette)
-            Rectangle {
-                width: 24
-                height: 24
-                radius: 7
+            Text {
+                text: navRow.itemData.icon
                 color: navRow.selected
-                    ? Theme.alpha(navRow.itemTint, 0.24)
-                    : Theme.alpha(navRow.itemTint, 0.11)
-
-                Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
-
-                Text {
-                    anchors.centerIn: parent
-                    text: navRow.itemData.icon
-                    color: navRow.selected ? Theme.textPrimary : navRow.itemTint
-                    font.family: Theme.fontIcon
-                    font.pixelSize: 13
-                }
+                    ? Theme.textPrimary
+                    : (navMouse.containsMouse ? Theme.textPrimary : Theme.textSubtext0)
+                font.family: Theme.fontIcon
+                font.pixelSize: 15
             }
 
             Text {
@@ -428,22 +416,7 @@ FloatingWindow {
                         anchors.fill: parent
                         anchors.leftMargin: 32
                         anchors.rightMargin: 24
-                        spacing: 14
-
-                        Rectangle {
-                            width: 36
-                            height: 36
-                            radius: 10
-                            color: Theme.alpha(win.activeItem.tint, 0.15)
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: win.activeItem.icon
-                                color: win.activeItem.tint
-                                font.family: Theme.fontIcon
-                                font.pixelSize: 16
-                            }
-                        }
+                        spacing: 16
 
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -528,7 +501,6 @@ FloatingWindow {
         ComingSoonPage {
             pageId: win.activeItem.id
             pageIcon: win.activeItem.icon
-            pageTint: win.activeItem.tint
             pageLabel: win.activeItem.label
             pageSubtitle: win.activeItem.subtitle
             pagePhase: win.activeItem.phase

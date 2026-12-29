@@ -36,10 +36,10 @@ Flickable {
     }
 
     readonly property var otherProviders: [
-        { id: "openai",     label: "OpenAI",     tag: "OA", tint: Theme.teal },
-        { id: "anthropic",  label: "Anthropic",  tag: "AN", tint: Theme.peach },
-        { id: "groq",       label: "Groq",       tag: "GQ", tint: Theme.yellow },
-        { id: "openrouter", label: "OpenRouter", tag: "OR", tint: Theme.lavender }
+        { id: "openai",     label: "OpenAI" },
+        { id: "anthropic",  label: "Anthropic" },
+        { id: "groq",       label: "Groq" },
+        { id: "openrouter", label: "OpenRouter" }
     ]
 
     Timer {
@@ -172,8 +172,6 @@ Flickable {
         // Section 1: Gemini Failover Pool
         SettingsGroup {
             title: "Gemini API Failover Pool"
-            icon: "󰌆"
-            iconTint: Theme.yellow
             badgeText: page.readyCount + " / " + page.poolKeys.length + " ready"
             badgeColor: page.readyCount > 0 ? Theme.green : Theme.peach
             subtitle: "Tried in priority order across Live Voice, Chat, Memory & Transcribe. Keys hitting 429 quota cool down automatically for 15 min."
@@ -301,21 +299,21 @@ Flickable {
                                     Layout.maximumWidth: 260
                                 }
 
-                                // Tier pill (System-tab pastel tint)
+                                // Tier pill (monochrome borderless)
                                 Rectangle {
                                     readonly property bool isPaid: keyRow.modelData.tier === "paid"
                                     implicitWidth: tierLbl.implicitWidth + 12
                                     implicitHeight: 18
                                     radius: 9
                                     color: isPaid
-                                        ? Theme.alpha(Theme.yellow, 0.15)
-                                        : Theme.alpha(Theme.cyan, 0.14)
+                                        ? Theme.alpha(Theme.textPrimary, 0.15)
+                                        : Theme.alpha(Theme.textPrimary, 0.07)
 
                                     Text {
                                         id: tierLbl
                                         anchors.centerIn: parent
                                         text: parent.isPaid ? "Paid" : "Free"
-                                        color: parent.isPaid ? Theme.yellow : Theme.cyan
+                                        color: parent.isPaid ? Theme.textPrimary : Theme.textSubtext0
                                         font.family: Theme.fontUI
                                         font.pixelSize: 10
                                         font.weight: Font.DemiBold
@@ -565,12 +563,12 @@ Flickable {
                             }
                         }
 
-                        // Segmented Free / Paid tier control (System-tab pastel tint)
+                        // Segmented Free / Paid tier control (monochrome)
                         SettingsSegmented {
                             currentValue: page.newTier
                             model: [
-                                { id: "free", label: "Free", accent: Theme.cyan },
-                                { id: "paid", label: "Paid", accent: Theme.yellow }
+                                { id: "free", label: "Free" },
+                                { id: "paid", label: "Paid" }
                             ]
                             onSelected: id => page.newTier = id
                         }
@@ -657,8 +655,6 @@ Flickable {
         // Section 2: Other Chat Providers
         SettingsGroup {
             title: "Other Chat Providers"
-            icon: "󰒋"
-            iconTint: Theme.teal
             subtitle: "Optional API keys for switching models in the Chat tab. Keys are stored masked and never logged."
 
             Repeater {
@@ -704,24 +700,7 @@ Flickable {
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.leftMargin: 16
                             anchors.rightMargin: 16
-                            spacing: 12
-
-                            // Tinted provider monogram badge
-                            Rectangle {
-                                width: 28
-                                height: 28
-                                radius: 7
-                                color: Theme.alpha(provWrap.modelData.tint, 0.14)
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: provWrap.modelData.tag
-                                    color: provWrap.modelData.tint
-                                    font.family: Theme.fontMono
-                                    font.pixelSize: 10
-                                    font.weight: Font.Bold
-                                }
-                            }
+                            spacing: 16
 
                             ColumnLayout {
                                 Layout.fillWidth: true
