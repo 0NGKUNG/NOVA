@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.14.1` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.14.2` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -194,3 +194,8 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.14.1` (`2026-12-30`
 
 - **Clipboard Child Dispatch (`nova-platform/src/wayland/clipboard.rs`)** — Added `event_created_child!` for `zwlr_data_control_device_v1::EVT_DATA_OFFER_OPCODE`, fixing the `nova-clipboard` worker panic on incoming `data_offer` events.
 - **Gamma SHM FD Rewind (`nova-platform/src/wayland/gamma.rs`)** — Rewound the gamma `memfd` to offset `0` before `zwlr_gamma_control_v1::set_gamma` (fixing Hyprland protocol error 1 `Gamma ramps size mismatch`), added a post-`set_gamma` roundtrip confirmation in init and live updates, and added a unit test verifying fd position `0` and exact `gamma_size * 6` byte length.
+
+## `v0.14.2` — Persist Stay Awake, Night Light & DND (`Dec 30, 2026`)
+
+- **Daemon Toggle Persistence (`nova-daemon/src/state/`, `server/system.rs`)** — Added `SystemTogglePrefs` (`stayAwake`, `nightLightEnabled`, `nightLightTemp`) to `PersistedStore` (`state.json`), persisted changes from `/api/system/inhibit` (`stay_awake` only, never transient `live_voice` holds) and `/api/system/night-light`, and restored both automatically on daemon startup.
+- **Shell Hydration & DND Persistence (`PowerDisplayService.qml`, `NotifService.qml`)** — Hydrated `stayAwakeEnabled` from `GET /api/system/inhibit` with a `_hydratingStayAwake` guard, always persisted Night Light temperature adjustments even when disabled, and persisted DND via atomic `FileView` (`notif-state.json`).
