@@ -1,9 +1,7 @@
 use super::screen::{
     build_grim_geometry, compute_zoom_region, run_grim_jpeg, CaptureRegion, GrimTarget,
 };
-use crate::chat::pool::{
-    gemini_pool_ready_candidates, mark_gemini_key_quota_hit, mark_gemini_key_used,
-};
+use crate::chat::pool::{gemini_pool_ready_candidates, mark_gemini_key_quota_hit};
 use crate::chat::sse::extract_api_error_message;
 use crate::chat::voice::gemini_audio::{
     extract_interaction_output_text, is_gemini_quota_error, GEMINI_API_BASE,
@@ -341,7 +339,8 @@ async fn call_vision_json_async(
                     continue;
                 }
             };
-            mark_gemini_key_used(api_key);
+            let (in_t, cache_t, out_t) = crate::chat::pool::extract_gemini_usage_tokens(&payload);
+            crate::chat::pool::record_gemini_usage(api_key, "vision", model, in_t, cache_t, out_t);
             let out_text = extract_interaction_output_text(&payload);
             let parsed = parse_json_object_tolerant(&out_text)?;
             return Ok((parsed, model.to_string()));

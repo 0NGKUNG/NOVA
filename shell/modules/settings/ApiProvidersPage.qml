@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import Quickshell
 import "../../config"
 import "../../services"
 
@@ -10,6 +11,7 @@ SettingsPageShell {
     signal navigateRequested(string pageId, string subId)
 
     property var poolKeys: []
+    property var poolSummary: ({})
     property var providersStatus: ({ configured: ({}), masked: ({}) })
     property var testResults: ({})
     property bool composerOpen: false
@@ -41,6 +43,7 @@ SettingsPageShell {
     function applyPoolResponse(res) {
         if (!res) return;
         page.poolKeys = page.asList(res.keys);
+        if (res.summary) page.poolSummary = res.summary;
         if (res.providers) page.providersStatus = res.providers;
     }
 
@@ -89,14 +92,14 @@ SettingsPageShell {
                 upd[id] = { testing: false, ok: true, quotaStatus: "ready", text: "✓ Quota OK · " + (res.latencyMs || 0) + " ms" };
             } else {
                 const qs = (res && res.quotaStatus) ? String(res.quotaStatus) : "error";
-                upd[id] = { testing: false, ok: false, quotaStatus: qs, text: "✗ " + ((res && res.error) ? String(res.error).slice(0, 68) : "Failed") };
+                upd[id] = { testing: false, ok: false, quotaStatus: qs, text: "✗ " + ((res && res.error) ? String(res.error) : "Failed") };
             }
             page.testResults = upd;
             page.refreshPool();
         }, err => {
             if (!page) return;
             const upd = Object.assign({}, page.testResults);
-            upd[id] = { testing: false, ok: false, quotaStatus: "error", text: "✗ " + String(err || "Error").slice(0, 68) };
+            upd[id] = { testing: false, ok: false, quotaStatus: "error", text: "✗ " + String(err || "Error") };
             page.testResults = upd;
         });
     }
@@ -128,6 +131,82 @@ SettingsPageShell {
         return "Cooldown " + Math.ceil(s / 60) + "m";
     }
 
+    function fmtTokens(n) {
+        const v = Number(n || 0);
+        if (v < 1000) return String(Math.round(v));
+        if (v < 1000000) return (v / 1000).toFixed(1) + "k";
+        return (v / 1000000).toFixed(2) + "M";
+    }
+
+    function bucketTotalTokens(b) {
+        if (!b) return 0;
+        return Number(b.inputTokens || 0) + Number(b.outputTokens || 0);
+    }
+
+    function fmtCost(usd) {
+        const v = Number(usd || 0);
+        if (v <= 0) return "";
+        return v < 0.005 ? "<$0.01" : ("$" + v.toFixed(2));
+    }
+
+    function fmtAgo(ms) {
+        const t = Number(ms || 0);
+        if (t <= 0) return "";
+        const diffSec = Math.max(0, Math.floor((Date.now() - t) / 1000));
+        if (diffSec < 60) return "just now";
+        if (diffSec < 3600) return Math.floor(diffSec / 60) + "m ago";
+        if (diffSec < 86400) return Math.floor(diffSec / 3600) + "h ago";
+        return Math.floor(diffSec / 86400) + "d ago";
+    }
+
+    function fmtKeyUsageLine(modelData) {
+        const u = modelData && modelData.usage ? modelData.usage : null;
+        if (!u || !u.total || Number(u.total.requests || 0) === 0) {
+            const hits = u && u.month ? Number(u.month.quotaHits || 0) : 0;
+            return hits > 0 ? ("No NOVA usage yet · 429 ×" + hits) : "No NOVA usage yet";
+        }
+        const td = u.today || {};
+        const mo = u.month || {};
+        const parts = [
+            "Today: " + Number(td.requests || 0) + " req · " + page.fmtTokens(page.bucketTotalTokens(td)) + " tok",
+            "Month: " + Number(mo.requests || 0) + " req · " + page.fmtTokens(page.bucketTotalTokens(mo)) + " tok"
+        ];
+        if (modelData.tier === "paid" && Number(mo.estCostUsd || 0) > 0) {
+            parts.push("~" + page.fmtCost(mo.estCostUsd));
+        }
+        if (Number(mo.quotaHits || 0) > 0) {
+            parts.push("429 ×" + Number(mo.quotaHits));
+        }
+        const ago = page.fmtAgo(u.lastUsedMs || modelData.lastUsedMs);
+        if (ago) parts.push(ago);
+        return parts.join(" · ");
+    }
+
+    function fmtPoolSummary() {
+        const s = page.poolSummary || {};
+        const td = s.today || {};
+        const mo = s.month || {};
+        const parts = [
+            "NOVA Tracked",
+            "Today: " + Number(td.requests || 0) + " req (" + page.fmtTokens(page.bucketTotalTokens(td)) + " tok)",
+            "Month: " + Number(mo.requests || 0) + " req (" + page.fmtTokens(page.bucketTotalTokens(mo)) + " tok)"
+        ];
+        if (Number(mo.estCostUsd || 0) > 0) {
+            parts.push("Est. Paid: ~" + page.fmtCost(mo.estCostUsd));
+        }
+        return parts.join(" · ");
+    }
+
+    function isSpendOrQuotaError(msg) {
+        return /spend|billing|cap|quota|429|limit/i.test(String(msg || ""));
+    }
+
+    function openUrl(url) {
+        if (/^https?:\/\//i.test(String(url || ""))) {
+            Quickshell.execDetached(["xdg-open", String(url)]);
+        }
+    }
+
     Component.onCompleted: page.refreshPool()
 
     // Section 1: Gemini Failover Pool
@@ -138,6 +217,12 @@ SettingsPageShell {
             subtitle: "Tried in priority order across Live Voice, Chat, Memory & Transcribe. Keys hitting 429 quota cool down automatically for 15 min."
 
             headerRight: [
+                SettingsButton {
+                    text: "AI Studio ↗"
+                    variant: "ghost"
+                    compact: true
+                    onClicked: page.openUrl("https://aistudio.google.com/spend")
+                },
                 SettingsButton {
                     text: "Test All"
                     variant: "subtle"
@@ -199,9 +284,14 @@ SettingsPageShell {
                     required property int index
                     readonly property var tr: page.testResults[modelData.id] || null
                     readonly property bool cooled: Number(modelData.cooldownRemainingSec || 0) > 0
+                    readonly property string errText: keyRow.tr !== null
+                        ? String(keyRow.tr.text || "")
+                        : (String(keyRow.modelData.lastError || "").length > 0
+                            ? ("✗ " + String(keyRow.modelData.lastError || ""))
+                            : "")
 
                     Layout.fillWidth: true
-                    implicitHeight: 64
+                    implicitHeight: Math.max(66, keyRowLayout.implicitHeight + 24)
                     color: rowHover.hovered ? Theme.alpha(Theme.textPrimary, 0.03) : "transparent"
                     opacity: modelData.enabled ? 1.0 : 0.52
 
@@ -222,6 +312,7 @@ SettingsPageShell {
                     }
 
                     RowLayout {
+                        id: keyRowLayout
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
@@ -332,11 +423,23 @@ SettingsPageShell {
                                 }
 
                                 Text {
-                                    visible: keyRow.tr !== null || String(keyRow.modelData.lastError || "").length > 0
                                     Layout.fillWidth: true
-                                    text: keyRow.tr !== null
-                                        ? keyRow.tr.text
-                                        : ("✗ " + String(keyRow.modelData.lastError || "").slice(0, 80))
+                                    text: page.fmtKeyUsageLine(keyRow.modelData)
+                                    color: Theme.textSubtle
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            ColumnLayout {
+                                visible: keyRow.errText.length > 0
+                                Layout.fillWidth: true
+                                spacing: 3
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: keyRow.errText
                                     color: keyRow.tr !== null
                                         ? ((keyRow.tr && keyRow.tr.ok)
                                             ? Theme.green
@@ -347,10 +450,27 @@ SettingsPageShell {
                                     font.family: Theme.fontMono
                                     font.pixelSize: 11
                                     font.weight: Font.Medium
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 3
                                     elide: Text.ElideRight
                                 }
 
-                                Item { Layout.fillWidth: true }
+                                Text {
+                                    visible: (!keyRow.tr || !keyRow.tr.ok) && page.isSpendOrQuotaError(keyRow.errText)
+                                    text: "Open AI Studio Spend ↗"
+                                    color: spendLinkMouse.containsMouse ? Theme.textPrimary : Theme.textSubtext0
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 11
+                                    font.underline: spendLinkMouse.containsMouse
+
+                                    MouseArea {
+                                        id: spendLinkMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: page.openUrl("https://aistudio.google.com/spend")
+                                    }
+                                }
                             }
                         }
 
@@ -625,6 +745,54 @@ SettingsPageShell {
                                 key: page.newKey.trim()
                             }, "Added Gemini key", true)
                         }
+                    }
+                }
+            }
+
+            // Hairline-separated local usage summary footer
+            Rectangle {
+                visible: page.poolKeys.length > 0
+                Layout.fillWidth: true
+                implicitHeight: 40
+                color: "transparent"
+
+                Rectangle {
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    height: 1
+                    color: Theme.hairline
+                }
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    spacing: 10
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: page.fmtPoolSummary()
+                        color: Theme.textSubtle
+                        font.family: Theme.fontMono
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                    }
+
+                    SettingsButton {
+                        text: "Rate Limits ↗"
+                        variant: "ghost"
+                        compact: true
+                        onClicked: page.openUrl("https://aistudio.google.com/rate-limit")
+                    }
+
+                    SettingsButton {
+                        text: "Reset stats"
+                        variant: "ghost"
+                        compact: true
+                        onClicked: page.mutatePool({ action: "reset_usage" }, "Usage stats reset", false)
                     }
                 }
             }

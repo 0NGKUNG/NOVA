@@ -384,12 +384,20 @@ pub async fn extract_and_merge_session_memory(
             .map_err(|e| format!("Memory extract request failed: {e}"))?;
 
         if resp.status().is_success() {
-            crate::chat::pool::mark_gemini_key_used(api_key);
             eprintln!("[nova-memory] extract tier={tier}");
             let parsed: Value = resp
                 .json()
                 .await
                 .map_err(|e| format!("Invalid memory extract JSON response: {e}"))?;
+            let (in_t, cache_t, out_t) = crate::chat::pool::extract_gemini_usage_tokens(&parsed);
+            crate::chat::pool::record_gemini_usage(
+                api_key,
+                "memory",
+                MEMORY_EXTRACT_MODEL,
+                in_t,
+                cache_t,
+                out_t,
+            );
             payload_opt = Some(parsed);
             break;
         }

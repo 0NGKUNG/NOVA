@@ -2,9 +2,10 @@ use super::http::err_response;
 use crate::chat::{
     add_gemini_pool_key, delete_gemini_pool_key, get_chat_secrets_status,
     get_gemini_pool_status_json, list_local_models, load_chat_threads, load_voice_runtime_config,
-    move_gemini_pool_key, reset_all_gemini_cooldowns, save_chat_threads, save_voice_runtime_config,
-    set_chat_secret, start_chat_turn, stop_chat_run, test_chat_provider, test_gemini_pool_key,
-    update_gemini_pool_key, ChatSendRequest, VoiceRuntimeConfig,
+    move_gemini_pool_key, reset_all_gemini_cooldowns, reset_gemini_usage, save_chat_threads,
+    save_voice_runtime_config, set_chat_secret, start_chat_turn, stop_chat_run,
+    test_chat_provider, test_gemini_pool_key, update_gemini_pool_key, ChatSendRequest,
+    VoiceRuntimeConfig,
 };
 use crate::models::ChatThread;
 use crate::state::AppCore;
@@ -169,6 +170,13 @@ pub(super) async fn api_mutate_gemini_pool(Json(body): Json<Value>) -> impl Into
         "reset_cooldowns" => {
             reset_all_gemini_cooldowns();
             Ok(get_gemini_pool_status_json())
+        }
+        "reset_usage" => {
+            let id = body
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty());
+            Ok(reset_gemini_usage(id))
         }
         "test" => {
             let id = body.get("id").and_then(Value::as_str).unwrap_or("");
