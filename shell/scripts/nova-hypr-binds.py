@@ -226,6 +226,12 @@ def friendly_meta(expr: str, key_label: str, term: str, fm: str) -> tuple[str, s
         return ("NOVA", "Toggle Power Menu", "Lock, sleep, reboot or shutdown")
     if "island close" in low:
         return ("NOVA", "Close NOVA Notch", "Dismiss open island panel")
+    if "island capture screen" in low:
+        return ("NOVA", "Capture Full Screen", "Open NOVA Capture in screen mode")
+    if "island capture record" in low:
+        return ("NOVA", "Screen Record", "Open NOVA Capture in record mode")
+    if "island capture" in low:
+        return ("NOVA", "Capture / Record HUD", "Open NOVA notch capture & record picker")
     if "nova-voice live" in low:
         return ("NOVA", "Live Voice Toggle", "Start or stop Live Voice")
     if "prompt accept" in low:
