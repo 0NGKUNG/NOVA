@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.17.1` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.17.2` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -255,3 +255,9 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.17.1` (`2026-12-30`
 - **Two-Stage Unblur Unlock (`shell/services/LockService.qml`)** — Added `unlocking` transition state (`280 ms` hold) so the wallpaper smoothly unblurs/unzooms and elements fade cleanly into the live desktop before `WlSessionLock.unlock()`.
 - **Visual Polish & Micro-Interactions (`shell/modules/lock/LockScreenSurface.qml`)** — Staggered cubic-bezier entrance (`backdropProg`, `clockProg`, `authProg`, `chromeProg`), reactive blurred ambient halo (accent while typing, green on unlock, red on error), unlocked-glyph pop badge, spring-pop password dot row over hidden `TextInput`, 3-dot wave authenticating spinner, bold `96 px` clock, and hover/press scale physics on media & power buttons.
 - **Tests (`tests/qml/test_lock_service.qml`, `tests/e2e_live.sh`)** — Extended auth state machine tests for `unlocking` transition guard and asserted `unlocking: false` in live E2E.
+
+## `v0.17.2` — Monochrome Frosted Lock Screen & Flicker-Free Password Dots (`Dec 30, 2026`)
+
+- **Pure Monochrome Glass (`shell/modules/lock/LockScreenSurface.qml`)** — Removed the blurred blue `Theme.accent` halo blob, blue badge tint, and blue wave dots; redesigned with pure monochrome frosted obsidian surfaces, inline lock + username header, `104 px` clock, monochrome 3-dot wave spinner, and `300 ms` unblur-into-desktop unlock transition (`LockService.qml`).
+- **Flicker-Free Password Typing (`ListModel`)** — Replaced the rebuilding integer `Repeater` (which recreated all `N` dots on every keystroke) with an incremental `ListModel` + smooth centered `Row` `move` transition so only the newly typed dot animates while existing dots glide smoothly.
+- **Delegate-Lifecycle Test & Visual Inspection (`tests/qml/test_lock_dots.qml`)** — Added headless QML test proving 5 keystrokes create exactly 5 delegates (`0` rebuilds) and 2 backspaces destroy exactly 2; visually inspected rendered idle, typed, and authenticating PNGs before release.
