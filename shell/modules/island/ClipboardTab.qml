@@ -135,7 +135,7 @@ Item {
     }
 
     Component.onCompleted: {
-        syncOnOpen();
+        if (IslandState.open && IslandState.activeTab === "clip") syncOnOpen();
         if (IslandState.clipCommandSerial > 0) root.applyExternalFilter();
     }
 
