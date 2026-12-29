@@ -53,6 +53,7 @@ struct VoiceRuntime {
     recording_writer: Option<std::thread::JoinHandle<()>>,
     player_child: Option<Child>,
     live_handle: Option<LiveSessionHandle>,
+    prev_live_abort: Option<tokio::task::AbortHandle>,
 }
 
 impl Default for VoiceRuntime {
@@ -78,6 +79,7 @@ impl Default for VoiceRuntime {
             recording_writer: None,
             player_child: None,
             live_handle: None,
+            prev_live_abort: None,
         }
     }
 }
@@ -1183,7 +1185,7 @@ pub fn start_live_session(core: &AppCore, req: LiveStartRequest) -> Result<Value
         ));
     }
 
-    {
+    let stale_abort = {
         let mut rt = runtime().lock().unwrap();
         reap_finished_player(&mut rt);
         if rt.recorder_child.is_some() {
@@ -1192,6 +1194,10 @@ pub fn start_live_session(core: &AppCore, req: LiveStartRequest) -> Result<Value
         if rt.live_handle.is_some() {
             return Err("A live session is already running.".to_string());
         }
+        rt.prev_live_abort.take()
+    };
+    if let Some(old_abort) = stale_abort {
+        old_abort.abort();
     }
 
     let _ = require_gemini_api_key()?;
@@ -1210,84 +1216,117 @@ pub fn start_live_session(core: &AppCore, req: LiveStartRequest) -> Result<Value
         req.topic,
         req.target_language_code,
         req.voice,
-        Box::new(move |transcript, note_path, err, post_action| {
-            let transcript_for_mem = transcript.clone();
-            let mic_restore = {
-                let mut rt = runtime().lock().unwrap();
-                rt.live_handle = None;
-                let mic = std::mem::take(&mut rt.mic_auto_unmuted);
-                if let Some(t) = transcript {
-                    rt.last_transcript = Some(t);
-                }
-                if let Some(np) = note_path {
-                    rt.last_note_path = Some(np);
-                }
-                if let Some(e) = err {
-                    rt.last_error = Some(e);
-                }
-                if rt.recorder_child.is_none() && rt.player_child.is_none() {
-                    rt.state = VoiceStateKind::Idle;
-                }
-                mic
-            };
+        Box::new(
+            move |fin_session_id, transcript, note_path, err, post_action| {
+                let transcript_for_mem = transcript.clone();
+                let (is_current, mic_restore) = {
+                    let mut rt = runtime().lock().unwrap();
+                    let is_current = rt
+                        .live_handle
+                        .as_ref()
+                        .is_some_and(|h| h.session_id == fin_session_id);
+                    if is_current {
+                        rt.live_handle = None;
+                        rt.prev_live_abort = None;
+                        let mic = std::mem::take(&mut rt.mic_auto_unmuted);
+                        if let Some(t) = transcript {
+                            rt.last_transcript = Some(t);
+                        }
+                        if let Some(np) = note_path {
+                            rt.last_note_path = Some(np);
+                        }
+                        if let Some(e) = err {
+                            rt.last_error = Some(e);
+                        }
+                        if rt.recorder_child.is_none() && rt.player_child.is_none() {
+                            rt.state = VoiceStateKind::Idle;
+                        }
+                        (true, Some(mic))
+                    } else if rt.live_handle.is_none() && rt.state == VoiceStateKind::Idle {
+                        rt.prev_live_abort = None;
+                        let mic = std::mem::take(&mut rt.mic_auto_unmuted);
+                        if let Some(t) = transcript {
+                            rt.last_transcript = Some(t);
+                        }
+                        if let Some(np) = note_path {
+                            rt.last_note_path = Some(np);
+                        }
+                        if let Some(e) = err {
+                            rt.last_error = Some(e);
+                        }
+                        (false, Some(mic))
+                    } else {
+                        // A newer live session has already taken ownership; never clobber its handle/mic/state.
+                        (false, None)
+                    }
+                };
 
-            if let Some(LivePostAction::StartRecording { title, diarize }) = post_action {
-                // Hand the unmuted mic straight to Recording with zero mute flicker.
-                if let Err(e) = start_recording_inner(
-                    &core_fin,
-                    VoiceRecordStartRequest {
-                        mode_id: Some("ptt".to_string()),
-                        title,
-                        dispatch_command: false,
-                        diarize: Some(diarize),
-                    },
-                    Some(mic_restore),
-                ) {
-                    eprintln!("[nova-live] handoff to recording failed: {e}");
-                    let _ = core_fin.events_tx.send(json!({
-                        "type": "voice_job",
-                        "event": "error",
-                        "error": format!("Could not start recording: {e}"),
-                    }));
-                    restore_mic_if_auto_unmuted(mic_restore);
+                if is_current {
+                    if let Some(LivePostAction::StartRecording { title, diarize }) = post_action {
+                        // Hand the unmuted mic straight to Recording with zero mute flicker.
+                        let mic = mic_restore.unwrap_or(false);
+                        if let Err(e) = start_recording_inner(
+                            &core_fin,
+                            VoiceRecordStartRequest {
+                                mode_id: Some("ptt".to_string()),
+                                title,
+                                dispatch_command: false,
+                                diarize: Some(diarize),
+                            },
+                            Some(mic),
+                        ) {
+                            eprintln!("[nova-live] handoff to recording failed: {e}");
+                            let _ = core_fin.events_tx.send(json!({
+                                "type": "voice_job",
+                                "event": "error",
+                                "error": format!("Could not start recording: {e}"),
+                            }));
+                            restore_mic_if_auto_unmuted(mic);
+                            emit_voice_state(&core_fin);
+                        }
+                    } else {
+                        if let Some(mic) = mic_restore {
+                            restore_mic_if_auto_unmuted(mic);
+                        }
+                        emit_voice_state(&core_fin);
+                    }
+                } else if let Some(mic) = mic_restore {
+                    restore_mic_if_auto_unmuted(mic);
                     emit_voice_state(&core_fin);
                 }
-            } else {
-                restore_mic_if_auto_unmuted(mic_restore);
-                emit_voice_state(&core_fin);
-            }
 
-            // Auto-extract lasting facts + 1-line recap after LiveTalk / Quiz (skip LiveTranslate).
-            if mode_kind_fin != VoiceModeKind::LiveTranslate {
-                if let Some(t) = transcript_for_mem {
-                    if t.trim().chars().count()
-                        >= crate::chat::memory::MIN_TRANSCRIPT_CHARS_FOR_EXTRACT
-                    {
-                        let core_mem = core_fin.clone();
-                        let label_mem = mode_name_fin.clone();
-                        tokio::spawn(async move {
-                            match crate::chat::memory::extract_and_merge_session_memory(
-                                &label_mem, &t,
-                            )
-                            .await
-                            {
-                                Ok(Some(res)) => {
-                                    let _ = core_mem.events_tx.send(json!({
-                                        "type": "memory_updated",
-                                        "addedFacts": res.added_facts,
-                                        "recap": res.recap,
-                                    }));
+                // Auto-extract lasting facts + 1-line recap after LiveTalk / Quiz (skip LiveTranslate).
+                if mode_kind_fin != VoiceModeKind::LiveTranslate {
+                    if let Some(t) = transcript_for_mem {
+                        if t.trim().chars().count()
+                            >= crate::chat::memory::MIN_TRANSCRIPT_CHARS_FOR_EXTRACT
+                        {
+                            let core_mem = core_fin.clone();
+                            let label_mem = mode_name_fin.clone();
+                            tokio::spawn(async move {
+                                match crate::chat::memory::extract_and_merge_session_memory(
+                                    &label_mem, &t,
+                                )
+                                .await
+                                {
+                                    Ok(Some(res)) => {
+                                        let _ = core_mem.events_tx.send(json!({
+                                            "type": "memory_updated",
+                                            "addedFacts": res.added_facts,
+                                            "recap": res.recap,
+                                        }));
+                                    }
+                                    Ok(None) => {}
+                                    Err(e) => {
+                                        eprintln!("[nova-memory] live extract failed: {e}");
+                                    }
                                 }
-                                Ok(None) => {}
-                                Err(e) => {
-                                    eprintln!("[nova-memory] live extract failed: {e}");
-                                }
-                            }
-                        });
+                            });
+                        }
                     }
                 }
-            }
-        }),
+            },
+        ),
     ) {
         Ok(h) => h,
         Err(e) => {
@@ -1380,18 +1419,33 @@ pub async fn toggle_live_session(core: AppCore, req: LiveStartRequest) -> Result
 }
 
 pub fn stop_live_session(core: &AppCore) -> bool {
-    let tx = {
+    let taken = {
         let mut rt = runtime().lock().unwrap();
-        rt.live_handle.take().map(|h| h.tx)
+        rt.live_handle.take()
     };
-    if let Some(sender) = tx {
-        let _ = sender.try_send(LiveControlMsg::Stop);
+    if let Some(handle) = taken {
+        let _ = handle.tx.try_send(LiveControlMsg::Stop);
+        let abort_handle = handle.abort_handle.clone();
+        let stop_sid = handle.session_id.clone();
         {
             let mut rt = runtime().lock().unwrap();
+            rt.prev_live_abort = Some(handle.abort_handle);
             if rt.recorder_child.is_none() && rt.player_child.is_none() {
                 rt.state = VoiceStateKind::Idle;
             }
         }
+        // Force-abort stuck session within 450ms so pw-record/pw-play (kill_on_drop) cannot linger.
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(450)).await;
+            let should_abort = runtime().lock().ok().is_some_and(|rt| {
+                rt.live_handle
+                    .as_ref()
+                    .is_none_or(|h| h.session_id != stop_sid)
+            });
+            if should_abort {
+                abort_handle.abort();
+            }
+        });
         emit_voice_state(core);
         true
     } else {

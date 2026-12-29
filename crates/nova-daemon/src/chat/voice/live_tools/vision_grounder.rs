@@ -12,9 +12,9 @@ use serde_json::{json, Value};
 use std::future::Future;
 use std::time::Duration;
 
-const PRIMARY_VISION_MODEL: &str = "gemini-helium";
-const FALLBACK_VISION_MODEL: &str = "gemini-3.5-flash-lite";
-const VISION_TIMEOUT_SECS: u64 = 12;
+const PRIMARY_VISION_MODEL: &str = "gemini-3.5-flash-lite";
+const FALLBACK_VISION_MODEL: &str = "gemini-helium";
+const VISION_TIMEOUT_SECS: u64 = 7;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroundedTarget {
@@ -263,14 +263,22 @@ async fn call_vision_json_async(
     let models = [PRIMARY_VISION_MODEL, FALLBACK_VISION_MODEL];
 
     let mut last_err = String::from("No vision attempt succeeded.");
-    for model in models {
-        for (tier_label, api_key) in &candidates {
+    for (tier_label, api_key) in &candidates {
+        for model in models {
+            let gen_cfg = if model == "gemini-helium" {
+                json!({
+                    "temperature": 0.0,
+                    "thinking_level": "minimal"
+                })
+            } else {
+                json!({
+                    "temperature": 0.0
+                })
+            };
             let body = json!({
                 "model": model,
                 "store": false,
-                "generation_config": {
-                    "temperature": 0.0
-                },
+                "generation_config": gen_cfg,
                 "input": [
                     { "type": "text", "text": prompt },
                     {
@@ -307,6 +315,10 @@ async fn call_vision_json_async(
                 let msg = extract_api_error_message("Gemini Vision", status, &txt);
                 if status == 429 || is_gemini_quota_error(&msg) {
                     mark_gemini_key_quota_hit(api_key, &msg);
+                    last_err = format!("{model} ({tier_label}): {msg}");
+                    eprintln!("[nova-vision] failed {last_err}");
+                    // Key itself hit quota/cap — skip remaining models on this key immediately.
+                    break;
                 }
                 last_err = format!("{model} ({tier_label}): {msg}");
                 eprintln!("[nova-vision] failed {last_err}");
