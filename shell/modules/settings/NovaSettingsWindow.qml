@@ -22,7 +22,7 @@ FloatingWindow {
     property string searchQuery: ""
     property string activeSubTab: ""
     property bool sidebarCollapsed: false
-    property string appVersion: "NOVA v0.14.0"
+    property string appVersion: "NOVA v0.14.1"
 
     readonly property var activePage: Registry.findPage(IslandState.settingsPage)
     readonly property var currentSubMeta: Registry.findSubPage(IslandState.settingsPage, win.activeSubTab)
