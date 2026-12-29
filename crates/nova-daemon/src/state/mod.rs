@@ -76,6 +76,31 @@ use tokio::sync::{broadcast, oneshot};
 
 pub const CORE_PORT: u16 = 47920;
 
+fn default_night_light_temp() -> u32 {
+    nova_platform::wayland::gamma::DEFAULT_TEMP_K
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemTogglePrefs {
+    #[serde(default)]
+    pub stay_awake: bool,
+    #[serde(default)]
+    pub night_light_enabled: bool,
+    #[serde(default = "default_night_light_temp")]
+    pub night_light_temp: u32,
+}
+
+impl Default for SystemTogglePrefs {
+    fn default() -> Self {
+        Self {
+            stay_awake: false,
+            night_light_enabled: false,
+            night_light_temp: default_night_light_temp(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct PersistedStore {
@@ -85,6 +110,8 @@ struct PersistedStore {
     approval_rules: Vec<ApprovalRule>,
     #[serde(default)]
     chat_metadata: std::collections::BTreeMap<String, ChatHistoryMeta>,
+    #[serde(default)]
+    system_toggles: SystemTogglePrefs,
 }
 
 pub struct InnerState {
@@ -101,6 +128,7 @@ pub struct InnerState {
     pub pending_id_aliases: HashMap<String, String>,
     pub approval_rules: Vec<ApprovalRule>,
     pub chat_metadata: std::collections::BTreeMap<String, ChatHistoryMeta>,
+    pub system_toggles: SystemTogglePrefs,
     pub ipc_token: String,
 }
 
@@ -166,6 +194,7 @@ impl AppCore {
                 pending_id_aliases: HashMap::new(),
                 approval_rules: persisted.approval_rules,
                 chat_metadata: persisted.chat_metadata,
+                system_toggles: persisted.system_toggles,
                 ipc_token,
             })),
             events_tx,
@@ -202,6 +231,7 @@ impl AppCore {
                 pending_id_aliases: HashMap::new(),
                 approval_rules: Vec::new(),
                 chat_metadata: std::collections::BTreeMap::new(),
+                system_toggles: SystemTogglePrefs::default(),
                 ipc_token: token.to_string(),
             })),
             events_tx,
@@ -264,6 +294,7 @@ impl AppCore {
                 settings: guard.settings.clone(),
                 approval_rules: guard.approval_rules.clone(),
                 chat_metadata: guard.chat_metadata.clone(),
+                system_toggles: guard.system_toggles.clone(),
             }
         };
         if let Ok(raw) = serde_json::to_string_pretty(&store) {
@@ -273,6 +304,29 @@ impl AppCore {
                 let _ = fs::rename(&tmp, &dst);
             }
         }
+    }
+
+    pub fn system_toggles(&self) -> SystemTogglePrefs {
+        crate::lock_unpoisoned(&self.inner).system_toggles.clone()
+    }
+
+    pub fn save_stay_awake_pref(&self, enabled: bool) {
+        crate::lock_unpoisoned(&self.inner)
+            .system_toggles
+            .stay_awake = enabled;
+        self.persist();
+    }
+
+    pub fn save_night_light_pref(&self, enabled: bool, temperature: u32) {
+        {
+            let mut g = crate::lock_unpoisoned(&self.inner);
+            g.system_toggles.night_light_enabled = enabled;
+            g.system_toggles.night_light_temp = temperature.clamp(
+                nova_platform::wayland::gamma::MIN_TEMP_K,
+                nova_platform::wayland::gamma::MAX_TEMP_K,
+            );
+        }
+        self.persist();
     }
 
     /// Updates persisted user metadata (custom title / pin state) for a saved or active chat session,
@@ -1365,5 +1419,25 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
             "c:/users/dev/desktop/nova"
         );
         assert_eq!(normalize_workspace_key("   "), "");
+    }
+
+    #[test]
+    fn persisted_store_defaults_and_roundtrips_system_toggles() {
+        use super::{PersistedStore, SystemTogglePrefs};
+        let legacy: PersistedStore = serde_json::from_str("{}").expect("legacy store parses");
+        assert_eq!(legacy.system_toggles, SystemTogglePrefs::default());
+        assert!(!legacy.system_toggles.stay_awake);
+        assert!(!legacy.system_toggles.night_light_enabled);
+        assert_eq!(legacy.system_toggles.night_light_temp, 4000);
+
+        let mut store = legacy;
+        store.system_toggles = SystemTogglePrefs {
+            stay_awake: true,
+            night_light_enabled: true,
+            night_light_temp: 3500,
+        };
+        let raw = serde_json::to_string(&store).expect("serialize store");
+        let parsed: PersistedStore = serde_json::from_str(&raw).expect("roundtrip store");
+        assert_eq!(parsed.system_toggles, store.system_toggles);
     }
 }
