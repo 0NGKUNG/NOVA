@@ -581,7 +581,7 @@ FloatingWindow {
                         }
 
                         Text {
-                            text: "NOVA v0.11.0"
+                            text: "NOVA v0.11.1"
                             color: Theme.textSubtle
                             font.family: Theme.fontUI
                             font.pixelSize: 11
