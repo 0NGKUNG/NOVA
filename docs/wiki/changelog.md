@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.1` (`2026-12-29`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.2` (`2026-12-29`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -112,3 +112,8 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.1` (`2026-12-29`
 - **Borderless 3×3 Overview & Smooth Wave** — Redesigned `WorkspaceOverviewWindow.qml` into a pure borderless 3×3 grid (`1–9`), softened the backdrop dim (`0.52`) to trigger immediately on open/close, matched diagonal wave appear/disappear (`1 → 2,4 → 3,5,7 → 6,8 → 9`), and tuned empty-card opacity (`0.90` rest / `0.95` hover).
 - **Hyprland 0.57 Focus & Snap-Back Fix** — Adopted `OnDemand` + `HyprlandFocusGrab` + 35 ms `emptyMask` 2-step focus release, auto-closed on external workspace switches (`Super + 1–9` / scroll) without snapping back, cancelled stale `followUpFocusTimer` on workspace dispatch, and debounced `Super + Tab` toggles (`220 ms`).
 - **Overview Performance** — Switched to fixed 9-slot `Repeater` (zero card/`ScreencopyView` rebuilds on workspace switch), throttled `refreshWallpaper()` subprocess calls (`30 s`), cached icon lookups and deferred fallback `IconImage` disk decode, shared one wallpaper texture key, snapshotted drag hit-rects once per drag, lazy-loaded `dragGhost`, and skipped empty-workspace layout work.
+
+## `v0.11.2` — Faster Capture Preview & Tag Cleanup (`Dec 29, 2026`)
+
+- **Faster Capture Preview (`5b9d93f`)** — Shortened post-capture notification auto-dismiss from `7 s` to `3.5 s` via a shared `CaptureService.previewDismissMs` property synced with `CaptureNotchBar.qml`'s progress bar.
+- **Release Tag Hygiene (`5b9d93f`)** — Standardized all version tag annotations (`v0.0.0`–`v0.11.2`) to a compact rollback-friendly format with ≤ 60-char subjects and removed legacy non-semver checkpoint tags (`baseline-pre-monorepo`, `monorepo-unified`).
