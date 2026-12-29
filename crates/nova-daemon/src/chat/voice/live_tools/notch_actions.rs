@@ -423,51 +423,9 @@ pub fn build_notch_action_payload(tool_name: &str, args: &Value) -> Result<Value
 }
 
 fn exec_list_shortcuts(query: Option<&str>) -> LiveToolOutcome {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let script_candidates = [
-        format!("{home}/.config/quickshell/nova/scripts/nova-hypr-binds.py"),
-        format!("{home}/Projects/NOVA/shell/scripts/nova-hypr-binds.py"),
-    ];
-    let Some(script) = script_candidates
-        .iter()
-        .find(|p| std::path::Path::new(p).is_file())
-    else {
-        let msg = "nova-hypr-binds.py not found.".to_string();
-        return LiveToolOutcome {
-            response: json!({ "ok": false, "error": msg }),
-            post_action: None,
-            summary: msg,
-            inline_image: None,
-        };
-    };
-    let lua_path = format!("{home}/.config/hypr/hyprland.lua");
-    let conf_path = format!("{home}/.config/hypr/hyprland.conf");
-    let config_path = if std::path::Path::new(&lua_path).is_file() {
-        lua_path
-    } else {
-        conf_path
-    };
-    let out = match std::process::Command::new("python3")
-        .args([script.as_str(), "list", config_path.as_str()])
-        .output()
-    {
-        Ok(o) if o.status.success() => o,
-        Ok(o) => {
-            let stderr = String::from_utf8_lossy(&o.stderr).trim().to_string();
-            let msg = if stderr.is_empty() {
-                "Failed reading Hyprland shortcuts.".to_string()
-            } else {
-                format!("Failed reading shortcuts: {stderr}")
-            };
-            return LiveToolOutcome {
-                response: json!({ "ok": false, "error": msg }),
-                post_action: None,
-                summary: msg,
-                inline_image: None,
-            };
-        }
-        Err(e) => {
-            let msg = format!("Failed running nova-hypr-binds.py: {e}");
+    let config_path = match nova_platform::hypr_binds::resolve_hypr_config_path() {
+        Ok(p) => p,
+        Err(msg) => {
             return LiveToolOutcome {
                 response: json!({ "ok": false, "error": msg }),
                 post_action: None,
@@ -476,18 +434,10 @@ fn exec_list_shortcuts(query: Option<&str>) -> LiveToolOutcome {
             };
         }
     };
-    let binds: Vec<Value> = match serde_json::from_slice(&out.stdout) {
-        Ok(Value::Array(arr)) => arr,
-        _ => {
-            let msg = "Invalid JSON from nova-hypr-binds.py.".to_string();
-            return LiveToolOutcome {
-                response: json!({ "ok": false, "error": msg }),
-                post_action: None,
-                summary: msg,
-                inline_image: None,
-            };
-        }
-    };
+    let binds: Vec<Value> = nova_platform::hypr_binds::list_binds(&config_path)
+        .into_iter()
+        .filter_map(|b| serde_json::to_value(b).ok())
+        .collect();
     let q = query
         .map(str::trim)
         .filter(|s| !s.is_empty())

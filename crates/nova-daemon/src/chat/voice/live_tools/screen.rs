@@ -2,7 +2,6 @@ use super::hypr::{client_matches_app, is_safe_hypr_address, is_safe_monitor_name
 use super::schema::{LiveFunctionCall, LiveToolOutcome, ToolInlineImage};
 use base64::Engine;
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
@@ -383,123 +382,25 @@ pub fn overlay_annotated_jpeg(
     }
     let (w, h) = parse_jpeg_dimensions(jpeg)
         .ok_or_else(|| "Could not parse JPEG dimensions for annotation overlay.".to_string())?;
-    let mut draw_cmds = String::with_capacity(4096);
-
-    if draw_grid {
-        // Subtle 50-unit minor hairlines for fine grounding
-        for step in (50..=950).step_by(100) {
-            let px = ((step as f64 / 1000.0) * w as f64).round() as u32;
-            let py = ((step as f64 / 1000.0) * h as f64).round() as u32;
-            draw_cmds.push_str(&format!(
-                "stroke rgba(137,180,250,0.14) stroke-width 1 line {px},0 {px},{h} line 0,{py} {w},{py} "
-            ));
-        }
-        // Major 100..900 lines (center 500 slightly stronger)
-        for step in (100..=900).step_by(100) {
-            let px = ((step as f64 / 1000.0) * w as f64).round() as u32;
-            let py = ((step as f64 / 1000.0) * h as f64).round() as u32;
-            let color = if step == 500 {
-                "rgba(137,180,250,0.52)"
-            } else {
-                "rgba(137,180,250,0.32)"
-            };
-            draw_cmds.push_str(&format!(
-                "stroke {color} stroke-width 1 line {px},0 {px},{h} line 0,{py} {w},{py} "
-            ));
-        }
-        // Readable edge labels along top & left with dark stroke halo
-        draw_cmds.push_str("font-size 12 font-weight 700 ");
-        for step in (100..=900).step_by(100) {
-            let px = ((step as f64 / 1000.0) * w as f64).round() as i64;
-            let py = ((step as f64 / 1000.0) * h as f64).round() as i64;
-            let lx = (px + 3).min(w as i64 - 28).max(2);
-            let ly = (py - 3).max(14).min(h as i64 - 4);
-            draw_cmds.push_str(&format!(
-                "fill rgba(205,214,244,0.95) stroke rgba(17,17,27,0.90) stroke-width 3 text {lx},14 '{step}' stroke none text {lx},14 '{step}' "
-            ));
-            draw_cmds.push_str(&format!(
-                "fill rgba(205,214,244,0.95) stroke rgba(17,17,27,0.90) stroke-width 3 text 4,{ly} '{step}' stroke none text 4,{ly} '{step}' "
-            ));
-        }
-    }
-
+    let mut overlay_marks = Vec::new();
     if !marks.is_empty() {
         if let Some(reg) = region {
             if reg.width > 0 && reg.height > 0 {
                 let sx = w as f64 / reg.width as f64;
                 let sy = h as f64 / reg.height as f64;
-                draw_cmds.push_str("font-size 11 font-weight 700 ");
                 for m in marks {
-                    let x1 = (((m.x - reg.origin_x) as f64) * sx).round() as i64;
-                    let y1 = (((m.y - reg.origin_y) as f64) * sy).round() as i64;
-                    let x2 = (((m.x + m.w - reg.origin_x) as f64) * sx).round() as i64;
-                    let y2 = (((m.y + m.h - reg.origin_y) as f64) * sy).round() as i64;
-                    let x1c = x1.clamp(0, w as i64 - 1);
-                    let y1c = y1.clamp(0, h as i64 - 1);
-                    let x2c = x2.clamp(x1c + 1, w as i64 - 1);
-                    let y2c = y2.clamp(y1c + 1, h as i64 - 1);
-                    let id_num = m.id;
-                    let id_str = id_num.to_string();
-                    let pill_w = 8 + (id_str.len() as i64) * 7;
-                    let px2 = (x1c + pill_w).min(w as i64 - 1);
-                    let py2 = (y1c + 15).min(h as i64 - 1);
-                    let tx = x1c + 3;
-                    let ty = (y1c + 11).min(h as i64 - 2);
-                    draw_cmds.push_str(&format!(
-                        "fill none stroke rgba(250,179,135,0.85) stroke-width 1.5 rectangle {x1c},{y1c} {x2c},{y2c} \
-                         fill rgba(17,17,27,0.88) stroke rgba(250,179,135,0.95) stroke-width 1 roundrectangle {x1c},{y1c} {px2},{py2} 3,3 \
-                         fill rgba(250,179,135,1.0) stroke none text {tx},{ty} '{id_num}' "
-                    ));
+                    overlay_marks.push(nova_platform::imaging::OverlayMark {
+                        id: m.id,
+                        x1: (((m.x - reg.origin_x) as f64) * sx).round() as i64,
+                        y1: (((m.y - reg.origin_y) as f64) * sy).round() as i64,
+                        x2: (((m.x + m.w - reg.origin_x) as f64) * sx).round() as i64,
+                        y2: (((m.y + m.h - reg.origin_y) as f64) * sy).round() as i64,
+                    });
                 }
             }
         }
     }
-
-    if let Some((nx, ny)) = crosshair_norm {
-        let cnx = nx.clamp(0.0, 1.0);
-        let cny = ny.clamp(0.0, 1.0);
-        let cx = (cnx * (w as f64)).round() as i64;
-        let cy = (cny * (h as f64)).round() as i64;
-        let cx_c = cx.clamp(0, w as i64 - 1);
-        let cy_c = cy.clamp(0, h as i64 - 1);
-        let rx = (cx_c + 10).min(w as i64 - 1);
-        let tx1 = (cx_c - 18).max(0);
-        let tx2 = (cx_c + 18).min(w as i64 - 1);
-        let ty1 = (cy_c - 18).max(0);
-        let ty2 = (cy_c + 18).min(h as i64 - 1);
-        draw_cmds.push_str(&format!(
-            "fill none stroke rgba(255,255,255,0.95) stroke-width 4 circle {cx_c},{cy_c} {rx},{cy_c} \
-             line {tx1},{cy_c} {tx2},{cy_c} line {cx_c},{ty1} {cx_c},{ty2} \
-             stroke rgba(243,139,168,0.98) stroke-width 2 circle {cx_c},{cy_c} {rx},{cy_c} \
-             line {tx1},{cy_c} {tx2},{cy_c} line {cx_c},{ty1} {cx_c},{ty2} "
-        ));
-    }
-
-    let mut child = Command::new("magick")
-        .args(["jpeg:-", "-draw", &draw_cmds, "-quality", "82", "jpeg:-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Failed launching magick for annotation overlay: {e}"))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(jpeg)
-            .map_err(|e| format!("Failed writing JPEG to magick stdin: {e}"))?;
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("Failed waiting for magick: {e}"))?;
-    if !out.status.success() || out.stdout.is_empty() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            "magick failed to render annotation overlay.".to_string()
-        } else {
-            format!("magick annotation overlay failed: {stderr}")
-        });
-    }
-    Ok(out.stdout)
+    nova_platform::imaging::overlay_annotated_jpeg(jpeg, draw_grid, crosshair_norm, &overlay_marks)
 }
 
 #[allow(dead_code)]

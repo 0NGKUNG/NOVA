@@ -259,26 +259,52 @@ fn encode_sqlite_uri_path(path: &Path) -> String {
 }
 
 fn query_zen_places(db_path: &Path, static_sql: &str) -> Result<Vec<Value>, String> {
+    use rusqlite::types::ValueRef;
+    use rusqlite::{Connection, OpenFlags};
+
     let uri = format!("file:{}?immutable=1", encode_sqlite_uri_path(db_path));
-    let out = Command::new("sqlite3")
-        .args(["-readonly", "-json", &uri, static_sql])
-        .output()
-        .map_err(|e| format!("Failed running sqlite3: {e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            "sqlite3 query failed.".to_string()
-        } else {
-            stderr
-        });
+    let conn = Connection::open_with_flags(
+        &uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| format!("Failed opening SQLite DB: {e}"))?;
+
+    let mut stmt = conn
+        .prepare(static_sql)
+        .map_err(|e| format!("Failed preparing SQLite query: {e}"))?;
+    let col_names: Vec<String> = stmt
+        .column_names()
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let mut rows = stmt
+        .query([])
+        .map_err(|e| format!("SQLite query failed: {e}"))?;
+
+    let mut out = Vec::new();
+    while let Some(row) = rows
+        .next()
+        .map_err(|e| format!("Failed reading SQLite row: {e}"))?
+    {
+        let mut obj = serde_json::Map::with_capacity(col_names.len());
+        for (idx, name) in col_names.iter().enumerate() {
+            let val = match row
+                .get_ref(idx)
+                .map_err(|e| format!("Failed reading SQLite column {name}: {e}"))?
+            {
+                ValueRef::Null => Value::Null,
+                ValueRef::Integer(i) => json!(i),
+                ValueRef::Real(f) => json!(f),
+                ValueRef::Text(bytes) => Value::String(String::from_utf8_lossy(bytes).to_string()),
+                ValueRef::Blob(bytes) => json!(bytes),
+            };
+            obj.insert(name.clone(), val);
+        }
+        out.push(Value::Object(obj));
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Ok(Vec::new());
-    }
-    serde_json::from_str::<Vec<Value>>(trimmed)
-        .map_err(|e| format!("Failed parsing sqlite3 JSON output: {e}"))
+    Ok(out)
 }
 
 fn percent_encode_query(s: &str) -> String {
@@ -1162,5 +1188,40 @@ mod tests {
         );
         assert_eq!(normalize_close_tab_indices(Some(4), None), vec![4]);
         assert!(normalize_close_tab_indices(None, None).is_empty());
+    }
+
+    #[test]
+    fn query_zen_places_reads_sqlite_rows_as_json_objects() {
+        let dir = std::env::temp_dir().join(format!("nova-sqlite-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("places.sqlite");
+        {
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE moz_places (id INTEGER PRIMARY KEY, title TEXT, url TEXT, visit_count INTEGER, last_visit_date INTEGER);
+                 INSERT INTO moz_places (id, title, url, visit_count, last_visit_date) VALUES (1, 'Arch Wiki', 'https://wiki.archlinux.org', 5, 100);
+                 CREATE TABLE moz_bookmarks (id INTEGER PRIMARY KEY, fk INTEGER, type INTEGER, title TEXT, lastModified INTEGER);
+                 INSERT INTO moz_bookmarks (id, fk, type, title, lastModified) VALUES (1, 1, 1, 'Linux Docs', 200);",
+            )
+            .unwrap();
+        }
+        let history = query_zen_places(
+            &db,
+            "SELECT title, url, visit_count FROM moz_places WHERE title IS NOT NULL ORDER BY last_visit_date DESC LIMIT 10;",
+        )
+        .unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0]["title"], "Arch Wiki");
+        assert_eq!(history[0]["visit_count"], 5);
+
+        let bookmarks = query_zen_places(
+            &db,
+            "SELECT COALESCE(NULLIF(b.title, ''), p.title, '') AS title, p.url FROM moz_bookmarks b JOIN moz_places p ON b.fk = p.id WHERE b.type = 1;",
+        )
+        .unwrap();
+        assert_eq!(bookmarks.len(), 1);
+        assert_eq!(bookmarks[0]["title"], "Linux Docs");
+        assert_eq!(bookmarks[0]["url"], "https://wiki.archlinux.org");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
