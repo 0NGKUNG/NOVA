@@ -12,7 +12,7 @@ SYSMON_TMP  := $(SHELL_DIR)/scripts/nova-sysmon.new
 QS_LINK    := $(HOME)/.config/quickshell/nova
 BIN_DIR    := $(HOME)/.local/share/nova/bin
 
-.PHONY: all build-sysmon build-daemon check-daemon test-daemon test-sysmon test-js check-binary dev-link install-bins lint smoke
+.PHONY: all build-sysmon build-daemon check-daemon test-daemon test-sysmon test-js check-binary dev-link install-bins impact lint smoke
 
 all: build-sysmon build-daemon
 
@@ -74,9 +74,12 @@ install-bins: build-daemon
 	@cp -f target/release/nova-hook "$(BIN_DIR)/nova-hook.new" && mv -f "$(BIN_DIR)/nova-hook.new" "$(BIN_DIR)/nova-hook"
 	@echo "Installed nova-daemon and nova-hook to $(BIN_DIR)"
 
+impact:
+	@python3 scripts/nova-impact.py $(if $(BASE),--base $(BASE),)
+
 lint:
 	@echo "=== Python syntax ==="
-	@python3 -m py_compile $(SHELL_DIR)/scripts/*.py && rm -rf $(SHELL_DIR)/scripts/__pycache__ && echo "py_compile: OK"
+	@python3 -m py_compile $(SHELL_DIR)/scripts/*.py scripts/nova-impact.py && rm -rf $(SHELL_DIR)/scripts/__pycache__ scripts/__pycache__ && echo "py_compile: OK"
 	@echo "=== Bash syntax ==="
 	@bash -n scripts/nova-voice scripts/nova-voice-demo install.sh packaging/PKGBUILD && echo "bash -n: OK"
 	@echo "=== Backup clutter check ==="
@@ -85,18 +88,21 @@ lint:
 	echo "No .bak* files: OK"
 	@echo "=== Health metrics (strict gates) ==="
 	@hex=$$(grep -rnE --include='*.qml' --include='*.js' '#[0-9a-fA-F]{6,8}' $(SHELL_DIR)/config $(SHELL_DIR)/components $(SHELL_DIR)/utils $(SHELL_DIR)/modules $(SHELL_DIR)/services $(SHELL_DIR)/shell.qml 2>/dev/null | grep -v '^$(SHELL_DIR)/config/Theme.qml:' | wc -l); \
-	home=$$(grep -rnE --include='*.qml' --include='*.js' --include='*.py' --include='*.sh' --include='*.c' --include='*.h' '/home/[a-zA-Z0-9._-]+' $(SHELL_DIR)/config $(SHELL_DIR)/components $(SHELL_DIR)/utils $(SHELL_DIR)/modules $(SHELL_DIR)/services $(SHELL_DIR)/scripts $(SHELL_DIR)/shell.qml $(SYSMON_DIR) 2>/dev/null | wc -l); \
+	home=$$(grep -rnE --include='*.qml' --include='*.js' --include='*.py' --include='*.sh' --include='*.c' --include='*.h' '/home/[a-zA-Z0-9._-]+' $(SHELL_DIR)/config $(SHELL_DIR)/components $(SHELL_DIR)/utils $(SHELL_DIR)/modules $(SHELL_DIR)/services $(SHELL_DIR)/scripts $(SHELL_DIR)/shell.qml $(SYSMON_DIR) scripts/nova-impact.py 2>/dev/null | wc -l); \
 	modproc=$$(grep -rnE --include='*.qml' '\bProcess\s*\{' $(SHELL_DIR)/modules $(SHELL_DIR)/components 2>/dev/null | wc -l); \
 	newfn=$$(grep -rnE --include='*.qml' --include='*.js' '\bnew Function\b' $(SHELL_DIR)/config $(SHELL_DIR)/components $(SHELL_DIR)/utils $(SHELL_DIR)/modules $(SHELL_DIR)/services $(SHELL_DIR)/shell.qml 2>/dev/null | wc -l); \
+	borders=$$(grep -rnE --include='*.qml' 'border\.width\s*:' $(SHELL_DIR) 2>/dev/null | grep -vE 'border\.width\s*:\s*0(\s|$$)' | grep -vE '(CaptureOverlayWindow\.qml|CaptureAnnotateWindow\.qml|CalendarSpecialEditor\.qml):.*border\.width\s*:\s*[0-9]+(\s|$$)' | wc -l); \
 	echo "  hardcoded hex outside Theme.qml : $$hex"; \
 	echo "  hardcoded /home/<user> paths    : $$home"; \
 	echo "  Process {} inside modules/      : $$modproc"; \
 	echo "  new Function calls              : $$newfn"; \
+	echo "  disallowed border.width         : $$borders"; \
 	fail=0; \
 	if [ "$$hex" -ne 0 ]; then echo "ERROR: hardcoded hex outside Theme.qml must be 0"; fail=1; fi; \
 	if [ "$$home" -ne 0 ]; then echo "ERROR: hardcoded /home/<user> paths must be 0"; fail=1; fi; \
 	if [ "$$modproc" -ne 0 ]; then echo "ERROR: Process {} inside modules/ must be 0"; fail=1; fi; \
 	if [ "$$newfn" -ne 0 ]; then echo "ERROR: new Function calls must be 0"; fail=1; fi; \
+	if [ "$$borders" -ne 0 ]; then echo "ERROR: disallowed or fractional border.width must be 0"; grep -rnE --include='*.qml' 'border\.width\s*:' $(SHELL_DIR) 2>/dev/null | grep -vE 'border\.width\s*:\s*0(\s|$$)' | grep -vE '(CaptureOverlayWindow\.qml|CaptureAnnotateWindow\.qml|CalendarSpecialEditor\.qml):.*border\.width\s*:\s*[0-9]+(\s|$$)'; fail=1; fi; \
 	exit $$fail
 
 smoke: $(SYSMON_BIN)

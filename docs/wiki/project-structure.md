@@ -1,0 +1,167 @@
+# NOVA Project Structure & Dependency Map
+
+Authoritative map of every module, cross-boundary contract, and runtime config link in NOVA. Consult this page **before editing**, run `python3 scripts/nova-impact.py --files <paths>` to check reverse dependents, and run `make impact` before committing.
+
+## High-Level Architecture & Dataflow
+
+```text
++-----------------------+      +-----------------------+      +---------------------------+
+|   Quickshell UI       |      |  QML Services         |      |  nova-daemon (Rust/Axum)  |
+|   shell/modules/*     | ---> |  shell/services/*     | <--> |  127.0.0.1:47920          |
+|   (borderless QML)    |      |  (27 singletons)      | HTTP |  /api/* + /api/events     |
++-----------------------+      +-----------------------+ /WS  +-------------+-------------+
+          |                               |                                 |
+          v                               v                                 +--> nova-core (models, XDG, risk, wiki, monitor)
+  shell/components/*              stdio NDJSON / CLI                        +--> nova-platform (capabilities, compositor, Wayland)
+  shell/config/*                  (nova-sysmon, hyprctl,                    +--> nova-voice (audio_io, modes)
+  shell/utils/*.js                 pipewire, wakeword)                      +--> External APIs (Gemini Live / Chat / Vision)
+
+Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-daemon)
+```
+
+---
+
+## Complete Module Inventory
+
+### Rust Workspace (`Cargo.toml`)
+
+- **`crates/nova-core/`** — Shared domain library (used by `nova-daemon` and `nova-hook`):
+  - `fs_utils.rs` — XDG paths, POSIX-atomic writes, `0600` secret file writes, legacy migration.
+  - `knowledge.rs` — In-memory 60 s cached loader/search for `docs/wiki/*.md` (falls back to `/usr/share/nova`).
+  - `monitor_store.rs` — Tiered `3m / 15m / 1h / 24h` telemetry ring buffers persisted to `monitor_history.json`.
+  - `risk.rs` — Command/edit risk analyzer and unified diff preview generator.
+  - `models/{mod,agents,chat,hook,session,settings}.rs` — Shared serde models (incl. `NormalizedHookEnvelope`, `HookRelayResponse`, `ProcessAncestor` shared with `nova-hook`).
+- **`crates/nova-platform/`** — Host & Wayland abstraction:
+  - `capabilities.rs` — `HostCapabilities` probe (backlight, charge limit, internal monitor, `hyprConfigMode`, recorder, VA-API).
+  - `compositor.rs` — `HyprlandAdapter` supporting both `hyprland.lua` and `hyprland.conf`.
+  - `env.rs` — Binary path resolution (`PATH`, `~/.local/bin`).
+  - `wayland/{mod,capture,input}.rs` — Socket discovery (`discover_wayland_socket`), pure-Rust screencopy capture, and virtual pointer/keyboard helpers.
+- **`crates/nova-voice/`** — Shared voice & PipeWire I/O primitives:
+  - `audio_io.rs` — `detect_audio_tools`, `wpctl` mute helpers, `resolve_live_mic_target` (`nova_voice_clean` > `rnnoise_source`), `resolve_echo_cancel_sink`, `spawn_live_pcm_recorder_with_target`, `spawn_live_pcm_player_with_sink`, WAV duration/MP3 compression/chunking, `write_markdown_note`.
+  - `modes.rs` — Built-in & custom voice mode presets (`note-record`, `meeting`, `ptt`, `live`, `quiz`, `translate`).
+- **`crates/nova-hook/`** — Standalone fail-open CLI hook relay:
+  - `main.rs` — Reuses `nova_core::models` hook structs; enforces 100 ms connect timeout and exits cleanly when daemon is offline.
+- **`crates/nova-daemon/`** — Headless Tokio + Axum backend (`127.0.0.1:47920`):
+  - `lib.rs` — Runtime entry, `lock_unpoisoned<T>(&Mutex<T>)`, graceful shutdown hook invoking `chat::voice::shutdown_cleanup`.
+  - `bin/nova_daemon.rs` — Binary entrypoint.
+  - `agents.rs`, `agents/{acp/{mod,parser},agy/{mod,auth,models},profiles}.rs` — Coding agent adapters (ACP + `agy` CLI).
+  - `agy_admin/{mod,customizations,login,ops,plugins_mcp,settings}.rs` — Agent admin, skills, MCP, plugins, OAuth login.
+  - `agy_hooks.rs` — Hook installation/sync and backup pruning.
+  - `chat/{mod,memory,pool,providers,sse,storage,tools}.rs` — Multi-provider chat streaming, shared cross-mode memory, Gemini key pool + `shared_gemini_http_client()` + `with_gemini_pool_retry()`, `VoiceRuntimeConfig`, chat tool definitions.
+  - `chat/voice/{mod,commands,gemini_audio,live,tests}.rs` — Recording/STT/TTS pipeline, Jarvis command dispatch, Gemini Live WebSocket session loop (silence gate, barge-in pre-roll, reconnect, tool batching).
+  - `chat/voice/live_tools/{mod,apps,computer_use,files,hypr,notch,notch_actions,schema,screen,system,vision_grounder}.rs` — Live tool declarations (`schema.rs` + `LiveToolOutcome::ok/err`), dispatch (`mod.rs`), desktop/app/screen/vision executors (`vision_grounder.rs` uses shared `reqwest::Client` and runtime-safe `run_async`).
+  - `server/{mod,agy,calendar,capture,chat,http,knowledge,monitor,sessions,voice,workspace,tests}.rs` — HTTP/WS router, auth middleware, CORS loopback guard, `_shutdown` instant graceful teardown, 30 s TTL cache on `/api/system/capabilities`, compact NDJSON `/api/events` stream.
+  - `state/{mod,background,cli_stream,formatting,git_utils,past_sessions,rewind,session_merge,session_ops,transcripts,warm_pool,worktree}.rs` + subdirs `acp_dispatch/`, `dispatch/`, `hook_handler/`.
+  - `system_tools/{mod,attachments,clipboard,launch,workspace_exec}.rs` — Linux URL/editor/kitty launchers, attachments, workspace execution.
+
+### Native C Telemetry (`native/nova-sysmon/`)
+
+- `sysmon.h`, `main.c`, `buf.c`, `sys.c`, `proc.c` — Hardened (`PIE`, Full `RELRO`, `BIND_NOW`, `NX`, stack protector, `_FORTIFY_SOURCE=3`) NDJSON helper compiled to `shell/scripts/nova-sysmon`.
+
+### Quickshell UI (`shell/`)
+
+- **Entry & Config (`shell/`, `shell/config/`):**
+  - `shell.qml` — Root bootstrap, single-instance guard, `LazyLoader` hosts (`NovaIslandWindow`, `NovaSettingsWindow`, `CaptureOverlayWindow`, `CaptureAnnotateWindow`, `WorkspaceOverviewWindow`).
+  - `Config.qml` + `ConfigLoader.js` — Portable hardware/theme overrides loaded from `~/.config/nova/shell.json` (sample: `shell.example.json`).
+  - `Theme.qml` — **Only** file allowed to contain `#hex` colors; defines Catppuccin Mocha palette, tonal glass layers, spacing, and typography.
+  - `Icons.qml` — Centralized Nerd Font / icon helpers.
+- **Shared Components (`shell/components/`):**
+  - `ActionPillButton.qml`, `BadgePill.qml`, `DrawerShell.qml`, `FilterChip.qml`, `HoverActionIcon.qml`, `HyprlandFocusController.qml`, `IslandComposerFrame.qml`, `IslandSearchField.qml`, `SearchableDrawer.qml`, `StickyScrollController.qml` (registered in `qmldir`).
+- **Services (`shell/services/` — 27 singletons + 2 coordinators):**
+  - Core/daemon: `DaemonClient`, `MissionControlService`, `StateUtils` (`iconPathForClass` cache), `ShellCoordinator`, `IslandIpc`, `IslandState`, `PromptController`, `SettingsDiagService`.
+  - Desktop/hardware: `HyprlandService`, `DesktopService`, `AudioService`, `NetworkService`, `BluetoothService`, `PowerDisplayService`, `NotifService`, `ClipboardService` (`copyText` + pin/delete queues), `TaskMonitor` (`sysmonProc` backoff + split `procDetailsProc`/`nvmeSmartProc`).
+  - Features: `SearchService`, `AgentService`, `AgyAuthUsageService`, `ChatService`, `VoiceService`, `FocusService`, `CalendarService`, `HolidayService`, `CaptureService`, `LyricsService`, `MediaArtService`, `MediaViz`.
+- **UI Modules (`shell/modules/`):**
+  - `bar/` — `TopBar`, `Workspaces`, `StatusRight`.
+  - `capture/` — `CaptureOverlayWindow`, `CaptureAnnotateWindow`.
+  - `overview/` — `WorkspaceOverviewWindow` (borderless 3×3 floating grid).
+  - `settings/` — `NovaSettingsWindow`, `SettingsRegistry.js`, shared controls (`Settings{Button,Group,NavRow,PageShell,Row,ScrollBar,Segmented,Slider,Toggle}`), pages (`AgentsSessionsPage`, `ApiProvidersPage`, `DiagnosticsPage`, `MemoryPrivacyPage`, `ShortcutsPage`, `SystemHardwarePage`, `VoiceVisionPage`), plus `agents/{Account,Extensions,Models,Sessions}SubPage` and `system/{Bluetooth,Display,Network,Power,Sound}SubPage`.
+  - `island/` — `NovaIslandWindow`, `NovaIsland`, `LiveVoiceBars`, `MediaPalette`, `NotchBars`, 7 tabs (`SearchTab`, `AgentsTab`, `ChatTab`, `SystemTab`, `AppsTab`, `FocusTab`, `ClipboardTab`), plus domain subdirs:
+    - `agents/` (32 files: drawers, cards, diff viewer, `AgentKeyRouter.js`, `AgentMarkdownHtml.js`, `AgentSlashCatalog.js`, `AgentThemeUtils.js`).
+    - `chat/` (`ChatComposerDock`, `ChatFeedView`, `ChatHistoryDrawer`, `ChatMessageDelegate`, `ChatStreamingCard`, `ChatTopBar`).
+    - `notch/` (`ApprovalCard`, `CaptureNotchBar`, `CollapsedPillBar`, `ConcaveEar`, `IslandHeaderTabs`, `QuestionCard`, `ToastPill`).
+    - `system/` (22 files: Bento calendar, quick controls, Wi-Fi/BT/Sound/Display overlays, notifications inbox, media player & synced lyrics).
+    - `tasks/` (10 files: `MonitorFocusView`, `MonitorHistory.js`, `TaskChartUtils.js`, `TaskModelBuilder.js`, process list/rows/inspector/menu, spark strip, system info pane).
+- **Pure-JS Utilities (`shell/utils/`):**
+  - `CalendarLogic.js`, `Formatters.js` (single source of truth for CPU/RAM/rate/time/HTML/heatmap helpers), `MathEval.js`, `OverviewLogic.js`, `ThaiHolidays.js`.
+- **Scripts & Assets (`shell/scripts/`, `shell/assets/wakeword/`):**
+  - `nova-sysmon` (compiled binary), `_nova_common.py`, `crop-art-border.py`, `fetch-lyrics.py`, `nova-a11y-marks.py`, `nova-bt-helper.py`, `nova-hypr-binds.py`, `nova-sysmon-extra.py`, `nova-viz.py`, `nova-wakeword.py`, `nova-wifi-helper.py`, `sync-th-holidays.py`.
+  - Bundled model: `hey_nova.onnx`, `hey_nova.onnx.data`.
+
+### Tests, Tooling, Packaging & Docs
+
+- `tests/js/` — `suite.js` (289 assertions), `run_qml.qml` (Qt 6 V4), `run_node.js` (CI Node.js runner with `.import` loader).
+- `scripts/` — `nova-voice`, `nova-voice-demo`, `nova-impact.py` (automated change-impact checker).
+- `systemd/nova-daemon.service` — Portable user unit (`PartOf=graphical-session.target`, `TimeoutStopSec=5`).
+- `packaging/PKGBUILD` — Arch Linux recipe synced directly from `systemd/nova-daemon.service`.
+- `install.sh` — Idempotent installer (`--prefix`, `--skip-build`, `--skip-service`, `--init-config`, `--dry-run`).
+- `.github/workflows/ci.yml` — Runs `cargo fmt/clippy/test`, `make build-sysmon check-binary lint test-sysmon test-js`, and `./install.sh --dry-run`.
+- `docs/wiki/` — `overview`, `architecture`, `project-structure`, `notch-features`, `desktop-and-apps`, `workflows-and-shortcuts`, `roadmap`, `changelog`.
+
+---
+
+## Cross-Boundary Contract & Change-Impact Matrix ("If You Change X → Check Y")
+
+### A. Daemon HTTP / NDJSON / WS API ↔ QML Services
+
+| Daemon Route / Event | QML / Client Consumer | Regression Check |
+|---|---|---|
+| `/api/events` (NDJSON SSE), `/ws`, `_shutdown` | `DaemonClient.qml` | `server::tests::ndjson_events_stream_*`, `<1 s` `systemctl --user restart nova-daemon.service` |
+| `/api/snapshot`, `_snapshot_dirty` | `DaemonClient.qml`, `MissionControlService.qml`, `AgentService.qml` | Compact diff stripping & live approval updates |
+| `/api/system/capabilities` (30 s TTL cache) | `PowerDisplayService.qml`, `CaptureService.qml` | `caps #2` warm latency `<1 ms`; `hyprConfigMode` updates `refreshMonitorsFileStatus()` |
+| `/api/capture/screenshot`, `/api/capture/file-attachment` | `CaptureService.qml`, `ChatService.qml` | Region/window/screen capture, preview dismiss (`3500 ms`), Ask NOVA attachment |
+| `/api/monitor/ingest`, `/api/monitor/history` | `TaskMonitor.qml`, `MonitorFocusView.qml` | `3m / 15m / 1h / 24h` chart hydration & spike pins |
+| `/api/chat/*`, `/api/chat/voice/*`, `voice_state`, `voice_live`, `voice_job` | `ChatService.qml`, `VoiceService.qml`, `LiveVoiceBars.qml` | Recording, TTS, Live talk/translate, mid-talk steering |
+| `/api/settings/gemini-pool`, `/api/settings/voice-config` | `ApiProvidersPage.qml`, `VoiceVisionPage.qml`, `VoiceService.qml` | Secret mode `0600`, clamping bounds in `pool.rs` |
+| `/api/knowledge` | `nova_knowledge` Live/Chat tool | `?topic=list`, `?topic=project-structure`, `/usr/share/nova` fallback |
+| `/api/hook` | `crates/nova-hook/src/main.rs` | `nova-core/src/models/hook.rs` shared serde camelCase schema |
+
+### B. Runtime User Configs & Live Services ↔ Code Consumers
+
+| Live Config / Unit | Code Consumers | Watch Out For |
+|---|---|---|
+| `~/.config/nova/voice.json` | `pool.rs` (`VoiceRuntimeConfig`), `live.rs`, `nova-wakeword.py` | Clamping & effective values (`bargeInRms: 0.028`, `bargeInFrames: 3`); changing override logic can silently break steering |
+| `~/.config/pipewire/pipewire.conf.d/60-nova-voice-clean.conf` | `nova-voice/src/audio_io.rs` (`resolve_live_mic_target`), `live.rs` | `webrtc.gain_control = false` prevents speaker echo loop; `echo_cancel=true` required for barge-in |
+| `~/.config/nova/shell.json` | `Config.qml`, `ConfigLoader.js`, `shell.example.json` | Loopback guard on `daemonBaseUrl`, valid `accentPreset`, live FileView reload |
+| `~/.config/nova/gemini_pool.json` & `chat_secrets.json` | `nova-core/fs_utils.rs`, `chat/pool.rs`, `chat/storage.rs` | Must remain `0600` POSIX-atomic writes; never log raw keys |
+| `~/.config/systemd/user/nova-daemon.service` | `systemd/nova-daemon.service`, `packaging/PKGBUILD`, `install.sh` | Keep `TimeoutStopSec=5`, `PartOf=graphical-session.target`, and run `daemon-reload` after edits |
+| `~/.local/share/nova/{ipc.token,monitor_history.json,clip-pins.json,memory.md,gemini_usage.json}` | `DaemonClient.qml`, `monitor_store.rs`, `ClipboardService.qml`, `memory.rs`, `pool.rs` | Always use `Config.dataDir` / `nova_data_dir()` — never hardcode paths |
+
+### C. NOVA Live Voice & Unified Tool Belt Chain
+
+Changing any voice or tool behavior requires checking all linked layers:
+1. `crates/nova-voice/src/audio_io.rs` (PipeWire targets, `pw-record`/`pw-play` flags)
+2. `crates/nova-daemon/src/chat/voice/live.rs` (startup resolution, silence gate, barge-in, reconnect, teardown)
+3. `crates/nova-daemon/src/chat/voice/mod.rs` (recording/TTS lifecycle, `spawn_blocking`, `shutdown_cleanup`)
+4. `crates/nova-daemon/src/chat/pool.rs` (`VoiceRuntimeConfig`, `shared_gemini_http_client`, `with_gemini_pool_retry`)
+5. `crates/nova-daemon/src/chat/voice/live_tools/schema.rs` ↔ `live_tools/mod.rs` ↔ executor modules (`apps`, `computer_use`, `files`, `hypr`, `notch`, `notch_actions`, `screen`, `system`, `vision_grounder`) ↔ `chat/tools.rs` ↔ `chat/voice/tests.rs`
+
+### D. Hardware Telemetry Pipeline
+
+`native/nova-sysmon/{sysmon.h,main.c,buf.c,sys.c,proc.c}` → `make build-sysmon check-binary test-sysmon` → `shell/scripts/nova-sysmon` → `shell/services/TaskMonitor.qml` → `TaskModelBuilder.js` / `MonitorHistory.js` → `AppsTab.qml` / `MonitorFocusView.qml` → `server/monitor.rs` → `nova-core/monitor_store.rs`.
+
+### E. Hyprland Focus & Layer-Shell Stack
+
+- `shell/components/HyprlandFocusController.qml` is shared by `WorkspaceOverviewWindow.qml`, `CaptureOverlayWindow.qml`, and `CaptureAnnotateWindow.qml` (uses `OnDemand` + `HyprlandFocusGrab` + 35 ms 2-step release to avoid Hyprland 0.57 `refocusLastWindow()` snap-back).
+- `NovaIslandWindow.qml` handles its own `questionInputActive` exclusive mode + input mask.
+- `HyprlandService.qml` + `crates/nova-platform/src/compositor.rs` must stay compatible with both `hyprland.lua` and `hyprland.conf`.
+
+### F. Single-Source-of-Truth Shared Helpers
+
+| Helper | Canonical Location | Dependents |
+|---|---|---|
+| Formatters & heat levels | `shell/utils/Formatters.js` | `TaskModelBuilder.js`, `AgentThemeUtils.js`, `AgentMarkdownHtml.js`, `ChatHistoryDrawer.qml`, `tests/js/suite.js` |
+| App icon cache | `shell/services/StateUtils.qml` (`iconPathForClass`) | `WorkspaceOverviewWindow.qml`, `AppsTab.qml` |
+| Clipboard write | `shell/services/ClipboardService.qml` (`copyText`) | `SettingsDiagService.qml`, `AgentsTab.qml`, `AgentUtilityCard.qml`, `AgentMarkdownView.qml` |
+| Gemini HTTP client & retry | `crates/nova-daemon/src/chat/pool.rs` | `voice/mod.rs`, `providers.rs`, `memory.rs` |
+| Wayland socket discovery | `crates/nova-platform/src/wayland/mod.rs` | `live_tools/mod.rs` |
+| Hook serde structs | `crates/nova-core/src/models/hook.rs` | `crates/nova-hook/src/main.rs`, `nova-daemon/src/server/mod.rs`, `state/hook_handler/*` |
+
+### G. Version & Packaging Sync Points
+
+Every release bumps the exact same version in all 5 places:
+1. `Cargo.toml` (`workspace.package.version` → updates `Cargo.lock`)
+2. `packaging/PKGBUILD` (`pkgver`)
+3. `README.md` (title & layout comment)
+4. `shell/modules/settings/NovaSettingsWindow.qml` (`"NOVA vX.Y.Z"`)
+5. `docs/wiki/changelog.md` (header & new section)

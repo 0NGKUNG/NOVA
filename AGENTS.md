@@ -15,3 +15,9 @@
 - Zero `new Function` calls.
 - Prefer even-integer dimensions and offsets for centered dots, rings, handles, and icons.
 - Run `make lint test-js` and `qmllint` on modified QML files before committing.
+
+## Change-Impact & Regression Protocol
+- **Before editing:** Consult `docs/wiki/project-structure.md` and run `python3 scripts/nova-impact.py --files <target-files>` to inspect reverse dependents, shared contracts, and linked runtime configs.
+- **Check live user configs:** Whenever changing config parsing, defaults, overrides, or systemd units (`voice.json`, `shell.json`, `nova-daemon.service`, PipeWire AEC), verify compatibility with the user's live config so an old setting never silently breaks a feature.
+- **After editing (required before commit/merge):** Run `make impact` (or `make impact BASE=main`), run every triggered gate (`make lint`, `make test-js`, `qmllint`, `make build-sysmon check-binary test-sysmon`, `cargo fmt/clippy/test`, `./install.sh --dry-run`), and verify live behavior when runtime code changes (daemon restart `<1 s` + `qs -c nova ipc call island state`).
+- **Keep the map current:** Update `docs/wiki/project-structure.md` whenever adding, splitting, moving, or removing files, endpoints, or config contracts.

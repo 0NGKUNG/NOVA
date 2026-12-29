@@ -37,14 +37,15 @@
 - `GET http://127.0.0.1:47920/api/knowledge` (requires `X-Nova-Token`):
   - `?topic=list` — list wiki pages + current branch + latest 5 commits.
   - `?topic=recent&limit=10` — recent git commits.
-  - `?topic=<slug>` — full page (`overview`, `architecture`, `notch-features`, `desktop-and-apps`, `workflows-and-shortcuts`, `changelog`, `roadmap`).
+  - `?topic=<slug>` — full page (`overview`, `architecture`, `project-structure`, `notch-features`, `desktop-and-apps`, `workflows-and-shortcuts`, `changelog`, `roadmap`).
   - `?q=<keywords>` — search across all wiki sections and recent commits.
 
 ## Development & Verification Targets
 
 - `make build-sysmon check-binary` — build hardened C `nova-sysmon` and verify `PIE/RELRO/BIND_NOW/NX`.
 - `make test-sysmon` — 5-command NDJSON protocol test.
-- `make lint` — Python/Bash syntax, no `.bak*` clutter, strict `0/0/0/0` health gates.
+- `make impact` (`make impact BASE=main`) — inspect reverse dependents, linked runtime configs, and required verification gates for the current diff.
+- `make lint` — Python/Bash syntax, no `.bak*` clutter, strict `0/0/0/0/0` health gates (including borderless `border.width`).
 - `make test-js` — run pure-JS unit test suite (`qml6` or `node`).
 - `CARGO_BUILD_JOBS=6 cargo test --workspace` — Rust unit & HTTP integration tests (job-capped for glitch-free audio).
 - `make smoke` — verify `nova-sysmon` JSON, Quickshell symlink, and live IPC.
