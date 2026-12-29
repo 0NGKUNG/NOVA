@@ -82,7 +82,7 @@ if [[ ${#MISSING[@]} -gt 0 ]]; then
     fi
 fi
 
-OPTIONAL=(wpctl brightnessctl nmcli bluetoothctl pactl ffmpeg magick notify-send hyprctl)
+OPTIONAL=(wpctl brightnessctl nmcli bluetoothctl pactl ffmpeg notify-send hyprctl)
 MISSING_OPT=()
 for tool in "${OPTIONAL[@]}"; do
     command -v "$tool" >/dev/null 2>&1 || MISSING_OPT+=("$tool")

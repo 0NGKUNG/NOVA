@@ -14,8 +14,6 @@ Singleton {
     property var shortcuts: []
     property bool shortcutsLoading: false
     property bool shortcutSaving: false
-    property string _shortcutsBuf: ""
-    property string _bindMutateBuf: ""
 
     property var diag: ({})
     property bool diagLoading: false
@@ -24,100 +22,69 @@ Singleton {
     readonly property string hyprLuaPath: Config.configDir + "/hypr/hyprland.lua"
     readonly property string hyprConfPath: Config.configDir + "/hypr/hyprland.conf"
     readonly property string hyprConfigPath: PowerDisplayService.hyprConfigMode === "lua" ? hyprLuaPath : hyprConfPath
-    readonly property string bindsScriptPath: Config.scriptPath("nova-hypr-binds.py")
 
-    // ---- Shortcuts parser (reads active binds from hyprland.lua or hyprland.conf) ----
-    Process {
-        id: shortcutsProc
-        running: false
-        stdout: SplitParser {
-            splitMarker: ""
-            onRead: data => {
-                root._shortcutsBuf += String(data || "");
-            }
-        }
-        onExited: code => {
-            root.shortcutsLoading = false;
-            if (code === 0) {
-                try {
-                    const parsed = JSON.parse(root._shortcutsBuf || "[]");
-                    if (Array.isArray(parsed)) root.shortcuts = parsed;
-                } catch (e) {}
-            }
-            root._shortcutsBuf = "";
-        }
-    }
-
+    // ---- Shortcuts parser & mutator (native Rust via nova-daemon) ----
     function refreshShortcuts() {
-        if (shortcutsProc.running) return;
+        if (!DaemonClient.tokenReady) return;
         root.shortcutsLoading = true;
-        root._shortcutsBuf = "";
-        shortcutsProc.command = ["python3", root.bindsScriptPath, "list", root.hyprConfigPath];
-        shortcutsProc.running = true;
-    }
-
-    // ---- Shortcuts mutator (rebind / add / delete via nova-hypr-binds.py) ----
-    Process {
-        id: bindMutateProc
-        running: false
-        stdout: SplitParser {
-            splitMarker: ""
-            onRead: data => {
-                root._bindMutateBuf += String(data || "");
+        DaemonClient.apiRequest("GET", "/api/system/shortcuts", null, res => {
+            root.shortcutsLoading = false;
+            if (res && res.ok && Array.isArray(res.items)) {
+                root.shortcuts = res.items;
             }
-        }
-        onExited: code => {
-            root.shortcutSaving = false;
-            let ok = code === 0;
-            let msg = ok ? "Shortcut updated & reloaded" : "Failed updating shortcut";
-            try {
-                const parsed = JSON.parse(root._bindMutateBuf || "{}");
-                if (typeof parsed.ok === "boolean") ok = parsed.ok;
-                if (parsed.message) msg = String(parsed.message);
-                else if (parsed.error) msg = String(parsed.error);
-            } catch (e) {}
-            root._bindMutateBuf = "";
-            root.actionToast(ok, msg);
-            if (ok) root.refreshShortcuts();
-        }
+        }, _err => {
+            root.shortcutsLoading = false;
+        });
     }
 
     function rebindShortcut(lineNo, oldRawKey, combo) {
-        if (bindMutateProc.running) return;
+        if (!DaemonClient.tokenReady) return;
         root.shortcutSaving = true;
-        root._bindMutateBuf = "";
-        bindMutateProc.command = [
-            "python3", root.bindsScriptPath, "rebind", root.hyprConfigPath,
-            "--line", String(lineNo),
-            "--old-raw-key", String(oldRawKey || ""),
-            "--combo", String(combo || "")
-        ];
-        bindMutateProc.running = true;
+        DaemonClient.apiRequest("POST", "/api/system/shortcuts/rebind", {
+            lineNo: Math.floor(Number(lineNo || 0)),
+            oldRawKey: String(oldRawKey || ""),
+            combo: String(combo || "")
+        }, res => {
+            root.shortcutSaving = false;
+            root.actionToast(true, (res && res.message) ? String(res.message) : "Shortcut updated & reloaded");
+            root.refreshShortcuts();
+        }, err => {
+            root.shortcutSaving = false;
+            root.actionToast(false, String(err || "Failed updating shortcut"));
+        });
     }
 
     function addShortcut(label, combo, command) {
-        if (bindMutateProc.running) return;
+        if (!DaemonClient.tokenReady) return;
         root.shortcutSaving = true;
-        root._bindMutateBuf = "";
-        bindMutateProc.command = [
-            "python3", root.bindsScriptPath, "add", root.hyprConfigPath,
-            "--label", String(label || ""),
-            "--combo", String(combo || ""),
-            "--cmd", String(command || "")
-        ];
-        bindMutateProc.running = true;
+        DaemonClient.apiRequest("POST", "/api/system/shortcuts/add", {
+            label: String(label || ""),
+            combo: String(combo || ""),
+            command: String(command || "")
+        }, res => {
+            root.shortcutSaving = false;
+            root.actionToast(true, (res && res.message) ? String(res.message) : "Shortcut added & reloaded");
+            root.refreshShortcuts();
+        }, err => {
+            root.shortcutSaving = false;
+            root.actionToast(false, String(err || "Failed adding shortcut"));
+        });
     }
 
     function deleteShortcut(lineNo, oldRawKey) {
-        if (bindMutateProc.running) return;
+        if (!DaemonClient.tokenReady) return;
         root.shortcutSaving = true;
-        root._bindMutateBuf = "";
-        bindMutateProc.command = [
-            "python3", root.bindsScriptPath, "delete", root.hyprConfigPath,
-            "--line", String(lineNo),
-            "--old-raw-key", String(oldRawKey || "")
-        ];
-        bindMutateProc.running = true;
+        DaemonClient.apiRequest("POST", "/api/system/shortcuts/delete", {
+            lineNo: Math.floor(Number(lineNo || 0)),
+            oldRawKey: String(oldRawKey || "")
+        }, res => {
+            root.shortcutSaving = false;
+            root.actionToast(true, (res && res.message) ? String(res.message) : "Shortcut deleted & reloaded");
+            root.refreshShortcuts();
+        }, err => {
+            root.shortcutSaving = false;
+            root.actionToast(false, String(err || "Failed deleting shortcut"));
+        });
     }
 
     // ---- Clipboard Copy helper ----
