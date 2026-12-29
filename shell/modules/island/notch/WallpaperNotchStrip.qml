@@ -291,42 +291,32 @@ Item {
                     width: root.cardWidth
                     height: root.cardHeight
                     radius: Theme.radiusMd
-                    color: cardSlot.isSelected
-                        ? Theme.accent
-                        : (cardMa.containsMouse ? Theme.glassPillHover : Theme.surfaceCard)
-                    scale: cardSlot.isSelected ? 1.0 : 0.86
-                    opacity: cardSlot.isSelected ? 1.0 : (cardMa.containsMouse ? 0.85 : 0.65)
+                    clip: true
+                    color: cardSlot.modelData.kind === "solid"
+                        ? Theme.wallpaperBlack
+                        : Theme.surfaceRecessed
+                    scale: cardSlot.isSelected ? 1.0 : 0.84
+                    opacity: cardSlot.isSelected ? 1.0 : (cardMa.containsMouse ? 0.80 : 0.55)
                     Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                     Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
-                    Behavior on color { ColorAnimation { duration: 120 } }
 
-                    Rectangle {
+                    Text {
+                        visible: cardSlot.modelData.kind === "solid"
+                        anchors.centerIn: parent
+                        text: "󰽥"
+                        color: Theme.textDim
+                        font.family: Theme.fontIcon
+                        font.pixelSize: 22
+                    }
+
+                    Image {
+                        visible: cardSlot.modelData.kind === "image"
                         anchors.fill: parent
-                        anchors.margins: cardSlot.isSelected ? 3 : 0
-                        radius: cardSlot.isSelected ? (Theme.radiusMd - 2) : Theme.radiusMd
-                        clip: true
-                        color: cardSlot.modelData.kind === "solid"
-                            ? Theme.wallpaperBlack
-                            : Theme.surfaceRecessed
-
-                        Text {
-                            visible: cardSlot.modelData.kind === "solid"
-                            anchors.centerIn: parent
-                            text: "󰽥"
-                            color: Theme.textDim
-                            font.family: Theme.fontIcon
-                            font.pixelSize: 22
-                        }
-
-                        Image {
-                            visible: cardSlot.modelData.kind === "image"
-                            anchors.fill: parent
-                            source: cardSlot.modelData.kind === "image" ? cardSlot.modelData.url : ""
-                            sourceSize: Qt.size(296, 176)
-                            fillMode: Image.PreserveAspectCrop
-                            asynchronous: true
-                            cache: true
-                        }
+                        source: cardSlot.modelData.kind === "image" ? cardSlot.modelData.url : ""
+                        sourceSize: Qt.size(296, 176)
+                        fillMode: Image.PreserveAspectCrop
+                        asynchronous: true
+                        cache: true
                     }
 
                     MouseArea {
