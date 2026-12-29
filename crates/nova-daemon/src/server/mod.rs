@@ -269,10 +269,7 @@ pub(crate) fn build_http_router(core: AppCore) -> Router {
             "/system/clipboard/delete",
             post(system::api_clipboard_delete),
         )
-        .route(
-            "/system/clipboard/clear",
-            post(system::api_clipboard_clear),
-        )
+        .route("/system/clipboard/clear", post(system::api_clipboard_clear))
         .route("/capture/screenshot", post(capture::api_capture_screenshot))
         .route(
             "/capture/file-attachment",
