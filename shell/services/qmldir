@@ -23,5 +23,6 @@ singleton MediaViz 1.0 MediaViz.qml
 singleton HolidayService 1.0 HolidayService.qml
 singleton LyricsService 1.0 LyricsService.qml
 singleton MediaArtService 1.0 MediaArtService.qml
+singleton SettingsDiagService 1.0 SettingsDiagService.qml
 ShellCoordinator 1.0 ShellCoordinator.qml
 IslandIpc 1.0 IslandIpc.qml

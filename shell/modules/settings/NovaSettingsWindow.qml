@@ -19,22 +19,37 @@ FloatingWindow {
     visible: true
 
     property string searchQuery: ""
-    property string systemSubTab: ""
+    property string activeSubTab: ""
     property bool sidebarCollapsed: false
 
-    readonly property var systemSubMeta: ({
-        display:   { label: "Display",   subtitle: "Monitors, resolution, refresh rate, scale, brightness, and Night Light" },
-        sound:     { label: "Sound",     subtitle: "Default output & input devices, volume levels, and echo cancel" },
-        network:   { label: "Network",   subtitle: "Wi-Fi networks, saved connections, and Ethernet status" },
-        bluetooth: { label: "Bluetooth", subtitle: "Paired accessories, device battery, and discovery scan" },
-        power:     { label: "Power",     subtitle: "Battery level, Power Saver, 80% charge limit, and idle controls" }
+    readonly property var subPageMeta: ({
+        system: {
+            display:   { label: "Display",   subtitle: "Monitors, resolution, refresh rate, scale, brightness, and Night Light" },
+            sound:     { label: "Sound",     subtitle: "Default output & input devices, volume levels, and echo cancel" },
+            network:   { label: "Network",   subtitle: "Wi-Fi networks, saved connections, and Ethernet status" },
+            bluetooth: { label: "Bluetooth", subtitle: "Paired accessories, device battery, and discovery scan" },
+            power:     { label: "Power",     subtitle: "Battery level, Power Saver, 80% charge limit, and idle controls" }
+        },
+        agents: {
+            account:    { label: "Account & Quota",          subtitle: "AGY sign-in status, account tier, and usage quota windows" },
+            models:     { label: "Models & Policies",        subtitle: "Default model, permission preset, telemetry, and hook groups" },
+            extensions: { label: "Extensions, Skills & MCP", subtitle: "Toggle plugins, inspect MCP servers, and browse installed skills" },
+            sessions:   { label: "Session History",          subtitle: "Search and clean up saved AGY CLI conversations" }
+        }
     })
 
-    readonly property bool inSystemSubPage: IslandState.settingsPage === "system" && win.systemSubTab.length > 0 && !!win.systemSubMeta[win.systemSubTab]
+    readonly property var currentSubMeta: {
+        const group = win.subPageMeta[IslandState.settingsPage];
+        if (!group || !win.activeSubTab) return null;
+        return group[win.activeSubTab] || null;
+    }
+
+    readonly property bool inSubPage: win.currentSubMeta !== null
 
     function navigateTo(pageId, subId) {
-        IslandState.settingsPage = String(pageId || "api");
-        win.systemSubTab = (pageId === "system") ? String(subId || "") : "";
+        const nextPage = String(pageId || "api");
+        IslandState.settingsPage = nextPage;
+        win.activeSubTab = (nextPage === "system" || nextPage === "agents") ? String(subId || "") : "";
     }
 
     readonly property var navItems: [
@@ -82,7 +97,7 @@ FloatingWindow {
         context: Qt.WindowShortcut
         enabled: !searchInput.activeFocus
         onActivated: {
-            if (win.inSystemSubPage) win.systemSubTab = "";
+            if (win.inSubPage) win.activeSubTab = "";
             else win.closeRequested();
         }
     }
@@ -595,7 +610,7 @@ FloatingWindow {
 
                                 Text {
                                     text: win.activeItem.label
-                                    color: win.inSystemSubPage
+                                    color: win.inSubPage
                                         ? (crumbHover.containsMouse ? Theme.textPrimary : Theme.textSubtle)
                                         : Theme.textPrimary
                                     font.family: Theme.fontUI
@@ -605,15 +620,15 @@ FloatingWindow {
                                     MouseArea {
                                         id: crumbHover
                                         anchors.fill: parent
-                                        enabled: win.inSystemSubPage
-                                        hoverEnabled: win.inSystemSubPage
-                                        cursorShape: win.inSystemSubPage ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                        onClicked: win.systemSubTab = ""
+                                        enabled: win.inSubPage
+                                        hoverEnabled: win.inSubPage
+                                        cursorShape: win.inSubPage ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                        onClicked: win.activeSubTab = ""
                                     }
                                 }
 
                                 Text {
-                                    visible: win.inSystemSubPage
+                                    visible: win.inSubPage
                                     text: "›"
                                     color: Theme.textFeedMuted
                                     font.family: Theme.fontUI
@@ -622,8 +637,8 @@ FloatingWindow {
                                 }
 
                                 Text {
-                                    visible: win.inSystemSubPage
-                                    text: win.inSystemSubPage ? String(win.systemSubMeta[win.systemSubTab].label || "") : ""
+                                    visible: win.inSubPage
+                                    text: win.inSubPage ? String(win.currentSubMeta.label || "") : ""
                                     color: Theme.textPrimary
                                     font.family: Theme.fontUI
                                     font.pixelSize: 20
@@ -635,8 +650,8 @@ FloatingWindow {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: win.inSystemSubPage
-                                    ? String(win.systemSubMeta[win.systemSubTab].subtitle || "")
+                                text: win.inSubPage
+                                    ? String(win.currentSubMeta.subtitle || "")
                                     : win.activeItem.subtitle
                                 color: Theme.textSubtle
                                 font.family: Theme.fontUI
@@ -682,10 +697,13 @@ FloatingWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     sourceComponent: {
-                        if (IslandState.settingsPage === "api") return apiPageComp;
                         if (IslandState.settingsPage === "voice") return voicePageComp;
+                        if (IslandState.settingsPage === "agents") return agentsPageComp;
+                        if (IslandState.settingsPage === "memory") return memoryPageComp;
                         if (IslandState.settingsPage === "system") return systemPageComp;
-                        return comingSoonComp;
+                        if (IslandState.settingsPage === "shortcuts") return shortcutsPageComp;
+                        if (IslandState.settingsPage === "diagnostics") return diagnosticsPageComp;
+                        return apiPageComp;
                     }
 
                     NumberAnimation {
@@ -719,23 +737,41 @@ FloatingWindow {
     }
 
     Component {
-        id: systemPageComp
-        SystemHardwarePage {
-            activeSubTab: win.systemSubTab
-            onSelectSubTab: id => win.systemSubTab = id
+        id: agentsPageComp
+        AgentsSessionsPage {
+            activeSubTab: win.activeSubTab
+            onSelectSubTab: id => win.activeSubTab = id
             onNavigateRequested: (pageId, subId) => win.navigateTo(pageId, subId)
         }
     }
 
     Component {
-        id: comingSoonComp
-        ComingSoonPage {
-            pageId: win.activeItem.id
-            pageIcon: win.activeItem.icon
-            pageLabel: win.activeItem.label
-            pageSubtitle: win.activeItem.subtitle
-            pagePhase: win.activeItem.phase
-            onCloseWindowRequested: win.closeRequested()
+        id: memoryPageComp
+        MemoryPrivacyPage {
+            onNavigateRequested: (pageId, subId) => win.navigateTo(pageId, subId)
+        }
+    }
+
+    Component {
+        id: systemPageComp
+        SystemHardwarePage {
+            activeSubTab: win.activeSubTab
+            onSelectSubTab: id => win.activeSubTab = id
+            onNavigateRequested: (pageId, subId) => win.navigateTo(pageId, subId)
+        }
+    }
+
+    Component {
+        id: shortcutsPageComp
+        ShortcutsPage {
+            onNavigateRequested: (pageId, subId) => win.navigateTo(pageId, subId)
+        }
+    }
+
+    Component {
+        id: diagnosticsPageComp
+        DiagnosticsPage {
+            onNavigateRequested: (pageId, subId) => win.navigateTo(pageId, subId)
         }
     }
 }
