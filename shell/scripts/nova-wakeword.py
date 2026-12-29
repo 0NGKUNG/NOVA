@@ -16,6 +16,7 @@ Model selection order:
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import signal
@@ -23,6 +24,17 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+
+def _set_pdeathsig() -> None:
+    """Terminate automatically when the parent process exits."""
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        libc.prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+        libc.prctl.restype = ctypes.c_int
+        libc.prctl(1, signal.SIGTERM, 0, 0, 0)  # PR_SET_PDEATHSIG = 1
+    except Exception:
+        pass
 
 def load_voice_config() -> dict:
     xdg_config = os.environ.get("XDG_CONFIG_HOME", "").strip()
@@ -106,6 +118,7 @@ def pick_verifier(model_path: str) -> dict[str, str]:
 
 
 def main() -> int:
+    _set_pdeathsig()
     try:
         import numpy as np
         import openwakeword
@@ -168,6 +181,7 @@ def main() -> int:
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
+            preexec_fn=_set_pdeathsig,
         )
     except FileNotFoundError:
         emit({"event": "error", "message": "pw-record not found (install pipewire)."})

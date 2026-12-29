@@ -375,6 +375,28 @@ pub(crate) fn build_http_router(core: AppCore) -> Router {
         .with_state(core)
 }
 
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sig) => {
+                let _ = sig.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = terminate => {}
+    }
+}
+
 pub async fn start_core_http_server(
     core: AppCore,
     prebound_listener: Option<std::net::TcpListener>,
@@ -384,14 +406,18 @@ pub async fn start_core_http_server(
     if let Some(std_listener) = prebound_listener {
         let _ = std_listener.set_nonblocking(true);
         if let Ok(listener) = tokio::net::TcpListener::from_std(std_listener) {
-            let _ = axum::serve(listener, app).await;
+            let _ = axum::serve(listener, app)
+                .with_graceful_shutdown(shutdown_signal())
+                .await;
             return;
         }
     }
 
     let addr = SocketAddr::from(([127, 0, 0, 1], CORE_PORT));
     if let Ok(listener) = tokio::net::TcpListener::bind(addr).await {
-        let _ = axum::serve(listener, app).await;
+        let _ = axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown_signal())
+            .await;
     }
 }
 

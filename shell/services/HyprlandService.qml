@@ -150,10 +150,10 @@ Singleton {
             } else {
                 Quickshell.execDetached([
                     "sh", "-c",
-                    "pos=$(hyprctl cursorpos 2>/dev/null | tr -d ','); set -- $pos; " +
+                    "cmd=\"$1\"; pos=$(hyprctl cursorpos 2>/dev/null | tr -d ','); set -- $pos; " +
                     "if [ -n \"$1\" ] && [ -n \"$2\" ]; then " +
-                    "hyprctl --batch \"dispatch $3 ; dispatch movecursor $1 $2\" >/dev/null 2>&1; " +
-                    "else hyprctl dispatch \"$3\" >/dev/null 2>&1; fi",
+                    "hyprctl --batch \"dispatch $cmd ; dispatch movecursor $1 $2\" >/dev/null 2>&1; " +
+                    "else hyprctl dispatch \"$cmd\" >/dev/null 2>&1; fi",
                     "nova-move-keep-cursor",
                     classicCmd
                 ]);
@@ -179,10 +179,10 @@ Singleton {
             } else {
                 Quickshell.execDetached([
                     "sh", "-c",
-                    "pos=$(hyprctl cursorpos 2>/dev/null | tr -d ','); set -- $pos; " +
+                    "cmd=\"$1\"; pos=$(hyprctl cursorpos 2>/dev/null | tr -d ','); set -- $pos; " +
                     "if [ -n \"$1\" ] && [ -n \"$2\" ]; then " +
-                    "hyprctl --batch \"dispatch $3 ; dispatch movecursor $1 $2\" >/dev/null 2>&1; " +
-                    "else hyprctl dispatch \"$3\" >/dev/null 2>&1; fi",
+                    "hyprctl --batch \"dispatch $cmd ; dispatch movecursor $1 $2\" >/dev/null 2>&1; " +
+                    "else hyprctl dispatch \"$cmd\" >/dev/null 2>&1; fi",
                     "nova-close-keep-cursor",
                     classicCmd
                 ]);

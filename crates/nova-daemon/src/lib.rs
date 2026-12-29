@@ -20,6 +20,7 @@ pub fn run_headless() {
             "NOVA Core Engine listening on http://127.0.0.1:{}",
             state::CORE_PORT
         );
-        server::start_core_http_server(core, None).await;
+        server::start_core_http_server(core.clone(), None).await;
+        chat::voice::shutdown_cleanup(&core);
     });
 }

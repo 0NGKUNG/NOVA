@@ -25,7 +25,7 @@ void buf_free(Buf *b);
 void buf_reserve(Buf *b, size_t extra);
 void buf_raw(Buf *b, const char *s, size_t n);
 void buf_str(Buf *b, const char *s);
-void buf_printf(Buf *b, const char *fmt, ...);
+void buf_printf(Buf *b, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 void buf_json_str(Buf *b, const char *s);
 
 /* ---------------- Small file / string / time helpers ---------------- */

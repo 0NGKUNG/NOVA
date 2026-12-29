@@ -196,8 +196,13 @@ pub fn launch_workspace_session(
     agent_cli: &str,
     initial_prompt: Option<&str>,
 ) -> Result<String, String> {
+    #[cfg(windows)]
+    let default_home = std::env::var_os("USERPROFILE");
+    #[cfg(not(windows))]
+    let default_home = std::env::var_os("HOME");
+
     let dir_buf = if workspace_path.trim().is_empty() {
-        std::env::var_os("USERPROFILE")
+        default_home
             .map(std::path::PathBuf::from)
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_else(|| std::path::PathBuf::from("."))
@@ -210,60 +215,103 @@ pub fn launch_workspace_session(
     }
     let dir = dir_buf.to_string_lossy().to_string();
 
-    // Strict allowlist of permitted agent CLIs — never interpolate arbitrary executable names
-    let cli_cmd = match agent_cli.trim() {
-        "antigravity" => "antigravity",
-        "claude" => "claude",
-        "codex" => "codex",
-        "gemini" => "gemini",
-        "powershell" => "",
-        other => return Err(format!("Unsupported agent CLI: {other}")),
-    };
-
     let clean_prompt = initial_prompt
         .map(|p| p.trim())
         .filter(|p| !p.is_empty() && p.len() <= 8000);
 
-    // Pass initial prompt via environment variable so user text is NEVER parsed as PowerShell syntax
-    let ps_command = if cli_cmd.is_empty() {
-        "Write-Host 'NOVA Workspace Terminal Ready' -ForegroundColor Cyan".to_string()
-    } else if clean_prompt.is_some() {
-        format!("& '{cli_cmd}' $env:NOVA_INITIAL_PROMPT")
-    } else {
-        format!("& '{cli_cmd}'")
-    };
-
-    // Prefer Windows Terminal (`wt.exe`), fallback to standalone PowerShell
-    let mut wt = silent_cmd("wt.exe");
-    if let Some(p) = clean_prompt {
-        wt.env("NOVA_INITIAL_PROMPT", p);
-    }
-    if wt
-        .args([
-            "-d",
-            &dir,
-            "powershell",
-            "-NoProfile",
-            "-NoExit",
-            "-Command",
-            &ps_command,
-        ])
-        .spawn()
-        .is_ok()
+    #[cfg(not(windows))]
     {
-        return Ok(format!("Launched session in Windows Terminal ({dir})"));
+        let cli_cmd = match agent_cli.trim() {
+            "antigravity" => "antigravity",
+            "claude" => "claude",
+            "codex" => "codex",
+            "gemini" => "gemini",
+            "bash" => "bash",
+            "sh" => "sh",
+            "kitty" | "terminal" => "",
+            other => return Err(format!("Unsupported agent CLI: {other}")),
+        };
+
+        let mut cmd = Command::new("kitty");
+        cmd.arg("--directory").arg(&dir);
+        if let Some(p) = clean_prompt {
+            cmd.env("NOVA_INITIAL_PROMPT", p);
+        }
+        if !cli_cmd.is_empty() {
+            if clean_prompt.is_some() {
+                cmd.args([
+                    "sh",
+                    "-c",
+                    "exec \"$1\" \"$NOVA_INITIAL_PROMPT\"",
+                    "_",
+                    cli_cmd,
+                ]);
+            } else {
+                cmd.arg(cli_cmd);
+            }
+        }
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Failed launching kitty terminal: {e}"))?;
+
+        Ok(format!("Launched session in kitty ({dir})"))
     }
 
-    let mut ps = Command::new("powershell");
-    if let Some(p) = clean_prompt {
-        ps.env("NOVA_INITIAL_PROMPT", p);
-    }
-    ps.current_dir(&dir)
-        .args(["-NoProfile", "-NoExit", "-Command", &ps_command])
-        .spawn()
-        .map_err(|e| format!("Failed launching terminal: {e}"))?;
+    #[cfg(windows)]
+    {
+        // Strict allowlist of permitted agent CLIs — never interpolate arbitrary executable names
+        let cli_cmd = match agent_cli.trim() {
+            "antigravity" => "antigravity",
+            "claude" => "claude",
+            "codex" => "codex",
+            "gemini" => "gemini",
+            "powershell" => "",
+            other => return Err(format!("Unsupported agent CLI: {other}")),
+        };
 
-    Ok(format!("Launched session in PowerShell ({dir})"))
+        // Pass initial prompt via environment variable so user text is NEVER parsed as PowerShell syntax
+        let ps_command = if cli_cmd.is_empty() {
+            "Write-Host 'NOVA Workspace Terminal Ready' -ForegroundColor Cyan".to_string()
+        } else if clean_prompt.is_some() {
+            format!("& '{cli_cmd}' $env:NOVA_INITIAL_PROMPT")
+        } else {
+            format!("& '{cli_cmd}'")
+        };
+
+        // Prefer Windows Terminal (`wt.exe`), fallback to standalone PowerShell
+        let mut wt = silent_cmd("wt.exe");
+        if let Some(p) = clean_prompt {
+            wt.env("NOVA_INITIAL_PROMPT", p);
+        }
+        if wt
+            .args([
+                "-d",
+                &dir,
+                "powershell",
+                "-NoProfile",
+                "-NoExit",
+                "-Command",
+                &ps_command,
+            ])
+            .spawn()
+            .is_ok()
+        {
+            return Ok(format!("Launched session in Windows Terminal ({dir})"));
+        }
+
+        let mut ps = Command::new("powershell");
+        if let Some(p) = clean_prompt {
+            ps.env("NOVA_INITIAL_PROMPT", p);
+        }
+        ps.current_dir(&dir)
+            .args(["-NoProfile", "-NoExit", "-Command", &ps_command])
+            .spawn()
+            .map_err(|e| format!("Failed launching terminal: {e}"))?;
+
+        Ok(format!("Launched session in PowerShell ({dir})"))
+    }
 }
 
 /// Brings the terminal or IDE window owning an agent session to the foreground.

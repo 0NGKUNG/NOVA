@@ -252,6 +252,7 @@ def main():
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         bufsize=0,
+        preexec_fn=_set_self_pdeathsig,
     )
 
     try:

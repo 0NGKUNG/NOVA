@@ -50,10 +50,16 @@ json_get() {
 post_json() {
   local path="$1"
   local body="$2"
-  curl -sS -X POST "${BASE_URL}${path}" \
-    -H "x-nova-token: ${TOKEN}" \
-    -H "Content-Type: application/json" \
-    -d "$body"
+  printf 'header = "x-nova-token: %s"\n' "$TOKEN" | \
+    curl -sS -K - -X POST "${BASE_URL}${path}" \
+      -H "Content-Type: application/json" \
+      -d "$body"
+}
+
+get_json() {
+  local path="$1"
+  printf 'header = "x-nova-token: %s"\n' "$TOKEN" | \
+    curl -sS -K - "${BASE_URL}${path}"
 }
 
 CMD="${*:-status}"
@@ -66,7 +72,7 @@ if [[ "$CMD" == "set-key" ]]; then
     echo "Aborted: key was empty." >&2
     exit 1
   fi
-  SAVE_BODY="$(python3 -c 'import json,sys; print(json.dumps({"provider":"gemini","apiKey":sys.argv[1]}))' "$KEY")"
+  SAVE_BODY="$(printf '%s' "$KEY" | python3 -c 'import json,sys; print(json.dumps({"provider":"gemini","apiKey":sys.stdin.read()}))')"
   unset KEY
   RES="$(post_json "/chat/secrets" "$SAVE_BODY")"
   unset SAVE_BODY
@@ -91,7 +97,7 @@ fi
 
 # Smart shortcut: `nova-voice ptt` toggles push-to-talk command capture on/off.
 if [[ "$CMD" == "ptt" ]]; then
-  STATUS_JSON="$(curl -sS "${BASE_URL}/chat/voice/status" -H "x-nova-token: ${TOKEN}")"
+  STATUS_JSON="$(get_json "/chat/voice/status")"
   STATE="$(printf '%s' "$STATUS_JSON" | json_get 'd.get("status", {}).get("state", "idle")')"
   if [[ "$STATE" == "recording" ]]; then
     RES="$(post_json "/chat/voice/stop" '{"dispatchCommand":true}')"

@@ -153,6 +153,35 @@ pub fn pick_clean_mic_from_pactl(pactl_output: &str) -> Option<String> {
     None
 }
 
+/// Picks the best mic source for full-duplex Live Voice (`nova_voice_clean` > `rnnoise_source` > default)
+/// so WebRTC echo cancellation stays active even when an RNNoise source is also loaded.
+pub fn resolve_live_mic_target() -> Option<String> {
+    if !command_exists("pactl") {
+        return None;
+    }
+    let out = Command::new("pactl")
+        .args(["list", "sources", "short"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    pick_echo_cancel_mic_from_pactl(&String::from_utf8_lossy(&out.stdout))
+}
+
+pub fn pick_echo_cancel_mic_from_pactl(pactl_output: &str) -> Option<String> {
+    let names: Vec<&str> = pactl_output
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(1))
+        .collect();
+    for preferred in ["nova_voice_clean", "rnnoise_source"] {
+        if let Some(found) = names.iter().find(|n| **n == preferred) {
+            return Some((*found).to_string());
+        }
+    }
+    None
+}
+
 /// Picks the echo-cancellation reference sink (`nova_voice_echo_ref`) if loaded in PipeWire.
 pub fn resolve_echo_cancel_sink() -> Option<String> {
     if !command_exists("pactl") {
@@ -459,7 +488,7 @@ pub fn spawn_live_pcm_recorder() -> Result<tokio::process::Child, String> {
         "--format",
         "s16",
     ]);
-    if let Some(target) = resolve_clean_mic_target() {
+    if let Some(target) = resolve_live_mic_target() {
         cmd.arg("--target").arg(target);
     }
     cmd.arg("-")
@@ -554,4 +583,28 @@ pub fn write_markdown_note(
 
     atomic_write_text(&path, &md)?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_mic_prefers_echo_cancel_over_rnnoise() {
+        let out = "1\talsa_input.mic\tPipeWire\n2\trnnoise_source\tPipeWire\n3\tnova_voice_clean\tPipeWire\n";
+        assert_eq!(
+            pick_echo_cancel_mic_from_pactl(out),
+            Some("nova_voice_clean".to_string())
+        );
+        assert_eq!(
+            pick_clean_mic_from_pactl(out),
+            Some("rnnoise_source".to_string())
+        );
+        assert_eq!(
+            pick_echo_cancel_mic_from_pactl(
+                "1\talsa_input.mic\tPipeWire\n2\trnnoise_source\tPipeWire\n"
+            ),
+            Some("rnnoise_source".to_string())
+        );
+    }
 }

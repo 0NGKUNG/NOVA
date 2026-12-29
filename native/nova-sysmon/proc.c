@@ -10,6 +10,7 @@
 #include <linux/rtnetlink.h>
 #include <linux/sock_diag.h>
 #include <linux/tcp.h>
+#include <math.h>
 #include <netinet/in.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -126,8 +127,9 @@ static int cmp_proc_rank(const void *a, const void *b) {
     double sb = pb->cpu_pct * 4.0 + pb->gpu_pct * 3.0
               + ((pb->disk_r_bps + pb->disk_w_bps) / 1048576.0) * 2.0
               + ((pb->net_rx_bps + pb->net_tx_bps) / 1048576.0) * 3.0;
-    if (sb > sa + 0.05) return 1;
-    if (sa > sb + 0.05) return -1;
+    long long qa = llround(sa * 100.0);
+    long long qb = llround(sb * 100.0);
+    if (qb != qa) return (qb > qa) ? 1 : -1;
     if (pb->vram_kb != pa->vram_kb) return (pb->vram_kb > pa->vram_kb) ? 1 : -1;
     if (pb->rss_kb != pa->rss_kb) return (pb->rss_kb > pa->rss_kb) ? 1 : -1;
     return (pa->pid > pb->pid) - (pa->pid < pb->pid);
@@ -137,10 +139,12 @@ static const ProcRec *g_sort_procs_ref = NULL;
 static int cmp_child_idx(const void *a, const void *b) {
     const ProcRec *pa = &g_sort_procs_ref[*(const int *)a];
     const ProcRec *pb = &g_sort_procs_ref[*(const int *)b];
-    if (pb->cpu_pct > pa->cpu_pct + 0.05) return 1;
-    if (pa->cpu_pct > pb->cpu_pct + 0.05) return -1;
-    if (pb->gpu_pct > pa->gpu_pct + 0.05) return 1;
-    if (pa->gpu_pct > pb->gpu_pct + 0.05) return -1;
+    long long ca = llround(pa->cpu_pct * 100.0);
+    long long cb = llround(pb->cpu_pct * 100.0);
+    if (cb != ca) return (cb > ca) ? 1 : -1;
+    long long ga = llround(pa->gpu_pct * 100.0);
+    long long gb = llround(pb->gpu_pct * 100.0);
+    if (gb != ga) return (gb > ga) ? 1 : -1;
     if (pb->rss_kb != pa->rss_kb) return (pb->rss_kb > pa->rss_kb) ? 1 : -1;
     return (pa->pid > pb->pid) - (pa->pid < pb->pid);
 }

@@ -1434,22 +1434,57 @@ pub fn stop_live_session(core: &AppCore) -> bool {
             }
         }
         // Force-abort stuck session within 450ms so pw-record/pw-play (kill_on_drop) cannot linger.
+        // Also restore mic mute state if the task is aborted before on_finish can run.
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(450)).await;
-            let should_abort = runtime().lock().ok().is_some_and(|rt| {
-                rt.live_handle
+            let mic_restore = {
+                let Ok(mut rt) = runtime().lock() else {
+                    return;
+                };
+                let should_abort = rt
+                    .live_handle
                     .as_ref()
-                    .is_none_or(|h| h.session_id != stop_sid)
-            });
-            if should_abort {
-                abort_handle.abort();
-            }
+                    .is_none_or(|h| h.session_id != stop_sid);
+                if should_abort {
+                    abort_handle.abort();
+                    std::mem::take(&mut rt.mic_auto_unmuted)
+                } else {
+                    false
+                }
+            };
+            restore_mic_if_auto_unmuted(mic_restore);
         });
         emit_voice_state(core);
         true
     } else {
         false
     }
+}
+
+/// Cleans up active voice sessions, child recorders/players, and auto-unmuted mic state on daemon exit.
+pub fn shutdown_cleanup(core: &AppCore) {
+    let _ = stop_live_session(core);
+    let (rec_child, play_child, mic_restore) = {
+        let Ok(mut rt) = runtime().lock() else {
+            return;
+        };
+        if let Some(abort) = rt.prev_live_abort.take() {
+            abort.abort();
+        }
+        (
+            rt.recorder_child.take(),
+            rt.player_child.take(),
+            std::mem::take(&mut rt.mic_auto_unmuted),
+        )
+    };
+    if let Some(mut rec) = rec_child {
+        stop_process_gracefully(&mut rec);
+    }
+    if let Some(mut play) = play_child {
+        let _ = play.kill();
+        let _ = play.wait();
+    }
+    restore_mic_if_auto_unmuted(mic_restore);
 }
 
 pub async fn toggle_recording(

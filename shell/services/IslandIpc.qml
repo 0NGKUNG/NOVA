@@ -486,7 +486,7 @@ QtObject {
                 AudioService.adjustVolume(d);
                 return root._ok("system", action, "Volume adjusted " + (d >= 0 ? "+" : "") + d + "%", { volumePercent: AudioService.volumePercent });
             }
-            return root._err("Provide value (0-150) or delta.");
+            return root._err("Provide value (0-100) or delta.");
         }
         if (action === "mute") {
             const want = root._wantBool(args);
@@ -505,16 +505,16 @@ QtObject {
             const sinks = AudioService.audioSinks || [];
             if (!q) {
                 return root._ok("system", action, "Available audio sinks", {
-                    sinks: sinks.map(s => ({ name: s.name, label: s.shortLabel || s.desc || s.name }))
+                    sinks: sinks.map(s => ({ name: s.name, label: s.label || s.description || s.name }))
                 });
             }
             for (let i = 0; i < sinks.length; i++) {
                 const s = sinks[i];
                 if (!s) continue;
-                const hay = (String(s.name || "") + " " + String(s.desc || "") + " " + String(s.shortLabel || "")).toLowerCase();
+                const hay = (String(s.name || "") + " " + String(s.description || "") + " " + String(s.label || "")).toLowerCase();
                 if (hay.indexOf(q) !== -1) {
                     AudioService.setDefaultAudioSink(s.name);
-                    return root._ok("system", action, "Switched audio to " + (s.shortLabel || s.desc || s.name), { sink: s.name });
+                    return root._ok("system", action, "Switched audio to " + (s.label || s.description || s.name), { sink: s.name });
                 }
             }
             return root._err("No audio sink matching '" + args.name + "'.");
@@ -1279,7 +1279,11 @@ QtObject {
             let sigFlag = "-TERM";
             if (sigName === "stop" || sigName === "suspend") sigFlag = "-STOP";
             else if (sigName === "cont" || sigName === "resume") sigFlag = "-CONT";
-            else if (sigName !== "term" && sigName !== "kill") return root._err("Invalid signal. Use: term, stop, cont.");
+            else if (sigName === "kill") sigFlag = "-KILL";
+            else if (sigName !== "term") return root._err("Invalid signal. Use: term, kill, stop, cont.");
+            if ((sigName === "term" || sigName === "kill") && args.confirm !== true) {
+                return root._err("Pass confirm=true after asking the user before terminating a process.", { requiresConfirmation: true });
+            }
 
             const plist = TaskMonitor.processes || [];
             let target = null;

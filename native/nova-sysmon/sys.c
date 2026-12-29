@@ -136,7 +136,9 @@ void probe_sysfs_paths(void) {
             trim_inplace(name_buf);
             snprintf(t_path, sizeof(t_path), "/sys/class/hwmon/%s/temp1_input", de->d_name);
             if (access(t_path, R_OK) != 0) continue;
-            if (strcmp(name_buf, "coretemp") == 0) {
+            if (strcmp(name_buf, "coretemp") == 0
+                || strcmp(name_buf, "k10temp") == 0
+                || strcmp(name_buf, "zenpower") == 0) {
                 copy_trunc(g_cpu_temp_path, sizeof(g_cpu_temp_path), t_path);
             } else if (strcmp(name_buf, "acpitz") == 0 && !g_cpu_temp_path[0]) {
                 copy_trunc(g_cpu_temp_path, sizeof(g_cpu_temp_path), t_path);

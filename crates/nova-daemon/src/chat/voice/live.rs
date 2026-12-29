@@ -1,5 +1,5 @@
 use super::audio_io::{
-    resolve_clean_mic_target, spawn_live_pcm_player, spawn_live_pcm_recorder, write_markdown_note,
+    resolve_live_mic_target, spawn_live_pcm_player, spawn_live_pcm_recorder, write_markdown_note,
 };
 use super::gemini_audio::{
     build_live_setup_object, gemini_api_key_candidates, is_gemini_quota_error,
@@ -702,7 +702,7 @@ pub fn spawn_live_session(
         };
         // Full-duplex barge-in enabled whenever PipeWire WebRTC AEC (`nova_voice_clean`) is active
         // (works in both `monitor.mode = true` and legacy virtual-sink `nova_voice_echo_ref` setups).
-        let echo_cancel_active = resolve_clean_mic_target().as_deref() == Some("nova_voice_clean");
+        let echo_cancel_active = resolve_live_mic_target().as_deref() == Some("nova_voice_clean");
         let connect_ms = started_at.elapsed().as_millis();
         let buffered_count = startup_chunks.len();
         eprintln!(
@@ -812,239 +812,327 @@ pub fn spawn_live_session(
             mpsc::unbounded_channel::<(Vec<Value>, Option<LivePostAction>)>();
         let mut in_flight_tools: Vec<tokio::task::JoinHandle<()>> = Vec::new();
 
-        loop {
-            tokio::select! {
-                Some((function_responses, batch_post_action)) = tool_done_rx.recv() => {
-                    if let Some(pa) = batch_post_action {
-                        pending_post_action = Some(pa);
-                        post_action_turn_done = false;
-                        post_action_deadline = Some(
-                            std::time::Instant::now() + Duration::from_millis(4500),
-                        );
-                    }
-                    let resp_msg = json!({
-                        "toolResponse": {
-                            "functionResponses": function_responses
+        if end_error.is_none() {
+            loop {
+                tokio::select! {
+                    Some((function_responses, batch_post_action)) = tool_done_rx.recv() => {
+                        if let Some(pa) = batch_post_action {
+                            pending_post_action = Some(pa);
+                            post_action_turn_done = false;
+                            post_action_deadline = Some(
+                                std::time::Instant::now() + Duration::from_millis(4500),
+                            );
                         }
-                    })
-                    .to_string();
-                    if let Err(e) = ws_write.send(Message::Text(resp_msg)).await {
-                        end_error = Some(format!("Failed sending toolResponse: {e}"));
-                        break;
-                    }
-                }
-                ctrl = rx.recv() => {
-                    match ctrl {
-                        Some(LiveControlMsg::SendText(text)) => {
-                            if mode.kind != VoiceModeKind::LiveTranslate {
-                                let msg = json!({
-                                    "realtimeInput": { "text": text }
-                                }).to_string();
-                                let _ = ws_write.send(Message::Text(msg)).await;
-                                transcript_log.push(format!("**You (text):** {}", text.trim()));
+                        let resp_msg = json!({
+                            "toolResponse": {
+                                "functionResponses": function_responses
                             }
-                        }
-                        Some(LiveControlMsg::Stop) | None => {
-                            let end_msg = json!({
-                                "realtimeInput": { "audioStreamEnd": true }
-                            }).to_string();
-                            let _ = ws_write.send(Message::Text(end_msg)).await;
-                            let _ = ws_write.close().await;
+                        })
+                        .to_string();
+                        if let Err(e) = ws_write.send(Message::Text(resp_msg)).await {
+                            end_error = Some(format!("Failed sending toolResponse: {e}"));
                             break;
                         }
                     }
-                }
-                _ = vis_tick.tick() => {
-                    let apply_smooth = |target: &[u16; LIVE_BAND_COUNT], state: &mut [f32; LIVE_BAND_COUNT]| -> [u16; LIVE_BAND_COUNT] {
-                        let mut out = [0u16; LIVE_BAND_COUNT];
-                        for i in 0..LIVE_BAND_COUNT {
-                            let t = target[i] as f32;
-                            let prev = state[i];
-                            let next = if t >= prev {
-                                prev * 0.35 + t * 0.65
-                            } else {
-                                prev * 0.58 + t * 0.42
-                            };
-                            let clamped = if next < 8.0 { 0.0 } else { next.min(1000.0) };
-                            state[i] = clamped;
-                            out[i] = clamped.round() as u16;
+                    ctrl = rx.recv() => {
+                        match ctrl {
+                            Some(LiveControlMsg::SendText(text)) => {
+                                if mode.kind != VoiceModeKind::LiveTranslate {
+                                    let msg = json!({
+                                        "realtimeInput": { "text": text }
+                                    }).to_string();
+                                    let _ = ws_write.send(Message::Text(msg)).await;
+                                    transcript_log.push(format!("**You (text):** {}", text.trim()));
+                                }
+                            }
+                            Some(LiveControlMsg::Stop) | None => {
+                                let end_msg = json!({
+                                    "realtimeInput": { "audioStreamEnd": true }
+                                }).to_string();
+                                let _ = ws_write.send(Message::Text(end_msg)).await;
+                                let _ = ws_write.close().await;
+                                break;
+                            }
                         }
-                        out
-                    };
+                    }
+                    _ = vis_tick.tick() => {
+                        let apply_smooth = |target: &[u16; LIVE_BAND_COUNT], state: &mut [f32; LIVE_BAND_COUNT]| -> [u16; LIVE_BAND_COUNT] {
+                            let mut out = [0u16; LIVE_BAND_COUNT];
+                            for i in 0..LIVE_BAND_COUNT {
+                                let t = target[i] as f32;
+                                let prev = state[i];
+                                let next = if t >= prev {
+                                    prev * 0.35 + t * 0.65
+                                } else {
+                                    prev * 0.58 + t * 0.42
+                                };
+                                let clamped = if next < 8.0 { 0.0 } else { next.min(1000.0) };
+                                state[i] = clamped;
+                                out[i] = clamped.round() as u16;
+                            }
+                            out
+                        };
 
-                    if let Some(raw_bands) = nova_band_queue.pop_front() {
-                        let bands = apply_smooth(&raw_bands, &mut smoothed_bands);
-                        let peak = bands.iter().copied().max().unwrap_or(0) as f32 / 1000.0;
-                        last_emitted_nonzero = peak > 0.0;
-                        emit_live_event(&core, json!({
-                            "type": "voice_live",
-                            "event": "level",
-                            "sessionId": session_id,
-                            "speaker": "nova",
-                            "level": peak,
-                            "bands": bands,
-                        }));
-                    } else if let Some(raw_bands) = user_band_queue.pop_front() {
-                        let bands = apply_smooth(&raw_bands, &mut smoothed_bands);
-                        let peak = bands.iter().copied().max().unwrap_or(0) as f32 / 1000.0;
-                        if peak > 0.0 || user_active_sent || last_emitted_nonzero {
-                            user_active_sent = peak > 0.0;
+                        if let Some(raw_bands) = nova_band_queue.pop_front() {
+                            let bands = apply_smooth(&raw_bands, &mut smoothed_bands);
+                            let peak = bands.iter().copied().max().unwrap_or(0) as f32 / 1000.0;
                             last_emitted_nonzero = peak > 0.0;
                             emit_live_event(&core, json!({
                                 "type": "voice_live",
                                 "event": "level",
                                 "sessionId": session_id,
-                                "speaker": if peak > 0.08 { "user" } else { "listening" },
+                                "speaker": "nova",
                                 "level": peak,
                                 "bands": bands,
                             }));
-                        }
-                    } else if last_emitted_nonzero {
-                        let zeros_raw = [0u16; LIVE_BAND_COUNT];
-                        let bands = apply_smooth(&zeros_raw, &mut smoothed_bands);
-                        let peak = bands.iter().copied().max().unwrap_or(0) as f32 / 1000.0;
-                        last_emitted_nonzero = peak > 0.0;
-                        let speaker = if was_nova_speaking && std::time::Instant::now() < (nova_speaking_until + Duration::from_millis(ECHO_TAIL_MS)) {
-                            "nova"
-                        } else {
-                            if was_nova_speaking {
-                                was_nova_speaking = false;
-                                nova_vis_accum.clear();
+                        } else if let Some(raw_bands) = user_band_queue.pop_front() {
+                            let bands = apply_smooth(&raw_bands, &mut smoothed_bands);
+                            let peak = bands.iter().copied().max().unwrap_or(0) as f32 / 1000.0;
+                            if peak > 0.0 || user_active_sent || last_emitted_nonzero {
+                                user_active_sent = peak > 0.0;
+                                last_emitted_nonzero = peak > 0.0;
+                                emit_live_event(&core, json!({
+                                    "type": "voice_live",
+                                    "event": "level",
+                                    "sessionId": session_id,
+                                    "speaker": if peak > 0.08 { "user" } else { "listening" },
+                                    "level": peak,
+                                    "bands": bands,
+                                }));
                             }
-                            "listening"
-                        };
-                        emit_live_event(&core, json!({
-                            "type": "voice_live",
-                            "event": "level",
-                            "sessionId": session_id,
-                            "speaker": speaker,
-                            "level": peak,
-                            "bands": bands,
-                        }));
-                    } else if was_nova_speaking
-                        && std::time::Instant::now() >= (nova_speaking_until + Duration::from_millis(ECHO_TAIL_MS))
-                    {
-                        was_nova_speaking = false;
-                        nova_vis_accum.clear();
-                        let zeros = [0u16; LIVE_BAND_COUNT];
-                        emit_live_event(&core, json!({
-                            "type": "voice_live",
-                            "event": "level",
-                            "sessionId": session_id,
-                            "speaker": "listening",
-                            "level": 0.0,
-                            "bands": zeros,
-                        }));
-                    }
+                        } else if last_emitted_nonzero {
+                            let zeros_raw = [0u16; LIVE_BAND_COUNT];
+                            let bands = apply_smooth(&zeros_raw, &mut smoothed_bands);
+                            let peak = bands.iter().copied().max().unwrap_or(0) as f32 / 1000.0;
+                            last_emitted_nonzero = peak > 0.0;
+                            let speaker = if was_nova_speaking && std::time::Instant::now() < (nova_speaking_until + Duration::from_millis(ECHO_TAIL_MS)) {
+                                "nova"
+                            } else {
+                                if was_nova_speaking {
+                                    was_nova_speaking = false;
+                                    nova_vis_accum.clear();
+                                }
+                                "listening"
+                            };
+                            emit_live_event(&core, json!({
+                                "type": "voice_live",
+                                "event": "level",
+                                "sessionId": session_id,
+                                "speaker": speaker,
+                                "level": peak,
+                                "bands": bands,
+                            }));
+                        } else if was_nova_speaking
+                            && std::time::Instant::now() >= (nova_speaking_until + Duration::from_millis(ECHO_TAIL_MS))
+                        {
+                            was_nova_speaking = false;
+                            nova_vis_accum.clear();
+                            let zeros = [0u16; LIVE_BAND_COUNT];
+                            emit_live_event(&core, json!({
+                                "type": "voice_live",
+                                "event": "level",
+                                "sessionId": session_id,
+                                "speaker": "listening",
+                                "level": 0.0,
+                                "bands": zeros,
+                            }));
+                        }
 
-                    if pending_post_action.is_some() {
-                        let now = std::time::Instant::now();
-                        let speech_done = post_action_turn_done
-                            && nova_band_queue.is_empty()
-                            && now >= (nova_speaking_until + Duration::from_millis(120));
-                        let timed_out = post_action_deadline
-                            .map(|dl| now >= dl)
-                            .unwrap_or(false);
-                        if speech_done || timed_out {
-                            let end_msg = json!({
-                                "realtimeInput": { "audioStreamEnd": true }
-                            }).to_string();
-                            let _ = ws_write.send(Message::Text(end_msg)).await;
-                            let _ = ws_write.close().await;
-                            break;
-                        }
-                    }
-                }
-                read_res = async {
-                    match rec_stdout.as_mut() {
-                        Some(out) => out.read(&mut pcm_buf).await,
-                        None => std::future::pending().await,
-                    }
-                } => {
-                    match read_res {
-                        Ok(0) => {
-                            let end_msg = json!({
-                                "realtimeInput": { "audioStreamEnd": true }
-                            }).to_string();
-                            let _ = ws_write.send(Message::Text(end_msg)).await;
-                            break;
-                        }
-                        Ok(n) => {
+                        if pending_post_action.is_some() {
                             let now = std::time::Instant::now();
-                            let is_nova_playing = now < (nova_speaking_until + Duration::from_millis(ECHO_TAIL_MS));
-
-                            // During goodbye/recording handoff, keep mic suppressed so handoff finishes cleanly.
-                            if pending_post_action.is_some() {
-                                user_vis_accum.clear();
-                                user_band_queue.clear();
-                                pcm_accum.clear();
-                                barge_preroll.clear();
-                                barge_loud_frames = 0;
-                                continue;
+                            let speech_done = post_action_turn_done
+                                && nova_band_queue.is_empty()
+                                && now >= (nova_speaking_until + Duration::from_millis(120));
+                            let timed_out = post_action_deadline
+                                .map(|dl| now >= dl)
+                                .unwrap_or(false);
+                            if speech_done || timed_out {
+                                let end_msg = json!({
+                                    "realtimeInput": { "audioStreamEnd": true }
+                                }).to_string();
+                                let _ = ws_write.send(Message::Text(end_msg)).await;
+                                let _ = ws_write.close().await;
+                                break;
                             }
+                        }
+                    }
+                    read_res = async {
+                        match rec_stdout.as_mut() {
+                            Some(out) => out.read(&mut pcm_buf).await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        match read_res {
+                            Ok(0) => {
+                                let end_msg = json!({
+                                    "realtimeInput": { "audioStreamEnd": true }
+                                }).to_string();
+                                let _ = ws_write.send(Message::Text(end_msg)).await;
+                                break;
+                            }
+                            Ok(n) => {
+                                let now = std::time::Instant::now();
+                                let is_nova_playing = now < (nova_speaking_until + Duration::from_millis(ECHO_TAIL_MS));
 
-                            // While NOVA is speaking, allow natural mid-sentence barge-in / steering when
-                            // PipeWire WebRTC echo-cancel (`nova_voice_clean` + `nova_voice_echo_ref`) is active.
-                            if is_nova_playing {
-                                if !echo_cancel_active {
+                                // During goodbye/recording handoff, keep mic suppressed so handoff finishes cleanly.
+                                if pending_post_action.is_some() {
                                     user_vis_accum.clear();
                                     user_band_queue.clear();
                                     pcm_accum.clear();
+                                    barge_preroll.clear();
+                                    barge_loud_frames = 0;
                                     continue;
                                 }
-                                let effective_barge_rms = (barge_in_rms * 0.65).clamp(0.015, 0.030);
-                                let effective_barge_frames = barge_in_frames_needed.min(3);
-                                let can_barge = now >= (nova_turn_started_at + Duration::from_millis(POST_START_GUARD_MS))
-                                    && now >= barge_cooldown_until;
-                                if can_barge {
-                                    let rms = compute_pcm16_rms(&pcm_buf[..n]);
-                                    if rms >= effective_barge_rms {
-                                        barge_loud_frames = barge_loud_frames.saturating_add(1);
-                                    } else {
-                                        barge_loud_frames = barge_loud_frames.saturating_sub(1);
+
+                                // While NOVA is speaking, allow natural mid-sentence barge-in / steering when
+                                // PipeWire WebRTC echo-cancel (`nova_voice_clean` + `nova_voice_echo_ref`) is active.
+                                if is_nova_playing {
+                                    if !echo_cancel_active {
+                                        user_vis_accum.clear();
+                                        user_band_queue.clear();
+                                        pcm_accum.clear();
+                                        continue;
                                     }
+                                    let effective_barge_rms = barge_in_rms;
+                                    let effective_barge_frames = barge_in_frames_needed;
+                                    let can_barge = now >= (nova_turn_started_at + Duration::from_millis(POST_START_GUARD_MS))
+                                        && now >= barge_cooldown_until;
+                                    if can_barge {
+                                        let rms = compute_pcm16_rms(&pcm_buf[..n]);
+                                        if rms >= effective_barge_rms {
+                                            barge_loud_frames = barge_loud_frames.saturating_add(1);
+                                        } else {
+                                            barge_loud_frames = barge_loud_frames.saturating_sub(1);
+                                        }
+                                    } else {
+                                        barge_loud_frames = 0;
+                                    }
+
+                                    if barge_loud_frames < effective_barge_frames {
+                                        if barge_preroll.len() >= BARGE_PREROLL_MAX_FRAMES {
+                                            barge_preroll.pop_front();
+                                        }
+                                        barge_preroll.push_back(pcm_buf[..n].to_vec());
+                                        user_vis_accum.clear();
+                                        user_band_queue.clear();
+                                        pcm_accum.clear();
+                                        continue;
+                                    }
+
+                                    // Barge-in triggered: flush speaker playback immediately and forward
+                                    // buffered pre-roll + current frame right away so Gemini hears syllable 0.
+                                    drop(play_stdin.take());
+                                    if let Some(mut old_p) = player.take() {
+                                        let _ = old_p.kill().await;
+                                    }
+                                    if let Ok(mut new_p) = spawn_live_pcm_player() {
+                                        play_stdin = new_p.stdin.take();
+                                        player = Some(new_p);
+                                    }
+                                    nova_speaking_until = now
+                                        .checked_sub(Duration::from_secs(1))
+                                        .unwrap_or(now);
+                                    nova_band_queue.clear();
+                                    nova_vis_accum.clear();
+                                    was_nova_speaking = false;
+                                    barge_loud_frames = 0;
+                                    barge_cooldown_until = now + Duration::from_millis(400);
+                                    barge_ignore_audio_until = Some(now + Duration::from_millis(1500));
+                                    let mut barge_burst = Vec::with_capacity(barge_preroll.len() * n + n);
+                                    while let Some(prev) = barge_preroll.pop_front() {
+                                        barge_burst.extend_from_slice(&prev);
+                                        user_vis_accum.extend_from_slice(&prev);
+                                    }
+                                    barge_burst.extend_from_slice(&pcm_buf[..n]);
+                                    if !barge_burst.is_empty() {
+                                        let b64 = base64::engine::general_purpose::STANDARD.encode(&barge_burst);
+                                        let payload = json!({
+                                            "realtimeInput": {
+                                                "audio": {
+                                                    "data": b64,
+                                                    "mimeType": "audio/pcm;rate=16000"
+                                                }
+                                            }
+                                        }).to_string();
+                                        sent_audio_chunks += 1;
+                                        let _ = ws_write.send(Message::Text(payload)).await;
+                                    }
+                                    mic_stream_open = true;
+                                    last_voice_at = now;
+                                    emit_live_event(&core, json!({
+                                        "type": "voice_live",
+                                        "event": "interrupted",
+                                        "sessionId": session_id,
+                                    }));
                                 } else {
+                                    barge_preroll.clear();
                                     barge_loud_frames = 0;
                                 }
 
-                                if barge_loud_frames < effective_barge_frames {
-                                    if barge_preroll.len() >= BARGE_PREROLL_MAX_FRAMES {
-                                        barge_preroll.pop_front();
+                                // Slice mic bytes into 20 ms frames and pace evenly on vis_tick (cap at 4 frames
+                                // so PipeWire bursts stay smooth without adding noticeable visual delay).
+                                user_vis_accum.extend_from_slice(&pcm_buf[..n]);
+                                while user_vis_accum.len() >= USER_VIS_BYTES {
+                                    let slice: Vec<u8> = user_vis_accum.drain(..USER_VIS_BYTES).collect();
+                                    if user_band_queue.len() >= 4 {
+                                        user_band_queue.pop_front();
                                     }
-                                    barge_preroll.push_back(pcm_buf[..n].to_vec());
-                                    user_vis_accum.clear();
-                                    user_band_queue.clear();
-                                    pcm_accum.clear();
-                                    continue;
+                                    user_band_queue.push_back(compute_pcm16_bands(&slice, 16000.0));
                                 }
 
-                                // Barge-in triggered: flush speaker playback immediately and forward
-                                // buffered pre-roll + current frame right away so Gemini hears syllable 0.
-                                drop(play_stdin.take());
-                                if let Some(mut old_p) = player.take() {
-                                    let _ = old_p.kill().await;
-                                }
-                                if let Ok(mut new_p) = spawn_live_pcm_player() {
-                                    play_stdin = new_p.stdin.take();
-                                    player = Some(new_p);
-                                }
-                                nova_speaking_until = now
-                                    .checked_sub(Duration::from_secs(1))
-                                    .unwrap_or(now);
-                                nova_band_queue.clear();
-                                nova_vis_accum.clear();
-                                was_nova_speaking = false;
-                                barge_loud_frames = 0;
-                                barge_cooldown_until = now + Duration::from_millis(400);
-                                barge_ignore_audio_until = Some(now + Duration::from_millis(1500));
-                                let mut barge_burst = Vec::with_capacity(barge_preroll.len() * n + n);
-                                while let Some(prev) = barge_preroll.pop_front() {
-                                    barge_burst.extend_from_slice(&prev);
-                                    user_vis_accum.extend_from_slice(&prev);
-                                }
-                                barge_burst.extend_from_slice(&pcm_buf[..n]);
-                                if !barge_burst.is_empty() {
-                                    let b64 = base64::engine::general_purpose::STANDARD.encode(&barge_burst);
+                                // Batch 100 ms chunks for Gemini Live WebSocket sends (silence-gated on LiveTalk/Quiz).
+                                pcm_accum.extend_from_slice(&pcm_buf[..n]);
+                                while pcm_accum.len() >= PCM_CHUNK_BYTES {
+                                    let chunk: Vec<u8> = pcm_accum.drain(..PCM_CHUNK_BYTES).collect();
+                                    if silence_gate_enabled {
+                                        let chunk_rms = compute_pcm16_rms(&chunk);
+                                        let is_speech = chunk_rms >= SPEECH_SEND_RMS;
+                                        if is_speech {
+                                            last_voice_at = now;
+                                            if !mic_stream_open {
+                                                mic_stream_open = true;
+                                                while let Some(pre) = silence_preroll.pop_front() {
+                                                    let pre_b64 = base64::engine::general_purpose::STANDARD.encode(&pre);
+                                                    let pre_payload = json!({
+                                                        "realtimeInput": {
+                                                            "audio": {
+                                                                "data": pre_b64,
+                                                                "mimeType": "audio/pcm;rate=16000"
+                                                            }
+                                                        }
+                                                    }).to_string();
+                                                    sent_audio_chunks += 1;
+                                                    if let Err(e) = ws_write.send(Message::Text(pre_payload)).await {
+                                                        end_error = Some(format!("Live audio send failed: {e}"));
+                                                        break;
+                                                    }
+                                                }
+                                                if end_error.is_some() {
+                                                    break;
+                                                }
+                                            }
+                                        } else if mic_stream_open
+                                            && now.duration_since(last_voice_at)
+                                                >= Duration::from_millis(SILENCE_HANGOVER_MS)
+                                        {
+                                            mic_stream_open = false;
+                                            silence_preroll.clear();
+                                            let end_msg = json!({
+                                                "realtimeInput": { "audioStreamEnd": true }
+                                            }).to_string();
+                                            let _ = ws_write.send(Message::Text(end_msg)).await;
+                                            gated_silence_chunks += 1;
+                                            continue;
+                                        } else if !mic_stream_open {
+                                            if silence_preroll.len() >= SILENCE_PREROLL_CHUNKS {
+                                                silence_preroll.pop_front();
+                                            }
+                                            silence_preroll.push_back(chunk);
+                                            gated_silence_chunks += 1;
+                                            continue;
+                                        }
+                                    }
+                                    let b64 = base64::engine::general_purpose::STANDARD.encode(&chunk);
                                     let payload = json!({
                                         "realtimeInput": {
                                             "audio": {
@@ -1054,346 +1142,147 @@ pub fn spawn_live_session(
                                         }
                                     }).to_string();
                                     sent_audio_chunks += 1;
-                                    let _ = ws_write.send(Message::Text(payload)).await;
-                                }
-                                mic_stream_open = true;
-                                last_voice_at = now;
-                                emit_live_event(&core, json!({
-                                    "type": "voice_live",
-                                    "event": "interrupted",
-                                    "sessionId": session_id,
-                                }));
-                            } else {
-                                barge_preroll.clear();
-                                barge_loud_frames = 0;
-                            }
-
-                            // Slice mic bytes into 20 ms frames and pace evenly on vis_tick (cap at 4 frames
-                            // so PipeWire bursts stay smooth without adding noticeable visual delay).
-                            user_vis_accum.extend_from_slice(&pcm_buf[..n]);
-                            while user_vis_accum.len() >= USER_VIS_BYTES {
-                                let slice: Vec<u8> = user_vis_accum.drain(..USER_VIS_BYTES).collect();
-                                if user_band_queue.len() >= 4 {
-                                    user_band_queue.pop_front();
-                                }
-                                user_band_queue.push_back(compute_pcm16_bands(&slice, 16000.0));
-                            }
-
-                            // Batch 100 ms chunks for Gemini Live WebSocket sends (silence-gated on LiveTalk/Quiz).
-                            pcm_accum.extend_from_slice(&pcm_buf[..n]);
-                            while pcm_accum.len() >= PCM_CHUNK_BYTES {
-                                let chunk: Vec<u8> = pcm_accum.drain(..PCM_CHUNK_BYTES).collect();
-                                if silence_gate_enabled {
-                                    let chunk_rms = compute_pcm16_rms(&chunk);
-                                    let is_speech = chunk_rms >= SPEECH_SEND_RMS;
-                                    if is_speech {
-                                        last_voice_at = now;
-                                        if !mic_stream_open {
-                                            mic_stream_open = true;
-                                            while let Some(pre) = silence_preroll.pop_front() {
-                                                let pre_b64 = base64::engine::general_purpose::STANDARD.encode(&pre);
-                                                let pre_payload = json!({
-                                                    "realtimeInput": {
-                                                        "audio": {
-                                                            "data": pre_b64,
-                                                            "mimeType": "audio/pcm;rate=16000"
-                                                        }
-                                                    }
-                                                }).to_string();
-                                                sent_audio_chunks += 1;
-                                                if let Err(e) = ws_write.send(Message::Text(pre_payload)).await {
-                                                    end_error = Some(format!("Live audio send failed: {e}"));
-                                                    break;
-                                                }
-                                            }
-                                            if end_error.is_some() {
-                                                break;
-                                            }
-                                        }
-                                    } else if mic_stream_open
-                                        && now.duration_since(last_voice_at)
-                                            >= Duration::from_millis(SILENCE_HANGOVER_MS)
-                                    {
-                                        mic_stream_open = false;
-                                        silence_preroll.clear();
-                                        let end_msg = json!({
-                                            "realtimeInput": { "audioStreamEnd": true }
-                                        }).to_string();
-                                        let _ = ws_write.send(Message::Text(end_msg)).await;
-                                        gated_silence_chunks += 1;
-                                        continue;
-                                    } else if !mic_stream_open {
-                                        if silence_preroll.len() >= SILENCE_PREROLL_CHUNKS {
-                                            silence_preroll.pop_front();
-                                        }
-                                        silence_preroll.push_back(chunk);
-                                        gated_silence_chunks += 1;
-                                        continue;
+                                    if let Err(e) = ws_write.send(Message::Text(payload)).await {
+                                        end_error = Some(format!("Live audio send failed: {e}"));
+                                        break;
                                     }
                                 }
-                                let b64 = base64::engine::general_purpose::STANDARD.encode(&chunk);
-                                let payload = json!({
-                                    "realtimeInput": {
-                                        "audio": {
-                                            "data": b64,
-                                            "mimeType": "audio/pcm;rate=16000"
-                                        }
-                                    }
-                                }).to_string();
-                                sent_audio_chunks += 1;
-                                if let Err(e) = ws_write.send(Message::Text(payload)).await {
-                                    end_error = Some(format!("Live audio send failed: {e}"));
+                                if end_error.is_some() {
                                     break;
                                 }
                             }
-                            if end_error.is_some() {
+                            Err(e) => {
+                                end_error = Some(format!("Microphone read error: {e}"));
                                 break;
                             }
-                        }
-                        Err(e) => {
-                            end_error = Some(format!("Microphone read error: {e}"));
-                            break;
                         }
                     }
-                }
-                ws_msg = ws_read.next() => {
-                    let frame_text = match ws_msg {
-                        Some(Ok(Message::Text(txt))) => Some(txt),
-                        Some(Ok(Message::Binary(bin))) => String::from_utf8(bin).ok(),
-                        Some(Ok(Message::Close(cf))) => {
-                            let (code_u16, reason) = match cf {
-                                Some(frame) => {
-                                    let c: u16 = frame.code.into();
-                                    (c, frame.reason.to_string())
+                    ws_msg = ws_read.next() => {
+                        let frame_text = match ws_msg {
+                            Some(Ok(Message::Text(txt))) => Some(txt),
+                            Some(Ok(Message::Binary(bin))) => String::from_utf8(bin).ok(),
+                            Some(Ok(Message::Close(cf))) => {
+                                let (code_u16, reason) = match cf {
+                                    Some(frame) => {
+                                        let c: u16 = frame.code.into();
+                                        (c, frame.reason.to_string())
+                                    }
+                                    None => (0, String::new()),
+                                };
+                                eprintln!(
+                                    "[nova-live] ws closed code={code_u16} reason={reason} has_handle={}",
+                                    resumption_handle.is_some()
+                                );
+                                if pending_post_action.is_none()
+                                    && resumption_handle.is_some()
+                                    && reconnect_count < MAX_AUTO_RECONNECTS
+                                {
+                                    should_reconnect_now = true;
+                                    None
+                                } else {
+                                    if code_u16 != 1000 && !reason.is_empty() {
+                                        end_error = Some(format!("Live closed ({code_u16}): {reason}"));
+                                    }
+                                    break;
                                 }
-                                None => (0, String::new()),
-                            };
-                            eprintln!(
-                                "[nova-live] ws closed code={code_u16} reason={reason} has_handle={}",
-                                resumption_handle.is_some()
-                            );
-                            if pending_post_action.is_none()
-                                && resumption_handle.is_some()
-                                && reconnect_count < MAX_AUTO_RECONNECTS
-                            {
-                                should_reconnect_now = true;
-                                None
-                            } else {
-                                if code_u16 != 1000 && !reason.is_empty() {
-                                    end_error = Some(format!("Live closed ({code_u16}): {reason}"));
+                            }
+                            Some(Err(e)) => {
+                                eprintln!(
+                                    "[nova-live] ws error={e} has_handle={}",
+                                    resumption_handle.is_some()
+                                );
+                                if pending_post_action.is_none()
+                                    && resumption_handle.is_some()
+                                    && reconnect_count < MAX_AUTO_RECONNECTS
+                                {
+                                    should_reconnect_now = true;
+                                    None
+                                } else {
+                                    end_error = Some(format!("Live WebSocket error: {e}"));
+                                    break;
                                 }
-                                break;
                             }
-                        }
-                        Some(Err(e)) => {
-                            eprintln!(
-                                "[nova-live] ws error={e} has_handle={}",
-                                resumption_handle.is_some()
-                            );
-                            if pending_post_action.is_none()
-                                && resumption_handle.is_some()
-                                && reconnect_count < MAX_AUTO_RECONNECTS
-                            {
-                                should_reconnect_now = true;
-                                None
-                            } else {
-                                end_error = Some(format!("Live WebSocket error: {e}"));
-                                break;
+                            None => {
+                                eprintln!(
+                                    "[nova-live] ws stream ended has_handle={}",
+                                    resumption_handle.is_some()
+                                );
+                                if pending_post_action.is_none()
+                                    && resumption_handle.is_some()
+                                    && reconnect_count < MAX_AUTO_RECONNECTS
+                                {
+                                    should_reconnect_now = true;
+                                    None
+                                } else {
+                                    break;
+                                }
                             }
-                        }
-                        None => {
-                            eprintln!(
-                                "[nova-live] ws stream ended has_handle={}",
-                                resumption_handle.is_some()
-                            );
-                            if pending_post_action.is_none()
-                                && resumption_handle.is_some()
-                                && reconnect_count < MAX_AUTO_RECONNECTS
-                            {
-                                should_reconnect_now = true;
-                                None
-                            } else {
-                                break;
-                            }
-                        }
-                        _ => None,
-                    };
+                            _ => None,
+                        };
 
-                    if let Some(txt) = frame_text {
-                        for ev in parse_live_server_message(&txt) {
-                            match ev {
-                                ParsedLiveEvent::AudioChunk(pcm) => {
-                                    let now = std::time::Instant::now();
-                                    if barge_ignore_audio_until.map(|t| now < t).unwrap_or(false) {
-                                        continue;
-                                    }
-                                    barge_ignore_audio_until = None;
-                                    if let Some(stdin) = play_stdin.as_mut() {
-                                        let _ = stdin.write_all(&pcm).await;
-                                    }
-                                    // 24 kHz s16 mono => 48 bytes/ms; accumulate queued playback duration
-                                    // because Gemini sends audio chunks faster than real time.
-                                    let dur_ms = (pcm.len() as u64).div_ceil(48);
-                                    if !was_nova_speaking {
-                                        nova_turn_started_at = now;
-                                    }
-                                    let queue_base = nova_speaking_until.max(now);
-                                    nova_speaking_until = queue_base + Duration::from_millis(dur_ms);
-                                    was_nova_speaking = true;
-
-                                    // Slice into 20 ms frames and queue for paced real-time visualizer playback.
-                                    nova_vis_accum.extend_from_slice(&pcm);
-                                    while nova_vis_accum.len() >= NOVA_VIS_BYTES {
-                                        let slice: Vec<u8> = nova_vis_accum.drain(..NOVA_VIS_BYTES).collect();
-                                        nova_band_queue.push_back(compute_pcm16_bands(&slice, 24000.0));
-                                    }
-                                }
-                                ParsedLiveEvent::InputTranscript(t) => {
-                                    cur_user_buf.push_str(&t);
-                                    emit_live_event(&core, json!({
-                                        "type": "voice_live",
-                                        "event": "input_transcript",
-                                        "sessionId": session_id,
-                                        "text": t,
-                                    }));
-                                }
-                                ParsedLiveEvent::OutputTranscript(t) => {
-                                    cur_model_buf.push_str(&t);
-                                    emit_live_event(&core, json!({
-                                        "type": "voice_live",
-                                        "event": "output_transcript",
-                                        "sessionId": session_id,
-                                        "text": t,
-                                    }));
-                                }
-                                ParsedLiveEvent::Interrupted => {
-                                    // Flush buffered playback immediately on barge-in.
-                                    barge_ignore_audio_until = None;
-                                    drop(play_stdin.take());
-                                    if let Some(mut old_p) = player.take() {
-                                        let _ = old_p.kill().await;
-                                    }
-                                    if let Ok(mut new_p) = spawn_live_pcm_player() {
-                                        play_stdin = new_p.stdin.take();
-                                        player = Some(new_p);
-                                    }
-                                    nova_speaking_until = std::time::Instant::now()
-                                        .checked_sub(Duration::from_secs(1))
-                                        .unwrap_or_else(std::time::Instant::now);
-                                    nova_band_queue.clear();
-                                    nova_vis_accum.clear();
-                                    was_nova_speaking = false;
-                                    emit_live_event(&core, json!({
-                                        "type": "voice_live",
-                                        "event": "level",
-                                        "sessionId": session_id,
-                                        "speaker": "listening",
-                                        "level": 0.0,
-                                    }));
-                                    emit_live_event(&core, json!({
-                                        "type": "voice_live",
-                                        "event": "interrupted",
-                                        "sessionId": session_id,
-                                    }));
-                                }
-                                ParsedLiveEvent::ToolCall(calls) => {
-                                    in_flight_tools.retain(|h| !h.is_finished());
-                                    let tx_done = tool_done_tx.clone();
-                                    let core_batch = core.clone();
-                                    let sid_batch = session_id.clone();
-                                    let tool_jh = tokio::spawn(async move {
-                                        let mut function_responses = Vec::new();
-                                        let mut batch_post_action = None;
-                                        for call in calls {
-                                            let core_cl = core_batch.clone();
-                                            let call_cl = call.clone();
-                                            let outcome = tokio::task::spawn_blocking(move || {
-                                                execute_live_tool(&core_cl, &call_cl)
-                                            })
-                                            .await
-                                            .unwrap_or_else(|e| {
-                                                super::live_tools::LiveToolOutcome {
-                                                    response: json!({ "ok": false, "error": format!("Tool task panicked: {e}") }),
-                                                    post_action: None,
-                                                    summary: format!("Tool execution failed: {e}"),
-                                                    inline_image: None,
-                                                }
-                                            });
-                                            let ok = outcome
-                                                .response
-                                                .get("ok")
-                                                .and_then(Value::as_bool)
-                                                .unwrap_or(false);
-                                            eprintln!(
-                                                "[nova-live] tool name={} ok={} summary={}",
-                                                call.name, ok, outcome.summary
-                                            );
-                                            emit_live_event(&core_batch, json!({
-                                                "type": "voice_live",
-                                                "event": "tool_call",
-                                                "sessionId": sid_batch,
-                                                "name": call.name,
-                                                "summary": outcome.summary,
-                                            }));
-                                            if let Some(pa) = outcome.post_action {
-                                                batch_post_action = Some(pa);
-                                            }
-                                            let mut fr = if let Some(img) = outcome.inline_image {
-                                                let mut resp_obj = outcome.response;
-                                                if let Some(map) = resp_obj.as_object_mut() {
-                                                    map.insert(
-                                                        "image".to_string(),
-                                                        json!({ "$ref": "screen.jpg" }),
-                                                    );
-                                                }
-                                                json!({
-                                                    "id": call.id,
-                                                    "name": call.name,
-                                                    "response": resp_obj,
-                                                    "parts": [{
-                                                        "inlineData": {
-                                                            "mimeType": img.mime_type,
-                                                            "data": img.base64_data,
-                                                            "displayName": "screen.jpg",
-                                                        }
-                                                    }],
-                                                })
-                                            } else {
-                                                json!({
-                                                    "id": call.id,
-                                                    "name": call.name,
-                                                    "response": outcome.response,
-                                                })
-                                            };
-                                            if fr.get("id").and_then(Value::as_str).unwrap_or("").is_empty() {
-                                                if let Some(map) = fr.as_object_mut() {
-                                                    map.remove("id");
-                                                }
-                                            }
-                                            function_responses.push(fr);
+                        if let Some(txt) = frame_text {
+                            for ev in parse_live_server_message(&txt) {
+                                match ev {
+                                    ParsedLiveEvent::AudioChunk(pcm) => {
+                                        let now = std::time::Instant::now();
+                                        if barge_ignore_audio_until.map(|t| now < t).unwrap_or(false) {
+                                            continue;
                                         }
-                                        let _ = tx_done.send((function_responses, batch_post_action));
-                                    });
-                                    in_flight_tools.push(tool_jh);
-                                }
-                                ParsedLiveEvent::TurnComplete => {
-                                    barge_ignore_audio_until = None;
-                                    flush_buffers(&mut cur_user_buf, &mut cur_model_buf, &mut transcript_log);
-                                    if pending_post_action.is_some() {
-                                        post_action_turn_done = true;
-                                    } else if pending_go_away_reconnect
-                                        && resumption_handle.is_some()
-                                        && reconnect_count < MAX_AUTO_RECONNECTS
-                                    {
-                                        should_reconnect_now = true;
+                                        barge_ignore_audio_until = None;
+                                        if let Some(stdin) = play_stdin.as_mut() {
+                                            let _ = stdin.write_all(&pcm).await;
+                                        }
+                                        // 24 kHz s16 mono => 48 bytes/ms; accumulate queued playback duration
+                                        // because Gemini sends audio chunks faster than real time.
+                                        let dur_ms = (pcm.len() as u64).div_ceil(48);
+                                        if !was_nova_speaking {
+                                            nova_turn_started_at = now;
+                                        }
+                                        let queue_base = nova_speaking_until.max(now);
+                                        nova_speaking_until = queue_base + Duration::from_millis(dur_ms);
+                                        was_nova_speaking = true;
+
+                                        // Slice into 20 ms frames and queue for paced real-time visualizer playback.
+                                        nova_vis_accum.extend_from_slice(&pcm);
+                                        while nova_vis_accum.len() >= NOVA_VIS_BYTES {
+                                            let slice: Vec<u8> = nova_vis_accum.drain(..NOVA_VIS_BYTES).collect();
+                                            nova_band_queue.push_back(compute_pcm16_bands(&slice, 24000.0));
+                                        }
                                     }
-                                    emit_live_event(&core, json!({
-                                        "type": "voice_live",
-                                        "event": "turn_complete",
-                                        "sessionId": session_id,
-                                    }));
-                                    // Only drop back to listening immediately if queued playback already finished.
-                                    if std::time::Instant::now() >= nova_speaking_until {
+                                    ParsedLiveEvent::InputTranscript(t) => {
+                                        cur_user_buf.push_str(&t);
+                                        emit_live_event(&core, json!({
+                                            "type": "voice_live",
+                                            "event": "input_transcript",
+                                            "sessionId": session_id,
+                                            "text": t,
+                                        }));
+                                    }
+                                    ParsedLiveEvent::OutputTranscript(t) => {
+                                        cur_model_buf.push_str(&t);
+                                        emit_live_event(&core, json!({
+                                            "type": "voice_live",
+                                            "event": "output_transcript",
+                                            "sessionId": session_id,
+                                            "text": t,
+                                        }));
+                                    }
+                                    ParsedLiveEvent::Interrupted => {
+                                        // Flush buffered playback immediately on barge-in.
+                                        barge_ignore_audio_until = None;
+                                        drop(play_stdin.take());
+                                        if let Some(mut old_p) = player.take() {
+                                            let _ = old_p.kill().await;
+                                        }
+                                        if let Ok(mut new_p) = spawn_live_pcm_player() {
+                                            play_stdin = new_p.stdin.take();
+                                            player = Some(new_p);
+                                        }
+                                        nova_speaking_until = std::time::Instant::now()
+                                            .checked_sub(Duration::from_secs(1))
+                                            .unwrap_or_else(std::time::Instant::now);
+                                        nova_band_queue.clear();
+                                        nova_vis_accum.clear();
                                         was_nova_speaking = false;
                                         emit_live_event(&core, json!({
                                             "type": "voice_live",
@@ -1402,95 +1291,232 @@ pub fn spawn_live_session(
                                             "speaker": "listening",
                                             "level": 0.0,
                                         }));
+                                        emit_live_event(&core, json!({
+                                            "type": "voice_live",
+                                            "event": "interrupted",
+                                            "sessionId": session_id,
+                                        }));
                                     }
-                                }
-                                ParsedLiveEvent::Usage(u) => {
-                                    let p = u.get("promptTokenCount").and_then(Value::as_u64).unwrap_or(0);
-                                    let c = u.get("cachedContentTokenCount").and_then(Value::as_u64).unwrap_or(0);
-                                    let r = u.get("responseTokenCount").and_then(Value::as_u64).unwrap_or(0);
-                                    let tot = u.get("totalTokenCount").and_then(Value::as_u64).unwrap_or(p + r);
-                                    usage_turns += 1;
-                                    usage_prompt_sum += p;
-                                    usage_cached_sum += c;
-                                    usage_response_sum += r;
-                                    last_usage = Some(u.clone());
-                                    crate::chat::pool::record_gemini_usage(
-                                        &active_api_key,
-                                        "live",
-                                        &live_model,
-                                        p,
-                                        c,
-                                        r,
-                                    );
-                                    eprintln!(
-                                        "[nova-live] usage turn={usage_turns} prompt={p} cached={c} response={r} total={tot}"
-                                    );
-                                }
-                                ParsedLiveEvent::GoAway(left) => {
-                                    eprintln!(
-                                        "[nova-live] goAway timeLeft={left:?} has_handle={}",
-                                        resumption_handle.is_some()
-                                    );
-                                    pending_go_away_reconnect = true;
-                                    emit_live_event(&core, json!({
-                                        "type": "voice_live",
-                                        "event": "go_away",
-                                        "sessionId": session_id,
-                                        "timeLeft": left,
-                                    }));
-                                }
-                                ParsedLiveEvent::SessionResumption { handle, resumable } => {
-                                    if resumable {
-                                        if let Some(h) = handle {
-                                            resumption_handle = Some(h);
+                                    ParsedLiveEvent::ToolCall(calls) => {
+                                        in_flight_tools.retain(|h| !h.is_finished());
+                                        let tx_done = tool_done_tx.clone();
+                                        let core_batch = core.clone();
+                                        let sid_batch = session_id.clone();
+                                        let tool_jh = tokio::spawn(async move {
+                                            let mut function_responses = Vec::new();
+                                            let mut batch_post_action = None;
+                                            for call in calls {
+                                                let core_cl = core_batch.clone();
+                                                let call_cl = call.clone();
+                                                let outcome = tokio::task::spawn_blocking(move || {
+                                                    execute_live_tool(&core_cl, &call_cl)
+                                                })
+                                                .await
+                                                .unwrap_or_else(|e| {
+                                                    super::live_tools::LiveToolOutcome {
+                                                        response: json!({ "ok": false, "error": format!("Tool task panicked: {e}") }),
+                                                        post_action: None,
+                                                        summary: format!("Tool execution failed: {e}"),
+                                                        inline_image: None,
+                                                    }
+                                                });
+                                                let ok = outcome
+                                                    .response
+                                                    .get("ok")
+                                                    .and_then(Value::as_bool)
+                                                    .unwrap_or(false);
+                                                eprintln!(
+                                                    "[nova-live] tool name={} ok={} summary={}",
+                                                    call.name, ok, outcome.summary
+                                                );
+                                                emit_live_event(&core_batch, json!({
+                                                    "type": "voice_live",
+                                                    "event": "tool_call",
+                                                    "sessionId": sid_batch,
+                                                    "name": call.name,
+                                                    "summary": outcome.summary,
+                                                }));
+                                                if let Some(pa) = outcome.post_action {
+                                                    batch_post_action = Some(pa);
+                                                }
+                                                let mut fr = if let Some(img) = outcome.inline_image {
+                                                    let mut resp_obj = outcome.response;
+                                                    if let Some(map) = resp_obj.as_object_mut() {
+                                                        map.insert(
+                                                            "image".to_string(),
+                                                            json!({ "$ref": "screen.jpg" }),
+                                                        );
+                                                    }
+                                                    json!({
+                                                        "id": call.id,
+                                                        "name": call.name,
+                                                        "response": resp_obj,
+                                                        "parts": [{
+                                                            "inlineData": {
+                                                                "mimeType": img.mime_type,
+                                                                "data": img.base64_data,
+                                                                "displayName": "screen.jpg",
+                                                            }
+                                                        }],
+                                                    })
+                                                } else {
+                                                    json!({
+                                                        "id": call.id,
+                                                        "name": call.name,
+                                                        "response": outcome.response,
+                                                    })
+                                                };
+                                                if fr.get("id").and_then(Value::as_str).unwrap_or("").is_empty() {
+                                                    if let Some(map) = fr.as_object_mut() {
+                                                        map.remove("id");
+                                                    }
+                                                }
+                                                function_responses.push(fr);
+                                            }
+                                            let _ = tx_done.send((function_responses, batch_post_action));
+                                        });
+                                        in_flight_tools.push(tool_jh);
+                                    }
+                                    ParsedLiveEvent::TurnComplete => {
+                                        barge_ignore_audio_until = None;
+                                        flush_buffers(&mut cur_user_buf, &mut cur_model_buf, &mut transcript_log);
+                                        if pending_post_action.is_some() {
+                                            post_action_turn_done = true;
+                                        } else if pending_go_away_reconnect
+                                            && resumption_handle.is_some()
+                                            && reconnect_count < MAX_AUTO_RECONNECTS
+                                        {
+                                            should_reconnect_now = true;
+                                        }
+                                        emit_live_event(&core, json!({
+                                            "type": "voice_live",
+                                            "event": "turn_complete",
+                                            "sessionId": session_id,
+                                        }));
+                                        // Only drop back to listening immediately if queued playback already finished.
+                                        if std::time::Instant::now() >= nova_speaking_until {
+                                            was_nova_speaking = false;
+                                            emit_live_event(&core, json!({
+                                                "type": "voice_live",
+                                                "event": "level",
+                                                "sessionId": session_id,
+                                                "speaker": "listening",
+                                                "level": 0.0,
+                                            }));
                                         }
                                     }
+                                    ParsedLiveEvent::Usage(u) => {
+                                        let p = u.get("promptTokenCount").and_then(Value::as_u64).unwrap_or(0);
+                                        let c = u.get("cachedContentTokenCount").and_then(Value::as_u64).unwrap_or(0);
+                                        let r = u.get("responseTokenCount").and_then(Value::as_u64).unwrap_or(0);
+                                        let tot = u.get("totalTokenCount").and_then(Value::as_u64).unwrap_or(p + r);
+                                        usage_turns += 1;
+                                        usage_prompt_sum += p;
+                                        usage_cached_sum += c;
+                                        usage_response_sum += r;
+                                        last_usage = Some(u.clone());
+                                        crate::chat::pool::record_gemini_usage(
+                                            &active_api_key,
+                                            "live",
+                                            &live_model,
+                                            p,
+                                            c,
+                                            r,
+                                        );
+                                        eprintln!(
+                                            "[nova-live] usage turn={usage_turns} prompt={p} cached={c} response={r} total={tot}"
+                                        );
+                                    }
+                                    ParsedLiveEvent::GoAway(left) => {
+                                        eprintln!(
+                                            "[nova-live] goAway timeLeft={left:?} has_handle={}",
+                                            resumption_handle.is_some()
+                                        );
+                                        pending_go_away_reconnect = true;
+                                        emit_live_event(&core, json!({
+                                            "type": "voice_live",
+                                            "event": "go_away",
+                                            "sessionId": session_id,
+                                            "timeLeft": left,
+                                        }));
+                                    }
+                                    ParsedLiveEvent::SessionResumption { handle, resumable } => {
+                                        if resumable {
+                                            if let Some(h) = handle {
+                                                resumption_handle = Some(h);
+                                            }
+                                        }
+                                    }
+                                    ParsedLiveEvent::SetupComplete => {}
                                 }
-                                ParsedLiveEvent::SetupComplete => {}
                             }
                         }
                     }
                 }
-            }
 
-            if should_reconnect_now {
-                should_reconnect_now = false;
-                if let Some(handle) = resumption_handle.clone() {
-                    reconnect_count = reconnect_count.saturating_add(1);
-                    let mut resume_setup = setup.clone();
-                    resume_setup["sessionResumption"] = json!({ "handle": handle });
-                    let _ = ws_write.close().await;
-                    match connect_live_ws_with_setup(&resume_setup, "Live resume").await {
-                        Ok((new_tier, new_api_key, new_write, new_read)) => {
-                            active_api_key = new_api_key;
-                            ws_write = new_write;
-                            ws_read = new_read;
-                            pending_go_away_reconnect = false;
-                            eprintln!(
+                if should_reconnect_now {
+                    should_reconnect_now = false;
+                    if let Some(handle) = resumption_handle.clone() {
+                        reconnect_count = reconnect_count.saturating_add(1);
+                        let mut resume_setup = setup.clone();
+                        resume_setup["sessionResumption"] = json!({ "handle": handle });
+                        let _ = ws_write.close().await;
+                        let resume_res = {
+                            let resume_fut =
+                                connect_live_ws_with_setup(&resume_setup, "Live resume");
+                            tokio::pin!(resume_fut);
+                            let mut stopped_during_resume = false;
+                            let out = loop {
+                                tokio::select! {
+                                    res = &mut resume_fut => break Some(res),
+                                    ctrl = rx.recv() => {
+                                        match ctrl {
+                                            Some(LiveControlMsg::Stop) | None => {
+                                                stopped_during_resume = true;
+                                                break None;
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                            };
+                            if stopped_during_resume {
+                                break;
+                            }
+                            out.expect("resume result")
+                        };
+                        match resume_res {
+                            Ok((new_tier, new_api_key, new_write, new_read)) => {
+                                active_api_key = new_api_key;
+                                ws_write = new_write;
+                                ws_read = new_read;
+                                pending_go_away_reconnect = false;
+                                eprintln!(
                                 "[nova-live] session resumed attempt={reconnect_count} tier={new_tier}"
                             );
-                            emit_live_event(
-                                &core,
-                                json!({
-                                    "type": "voice_live",
-                                    "event": "reconnected",
-                                    "sessionId": session_id,
-                                    "attempt": reconnect_count,
-                                }),
-                            );
-                            continue;
+                                emit_live_event(
+                                    &core,
+                                    json!({
+                                        "type": "voice_live",
+                                        "event": "reconnected",
+                                        "sessionId": session_id,
+                                        "attempt": reconnect_count,
+                                    }),
+                                );
+                                continue;
+                            }
+                            Err(e) => {
+                                eprintln!("[nova-live] session resume failed: {e}");
+                                end_error = Some(format!("Live session reconnect failed: {e}"));
+                                break;
+                            }
                         }
-                        Err(e) => {
-                            eprintln!("[nova-live] session resume failed: {e}");
-                            end_error = Some(format!("Live session reconnect failed: {e}"));
-                            break;
-                        }
+                    } else {
+                        break;
                     }
-                } else {
-                    break;
                 }
             }
-        }
+        } // if end_error.is_none()
 
         // Abort any in-flight background tool calls so stopped sessions never leak work.
         for tool_jh in in_flight_tools.drain(..) {

@@ -1,8 +1,12 @@
 //! Shared filesystem helpers: home/data dirs, atomic writes, path normalization, timestamped backups.
 
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub fn user_home_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE")
@@ -50,23 +54,52 @@ pub fn nova_config_dir() -> PathBuf {
     base
 }
 
-/// Writes `content` atomically and restricts permissions to `0600` on Unix (for secrets/keys).
-pub fn atomic_write_secret_text(path: &Path, content: &str) -> Result<(), String> {
+fn atomic_write_inner(path: &Path, content: &str, secret: bool) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Failed creating dir: {e}"))?;
     }
-    let mut tmp_name: OsString = path.file_name().unwrap_or_default().to_os_string();
-    tmp_name.push(".tmp");
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let mut tmp_name: OsString = OsString::from(".");
+    tmp_name.push(path.file_name().unwrap_or_default());
+    tmp_name.push(format!(".tmp.{pid}.{seq}"));
     let tmp = path.with_file_name(tmp_name);
-    fs::write(&tmp, content).map_err(|e| format!("Failed writing temp file: {e}"))?;
+
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
     #[cfg(unix)]
-    {
+    if secret {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts
+        .open(&tmp)
+        .map_err(|e| format!("Failed creating temp file: {e}"))?;
+
+    if let Err(e) = file.write_all(content.as_bytes()) {
+        drop(file);
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Failed writing temp file: {e}"));
+    }
+    let _ = file.sync_all();
+    drop(file);
+
+    #[cfg(unix)]
+    if secret {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
     }
-    let _ = fs::remove_file(path);
-    fs::rename(&tmp, path).map_err(|e| format!("Failed committing file: {e}"))?;
+
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Failed committing file: {e}"));
+    }
     Ok(())
+}
+
+/// Writes `content` atomically with `0600` permissions from file creation on Unix (for secrets/keys).
+pub fn atomic_write_secret_text(path: &Path, content: &str) -> Result<(), String> {
+    atomic_write_inner(path, content, true)
 }
 
 /// Copies a legacy file to its XDG target only when `target` does not exist yet and `legacy` does.
@@ -86,18 +119,9 @@ pub fn migrate_legacy_file(legacy: &Path, target: &Path, secret: bool) -> bool {
     res.is_ok()
 }
 
-/// Writes `content` to a sibling `<name>.tmp` file, then swaps it into place.
+/// Writes `content` atomically to a unique sibling temp file, then swaps it into place.
 pub fn atomic_write_text(path: &Path, content: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Failed creating dir: {e}"))?;
-    }
-    let mut tmp_name: OsString = path.file_name().unwrap_or_default().to_os_string();
-    tmp_name.push(".tmp");
-    let tmp = path.with_file_name(tmp_name);
-    fs::write(&tmp, content).map_err(|e| format!("Failed writing temp file: {e}"))?;
-    let _ = fs::remove_file(path);
-    fs::rename(&tmp, path).map_err(|e| format!("Failed committing file: {e}"))?;
-    Ok(())
+    atomic_write_inner(path, content, false)
 }
 
 /// Lowercased, forward-slash, trailing-slash-free key for comparing paths.
@@ -179,6 +203,21 @@ mod tests {
         atomic_write_text(&file, "one").unwrap();
         atomic_write_text(&file, "two").unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "two");
+        let secret = dir.join("secret.json");
+        atomic_write_secret_text(&secret, "s1").unwrap();
+        atomic_write_secret_text(&secret, "s2").unwrap();
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "s2");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&secret).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let leftover = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_name().to_string_lossy().contains(".tmp."));
+        assert!(!leftover, "no temp file should remain after rename");
         let _ = fs::remove_dir_all(&dir);
     }
 
