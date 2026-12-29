@@ -104,7 +104,8 @@ const mods = {
         "stepSelection",
         "hitWorkspaceCard",
         "buildFixedWorkspaces",
-        "stepGridSelection"
+        "stepGridSelection",
+        "logicalMonitorSize"
     ])
 };
 

@@ -554,6 +554,13 @@ function runAll(mods) {
     assertEq(OV.stepGridSelection(10, 1, 5, 0, -1), 6, "Overview 5x2 grid wraps up to bottom row");
     assertEq(OV.stepGridSelection(10, 7, 5, 0, 1), 2, "Overview 5x2 grid wraps down to top row");
 
+    var hiDpi = OV.logicalMonitorSize(2880, 1800, 2, 0);
+    assert(hiDpi.w === 1440 && hiDpi.h === 900, "Overview logicalMonitorSize scales 2880x1800@2 to 1440x900");
+    var frac = OV.logicalMonitorSize(2560, 1440, 1.5, 0);
+    assert(frac.w === 1707 && frac.h === 960, "Overview logicalMonitorSize handles fractional scale 1.5");
+    var rot = OV.logicalMonitorSize(2880, 1800, 2, 1);
+    assert(rot.w === 900 && rot.h === 1440, "Overview logicalMonitorSize swaps dimensions on rotated transform");
+
     return { passed: passed, failed: failed, failures: failures };
 }
 

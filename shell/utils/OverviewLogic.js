@@ -253,6 +253,15 @@ function stepSelection(wsList, curWsIdx, curWinIdx, dx, dy) {
     return { wsIdx: wi, winIdx: ti };
 }
 
+function logicalMonitorSize(rawW, rawH, scale, transform) {
+    const s = Number(scale);
+    const effScale = (!isNaN(s) && s > 0) ? s : 1.0;
+    const w = Math.max(1, Math.round(Math.max(1, Number(rawW || 1920)) / effScale));
+    const h = Math.max(1, Math.round(Math.max(1, Number(rawH || 1080)) / effScale));
+    const rot = Math.floor(Number(transform || 0)) % 2 !== 0;
+    return rot ? { w: h, h: w } : { w: w, h: h };
+}
+
 function hitWorkspaceCard(dropX, dropY, rects) {
     const arr = _toWsArray(rects);
     const px = Number(dropX);
