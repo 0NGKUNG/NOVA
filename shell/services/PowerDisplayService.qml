@@ -61,6 +61,7 @@ Singleton {
             if (root.detectedInternalMonitor && !root.internalMonitorName) {
                 root.internalMonitorName = root.detectedInternalMonitor;
             }
+            root.refreshMonitorsFileStatus();
             if (root.chargeLimitBackend !== "none") root.refreshChargeLimit();
         }, null);
     }
@@ -606,7 +607,7 @@ Singleton {
                 const cleanMode = root._sanitizeMonitorMode(mode);
                 const cleanPos = root._sanitizeMonitorPosition(position);
                 const cleanScale = Math.max(0.5, Math.min(3.0, Math.round(Number(scale || 1) * 100) / 100));
-                const cleanTf = Math.max(0, Math.min(3, Math.round(Number(transform || 0))));
+                const cleanTf = Math.max(0, Math.min(7, Math.round(Number(transform || 0))));
                 lua = "hl.monitor({ output = \"" + cleanName + "\", mode = \"" + cleanMode
                     + "\", position = \"" + cleanPos + "\", scale = " + cleanScale
                     + ", transform = " + cleanTf + " })";
@@ -620,7 +621,7 @@ Singleton {
                 const cleanMode = root._sanitizeMonitorMode(mode);
                 const cleanPos = root._sanitizeMonitorPosition(position);
                 const cleanScale = Math.max(0.5, Math.min(3.0, Math.round(Number(scale || 1) * 100) / 100));
-                const cleanTf = Math.max(0, Math.min(3, Math.round(Number(transform || 0))));
+                const cleanTf = Math.max(0, Math.min(7, Math.round(Number(transform || 0))));
                 spec = cleanName + ", " + cleanMode + ", " + cleanPos + ", " + cleanScale + ", transform, " + cleanTf;
             }
             HyprlandService.dispatchMonitorConf(spec);
@@ -644,7 +645,7 @@ Singleton {
                     const mode = root._sanitizeMonitorMode(m.width + "x" + m.height + "@" + m.refreshRate);
                     const pos = (i === 0 && m.x === 0 && m.y === 0) ? "0x0" : (m.x + "x" + m.y);
                     const cleanScale = Math.max(0.5, Math.min(3.0, Math.round(Number(m.scale || 1) * 100) / 100));
-                    const cleanTf = Math.max(0, Math.min(3, Math.round(Number(m.transform || 0))));
+                    const cleanTf = Math.max(0, Math.min(7, Math.round(Number(m.transform || 0))));
                     let entry = "hl.monitor({ output = \"" + m.name + "\", mode = \"" + mode
                         + "\", position = \"" + root._sanitizeMonitorPosition(pos)
                         + "\", scale = " + cleanScale + ", transform = " + cleanTf;
@@ -661,7 +662,7 @@ Singleton {
                     const mode = root._sanitizeMonitorMode(m.width + "x" + m.height + "@" + m.refreshRate);
                     const pos = (i === 0 && m.x === 0 && m.y === 0) ? "0x0" : (m.x + "x" + m.y);
                     const cleanScale = Math.max(0.5, Math.min(3.0, Math.round(Number(m.scale || 1) * 100) / 100));
-                    const cleanTf = Math.max(0, Math.min(3, Math.round(Number(m.transform || 0))));
+                    const cleanTf = Math.max(0, Math.min(7, Math.round(Number(m.transform || 0))));
                     let entry = "monitor = " + m.name + ", " + mode + ", " + root._sanitizeMonitorPosition(pos)
                         + ", " + cleanScale + ", transform, " + cleanTf;
                     if (m.mirrorOf && m.mirrorOf !== "none" && /^[A-Za-z0-9._-]+$/.test(String(m.mirrorOf))) {

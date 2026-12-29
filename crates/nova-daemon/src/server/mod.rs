@@ -129,7 +129,7 @@ async fn security_gate(State(core): State<AppCore>, mut req: Request, next: Next
         return next.run(req).await;
     }
 
-    let ipc_token = core.inner.lock().unwrap().ipc_token.clone();
+    let ipc_token = crate::lock_unpoisoned(&core.inner).ipc_token.clone();
 
     // 1. Strict Origin check on every browser request (blocks cross-site localhost CSRF / drive-by attacks)
     if let Some(origin_hdr) = req.headers().get(ORIGIN) {
@@ -511,7 +511,9 @@ async fn api_add_rule(
         rule.id = uuid::Uuid::new_v4().to_string();
     }
     rule.created_at = chrono::Utc::now().to_rfc3339();
-    core.inner.lock().unwrap().approval_rules.insert(0, rule);
+    crate::lock_unpoisoned(&core.inner)
+        .approval_rules
+        .insert(0, rule);
     core.persist();
     core.broadcast_snapshot(None);
     Json(json!({ "ok": true }))
@@ -538,7 +540,7 @@ async fn api_save_settings(
     Json(settings): Json<NovaSettings>,
 ) -> Json<Value> {
     let hide_in_screen_shares = settings.hide_in_screen_shares;
-    core.inner.lock().unwrap().settings = settings;
+    crate::lock_unpoisoned(&core.inner).settings = settings;
     core.invalidate_hooks_cache();
     core.persist();
     let _ = core.events_tx.send(json!({
@@ -879,11 +881,14 @@ async fn api_events_stream(
 }
 
 async fn api_system_capabilities() -> Response {
+    let caps = tokio::task::spawn_blocking(nova_platform::capabilities::probe_host_capabilities)
+        .await
+        .unwrap_or_else(|_| nova_platform::capabilities::probe_host_capabilities());
     (
         StatusCode::OK,
         Json(json!({
             "ok": true,
-            "capabilities": nova_platform::capabilities::probe_host_capabilities(),
+            "capabilities": caps,
         })),
     )
         .into_response()

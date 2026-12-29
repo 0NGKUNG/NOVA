@@ -37,7 +37,7 @@
 - `GET http://127.0.0.1:47920/api/knowledge` (requires `X-Nova-Token`):
   - `?topic=list` — list wiki pages + current branch + latest 5 commits.
   - `?topic=recent&limit=10` — recent git commits.
-  - `?topic=<slug>` — full page (`overview`, `architecture`, `notch-features`, `workflows-and-shortcuts`).
+  - `?topic=<slug>` — full page (`overview`, `architecture`, `notch-features`, `desktop-and-apps`, `workflows-and-shortcuts`, `changelog`, `roadmap`).
   - `?q=<keywords>` — search across all wiki sections and recent commits.
 
 ## Development & Verification Targets

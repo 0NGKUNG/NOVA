@@ -22,7 +22,7 @@ impl AppCore {
                 AcpNotification::AgentThoughtChunk { text } => {
                     let mut accepted = false;
                     {
-                        let mut g = self.inner.lock().unwrap();
+                        let mut g = crate::lock_unpoisoned(&self.inner);
                         if let Some(sess) = g.sessions.iter_mut().find(|s| s.conversation_id == cid)
                         {
                             if !sess.stop_requested && sess.status == "active" {
@@ -62,7 +62,7 @@ impl AppCore {
                 AcpNotification::AgentMessageChunk { text } => {
                     let mut accepted = false;
                     {
-                        let mut g = self.inner.lock().unwrap();
+                        let mut g = crate::lock_unpoisoned(&self.inner);
                         if let Some(sess) = g.sessions.iter_mut().find(|s| s.conversation_id == cid)
                         {
                             if !sess.stop_requested && sess.status == "active" {
@@ -86,7 +86,7 @@ impl AppCore {
                 }
                 AcpNotification::PlanUpdate { entries } => {
                     if !entries.is_empty() {
-                        let mut g = self.inner.lock().unwrap();
+                        let mut g = crate::lock_unpoisoned(&self.inner);
                         if let Some(sess) = g.sessions.iter_mut().find(|s| s.conversation_id == cid)
                         {
                             sess.plan_steps = entries
@@ -160,7 +160,7 @@ impl AppCore {
                     };
 
                     {
-                        let mut g = self.inner.lock().unwrap();
+                        let mut g = crate::lock_unpoisoned(&self.inner);
                         if let Some(sess) = g.sessions.iter_mut().find(|s| s.conversation_id == cid)
                         {
                             if let Some(f) = focus_override {
@@ -422,7 +422,7 @@ impl AppCore {
                     self.broadcast_snapshot(None);
                 }
                 AcpNotification::ConfigOptionsUpdated { config_options } => {
-                    let mut g = self.inner.lock().unwrap();
+                    let mut g = crate::lock_unpoisoned(&self.inner);
                     if let Some(w) = g.acp_workers.get_mut(&cid) {
                         w.config_options = config_options.clone();
                         if let Some(m) = extract_config_current_value(&config_options, "model") {
@@ -446,7 +446,7 @@ impl AppCore {
                     if !bypass_permissions {
                         let norm = agy::normalize_permission_preset(Some(&mode_id)).to_string();
                         {
-                            let mut g = self.inner.lock().unwrap();
+                            let mut g = crate::lock_unpoisoned(&self.inner);
                             if let Some(w) = g.acp_workers.get_mut(&cid) {
                                 w.current_mode = norm.clone();
                             }
@@ -462,7 +462,7 @@ impl AppCore {
                 AcpNotification::UsageUpdate { used, size } => {
                     if size > 0 {
                         {
-                            let mut g = self.inner.lock().unwrap();
+                            let mut g = crate::lock_unpoisoned(&self.inner);
                             if let Some(sess) =
                                 g.sessions.iter_mut().find(|s| s.conversation_id == cid)
                             {
@@ -489,7 +489,7 @@ impl AppCore {
                             .collect();
                         if !items.is_empty() {
                             {
-                                let mut g = self.inner.lock().unwrap();
+                                let mut g = crate::lock_unpoisoned(&self.inner);
                                 if let Some(sess) =
                                     g.sessions.iter_mut().find(|s| s.conversation_id == cid)
                                 {
@@ -514,7 +514,7 @@ impl AppCore {
                 AcpNotification::ProcessExited { stderr } => {
                     let mut changed = false;
                     {
-                        let mut g = self.inner.lock().unwrap();
+                        let mut g = crate::lock_unpoisoned(&self.inner);
                         let pid = client.pid();
                         g.acp_workers.retain(|_, w| w.client.pid() != pid);
                         g.bg_pids.retain(|_, p| *p != pid);
@@ -563,7 +563,7 @@ impl AppCore {
     ) {
         // If the session was already stopped/cancelled, reject late permission prompts immediately
         let already_stopped = {
-            let g = self.inner.lock().unwrap();
+            let g = crate::lock_unpoisoned(&self.inner);
             g.sessions
                 .iter()
                 .find(|s| s.conversation_id == cid)
@@ -593,7 +593,7 @@ impl AppCore {
 
         // 1. Check NOVA's scoped Approval Rules (Allow Session / Always in Repo / custom Deny)
         let matched_rule = {
-            let g = self.inner.lock().unwrap();
+            let g = crate::lock_unpoisoned(&self.inner);
             g.approval_rules
                 .iter()
                 .find(|rule| {
@@ -625,7 +625,7 @@ impl AppCore {
         // 2. Surface the real native `agy.exe acp` permission prompt in NOVA Alert UI
         let approval_id = uuid::Uuid::new_v4().to_string();
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let git_branch = g
                 .sessions
                 .iter()

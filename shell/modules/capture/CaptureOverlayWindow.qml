@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import "../../config"
+import "../../components"
 import "../../services"
 
 // Full-screen lazy-loaded selection scrim for CaptureService (0 MB RAM when idle).
@@ -26,8 +27,25 @@ PanelWindow {
 
     WlrLayershell.namespace: "nova-capture-overlay"
     WlrLayershell.layer: WlrLayer.Top
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+    WlrLayershell.keyboardFocus: focusCtrl.keyboardFocus
     exclusiveZone: -1
+
+    mask: Region {
+        item: CaptureService.phase === "picking" ? rootItem : emptyMask
+    }
+
+    Item {
+        id: emptyMask
+        width: 0
+        height: 0
+    }
+
+    HyprlandFocusController {
+        id: focusCtrl
+        targetWindow: win
+        focusItem: rootItem
+        active: CaptureService.phase === "picking"
+    }
 
     anchors {
         top: true

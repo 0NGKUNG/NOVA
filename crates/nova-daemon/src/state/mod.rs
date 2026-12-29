@@ -246,7 +246,7 @@ impl AppCore {
 
     pub fn persist(&self) {
         let store = {
-            let guard = self.inner.lock().unwrap();
+            let guard = crate::lock_unpoisoned(&self.inner);
             PersistedStore {
                 settings: guard.settings.clone(),
                 approval_rules: guard.approval_rules.clone(),
@@ -276,7 +276,7 @@ impl AppCore {
         }
         let now = chrono::Utc::now().to_rfc3339();
         let updated = {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let canonical_id = g
                 .sessions
                 .iter()
@@ -333,7 +333,7 @@ impl AppCore {
     }
 
     pub fn running_session_ids(&self) -> std::collections::HashSet<String> {
-        let g = self.inner.lock().unwrap();
+        let g = crate::lock_unpoisoned(&self.inner);
         let mut running = std::collections::HashSet::new();
         for s in &g.sessions {
             if s.bg_running || g.bg_pids.contains_key(&s.conversation_id) {
@@ -360,7 +360,7 @@ impl AppCore {
         }
         let mut stale_pids: Vec<u32> = Vec::new();
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             for id in &targets {
                 g.chat_metadata.remove(*id);
             }
@@ -404,7 +404,7 @@ impl AppCore {
             approval_rules,
             active_paths,
         ) = {
-            let guard = self.inner.lock().unwrap();
+            let guard = crate::lock_unpoisoned(&self.inner);
             let active_paths: Vec<String> = guard
                 .sessions
                 .iter()
@@ -490,7 +490,7 @@ impl AppCore {
             return Err("Conversation ID and permission preset are required".into());
         }
         let live_acp_update: Option<(String, String)> = {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let sess = g
                 .sessions
                 .iter_mut()

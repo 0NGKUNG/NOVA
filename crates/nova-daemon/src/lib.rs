@@ -10,6 +10,10 @@ pub(crate) use nova_core::{fs_utils, knowledge, models, monitor_store, risk};
 
 use state::AppCore;
 
+pub(crate) fn lock_unpoisoned<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub fn run_headless() {
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
     rt.block_on(async {

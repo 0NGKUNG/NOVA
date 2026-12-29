@@ -11,7 +11,7 @@ impl AppCore {
 
         // Remember last-used provider & per-agent choices
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let provider_key = req.provider.id().to_string();
             g.settings.last_used_agent_provider = Some(provider_key.clone());
             let cfg = g.settings.agent_configs.entry(provider_key).or_default();
@@ -53,7 +53,7 @@ impl AppCore {
         // Check if target session is already actively running a turn -> queue cleanly for automatic follow-up
         let mut stale_pids_to_kill: Vec<u32> = Vec::new();
         let (canonical_cid, resume_cli_cid, reusable_worker, ide_handoff_context) = {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
 
             let existing_pos = req.conversation_id.as_deref().and_then(|cid| {
                 g.sessions.iter().position(|s| {
@@ -398,7 +398,7 @@ impl AppCore {
 
                 let shared_cid = Arc::new(Mutex::new(active_cid.clone()));
                 {
-                    let mut g = self.inner.lock().unwrap();
+                    let mut g = crate::lock_unpoisoned(&self.inner);
                     g.bg_pids.insert(active_cid.clone(), client.pid());
                 }
 
@@ -428,7 +428,7 @@ impl AppCore {
                     Err(err) => {
                         let pid = client.pid();
                         {
-                            let mut g = self.inner.lock().unwrap();
+                            let mut g = crate::lock_unpoisoned(&self.inner);
                             g.bg_pids.remove(&active_cid);
                         }
                         let _ = kill_owned_child_tree(pid);
@@ -476,7 +476,7 @@ impl AppCore {
                 let mut cancelled_during_bootstrap = false;
                 let now_boot = chrono::Utc::now().to_rfc3339();
                 {
-                    let mut g = self.inner.lock().unwrap();
+                    let mut g = crate::lock_unpoisoned(&self.inner);
                     let mut old_pending_id: Option<String> = None;
                     if let Some(sess) = g
                         .sessions
@@ -555,7 +555,7 @@ impl AppCore {
                 if let Some(opts) = res.get("configOptions") {
                     latest_config_options = opts.clone();
                 }
-                let mut g = self.inner.lock().unwrap();
+                let mut g = crate::lock_unpoisoned(&self.inner);
                 if let Some(w) = g.acp_workers.get_mut(&active_cid) {
                     w.current_model = Some(model_val.clone());
                     w.config_options = latest_config_options.clone();
@@ -587,7 +587,7 @@ impl AppCore {
                     if let Some(opts) = res.get("configOptions") {
                         latest_config_options = opts.clone();
                     }
-                    let mut g = self.inner.lock().unwrap();
+                    let mut g = crate::lock_unpoisoned(&self.inner);
                     if let Some(w) = g.acp_workers.get_mut(&active_cid) {
                         w.current_effort = Some(eff_val.clone());
                         w.config_options = latest_config_options.clone();
@@ -613,7 +613,7 @@ impl AppCore {
                     if let Some(opts) = res.get("configOptions") {
                         latest_config_options = opts.clone();
                     }
-                    let mut g = self.inner.lock().unwrap();
+                    let mut g = crate::lock_unpoisoned(&self.inner);
                     if let Some(w) = g.acp_workers.get_mut(&active_cid) {
                         w.current_mode = mode_val.to_string();
                         w.config_options = latest_config_options.clone();
@@ -625,7 +625,7 @@ impl AppCore {
         // Bail cleanly if the user stopped or closed this chat while config options were being applied
         {
             let now_chk = chrono::Utc::now().to_rfc3339();
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let already_stopped = g
                 .sessions
                 .iter()
@@ -664,7 +664,7 @@ impl AppCore {
         let mut turn_ok = true;
 
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             if let Some(w) = g.acp_workers.get_mut(&active_cid) {
                 w.turn_active = false;
                 w.last_used_at = Instant::now();

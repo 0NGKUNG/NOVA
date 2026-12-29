@@ -49,7 +49,7 @@ impl AppCore {
         // 3. Reuse an idle compatible persistent stream worker when the adapter supports it
         let mut stale_worker_pids: Vec<u32> = Vec::new();
         let warm_candidate: Option<(String, String, u32, Arc<Mutex<std::process::ChildStdin>>)> = {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let canonical = use_persistent_stream
                 .then_some(ctx.conversation_id)
                 .flatten()
@@ -175,7 +175,7 @@ impl AppCore {
 
         if let Some((canonical_cid, worker_key, w_pid, w_stdin)) = warm_candidate {
             let write_ok = {
-                let mut pipe = w_stdin.lock().unwrap();
+                let mut pipe = crate::lock_unpoisoned(&w_stdin);
                 pipe.write_all(ndjson_line.as_bytes()).is_ok() && pipe.flush().is_ok()
             };
             if write_ok {
@@ -194,7 +194,7 @@ impl AppCore {
                 })));
             }
             let dead_pid = {
-                let mut g = self.inner.lock().unwrap();
+                let mut g = crate::lock_unpoisoned(&self.inner);
                 g.bg_pids.remove(&worker_key);
                 g.bg_pids.remove(&canonical_cid);
                 if let Some(sess) = g

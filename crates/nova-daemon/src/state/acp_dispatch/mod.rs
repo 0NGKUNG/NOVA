@@ -99,7 +99,7 @@ impl AppCore {
     pub fn apply_live_acp_mode_change(&self, conversation_id: &str, normalized_preset: &str) {
         let (mode_opt, bypass) = agy::resolve_cli_flags_for_preset(normalized_preset);
         let worker_target = {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let resolved_cid = g
                 .sessions
                 .iter()
@@ -130,7 +130,7 @@ impl AppCore {
         let now_done = chrono::Utc::now().to_rfc3339();
         let mut was_stopped = false;
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             if let Some(sess) = g.sessions.iter_mut().find(|s| s.conversation_id == cid) {
                 was_stopped = sess.stop_requested;
                 sess.stop_requested = false;
@@ -154,7 +154,7 @@ impl AppCore {
         let mut active_skipped: usize = 0;
 
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
 
             let mut idle_acp_keys: Vec<String> = Vec::new();
             for (k, w) in &g.acp_workers {

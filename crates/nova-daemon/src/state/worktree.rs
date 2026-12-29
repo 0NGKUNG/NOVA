@@ -713,7 +713,7 @@ impl AppCore {
     ) -> Result<WorktreeDiffSummary, String> {
         let cid = conversation_id.trim();
         let (canonical_cid, info) = {
-            let g = self.inner.lock().unwrap();
+            let g = crate::lock_unpoisoned(&self.inner);
             let sess = g
                 .sessions
                 .iter()
@@ -737,7 +737,7 @@ impl AppCore {
     ) -> Result<Value, String> {
         let cid = conversation_id.trim();
         let (canonical_cid, info, worker_pid) = {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let pos = g
                 .sessions
                 .iter()
@@ -774,7 +774,7 @@ impl AppCore {
             merge_worktree_core(&info, mode, commit_message, cleanup, &nova_worktrees_root())?;
 
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             if let Some(sess) = g
                 .sessions
                 .iter_mut()
@@ -808,7 +808,7 @@ impl AppCore {
         let _ = self.stop_agent_session(cid);
 
         let (canonical_cid, info, worker_pid) = {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let sess = g
                 .sessions
                 .iter()
@@ -835,7 +835,7 @@ impl AppCore {
         cleanup_worktree_dir(&info, &nova_worktrees_root())?;
 
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             if let Some(sess) = g
                 .sessions
                 .iter_mut()

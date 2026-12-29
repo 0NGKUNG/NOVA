@@ -220,10 +220,26 @@ Singleton {
         }
     }
 
+    Timer {
+        id: recordStopTimeoutTimer
+        interval: 3000
+        repeat: false
+        onTriggered: {
+            if (recordProc.running) {
+                recordProc.signal(9);
+                recordTickTimer.stop();
+                root._recordStopPending = false;
+                root.phase = "idle";
+                root.showNotice("Recording force-stopped");
+            }
+        }
+    }
+
     Process {
         id: recordProc
         running: false
         onExited: code => {
+            recordStopTimeoutTimer.stop();
             recordTickTimer.stop();
             const path = root.recordingPath;
             const elapsed = root.recordingElapsedText;
@@ -268,6 +284,21 @@ Singleton {
         root.hoveredWindow = null;
         root.recordingNotice = "";
         root.visibleWindows = [];
+        const fm = Hyprland.focusedMonitor;
+        if (fm) {
+            const scale = Number(fm.scale || (fm.lastIpcObject && fm.lastIpcObject.scale) || 1) || 1;
+            const tf = (fm.lastIpcObject && fm.lastIpcObject.transform !== undefined)
+                ? (Number(fm.lastIpcObject.transform) || 0)
+                : 0;
+            const rotated = (tf % 2) === 1;
+            const pw = Number(fm.width || 1920);
+            const ph = Number(fm.height || 1080);
+            root.monName = String(fm.name || "");
+            root.monX = Math.round(Number(fm.x || 0));
+            root.monY = Math.round(Number(fm.y || 0));
+            root.monW = Math.max(1, Math.round((rotated ? ph : pw) / scale));
+            root.monH = Math.max(1, Math.round((rotated ? pw : ph) / scale));
+        }
         root.phase = "picking";
         if (!monitorsProc.running) {
             root._monitorsBuf = "";
@@ -464,12 +495,14 @@ Singleton {
 
     function stopRecording() {
         if (!recordProc.running) {
+            recordStopTimeoutTimer.stop();
             recordTickTimer.stop();
             root.phase = "idle";
             return;
         }
         root._recordStopPending = true;
         recordProc.signal(2); // SIGINT finalizes MP4 header cleanly
+        recordStopTimeoutTimer.restart();
     }
 
     function dismissPreview() {

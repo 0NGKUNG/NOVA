@@ -1,6 +1,6 @@
 # Maintainer: 0NGKUNG <https://github.com/0NGKUNG>
 pkgname=nova-shell
-pkgver=0.11.3
+pkgver=0.11.4
 pkgrel=1
 pkgdesc="Modular Hyprland Dynamic Island & desktop companion with Rust daemon and C system monitor"
 arch=('x86_64')
@@ -9,24 +9,42 @@ license=('MIT')
 depends=(
     'quickshell'
     'hyprland'
+    'openssl'
     'python'
     'curl'
     'wl-clipboard'
 )
 makedepends=(
+    'binutils'
     'cargo'
     'gcc'
+    'pkgconf'
 )
 optdepends=(
     'kitty: default terminal emulator'
     'cliphist: clipboard history backend'
     'pipewire: audio server and capture'
+    'pipewire-pulse: PulseAudio compatibility for PipeWire routing'
     'wireplumber: PipeWire volume control'
+    'ffmpeg: audio compression and chunking for long voice recordings'
+    'mpv: audio playback fallback'
+    'imagemagick: album art border trimming helper'
     'brightnessctl: laptop backlight control'
     'networkmanager: Wi-Fi management'
     'bluez-utils: Bluetooth management'
-    'grim: screenshot capture'
-    'slurp: screenshot region selection'
+    'libnotify: desktop notification helper'
+    'iproute2: network inspection tools'
+    'udisks2: removable drive monitoring'
+    'hyprsunset: night light color temperature control'
+    'hypridle: idle and stay-awake control'
+    'lua: Hyprland Lua config syntax checking'
+    'python-dbus: D-Bus helper scripts'
+    'python-gobject: GLib/D-Bus Python bindings'
+    'python-numpy: audio visualizer FFT helper'
+    'grim: screenshot capture fallback'
+    'slurp: screenshot region selection fallback'
+    'gpu-screen-recorder: hardware-accelerated screen recording'
+    'wf-recorder: Wayland screen recording fallback'
 )
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
@@ -41,34 +59,28 @@ build() {
 package() {
     cd "$srcdir/NOVA-$pkgver"
 
-    # Install Rust daemon & fail-open hook relay
+    # Install Rust daemon, fail-open hook relay, and CLI voice helper
     install -Dm755 target/release/nova-daemon "$pkgdir/usr/bin/nova-daemon"
     install -Dm755 target/release/nova-hook "$pkgdir/usr/bin/nova-hook"
+    install -Dm755 scripts/nova-voice "$pkgdir/usr/bin/nova-voice"
 
     # Install Quickshell UI assets & hardened nova-sysmon helper
     install -dm755 "$pkgdir/usr/share/nova/shell"
-    cp -a shell/. "$pkgdir/usr/share/nova/shell/"
+    cp -r --no-preserve=ownership shell/. "$pkgdir/usr/share/nova/shell/"
+    find "$pkgdir/usr/share/nova/shell" -type d -name '__pycache__' -exec rm -rf {} +
     install -Dm755 shell/scripts/nova-sysmon "$pkgdir/usr/share/nova/shell/scripts/nova-sysmon"
+
+    # Install wiki knowledge docs used by nova_knowledge and /api/knowledge
+    install -dm755 "$pkgdir/usr/share/nova/docs/wiki"
+    install -m644 docs/wiki/*.md "$pkgdir/usr/share/nova/docs/wiki/"
 
     # Install sample user configuration and license
     install -Dm644 shell/config/shell.example.json "$pkgdir/usr/share/doc/nova/shell.example.json"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 
-    # Install systemd user unit pointing to /usr/bin/nova-daemon
+    # Install systemd user unit synced directly from systemd/nova-daemon.service
     install -dm755 "$pkgdir/usr/lib/systemd/user"
-    cat > "$pkgdir/usr/lib/systemd/user/nova-daemon.service" <<'EOF'
-[Unit]
-Description=NOVA Core Daemon (Rust/Axum Headless Backend)
-After=graphical-session.target
-
-[Service]
-Type=simple
-ExecStart=/usr/bin/nova-daemon
-Environment="PATH=%h/.local/bin:%h/.gemini/antigravity-cli/bin:/usr/local/bin:/usr/bin"
-Restart=on-failure
-RestartSec=2
-
-[Install]
-WantedBy=default.target
-EOF
+    sed 's|%h/.local/share/nova/bin/nova-daemon|/usr/bin/nova-daemon|g' \
+        systemd/nova-daemon.service > "$pkgdir/usr/lib/systemd/user/nova-daemon.service"
+    chmod 644 "$pkgdir/usr/lib/systemd/user/nova-daemon.service"
 }

@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.3` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.4` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -123,3 +123,9 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.11.3` (`2026-12-30`
 - **Core & Daemon** — Implemented POSIX-atomic unique temp writes with `0600` creation mode for secrets (`fs_utils.rs`), added `SIGTERM`/`SIGINT` graceful shutdown with voice/child cleanup (`server/mod.rs`, `lib.rs`), replaced the Windows-only `launch_workspace_session` path on Linux with `kitty` + env-passed prompt (`launch.rs`), and moved `scripts/nova-voice` tokens/API keys from `argv` to stdin (`curl -K -`).
 - **NOVA Live** — Honored user-configured `voice.json` barge-in thresholds, prioritized `nova_voice_clean` for Live echo-cancellation (`resolve_live_mic_target`), guarded failed startup flush from entering the main loop, cancelled reconnects immediately on `Stop`, restored `mic_auto_unmuted` on forced abort, and fixed missing `brave`/`google-chrome-stable`/`vivaldi` binary matching in `live_tools/system.rs`.
 - **IPC, Audio & Sysmon** — Fixed classic Hyprland `preserveCursor` `$1` overwrite (`HyprlandService.qml`), fixed `IslandIpc.qml` `audio_sink` property names and `signal_process` confirmation + `-KILL` mapping, added `PR_SET_PDEATHSIG` orphan protection to `nova-wakeword.py` and `nova-viz.py`, quantized `nova-sysmon` `qsort()` comparators to eliminate UB, added `printf` format checking to `buf_printf`, and added AMD `k10temp`/`zenpower` temperature probing.
+
+## `v0.11.4` — Async Hygiene, Reliability & Packaging (`Dec 30, 2026`)
+
+- **Rust Async & Lock Safety** — Added `lock_unpoisoned` and migrated all 147 non-test `.lock().unwrap()` calls across 22 files in `nova-daemon`; cached PipeWire targets per Live session via `spawn_blocking` (`spawn_live_pcm_*_with_target/sink`) so barge-in never shells out to `pactl` on Tokio workers; offloaded `cancel_active`, `stop_tts`, audio prep/split/note writes, `spawn_audio_player`, mic restore, and `api_system_capabilities` to `spawn_blocking`; reused a shared `OnceLock<reqwest::Client>` and fixed `run_async` runtime safety in `vision_grounder.rs`; added `/usr/share/nova` wiki lookup and removed stale `(v0.3.0)` digest sentinel in `knowledge.rs`.
+- **QML Reliability & Shared Focus Controller** — Extracted `HyprlandFocusController.qml` and adopted 2-step `OnDemand` + `HyprlandFocusGrab` release in `WorkspaceOverviewWindow`, `CaptureOverlayWindow`, and `CaptureAnnotateWindow`; queued `ClipboardService` pin/delete ops, guarded `wipeProc`, and used `Config.dataDir`; split `TaskMonitor.detailsProc` and added exponential-backoff crash recovery for `sysmonProc`; seeded `CaptureService.openPicker()` from `Hyprland.focusedMonitor` and added a 3 s `SIGKILL` stop timeout; fixed `SettingsDiagService.restartQuickshell()` (`;` vs `&&`), `MediaViz.qml` script/XDG paths, and `PowerDisplayService` `0..7` transform clamping + monitors file status refresh.
+- **Build, Packaging, CI & Docs** — Made `shell/scripts/nova-sysmon` a real Makefile file target, added `native/nova-sysmon` to `make lint` path checks, updated `packaging/PKGBUILD` (`openssl`, `binutils`, `pkgconf`, optdeps, `docs/wiki/`, `nova-voice`, synced `systemd/nova-daemon.service`), updated `install.sh` and CI (`./install.sh --dry-run`), and synced `README.md` and `docs/wiki/` with current architecture.

@@ -242,7 +242,7 @@ Singleton {
 
     function restartQuickshell() {
         root.actionToast(true, "Restarting Quickshell…");
-        Quickshell.execDetached(["sh", "-c", "sleep 0.25 && qs -c nova kill && sleep 0.4 && qs -c nova -n -d"]);
+        Quickshell.execDetached(["sh", "-c", "sleep 0.25; qs -c nova kill >/dev/null 2>&1; sleep 0.4; qs -c nova -n -d"]);
     }
 
     Process {

@@ -1,4 +1,4 @@
-# NOVA `v0.11.3`
+# NOVA `v0.11.4`
 
 A modular Linux desktop companion and Dynamic Island built for **Arch Linux + Hyprland** with **Quickshell (QML/JS)**, a **pure Rust** headless backend (`nova-daemon` + `nova-hook`), and a hardened C system monitor (`nova-sysmon`).
 
@@ -15,22 +15,29 @@ A modular Linux desktop companion and Dynamic Island built for **Arch Linux + Hy
 
 ```text
 NOVA/
-├── Cargo.toml                  # Pure Rust workspace (v0.11.3)
+├── Cargo.toml                  # Pure Rust workspace (v0.11.4)
 ├── Makefile                    # Unified build, lint, test, link & smoke targets
 ├── install.sh                  # Portable, idempotent installer script
 ├── packaging/
 │   └── PKGBUILD                # Arch Linux package recipe (nova-shell)
 ├── crates/
+│   ├── nova-core/              # Shared models, XDG/atomic fs utils, knowledge & monitor store
+│   ├── nova-platform/          # Host capabilities, Wayland helpers & Hyprland adapter
+│   ├── nova-voice/             # Shared voice modes and audio I/O primitives
 │   ├── nova-daemon/            # Tokio + Axum headless daemon (port 47920)
 │   └── nova-hook/              # Fast fail-open hook relay for coding agents
+├── native/
+│   └── nova-sysmon/            # Hardened modular C system monitor (NDJSON)
+├── docs/
+│   └── wiki/                   # Self-knowledge wiki & production roadmap
 ├── shell/                      # Quickshell UI (linked from ~/.config/quickshell/nova)
 │   ├── shell.qml
 │   ├── config/                 # Config.qml, ConfigLoader.js, Theme.qml, Icons.qml, shell.example.json
-│   ├── components/             # Reusable glass & scroll primitives
+│   ├── components/             # Reusable glass, focus & scroll primitives
 │   ├── services/               # Domain singletons (FileView-backed)
-│   ├── modules/                # bar/ and island/ (search, agents, chat, system, tasks, focus, clip)
-│   ├── utils/                  # Pure-JS helpers (MathEval, CalendarLogic, Formatters)
-│   └── scripts/                # sysmon/ modular C source + Python/Bash helpers
+│   ├── modules/                # bar/, island/, capture/, overview/, and settings/
+│   ├── utils/                  # Pure-JS helpers (MathEval, CalendarLogic, OverviewLogic, Formatters)
+│   └── scripts/                # Compiled nova-sysmon + Python helpers
 ├── tests/
 │   └── js/                     # Shared Qt 6 V4 & Node.js unit test suite
 ├── scripts/                    # CLI helpers (nova-voice, nova-voice-demo)

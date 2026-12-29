@@ -21,7 +21,7 @@ impl AppCore {
         workspace_path: Option<&str>,
     ) -> Result<Vec<PastCliSession>, String> {
         let existing_client = {
-            let g = self.inner.lock().unwrap();
+            let g = crate::lock_unpoisoned(&self.inner);
             g.acp_workers
                 .values()
                 .find(|w| w.provider == AgentProvider::Agy && w.client.is_alive())
@@ -133,7 +133,7 @@ impl AppCore {
             .map(normalize_path_key);
 
         let (open_ids, meta_map) = {
-            let g = self.inner.lock().unwrap();
+            let g = crate::lock_unpoisoned(&self.inner);
             let ids: std::collections::HashSet<String> = g
                 .sessions
                 .iter()
@@ -213,7 +213,7 @@ impl AppCore {
 
         // Check if already open
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let saved_custom_title = g
                 .chat_metadata
                 .get(sid)
@@ -244,7 +244,7 @@ impl AppCore {
             .and_then(read_transcript_insights);
 
         let session_out = {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let default_preset = g
                 .settings
                 .agent_configs
@@ -346,7 +346,7 @@ impl AppCore {
         }
 
         let (source_cli_id, clean_ws, existing_client, source_snapshot, default_preset) = {
-            let g = self.inner.lock().unwrap();
+            let g = crate::lock_unpoisoned(&self.inner);
             let source = g
                 .sessions
                 .iter()
@@ -550,7 +550,7 @@ impl AppCore {
         let now = chrono::Utc::now().to_rfc3339();
 
         let session_out = {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = crate::lock_unpoisoned(&self.inner);
             let base_title = source_snapshot
                 .as_ref()
                 .and_then(|s| s.custom_title.as_deref().or(s.last_user_input.as_deref()))

@@ -10,7 +10,7 @@ const CACHE_TTL: Duration = Duration::from_secs(60);
 const MAX_PAGE_BYTES: u64 = 24 * 1024;
 const MAX_DIGEST_CHARS: usize = 1400;
 const MAX_CONTENT_RETURN_CHARS: usize = 3600;
-const DIGEST_SENTINEL: &str = "NOVA SELF-KNOWLEDGE (v0.3.0):";
+const DIGEST_SENTINEL: &str = "NOVA SELF-KNOWLEDGE:";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +76,11 @@ pub fn resolve_nova_repo_root() -> Option<PathBuf> {
                 return Some(ancestor.to_path_buf());
             }
         }
+    }
+
+    let system_share = Path::new("/usr/share/nova");
+    if has_wiki_dir(system_share) {
+        return Some(system_share.to_path_buf());
     }
 
     None

@@ -14,3 +14,4 @@ StickyScrollController 1.0 StickyScrollController.qml
 IslandTabBar 1.0 IslandTabBar.qml
 IslandComposerFrame 1.0 IslandComposerFrame.qml
 IslandSlashDrawer 1.0 IslandSlashDrawer.qml
+HyprlandFocusController 1.0 HyprlandFocusController.qml

@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import "../../config"
+import "../../components"
 import "../../services"
 
 // NOVA Native Screenshot Annotator (replaces external satty/swappy).
@@ -25,8 +26,14 @@ PanelWindow {
 
     WlrLayershell.namespace: "nova-capture-annotate"
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+    WlrLayershell.keyboardFocus: focusCtrl.keyboardFocus
     exclusiveZone: -1
+
+    HyprlandFocusController {
+        id: focusCtrl
+        targetWindow: win
+        active: CaptureService.annotating
+    }
 
     anchors {
         top: true
