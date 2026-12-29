@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.12.0` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.12.1` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -159,3 +159,8 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.12.0` (`2026-12-30`
   - `CaptureAnnotateWindow.qml` → window/toolbar + `AnnotateDraw.js`, `AnnotateStage`, & `AnnotateBottomDock`.
   - `NovaSettingsWindow.qml` → window/detail pane + `SettingsSidebar` (preserving `appVersion` sync).
   - `AppsTab.qml` → telemetry controller + `TaskProcessActions` & `TaskCommandRouter`.
+
+## `v0.12.1` — Instant First-Expand & Tab Pre-Warming (`Dec 30, 2026`)
+
+- **GPU-Native Concave Ears** — Replaced delayed `Canvas` painting in `ConcaveEar.qml` with `QtQuick.Shapes` (`Shape.CurveRenderer`) so concave bezel ears render immediately on Frame 0 of the very first expand after launch.
+- **Background Tab Pre-Compiler & Animation Fixes (`NovaIsland.qml`)** — Added staggered idle `Qt.createComponent(..., Component.Asynchronous)` bytecode pre-warming for all 7 tabs (zero UI instantiation), kept the current tab visible until a cold target tab reaches `Loader.Ready` (eliminating empty black flashes), deferred `expandedEnterAnim.start()` by one `Qt.callLater` layout pass, widened `revealSafetyTimer` (`260 → 650 ms`), unified tab cross-fades (`130 ms` whenever `expandedBody.opacity > 0.05`), and synced `fallbackHeightForTab("focus")` (`200 → 182`).

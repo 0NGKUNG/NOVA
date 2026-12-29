@@ -1,41 +1,40 @@
 import QtQuick
+import QtQuick.Shapes
 import "../../../config"
 
-// Reusable GPU-cached concave bezel ear sprite for the expanded notch.
-Canvas {
+// GPU-native concave bezel ear sprite for the expanded notch (draws on Frame 0 with zero Canvas delay).
+Shape {
     id: ear
 
     property bool mirrored: false
     property color fillColor: Theme.glassPanel
+    readonly property real k: (4 / 3) * Math.tan(Math.PI / 8)
 
+    preferredRendererType: Shape.CurveRenderer
     antialiasing: true
 
-    onWidthChanged: if (visible) requestPaint()
-    onHeightChanged: if (visible) requestPaint()
-    onVisibleChanged: if (visible) requestPaint()
-    onFillColorChanged: if (visible) requestPaint()
-    Component.onCompleted: if (visible) requestPaint()
+    ShapePath {
+        strokeWidth: -1
+        strokeColor: "transparent"
+        fillColor: ear.fillColor
+        startX: ear.mirrored ? 0 : ear.width
+        startY: 0
 
-    onPaint: {
-        const ctx = getContext("2d");
-        ctx.clearRect(0, 0, width, height);
-        const ew = width;
-        const eh = height;
-        const k = (4 / 3) * Math.tan(Math.PI / 8);
-
-        ctx.beginPath();
-        if (ear.mirrored) {
-            ctx.moveTo(0, 0);
-            ctx.lineTo(ew, 0);
-            ctx.bezierCurveTo(ew - k * ew * 1.02, 0, 0, eh - k * eh, 0, eh);
-        } else {
-            ctx.moveTo(ew, 0);
-            ctx.lineTo(0, 0);
-            ctx.bezierCurveTo(k * ew * 1.02, 0, ew, eh - k * eh, ew, eh);
+        PathLine {
+            x: ear.mirrored ? ear.width : 0
+            y: 0
         }
-        ctx.closePath();
-
-        ctx.fillStyle = Theme.toCanvasRgba(ear.fillColor);
-        ctx.fill();
+        PathCubic {
+            control1X: ear.mirrored ? (ear.width - ear.k * ear.width * 1.02) : (ear.k * ear.width * 1.02)
+            control1Y: 0
+            control2X: ear.mirrored ? 0 : ear.width
+            control2Y: ear.height - ear.k * ear.height
+            x: ear.mirrored ? 0 : ear.width
+            y: ear.height
+        }
+        PathLine {
+            x: ear.mirrored ? 0 : ear.width
+            y: 0
+        }
     }
 }
