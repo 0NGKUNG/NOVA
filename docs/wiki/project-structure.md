@@ -32,12 +32,12 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
   - `risk.rs` — Command/edit risk analyzer and unified diff preview generator.
   - `models/{mod,agents,chat,hook,session,settings}.rs` — Shared serde models (incl. `NormalizedHookEnvelope`, `HookRelayResponse`, `ProcessAncestor` shared with `nova-hook`).
 - **`crates/nova-platform/`** — Host, compositor socket, native D-Bus & Wayland abstraction:
-  - `capabilities.rs` — `HostCapabilities` probe (backlight, charge limit, internal monitor via socket, `hyprConfigMode`, recorder, VA-API, `nativeHyprSocket`, `nativeDbus`).
+  - `capabilities.rs` — `HostCapabilities` probe (backlight, charge limit, internal monitor via socket, `hyprConfigMode`, recorder, VA-API, `nativeHyprSocket`, `nativeDbus`, `waylandDataControl`, `waylandGammaControl`).
   - `compositor.rs` — `HyprlandAdapter` supporting both `hyprland.lua` and `hyprland.conf`.
   - `hyprland_socket.rs` — Direct `.socket.sock` requests (`j/*`, `dispatch`, `[[BATCH]]`, `eval`, `keyword`, `switchxkblayout`, `reload`, cursor-preserving move/close) and `.socket2.sock` live event listener.
   - `dbus/{mod,backlight,bluetooth,inhibit,mpris,network,notifications,power,udisks}.rs` — Native `zbus` system/session services (backlight, BlueZ Agent1, logind idle inhibit, MPRIS2, NetworkManager Wi-Fi, Notifications, PowerProfiles + Power Saver preset, UDisks2 NVMe SMART).
   - `env.rs` — Binary path resolution (`PATH`, `~/.local/bin`).
-  - `wayland/{mod,capture,input}.rs` — Socket discovery (`discover_wayland_socket`), pure-Rust screencopy capture, and virtual pointer/keyboard helpers.
+  - `wayland/{mod,capture,clipboard,gamma,input}.rs` — Socket discovery (`discover_wayland_socket`), pure-Rust screencopy capture, `zwlr_data_control_manager_v1` clipboard manager & store, `zwlr_gamma_control_manager_v1` night light ramps, and virtual pointer/keyboard helpers.
 - **`crates/nova-voice/`** — Shared voice, DSP, transport & PipeWire I/O primitives:
   - `audio_io.rs` — `detect_audio_tools`, `wpctl` mute helpers, `resolve_live_mic_target` (`nova_voice_clean` > `rnnoise_source`), `resolve_echo_cancel_sink`, `spawn_live_pcm_recorder_with_target`, `spawn_live_pcm_player_with_sink`, WAV duration/MP3 compression/chunking, `write_markdown_note`.
   - `dsp.rs` — Pure PCM/Goertzel helpers, `BandSmoother`, `SilenceGate` (`SilenceGateAction`), `BargeInDetector` (exact `voice.json` thresholds, zero hidden clamping).
@@ -56,7 +56,7 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
   - `chat/voice/live_tools/{mod,registry,apps,computer_use,files,hypr,notch,notch_actions,schema,screen,system,vision_grounder}.rs` — Unified `VoiceTool` trait + `VoiceToolRegistry` (`registry.rs`, single registration + schema-vs-dispatch parity tests), declarations (`schema.rs` + `LiveToolOutcome::ok/err`), dispatch (`mod.rs`), desktop/app/screen/vision executors (`vision_grounder.rs` uses shared `reqwest::Client` and runtime-safe `run_async`).
   - `server/{mod,agy,calendar,capture,chat,http,knowledge,monitor,sessions,system,voice,workspace,tests}.rs` — HTTP/WS router, auth middleware, CORS loopback guard, `_shutdown` instant graceful teardown, native `/api/system/*` socket/D-Bus routes (incl. 30 s TTL cache on `/api/system/capabilities`), compact NDJSON `/api/events` stream.
   - `state/{mod,background,cli_stream,formatting,git_utils,past_sessions,rewind,session_merge,session_ops,transcripts,warm_pool,worktree}.rs` + subdirs `acp_dispatch/`, `dispatch/`, `hook_handler/`.
-  - `system_tools/{mod,attachments,clipboard,launch,workspace_exec}.rs` — Linux URL/editor/kitty launchers, attachments, workspace execution.
+  - `system_tools/{mod,attachments,launch,workspace_exec}.rs` — Linux URL/editor/kitty launchers, attachments, workspace execution.
 
 ### Native C Telemetry (`native/nova-sysmon/`)
 
@@ -114,7 +114,7 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
 | `/api/snapshot`, `_snapshot_dirty` | `DaemonClient.qml`, `MissionControlService.qml`, `AgentService.qml` | Compact diff stripping & live approval updates |
 | `/api/system/capabilities` (30 s TTL cache) | `PowerDisplayService.qml`, `CaptureService.qml` | `caps #2` warm latency `<1 ms`; `nativeHyprSocket` / `nativeDbus` flags; `hyprConfigMode` updates `refreshMonitorsFileStatus()` |
 | `/api/system/hypr/*`, `hypr_event` | `HyprlandService.qml`, `DesktopService.qml`, `PowerDisplayService.qml`, `CaptureService.qml`, `SearchService.qml` | Direct `.socket.sock` queries/dispatches & `.socket2.sock` live push |
-| `/api/system/{brightness,power-saver,inhibit,notify,wifi/*,bluetooth/action,nvme-smart}` | `PowerDisplayService.qml`, `NetworkService.qml`, `BluetoothService.qml`, `ShellCoordinator.qml`, `FocusService.qml`, `TaskMonitor.qml` | Zero external CLI wrappers; live D-Bus responses & clean error handling |
+| `/api/system/{brightness,power-saver,inhibit,notify,wifi/*,bluetooth/action,nvme-smart,night-light,clipboard*}`, `clipboard_changed` | `PowerDisplayService.qml`, `NetworkService.qml`, `BluetoothService.qml`, `ClipboardService.qml`, `CaptureService.qml`, `ShellCoordinator.qml`, `FocusService.qml`, `TaskMonitor.qml` | Zero external CLI wrappers; live D-Bus & Wayland protocol responses |
 | `/api/capture/screenshot`, `/api/capture/file-attachment` | `CaptureService.qml`, `ChatService.qml` | Region/window/screen capture, preview dismiss (`3500 ms`), Ask NOVA attachment |
 | `/api/monitor/ingest`, `/api/monitor/history` | `TaskMonitor.qml`, `MonitorFocusView.qml` | `3m / 15m / 1h / 24h` chart hydration & spike pins |
 | `/api/chat/*`, `/api/chat/voice/*`, `voice_state`, `voice_live`, `voice_job` | `ChatService.qml`, `VoiceService.qml`, `LiveVoiceBars.qml` | Recording, TTS, Live talk/translate, mid-talk steering |
@@ -131,7 +131,7 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
 | `~/.config/nova/shell.json` | `Config.qml`, `ConfigLoader.js`, `shell.example.json` | Loopback guard on `daemonBaseUrl`, valid `accentPreset`, live FileView reload |
 | `~/.config/nova/gemini_pool.json` & `chat_secrets.json` | `nova-core/fs_utils.rs`, `chat/pool.rs`, `chat/storage.rs` | Must remain `0600` POSIX-atomic writes; never log raw keys |
 | `~/.config/systemd/user/nova-daemon.service` | `systemd/nova-daemon.service`, `packaging/PKGBUILD`, `install.sh` | Keep `TimeoutStopSec=5`, `PartOf=graphical-session.target`, and run `daemon-reload` after edits |
-| `~/.local/share/nova/{ipc.token,monitor_history.json,clip-pins.json,memory.md,gemini_usage.json}` | `DaemonClient.qml`, `monitor_store.rs`, `ClipboardService.qml`, `memory.rs`, `pool.rs` | Always use `Config.dataDir` / `nova_data_dir()` — never hardcode paths |
+| `~/.local/share/nova/{ipc.token,monitor_history.json,clipboard/index.json,memory.md,gemini_usage.json}` | `DaemonClient.qml`, `monitor_store.rs`, `wayland/clipboard.rs`, `memory.rs`, `pool.rs` | Always use `Config.dataDir` / `nova_data_dir()` — never hardcode paths; `clipboard/` migrates legacy `clip-pins.json` once |
 
 ### C. NOVA Live Voice & Unified Tool Belt Chain
 
