@@ -2,13 +2,12 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import Quickshell.Services.Mpris
 import "../config"
 
 // Shared stereo PipeWire music visualizer feed for BOTH the collapsed notch and SystemTab.
-// Runs a single nova-viz.py process while playing and either collapsed or on SystemTab
-// (0 cost otherwise) so the adaptive AGC / sensitivity never resets between views.
+// Driven by nova-daemon's native in-process PipeWire monitor capture + RustFFT stream
+// (zero Process {}, zero Python/numpy, zero parec; 0% CPU when paused or hidden).
 Singleton {
     id: root
 
@@ -30,6 +29,7 @@ Singleton {
     readonly property bool playing: !!(activePlayer && activePlayer.isPlaying)
     property bool _pauseLatch: false
     readonly property bool wanted: !root._pauseLatch && playing && !DesktopService.fullscreenActive && (!IslandState.open || IslandState.activeTab === "system")
+    property bool _daemonWanted: false
 
     Timer {
         id: pauseLatchTimer
@@ -78,6 +78,16 @@ Singleton {
         root.bars = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
     }
 
+    function _syncDaemonViz(want, force) {
+        const nextWant = !!want;
+        if (!DaemonClient.tokenReady) return;
+        if (!force && root._daemonWanted === nextWant) return;
+        root._daemonWanted = nextWant;
+        DaemonClient.apiRequest("POST", "/api/system/viz", { active: nextWant }, null, _err => {
+            if (root._daemonWanted === nextWant) root._daemonWanted = !nextWant;
+        });
+    }
+
     NumberAnimation {
         id: meltAnim
         target: root
@@ -90,27 +100,15 @@ Singleton {
         }
     }
 
-    property int _restartAttempts: 0
-
-    Timer {
-        id: vizRestartTimer
-        interval: 1000
-        repeat: false
-        onTriggered: {
-            if (root.wanted && !vizProc.running) {
-                vizProc.running = true;
-            }
-        }
-    }
-
     Component.onCompleted: {
-        vizProc.running = root.wanted;
+        if (DaemonClient.tokenReady && root.wanted) {
+            root._syncDaemonViz(true, true);
+        }
     }
 
     onWantedChanged: {
         if (root.wanted) {
             meltAnim.stop();
-            vizRestartTimer.stop();
             if (root.meltScale < 0.999) {
                 const s = root.meltScale;
                 const scaled = [];
@@ -120,11 +118,9 @@ Singleton {
                 root.bars = scaled;
                 root.meltScale = 1.0;
             }
-            if (!vizProc.running) vizProc.running = true;
+            root._syncDaemonViz(true, false);
         } else {
-            vizRestartTimer.stop();
-            root._restartAttempts = 0;
-            if (vizProc.running) vizProc.running = false;
+            root._syncDaemonViz(false, false);
             if ((!IslandState.open || IslandState.activeTab === "system") && !DesktopService.fullscreenActive && root.activePlayer !== null && root.meltScale > 0.005) {
                 meltAnim.from = root.meltScale;
                 meltAnim.restart();
@@ -136,40 +132,23 @@ Singleton {
         }
     }
 
-    Process {
-        id: vizProc
-        running: false
-        command: [
-            "sh", "-c",
-            "PY=\"${XDG_DATA_HOME:-$HOME/.local/share}/nova/wakeword-venv/bin/python3\"; [ -x \"$PY\" ] || PY=python3; exec \"$PY\" \"$1\"",
-            "_", Config.scriptPath("nova-viz.py")
-        ]
-        onExited: (code, status) => {
-            if (root.wanted && root._restartAttempts < 5) {
-                root._restartAttempts += 1;
-                vizRestartTimer.interval = Math.min(8000, 1000 * root._restartAttempts);
-                vizRestartTimer.restart();
-            }
+    Connections {
+        target: DaemonClient
+        function onConnectionReady() {
+            if (root.wanted) root._syncDaemonViz(true, true);
         }
-        stdout: SplitParser {
-            onRead: data => {
-                if (!root.wanted) return;
-                root._restartAttempts = 0;
-                const raw = String(data || "").trim();
-                if (!raw) return;
-                const parts = raw.split(",");
-                if (parts.length < root.barCount) return;
-                const next = [];
-                let changed = !root.bars || root.bars.length !== root.barCount;
-                for (let i = 0; i < root.barCount; i++) {
-                    const v = parseInt(parts[i], 10);
-                    const clamped = isNaN(v) ? 0 : Math.max(0, Math.min(1000, v));
-                    next.push(clamped);
-                    if (!changed && root.bars[i] !== clamped) changed = true;
-                }
-                if (changed) root.bars = next;
-                if (root.meltScale !== 1.0) root.meltScale = 1.0;
+        function onVizBarsReceived(incoming) {
+            if (!root.wanted || !Array.isArray(incoming) || incoming.length < root.barCount) return;
+            const next = [];
+            let changed = !root.bars || root.bars.length !== root.barCount;
+            for (let i = 0; i < root.barCount; i++) {
+                const v = parseInt(incoming[i], 10);
+                const clamped = isNaN(v) ? 0 : Math.max(0, Math.min(1000, v));
+                next.push(clamped);
+                if (!changed && root.bars[i] !== clamped) changed = true;
             }
+            if (changed) root.bars = next;
+            if (root.meltScale !== 1.0) root.meltScale = 1.0;
         }
     }
 }

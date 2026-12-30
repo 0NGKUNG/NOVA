@@ -60,6 +60,8 @@ Singleton {
         target: DaemonClient
         function onConnectionReady() {
             root.refreshVoiceStatus();
+            root._hydrateWakeWordStatus();
+            root._syncWakeWord(false);
         }
         function onDisconnected() {
             root.voiceState = "idle";
@@ -69,6 +71,8 @@ Singleton {
             root._activeLiveSessionId = "";
             root._voiceLiveUserLine = "";
             root._voiceLiveModelLine = "";
+            root.wakeWordReady = false;
+            root._lastSyncedWakeEnabled = null;
         }
         function onVoiceStateReceived(status) {
             root.applyVoiceStatus(status);
@@ -78,6 +82,9 @@ Singleton {
         }
         function onVoiceLiveReceived(ev) {
             root._handleVoiceLive(ev);
+        }
+        function onWakeWordEventReceived(ev) {
+            root._handleWakeWordEvent(ev);
         }
     }
 
@@ -230,17 +237,18 @@ Singleton {
         }, null, null);
     }
 
-    // ---- Offline Wake Word ("Hey NOVA") ----
+    // ---- Offline Wake Word ("Hey NOVA", native in-process ONNX via nova-daemon) ----
     property bool wakeWordEnabled: false
     property bool wakeWordReady: false
     property string wakeWordModel: ""
     property string wakeWordError: ""
+    property var _lastSyncedWakeEnabled: null
 
     readonly property bool _wakeWordShouldRun: root.wakeWordEnabled
-        && !root._wakeRestartPending
         && root.voiceState === "idle"
         && !AudioService.micMuted
-    readonly property string _wakeScriptPath: Config.scriptPath("nova-wakeword.py")
+
+    on_WakeWordShouldRunChanged: root._syncWakeWord(false)
 
     FileView {
         id: wakeWordStateFile
@@ -268,76 +276,75 @@ Singleton {
         root.wakeWordError = "";
         root.wakeWordEnabled = !root.wakeWordEnabled;
         root._saveWakeWordState();
-    }
-
-    property bool _wakeRestartPending: false
-
-    Timer {
-        id: wakeRestartTimer
-        interval: 120
-        repeat: false
-        onTriggered: {
-            root._wakeRestartPending = false;
-        }
+        root._syncWakeWord(false);
     }
 
     function restartWakeWordIfRunning() {
-        if (!root.wakeWordEnabled) return;
-        root._wakeRestartPending = true;
-        wakeRestartTimer.restart();
+        if (!root.wakeWordEnabled || !root._wakeWordShouldRun) return;
+        root._syncWakeWord(true);
+    }
+
+    function _hydrateWakeWordStatus() {
+        if (!DaemonClient.tokenReady) return;
+        DaemonClient.apiRequest("GET", "/api/chat/wakeword", null, res => {
+            if (!res) return;
+            root.wakeWordReady = !!res.ready;
+            if (res.model) root.wakeWordModel = String(res.model);
+            if (res.lastError) root.wakeWordError = String(res.lastError);
+        }, null);
+    }
+
+    function _syncWakeWord(forceRestart) {
+        if (!DaemonClient.tokenReady) return;
+        const desired = !!root._wakeWordShouldRun;
+        if (!forceRestart && root._lastSyncedWakeEnabled === desired) return;
+        root._lastSyncedWakeEnabled = desired;
+        DaemonClient.apiRequest("POST", "/api/chat/wakeword", {
+            enabled: desired,
+            restart: !!forceRestart
+        }, res => {
+            if (!res) return;
+            root.wakeWordReady = !!res.ready;
+            if (res.model) root.wakeWordModel = String(res.model);
+            if (res.lastError) root.wakeWordError = String(res.lastError);
+        }, err => {
+            root._lastSyncedWakeEnabled = null;
+            if (desired) {
+                root.wakeWordReady = false;
+                root.wakeWordError = String(err || "Wake word listener failed to start");
+                root.wakeWordEnabled = false;
+                root._saveWakeWordState();
+                root.voiceError(root.wakeWordError);
+            }
+        });
+    }
+
+    function _handleWakeWordEvent(ev) {
+        if (!ev || typeof ev !== "object") return;
+        const kind = String(ev.event || "");
+        if (kind === "ready") {
+            root.wakeWordReady = true;
+            root.wakeWordModel = String(ev.model || "");
+            root.wakeWordError = "";
+        } else if (kind === "wake") {
+            if (root.voiceState === "idle" && root.wakeWordEnabled) {
+                root._triggerLiveFromWake();
+            }
+        } else if (kind === "stopped") {
+            root.wakeWordReady = false;
+        } else if (kind === "error") {
+            root.wakeWordReady = false;
+            root.wakeWordError = String(ev.message || "Wake word error");
+            root.wakeWordEnabled = false;
+            root._lastSyncedWakeEnabled = false;
+            root._saveWakeWordState();
+            root.voiceError(root.wakeWordError);
+        }
     }
 
     function _triggerLiveFromWake() {
         DaemonClient.apiRequest("POST", "/api/chat/live/toggle", { modeId: "live" }, res => {
             if (res && res.status) root.applyVoiceStatus(res.status);
         }, err => root.voiceError(err || "Could not start Live Voice from wake word"));
-    }
-
-    Process {
-        id: wakeWordProc
-        running: root._wakeWordShouldRun
-        command: [
-            "bash", "-c",
-            "VENV=\"${XDG_DATA_HOME:-$HOME/.local/share}/nova/wakeword-venv/bin/python3\"; "
-            + "if [ -x \"$VENV\" ]; then exec \"$VENV\" \"$1\"; else exec python3 \"$1\"; fi",
-            "_",
-            root._wakeScriptPath
-        ]
-
-        stdout: SplitParser {
-            onRead: line => {
-                const s = String(line || "").trim();
-                if (!s) return;
-                try {
-                    const ev = JSON.parse(s);
-                    if (ev.event === "ready") {
-                        root.wakeWordReady = true;
-                        root.wakeWordModel = String(ev.model || "");
-                        root.wakeWordError = "";
-                    } else if (ev.event === "wake") {
-                        if (root.voiceState === "idle" && root.wakeWordEnabled) {
-                            root._triggerLiveFromWake();
-                        }
-                    } else if (ev.event === "error") {
-                        root.wakeWordReady = false;
-                        root.wakeWordError = String(ev.message || "Wake word error");
-                        root.wakeWordEnabled = false;
-                        root.voiceError(root.wakeWordError);
-                    }
-                } catch (e) {
-                    // Ignore non-JSON output from underlying audio libs
-                }
-            }
-        }
-
-        onExited: (code) => {
-            root.wakeWordReady = false;
-            if (code !== 0 && root.wakeWordEnabled && root._wakeWordShouldRun) {
-                root.wakeWordEnabled = false;
-                if (!root.wakeWordError) {
-                    root.wakeWordError = "Wake word listener stopped (exit " + code + ")";
-                }
-            }
-        }
     }
 }

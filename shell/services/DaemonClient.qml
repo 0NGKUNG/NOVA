@@ -28,6 +28,8 @@ Singleton {
     signal hyprEventReceived(string name, string data)
     signal clipboardChanged()
     signal wallpaperChanged(var state)
+    signal vizBarsReceived(var bars)
+    signal wakeWordEventReceived(var ev)
 
     FileView {
         id: tokenFile
@@ -161,6 +163,14 @@ Singleton {
         }
         if (ev.type === "wallpaper_changed" && ev.state) {
             root.wallpaperChanged(ev.state);
+            return;
+        }
+        if (ev.type === "viz_bars" && Array.isArray(ev.bars)) {
+            root.vizBarsReceived(ev.bars);
+            return;
+        }
+        if (ev.type === "wake_word") {
+            root.wakeWordEventReceived(ev);
             return;
         }
     }

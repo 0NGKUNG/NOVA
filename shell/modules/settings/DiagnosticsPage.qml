@@ -139,9 +139,12 @@ SettingsPageShell {
                 icon: "󰍬"
                 iconColor: (page.dWake.active || VoiceService.wakeWordEnabled) ? Theme.green : Theme.textSubtext0
                 title: "Offline Wake Word"
-                subtitle: page.dWake.active
-                    ? ("PID " + (page.dWake.pid || "?") + " · " + (page.dWake.rssMb || 0) + " MB RAM")
-                    : "Not running (zero mic & CPU usage)"
+                subtitle: {
+                    if (!page.dWake.active) return "Not running (zero mic & CPU usage)";
+                    const rawM = String(page.dWake.model || "");
+                    const label = rawM.indexOf("/") !== -1 ? rawM.split("/").pop() : (rawM || "auto");
+                    return "In-process ONNX · " + label + (page.dWake.verifier ? " · calibrated" : "");
+                }
 
                 Rectangle {
                     implicitWidth: wStTxt.implicitWidth + 14

@@ -1,6 +1,6 @@
 # Maintainer: 0NGKUNG <https://github.com/0NGKUNG>
 pkgname=nova-shell
-pkgver=0.18.0
+pkgver=0.19.0
 pkgrel=1
 pkgdesc="Modular Hyprland Dynamic Island & desktop companion with Rust daemon and C system monitor"
 arch=('x86_64')
@@ -9,6 +9,7 @@ license=('MIT')
 depends=(
     'quickshell'
     'hyprland'
+    'libpipewire'
     'openssl'
     'python'
     'curl'
@@ -25,7 +26,7 @@ optdepends=(
     'pipewire-pulse: PulseAudio compatibility for PipeWire routing'
     'wireplumber: PipeWire volume control'
     'ffmpeg: audio compression and chunking for long voice recordings'
-    'mpv: audio playback fallback'
+    'mpv: non-WAV audio playback fallback'
     'brightnessctl: laptop backlight control'
     'networkmanager: Wi-Fi management'
     'bluez-utils: Bluetooth management'
@@ -35,7 +36,6 @@ optdepends=(
     'hypridle: idle and stay-awake control'
     'python-dbus: D-Bus helper scripts'
     'python-gobject: GLib/D-Bus Python bindings'
-    'python-numpy: audio visualizer FFT helper'
     'grim: screenshot capture fallback'
     'slurp: screenshot region selection fallback'
     'gpu-screen-recorder: hardware-accelerated screen recording'

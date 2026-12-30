@@ -15,6 +15,7 @@ use axum::response::IntoResponse;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 pub(super) async fn api_voice_status() -> Json<Value> {
@@ -446,5 +447,250 @@ pub(super) async fn api_chat_memory_extract(
             (StatusCode::OK, Json(snap))
         }
         Err(e) => err_response(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+// ---- Native In-Process ONNX Wake Word Controller ----
+
+#[derive(Default)]
+struct WakeWordState {
+    generation: u64,
+    active: bool,
+    ready: bool,
+    model: String,
+    verifier: bool,
+    vad_threshold: f32,
+    threshold: f32,
+    cooldown_sec: f64,
+    last_error: Option<String>,
+}
+
+impl WakeWordState {
+    fn to_json(&self) -> Value {
+        json!({
+            "ok": true,
+            "active": self.active,
+            "ready": self.ready,
+            "model": self.model,
+            "verifier": self.verifier,
+            "vadThreshold": self.vad_threshold,
+            "threshold": self.threshold,
+            "cooldownSec": self.cooldown_sec,
+            "lastError": self.last_error,
+        })
+    }
+}
+
+struct WakeWordController {
+    runner: Option<nova_voice::wakeword::NativeWakeWordRunner>,
+    state: Arc<Mutex<WakeWordState>>,
+}
+
+impl WakeWordController {
+    fn new() -> Self {
+        let cfg = nova_voice::wakeword::WakeWordConfig::default();
+        Self {
+            runner: None,
+            state: Arc::new(Mutex::new(WakeWordState {
+                threshold: cfg.threshold,
+                cooldown_sec: cfg.cooldown_sec,
+                vad_threshold: cfg.vad_threshold,
+                ..Default::default()
+            })),
+        }
+    }
+}
+
+fn wakeword_controller() -> &'static Mutex<WakeWordController> {
+    static WW: OnceLock<Mutex<WakeWordController>> = OnceLock::new();
+    WW.get_or_init(|| Mutex::new(WakeWordController::new()))
+}
+
+pub(crate) fn shutdown_wakeword() {
+    let runner = {
+        let mut ctrl = crate::lock_unpoisoned(wakeword_controller());
+        let mut st = crate::lock_unpoisoned(&ctrl.state);
+        st.generation = st.generation.wrapping_add(1);
+        st.active = false;
+        st.ready = false;
+        drop(st);
+        ctrl.runner.take()
+    };
+    if let Some(mut r) = runner {
+        r.stop();
+    }
+}
+
+pub(super) async fn api_wakeword_status() -> Json<Value> {
+    let state_arc = {
+        let ctrl = crate::lock_unpoisoned(wakeword_controller());
+        Arc::clone(&ctrl.state)
+    };
+    let snap = crate::lock_unpoisoned(&state_arc).to_json();
+    Json(snap)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct WakeWordSetReq {
+    enabled: bool,
+    #[serde(default)]
+    restart: bool,
+}
+
+pub(super) async fn api_wakeword_set(
+    State(core): State<AppCore>,
+    Json(req): Json<WakeWordSetReq>,
+) -> impl IntoResponse {
+    if !req.enabled {
+        let old_runner = {
+            let mut ctrl = crate::lock_unpoisoned(wakeword_controller());
+            let mut st = crate::lock_unpoisoned(&ctrl.state);
+            let was_active = st.active || ctrl.runner.is_some();
+            st.generation = st.generation.wrapping_add(1);
+            st.active = false;
+            st.ready = false;
+            st.last_error = None;
+            let snap = st.to_json();
+            drop(st);
+            let old = ctrl.runner.take();
+            (old, was_active, snap)
+        };
+        if let Some(mut r) = old_runner.0 {
+            let _ = tokio::task::spawn_blocking(move || r.stop()).await;
+        }
+        if old_runner.1 {
+            let _ = core.events_tx.send(json!({
+                "type": "wake_word",
+                "event": "stopped",
+            }));
+        }
+        return (StatusCode::OK, Json(old_runner.2));
+    }
+
+    let (old_runner, state_arc, my_gen) = {
+        let mut ctrl = crate::lock_unpoisoned(wakeword_controller());
+        let state_arc = Arc::clone(&ctrl.state);
+        let my_gen = {
+            let mut st = crate::lock_unpoisoned(&state_arc);
+            if st.active && !req.restart {
+                let snap = st.to_json();
+                return (StatusCode::OK, Json(snap));
+            }
+            st.generation = st.generation.wrapping_add(1);
+            st.active = true;
+            st.ready = false;
+            st.last_error = None;
+            st.generation
+        };
+        let old = ctrl.runner.take();
+        (old, state_arc, my_gen)
+    };
+
+    if let Some(mut r) = old_runner {
+        let _ = tokio::task::spawn_blocking(move || r.stop()).await;
+    }
+
+    let vcfg = crate::chat::pool::load_voice_runtime_config();
+    let model_override = if vcfg.wake_word_model.trim().is_empty() {
+        None
+    } else {
+        Some(vcfg.wake_word_model.clone())
+    };
+    let ww_cfg = nova_voice::wakeword::WakeWordConfig {
+        threshold: vcfg.wake_word_threshold as f32,
+        cooldown_sec: vcfg.wake_word_cooldown_sec,
+        model_override,
+        ..Default::default()
+    }
+    .with_env_overrides();
+
+    {
+        let mut st = crate::lock_unpoisoned(&state_arc);
+        if st.generation != my_gen {
+            return (StatusCode::OK, Json(st.to_json()));
+        }
+        st.threshold = ww_cfg.threshold;
+        st.cooldown_sec = ww_cfg.cooldown_sec;
+        st.vad_threshold = ww_cfg.vad_threshold;
+    }
+
+    let cb_state = Arc::clone(&state_arc);
+    let cb_tx = core.events_tx.clone();
+    match nova_voice::wakeword::NativeWakeWordRunner::start(ww_cfg, None, move |ev| {
+        let mut st = crate::lock_unpoisoned(&cb_state);
+        if st.generation != my_gen {
+            return;
+        }
+        match ev {
+            nova_voice::wakeword::WakeWordEvent::Ready {
+                model,
+                verifier,
+                vad,
+            } => {
+                st.ready = true;
+                st.model = model.clone();
+                st.verifier = verifier;
+                st.vad_threshold = vad;
+                st.last_error = None;
+                let _ = cb_tx.send(json!({
+                    "type": "wake_word",
+                    "event": "ready",
+                    "model": model,
+                    "verifier": verifier,
+                    "vad": vad,
+                }));
+            }
+            nova_voice::wakeword::WakeWordEvent::Wake { model, score } => {
+                let rounded = (f64::from(score) * 1000.0).round() / 1000.0;
+                let _ = cb_tx.send(json!({
+                    "type": "wake_word",
+                    "event": "wake",
+                    "model": model,
+                    "score": rounded,
+                }));
+            }
+            nova_voice::wakeword::WakeWordEvent::Error { message } => {
+                st.active = false;
+                st.ready = false;
+                st.last_error = Some(message.clone());
+                let _ = cb_tx.send(json!({
+                    "type": "wake_word",
+                    "event": "error",
+                    "message": message,
+                }));
+            }
+            nova_voice::wakeword::WakeWordEvent::Stopped => {
+                st.ready = false;
+                let _ = cb_tx.send(json!({
+                    "type": "wake_word",
+                    "event": "stopped",
+                }));
+            }
+        }
+    }) {
+        Ok(mut runner) => {
+            let mut ctrl = crate::lock_unpoisoned(wakeword_controller());
+            let st_gen = crate::lock_unpoisoned(&state_arc).generation;
+            if st_gen == my_gen {
+                ctrl.runner = Some(runner);
+                let snap = crate::lock_unpoisoned(&state_arc).to_json();
+                (StatusCode::OK, Json(snap))
+            } else {
+                drop(ctrl);
+                let _ = tokio::task::spawn_blocking(move || runner.stop()).await;
+                let snap = crate::lock_unpoisoned(&state_arc).to_json();
+                (StatusCode::OK, Json(snap))
+            }
+        }
+        Err(err) => {
+            let mut st = crate::lock_unpoisoned(&state_arc);
+            if st.generation == my_gen {
+                st.active = false;
+                st.ready = false;
+                st.last_error = Some(err.clone());
+            }
+            err_response(StatusCode::INTERNAL_SERVER_ERROR, err)
+        }
     }
 }

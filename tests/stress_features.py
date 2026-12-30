@@ -322,6 +322,8 @@ def check_12_daemon_full_api() -> None:
         "/api/system/clipboard",
         "/api/system/shortcuts",
         "/api/system/wallpaper",
+        "/api/system/audio/devices",
+        "/api/system/viz",
         "/api/system/nvme-smart",
         "/api/knowledge",
         "/api/computer-use/status",
@@ -330,6 +332,7 @@ def check_12_daemon_full_api() -> None:
         "/api/chat/threads",
         "/api/chat/secrets/status",
         "/api/chat/memory",
+        "/api/chat/wakeword",
     ]
     for route in get_routes:
         code, body = http_req(route, token=tok)
@@ -340,6 +343,12 @@ def check_12_daemon_full_api() -> None:
     for bad in (b"{", b"not-json", b"[]", b'{"target":123}'):
         code, _ = http_req("/api/system/hypr/dispatch", token=tok, method="POST", body=bad)
         assert 400 <= code < 500, f"fuzz unexpected HTTP {code} for {bad!r}"
+    code_viz, _ = http_req("/api/system/viz", token=tok, method="POST", body=b'{"active":false}')
+    assert code_viz == 200, f"POST /api/system/viz -> HTTP {code_viz}"
+    code_ww, body_ww = http_req("/api/chat/wakeword", token=tok, method="POST", body=b'{"enabled":false}')
+    assert code_ww == 200 and json.loads(body_ww).get("ok") is True, f"POST /api/chat/wakeword -> HTTP {code_ww}: {body_ww}"
+    code_audio, _ = http_req("/api/system/audio/default", token=tok, method="POST", body=b'{"kind":"invalid","name":""}')
+    assert code_audio == 400, f"expected 400 for invalid audio default, got {code_audio}"
     code_404, _ = http_req("/api/__nova_nonexistent__", token=tok)
     assert code_404 == 404, f"expected 404, got {code_404}"
 
@@ -365,6 +374,8 @@ def check_13_helper_scripts() -> None:
         assert spec and spec.loader, f"cannot load spec: {rel}"
         with open(full, "r", encoding="utf-8") as f:
             compile(f.read(), full, "exec")
+    for retired in ("shell/scripts/nova-viz.py", "shell/scripts/nova-wakeword.py"):
+        assert not os.path.exists(os.path.join(REPO_DIR, retired)), f"retired script still present: {retired}"
     # Safe CLI checks (bounded timeout, non-mutating)
     res_sysmon = subprocess.run(
         ["python3", os.path.join(REPO_DIR, "shell/scripts/nova-sysmon-extra.py")],

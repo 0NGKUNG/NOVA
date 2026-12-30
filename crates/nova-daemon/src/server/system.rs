@@ -1095,3 +1095,175 @@ pub(super) async fn api_wallpaper_import(
             .into_response(),
     }
 }
+
+pub(super) async fn api_audio_devices_get() -> Response {
+    let res = tokio::task::spawn_blocking(nova_voice::pipewire::list_audio_devices).await;
+    match res {
+        Ok(Ok(devs)) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "defaultSink": devs.default_sink,
+                "defaultSource": devs.default_source,
+                "sinks": devs.sinks,
+                "sources": devs.sources,
+            })),
+        )
+            .into_response(),
+        Ok(Err(e)) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "ok": false, "error": e })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct AudioDefaultRequest {
+    kind: String,
+    name: String,
+}
+
+pub(super) async fn api_audio_default_set(Json(req): Json<AudioDefaultRequest>) -> Response {
+    let kind = req.kind.trim().to_ascii_lowercase();
+    let name = req.name.trim().to_string();
+    if name.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "Device name cannot be empty." })),
+        )
+            .into_response();
+    }
+    let is_sink = match kind.as_str() {
+        "sink" => true,
+        "source" => false,
+        other => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": format!("Invalid audio kind '{other}'. Use sink or source.") })),
+            )
+                .into_response();
+        }
+    };
+    let name_for_task = name.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        if is_sink {
+            nova_voice::pipewire::set_default_sink(&name_for_task)
+        } else {
+            nova_voice::pipewire::set_default_source(&name_for_task)
+        }
+    })
+    .await;
+    match res {
+        Ok(Ok(())) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "kind": kind, "name": name })),
+        )
+            .into_response(),
+        Ok(Err(e)) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "ok": false, "error": e })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+fn viz_runner_slot() -> &'static Mutex<Option<nova_voice::fft_viz::NativeVizRunner>> {
+    static VIZ: OnceLock<Mutex<Option<nova_voice::fft_viz::NativeVizRunner>>> = OnceLock::new();
+    VIZ.get_or_init(|| Mutex::new(None))
+}
+
+pub(crate) fn shutdown_viz() {
+    if let Some(mut runner) = crate::lock_unpoisoned(viz_runner_slot()).take() {
+        runner.stop();
+    }
+}
+
+pub(crate) fn set_viz_active(core: &AppCore, active: bool) -> Result<bool, String> {
+    let mut slot = crate::lock_unpoisoned(viz_runner_slot());
+    if !active {
+        if let Some(mut runner) = slot.take() {
+            runner.stop();
+        }
+        return Ok(false);
+    }
+    if slot.is_some() {
+        return Ok(true);
+    }
+    let tx = core.events_tx.clone();
+    let idle_no_rx = std::sync::atomic::AtomicU32::new(0);
+    let runner = nova_voice::fft_viz::NativeVizRunner::start(move |bars| {
+        if tx.receiver_count() == 0 {
+            let n = idle_no_rx.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            if n > 60 {
+                return false;
+            }
+            return true;
+        }
+        idle_no_rx.store(0, std::sync::atomic::Ordering::Relaxed);
+        let _ = tx.send(json!({
+            "type": "viz_bars",
+            "bars": bars.as_slice(),
+        }));
+        true
+    })?;
+    *slot = Some(runner);
+    Ok(true)
+}
+
+pub(super) async fn api_viz_status() -> Response {
+    let active = crate::lock_unpoisoned(viz_runner_slot()).is_some();
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "active": active,
+            "backend": "native-pipewire-rustfft",
+        })),
+    )
+        .into_response()
+}
+
+#[derive(Deserialize)]
+pub(super) struct VizSetRequest {
+    active: bool,
+}
+
+pub(super) async fn api_viz_set(
+    State(core): State<AppCore>,
+    Json(req): Json<VizSetRequest>,
+) -> Response {
+    let active = req.active;
+    let res = tokio::task::spawn_blocking(move || set_viz_active(&core, active)).await;
+    match res {
+        Ok(Ok(is_active)) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "active": is_active,
+                "backend": "native-pipewire-rustfft",
+            })),
+        )
+            .into_response(),
+        Ok(Err(e)) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "ok": false, "error": e })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}

@@ -110,11 +110,42 @@ Singleton {
             if (code === 0) {
                 try {
                     const parsed = JSON.parse(root._diagBuf || "{}");
-                    if (parsed && typeof parsed === "object") root.diag = parsed;
+                    if (parsed && typeof parsed === "object") {
+                        root.diag = parsed;
+                        root._mergeNativeDiagnostics();
+                    }
                 } catch (e) {}
             }
             root._diagBuf = "";
         }
+    }
+
+    function _mergeNativeDiagnostics() {
+        if (!DaemonClient.tokenReady) return;
+        DaemonClient.apiRequest("GET", "/api/chat/wakeword", null, res => {
+            if (!res) return;
+            const next = Object.assign({}, root.diag || ({}));
+            next.wakeword = {
+                active: !!res.active,
+                ready: !!res.ready,
+                model: String(res.model || ""),
+                verifier: !!res.verifier,
+                inProcess: true
+            };
+            root.diag = next;
+        }, null);
+        DaemonClient.apiRequest("GET", "/api/system/audio/devices", null, res => {
+            if (!res) return;
+            const next = Object.assign({}, root.diag || ({}));
+            const prevPw = next.pipewire || ({});
+            const nSinks = Array.isArray(res.sinks) ? res.sinks.length : 0;
+            const nSources = Array.isArray(res.sources) ? res.sources.length : 0;
+            next.pipewire = Object.assign({}, prevPw, {
+                server: "Native libpipewire",
+                spec: nSinks + " out · " + nSources + " in"
+            });
+            root.diag = next;
+        }, null);
     }
 
     function refreshDiagnostics() {
@@ -149,13 +180,9 @@ Singleton {
             + "# quickshell\n"
             + "qpid = first_pid('qs -c nova')\n"
             + "qs = {'active': qpid > 0, 'pid': qpid, 'rssMb': rss_mb(qpid) if qpid else 0}\n"
-            + "# wakeword\n"
-            + "wpid = first_pid('nova-wakeword.py')\n"
-            + "ww = {'active': wpid > 0, 'pid': wpid, 'rssMb': rss_mb(wpid) if wpid else 0}\n"
-            + "# pipewire\n"
-            + "pinfo = run(['pactl', 'info'])\n"
-            + "m_srv = re.search(r'^Server Name:\\s*(.+)$', pinfo, re.M)\n"
-            + "m_spec = re.search(r'^Default Sample Specification:\\s*(.+)$', pinfo, re.M)\n"
+            + "# wakeword (hydrated natively from nova-daemon /api/chat/wakeword)\n"
+            + "ww = {'active': False, 'ready': False, 'model': '', 'verifier': False, 'inProcess': True}\n"
+            + "# pipewire quantum/xruns via pw-top (graph details hydrated from nova-daemon)\n"
             + "pw_out = run(['pw-top', '-b', '-n', '2'], timeout=2.0)\n"
             + "xruns = 0\n"
             + "quantum = ''\n"
@@ -164,7 +191,7 @@ Singleton {
             + "    if len(toks) >= 9 and toks[0] in ('R', 'S', 'I', 'C') and toks[1].isdigit():\n"
             + "        if not quantum and toks[2].isdigit() and toks[2] != '0': quantum = toks[2]\n"
             + "        if toks[8].isdigit(): xruns = max(xruns, int(toks[8]))\n"
-            + "pipewire = {'server': m_srv.group(1).strip() if m_srv else 'PipeWire', 'spec': m_spec.group(1).strip() if m_spec else '', 'quantum': quantum, 'xruns': xruns}\n"
+            + "pipewire = {'server': 'Native libpipewire', 'spec': '', 'quantum': quantum, 'xruns': xruns}\n"
             + "dlogs = [l for l in run(['journalctl', '--user', '-u', 'nova-daemon.service', '-n', '30', '--no-pager', '-o', 'short-iso']).splitlines() if l.strip()]\n"
             + "qlogs = [l for l in run(['qs', '-c', 'nova', 'log']).splitlines() if l.strip()][-30:]\n"
             + "print(json.dumps({'daemon': daemon, 'quickshell': qs, 'wakeword': ww, 'pipewire': pipewire, 'daemonLogs': dlogs, 'qsLogs': qlogs}))\n"

@@ -96,7 +96,7 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
 - **Pure-JS Utilities (`shell/utils/`):**
   - `CalendarLogic.js`, `Formatters.js` (single source of truth for CPU/RAM/rate/time/HTML/heatmap helpers), `MathEval.js`, `OverviewLogic.js`, `ThaiHolidays.js`.
 - **Scripts & Assets (`shell/scripts/`, `shell/assets/wakeword/`):**
-  - `nova-lock` (isolated lock supervisor + instant Safe-Mode fallback + JSONL error logger), `nova-sysmon` (compiled binary), `_nova_common.py`, `fetch-lyrics.py`, `nova-a11y-marks.py`, `nova-sysmon-extra.py`, `nova-viz.py`, `nova-wakeword.py`, `sync-th-holidays.py`.
+  - `nova-lock` (isolated lock supervisor + instant Safe-Mode fallback + JSONL error logger), `nova-sysmon` (compiled binary), `_nova_common.py`, `fetch-lyrics.py`, `nova-a11y-marks.py`, `nova-sysmon-extra.py`, `sync-th-holidays.py`.
   - Bundled model: `hey_nova.onnx`, `hey_nova.onnx.data`.
 
 ### Tests, Tooling, Packaging & Docs
@@ -141,7 +141,7 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
 
 | Live Config / Unit | Code Consumers | Watch Out For |
 |---|---|---|
-| `~/.config/nova/voice.json` | `pool.rs` (`VoiceRuntimeConfig`), `live.rs`, `nova-wakeword.py` | Clamping & effective values (`bargeInRms: 0.028`, `bargeInFrames: 3`); changing override logic can silently break steering |
+| `~/.config/nova/voice.json` | `pool.rs` (`VoiceRuntimeConfig`), `live.rs`, `nova-voice::wakeword` | Clamping & effective values (`bargeInRms: 0.028`, `bargeInFrames: 3`); changing override logic can silently break steering |
 | `~/.config/pipewire/pipewire.conf.d/60-nova-voice-clean.conf` | `nova-voice/src/audio_io.rs` (`resolve_live_mic_target`), `live.rs` | `webrtc.gain_control = false` prevents speaker echo loop; `echo_cancel=true` required for barge-in |
 | `~/.config/nova/shell.json` | `Config.qml`, `ConfigLoader.js`, `shell.example.json` | Loopback guard on `daemonBaseUrl`, valid `accentPreset`, live FileView reload |
 | `~/.config/nova/gemini_pool.json` & `chat_secrets.json` | `nova-core/fs_utils.rs`, `chat/pool.rs`, `chat/storage.rs` | Must remain `0600` POSIX-atomic writes; never log raw keys |
