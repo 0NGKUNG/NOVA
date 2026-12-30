@@ -30,6 +30,7 @@ Singleton {
     signal wallpaperChanged(var state)
     signal vizBarsReceived(var bars)
     signal wakeWordEventReceived(var ev)
+    signal recordingStateReceived(var ev)
 
     FileView {
         id: tokenFile
@@ -171,6 +172,10 @@ Singleton {
         }
         if (ev.type === "wake_word") {
             root.wakeWordEventReceived(ev);
+            return;
+        }
+        if (ev.type === "recording_state") {
+            root.recordingStateReceived(ev);
             return;
         }
     }

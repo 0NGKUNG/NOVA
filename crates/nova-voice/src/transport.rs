@@ -163,6 +163,15 @@ impl AudioBridge {
         self.echo_cancel_active
     }
 
+    /// Returns milliseconds of PCM audio still queued in the PipeWire playback ring buffer
+    /// (24 kHz mono s16le = 48 bytes/ms), or `0` for non-PipeWire test bridges.
+    pub fn playback_queued_ms(&self) -> u64 {
+        self.playback
+            .as_ref()
+            .map(|pb| (pb.queued_bytes() as u64).div_ceil(48))
+            .unwrap_or(0)
+    }
+
     pub async fn read_mic(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         match self.mic.as_mut() {
             Some(reader) => reader.read(buf).await,

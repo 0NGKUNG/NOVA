@@ -103,9 +103,9 @@ else
     echo "=== Skipping build (--skip-build) ==="
 fi
 
-# 3. Atomically install nova-daemon, nova-hook & nova-voice helper
+# 3. Atomically install nova-daemon, nova-hook, nova CLI & nova-voice helper
 echo "=== Installing binaries to $BIN_DIR ==="
-for bin in nova-daemon nova-hook; do
+for bin in nova-daemon nova-hook nova; do
     src="$REPO_DIR/target/release/$bin"
     if [[ "$DRY_RUN" -eq 0 && ! -f "$src" ]]; then
         echo "ERROR: Missing built binary: $src (run without --skip-build)" >&2
@@ -139,6 +139,8 @@ if [[ -f "$LOCK_SRC" ]]; then
         mv -f "$BIN_DIR/nova-lock.new" "$BIN_DIR/nova-lock"
     fi
 fi
+run mkdir -p "$PREFIX/.local/bin"
+run ln -sfn "$BIN_DIR/nova" "$PREFIX/.local/bin/nova"
 
 # 3b. Seed bundled Hey Nova v2 wake-word model (never overwrites user files or personal verifier)
 WAKEWORD_SRC="$REPO_DIR/shell/assets/wakeword"

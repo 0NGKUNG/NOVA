@@ -791,8 +791,8 @@ pub struct VoiceRuntimeConfig {
 impl Default for VoiceRuntimeConfig {
     fn default() -> Self {
         Self {
-            barge_in_rms: 0.028,
-            barge_in_frames: 3,
+            barge_in_rms: 0.042,
+            barge_in_frames: 4,
             wake_word_threshold: 0.40,
             wake_word_cooldown_sec: 2.5,
             wake_word_model: String::new(),

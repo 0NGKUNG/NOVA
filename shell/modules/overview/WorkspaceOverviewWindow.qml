@@ -124,9 +124,12 @@ PanelWindow {
     readonly property int gridGap: 18
 
     // Pure 3x3 floating grid sizing (no header or footer chrome)
+    // Fall back to monW/monH on Frame 0 before PanelWindow geometry settles to avoid double wallpaper decode
     readonly property int chromeH: win.gridGap * (win.gridRows - 1)
-    readonly property real maxGridW: Math.min(Math.max(540, win.width - 140), 1180)
-    readonly property real maxGridH: Math.min(Math.max(380, win.height - 110), 780)
+    readonly property real effWinW: win.width > 0 ? win.width : win.monW
+    readonly property real effWinH: win.height > 0 ? win.height : win.monH
+    readonly property real maxGridW: Math.min(Math.max(540, win.effWinW - 140), 1180)
+    readonly property real maxGridH: Math.min(Math.max(380, win.effWinH - 110), 780)
     readonly property real availCardW: (win.maxGridW - win.gridGap * (win.gridCols - 1)) / win.gridCols
     readonly property real availCardH: (win.maxGridH - win.chromeH) / win.gridRows
     readonly property int cardW: Math.max(140, Math.floor(Math.min(win.availCardW, win.availCardH * win.monAspect)))
@@ -134,8 +137,9 @@ PanelWindow {
     readonly property int panelW: win.cardW * win.gridCols + win.gridGap * (win.gridCols - 1)
     readonly property int panelH: win.chromeH + win.cardH * win.gridRows
 
-    // Keep wsList frozen on close and independent of Hyprland.workspaces / activeWsId so
-    // ScreencopyView delegates never recreate during Super+1..9, scroll, or exit wave.
+    // Keep wsList frozen on close and structurally deduplicated so ScreencopyView
+    // delegates never recreate during Super+1..9, scroll, no-op refreshes, or exit wave.
+    property string _lastModelSig: ""
     property var _lastModel: ({ workspaces: [], totalWindows: 0, activeCount: 0 })
     readonly property var _liveModel: win.closing
         ? win._lastModel
@@ -148,10 +152,14 @@ PanelWindow {
         )
     on_LiveModelChanged: {
         if (!win.closing && win._liveModel) {
-            win._lastModel = win._liveModel;
+            const sig = OverviewLogic.modelSignature(win._liveModel);
+            if (sig !== win._lastModelSig || !win._lastModel.workspaces || win._lastModel.workspaces.length === 0) {
+                win._lastModelSig = sig;
+                win._lastModel = win._liveModel;
+            }
         }
     }
-    readonly property var wsList: win._liveModel.workspaces || []
+    readonly property var wsList: win._lastModel.workspaces || []
 
     onActiveWsIdChanged: {
         if (!win.entered || win.closing) return;
@@ -339,9 +347,8 @@ PanelWindow {
     Component.onCompleted: {
         win._openedWsId = win.activeWsId;
         win.entered = !win.closing;
+        win._lastModelSig = OverviewLogic.modelSignature(win._liveModel);
         win._lastModel = win._liveModel;
-        Hyprland.refreshToplevels();
-        HyprlandService.refreshWallpaper(win.targetMon ? String(win.targetMon.name || "") : "");
         win.syncInitialSelection();
         if (!win.closing) {
             focusCtrl.pulseOpen();
@@ -453,6 +460,16 @@ PanelWindow {
                     readonly property bool isEmpty: wsSlot.wsWindows.length === 0
                     // Diagonal index: 0 (1), 1 (2,4), 2 (3,5,7), 3 (6,8), 4 (9)
                     readonly property int waveDiag: Math.floor(wsSlot.index / win.gridCols) + (wsSlot.index % win.gridCols)
+                    // Stagger ScreencopyView capture across the diagonal wave (active workspace captures immediately)
+                    property bool captureReady: wsSlot.isActiveWs
+
+                    Timer {
+                        id: captureStaggerTimer
+                        interval: Math.max(16, wsSlot.waveDiag * 26)
+                        repeat: false
+                        running: !wsSlot.isEmpty && !wsSlot.captureReady && !win.closing
+                        onTriggered: wsSlot.captureReady = true
+                    }
 
                     width: win.cardW
                     height: win.cardH
@@ -668,7 +685,7 @@ PanelWindow {
                                             id: fallbackGraceTimer
                                             interval: 220
                                             repeat: false
-                                            running: !scView.hasContent && !win.closing
+                                            running: wsSlot.captureReady && !scView.hasContent && !win.closing
                                             onTriggered: {
                                                 if (!scView.hasContent && !win.closing) {
                                                     winTile.showFallback = true;
@@ -692,13 +709,16 @@ PanelWindow {
                                             ScreencopyView {
                                                 id: scView
                                                 anchors.fill: parent
-                                                captureSource: (winTile.canCapture && (win.entered || scView.hasContent)) ? winTile.wData.waylandHandle : null
+                                                captureSource: (winTile.canCapture && (wsSlot.captureReady || scView.hasContent) && (win.entered || scView.hasContent)) ? winTile.wData.waylandHandle : null
+                                                // Grab 1 sharp initial frame per window, then pause live GPU copying until hovered
                                                 live: win.entered && !win.closing && winTile.canCapture
+                                                    && (wsSlot.captureReady || scView.hasContent)
+                                                    && (!scView.hasContent || wsSlot.isHoveredWs)
                                                 paintCursor: false
                                                 opacity: scView.hasContent ? 1.0 : 0.0
                                                 constraintSize: Qt.size(
-                                                    Math.min(640, Math.max(160, Math.round(winTile.width * win.monScale))),
-                                                    Math.min(400, Math.max(100, Math.round(winTile.height * win.monScale)))
+                                                    Math.min(448, Math.max(160, Math.round(winTile.width * win.monScale))),
+                                                    Math.min(280, Math.max(100, Math.round(winTile.height * win.monScale)))
                                                 )
                                                 onHasContentChanged: {
                                                     if (scView.hasContent) winTile.showFallback = false;

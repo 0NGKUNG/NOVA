@@ -17,10 +17,13 @@ mod knowledge;
 
 mod monitor;
 
+mod recorder;
+
 mod system;
 
 mod workspace;
 
+pub(crate) use recorder::shutdown_recorder;
 pub(crate) use system::{invalidate_capabilities_cache, shutdown_viz};
 pub(crate) use voice::shutdown_wakeword;
 
@@ -299,6 +302,9 @@ pub(crate) fn build_http_router(core: AppCore) -> Router {
             post(system::api_wallpaper_import),
         )
         .route("/capture/screenshot", post(capture::api_capture_screenshot))
+        .route("/capture/record/status", get(recorder::api_record_status))
+        .route("/capture/record/start", post(recorder::api_record_start))
+        .route("/capture/record/stop", post(recorder::api_record_stop))
         .route(
             "/capture/file-attachment",
             post(capture::api_capture_file_attachment),

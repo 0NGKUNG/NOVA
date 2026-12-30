@@ -137,6 +137,12 @@ nova_pw_capture_t *nova_pw_capture_open(const char *stream_name,
     info.format = SPA_AUDIO_FORMAT_S16_LE;
     info.rate = sample_rate;
     info.channels = channels;
+    if (channels == 1) {
+        info.position[0] = SPA_AUDIO_CHANNEL_MONO;
+    } else if (channels == 2) {
+        info.position[0] = SPA_AUDIO_CHANNEL_FL;
+        info.position[1] = SPA_AUDIO_CHANNEL_FR;
+    }
     const struct spa_pod *params[1];
     params[0] = spa_format_audio_raw_build(&b, SPA_PARAM_EnumFormat, &info);
 
@@ -323,6 +329,12 @@ nova_pw_playback_t *nova_pw_playback_open(const char *stream_name,
     info.format = SPA_AUDIO_FORMAT_S16_LE;
     info.rate = sample_rate;
     info.channels = channels;
+    if (channels == 1) {
+        info.position[0] = SPA_AUDIO_CHANNEL_MONO;
+    } else if (channels == 2) {
+        info.position[0] = SPA_AUDIO_CHANNEL_FL;
+        info.position[1] = SPA_AUDIO_CHANNEL_FR;
+    }
     const struct spa_pod *params[1];
     params[0] = spa_format_audio_raw_build(&b, SPA_PARAM_EnumFormat, &info);
 

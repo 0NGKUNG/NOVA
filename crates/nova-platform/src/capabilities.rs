@@ -224,6 +224,7 @@ pub fn probe_host_capabilities() -> HostCapabilities {
         .ok();
     let (charge_limit_backend, charge_limit_path) = detect_charge_limit_backend();
     let wl = crate::wayland::probe_wayland_capabilities();
+    let vaapi = crate::vaapi::probe_vaapi();
     HostCapabilities {
         has_battery: dir_has_prefix(Path::new("/sys/class/power_supply"), "BAT"),
         has_backlight: dir_non_empty(Path::new("/sys/class/backlight")),
@@ -242,9 +243,13 @@ pub fn probe_host_capabilities() -> HostCapabilities {
         wayland_virtual_keyboard: wl.virtual_keyboard,
         wayland_data_control: wl.data_control,
         wayland_gamma_control: wl.gamma_control,
-        screen_recorder: detect_first_bin(&["gpu-screen-recorder", "wf-recorder", "wl-screenrec"]),
+        screen_recorder: if vaapi.available {
+            "nova-vaapi".to_string()
+        } else {
+            "nova-sw".to_string()
+        },
         annotator: detect_first_bin(&["satty", "swappy"]),
-        has_vaapi: dir_has_prefix(Path::new("/dev/dri"), "renderD"),
+        has_vaapi: vaapi.available,
         native_hypr_socket: crate::hyprland_socket::socket_path().is_some(),
         native_dbus: Path::new("/run/dbus/system_bus_socket").exists(),
     }

@@ -393,13 +393,14 @@ pub(crate) fn spawn_live_session_with_runtime(
             let cfg = crate::chat::pool::load_voice_runtime_config();
             (cfg.barge_in_rms, cfg.barge_in_frames)
         });
-        const ECHO_TAIL_MS: u64 = 350;
+        const ECHO_TAIL_MS: u64 = 450;
         const SPEECH_SEND_RMS: f64 = 0.012;
         const SILENCE_HANGOVER_MS: u64 = 650;
         const SILENCE_PREROLL_CHUNKS: usize = 3;
         const STARTUP_MAX_CHUNKS: usize = 50;
         const BARGE_PREROLL_MAX_FRAMES: usize = 10;
-        const POST_START_GUARD_MS: u64 = 200;
+        const BARGE_FRAME_BYTES: usize = 640; // exact 20 ms frame at 16 kHz mono s16le
+        const POST_START_GUARD_MS: u64 = 320;
         const USER_VIS_BYTES: usize = 1056; // 33 ms at 16 kHz s16 mono
         const NOVA_VIS_BYTES: usize = 1584; // 33 ms at 24 kHz s16 mono
 
@@ -417,6 +418,7 @@ pub(crate) fn spawn_live_session_with_runtime(
 
         let mut pcm_buf = vec![0u8; 640]; // 20 ms reads at 16 kHz s16 mono
         let mut pcm_accum = Vec::<u8>::with_capacity(PCM_CHUNK_BYTES * 2);
+        let mut barge_accum = Vec::<u8>::with_capacity(BARGE_FRAME_BYTES * 2);
         let mut user_vis_accum = Vec::<u8>::with_capacity(2112);
         let mut user_band_queue = VecDeque::<[u16; LIVE_BAND_COUNT]>::new();
         let mut nova_band_queue = VecDeque::<[u16; LIVE_BAND_COUNT]>::new();
@@ -540,6 +542,8 @@ pub(crate) fn spawn_live_session_with_runtime(
         let mut post_action_deadline: Option<std::time::Instant> = None;
         let mut post_action_turn_done = false;
         let mut barge_ignore_audio_until: Option<std::time::Instant> = None;
+        let mut peak_barge_rms: f64 = 0.0;
+        let mut barge_loud_frames_seen: u32 = 0;
         let mut barge_detector = BargeInDetector::new(
             barge_in_rms,
             barge_in_frames_needed,
@@ -723,12 +727,18 @@ pub(crate) fn spawn_live_session_with_runtime(
                             }
                             Ok(n) => {
                                 let now = std::time::Instant::now();
+                                let queued_ms = audio.playback_queued_ms();
+                                if queued_ms > 0 {
+                                    nova_speaking_until =
+                                        nova_speaking_until.max(now + Duration::from_millis(queued_ms));
+                                }
                                 let is_nova_playing = now < (nova_speaking_until + Duration::from_millis(ECHO_TAIL_MS));
 
                                 if pending_post_action.is_some() {
                                     user_vis_accum.clear();
                                     user_band_queue.clear();
                                     pcm_accum.clear();
+                                    barge_accum.clear();
                                     barge_detector.clear();
                                     continue;
                                 }
@@ -738,20 +748,50 @@ pub(crate) fn spawn_live_session_with_runtime(
                                         user_vis_accum.clear();
                                         user_band_queue.clear();
                                         pcm_accum.clear();
+                                        barge_accum.clear();
                                         continue;
                                     }
-                                    let Some(barge_burst) = barge_detector.feed_frame(&pcm_buf[..n], now, nova_turn_started_at) else {
+                                    barge_accum.extend_from_slice(&pcm_buf[..n]);
+                                    let mut triggered_burst: Option<Vec<u8>> = None;
+                                    while barge_accum.len() >= BARGE_FRAME_BYTES {
+                                        let frame: Vec<u8> =
+                                            barge_accum.drain(..BARGE_FRAME_BYTES).collect();
+                                        let f_rms = nova_voice::dsp::compute_pcm16_rms(&frame);
+                                        if f_rms > peak_barge_rms {
+                                            peak_barge_rms = f_rms;
+                                        }
+                                        if f_rms >= barge_in_rms {
+                                            barge_loud_frames_seen =
+                                                barge_loud_frames_seen.saturating_add(1);
+                                        }
+                                        if let Some(burst) = barge_detector.feed_frame(
+                                            &frame,
+                                            now,
+                                            nova_turn_started_at,
+                                        ) {
+                                            triggered_burst = Some(burst);
+                                            break;
+                                        }
+                                    }
+                                    let Some(barge_burst) = triggered_burst else {
                                         user_vis_accum.clear();
                                         user_band_queue.clear();
                                         pcm_accum.clear();
                                         continue;
                                     };
 
+                                    eprintln!(
+                                        "[nova-live] barge-in triggered peak_rms={peak_barge_rms:.4} thr={barge_in_rms:.3} frames={barge_in_frames_needed} loud_seen={barge_loud_frames_seen}"
+                                    );
+                                    peak_barge_rms = 0.0;
+                                    barge_loud_frames_seen = 0;
+
                                     // Barge-in triggered: flush speaker and send pre-roll + current frame immediately.
                                     audio.flush_speaker_restart().await;
                                     nova_speaking_until = now.checked_sub(Duration::from_secs(1)).unwrap_or(now);
                                     nova_band_queue.clear();
                                     nova_vis_accum.clear();
+                                    barge_accum.clear();
                                     was_nova_speaking = false;
                                     barge_ignore_audio_until = Some(now + Duration::from_millis(1500));
                                     if !barge_burst.is_empty() {
@@ -766,6 +806,7 @@ pub(crate) fn spawn_live_session_with_runtime(
                                         "sessionId": session_id,
                                     }));
                                 } else {
+                                    barge_accum.clear();
                                     barge_detector.clear();
                                 }
 
@@ -1013,6 +1054,13 @@ pub(crate) fn spawn_live_session_with_runtime(
                                     }
                                     ParsedLiveEvent::TurnComplete => {
                                         barge_ignore_audio_until = None;
+                                        if peak_barge_rms > 0.0 {
+                                            eprintln!(
+                                                "[nova-live] turn_complete peak_mic_rms_while_speaking={peak_barge_rms:.4} thr={barge_in_rms:.3} loud_frames={barge_loud_frames_seen}"
+                                            );
+                                            peak_barge_rms = 0.0;
+                                            barge_loud_frames_seen = 0;
+                                        }
                                         flush_buffers(&mut cur_user_buf, &mut cur_model_buf, &mut transcript_log);
                                         if pending_post_action.is_some() {
                                             post_action_turn_done = true;
@@ -1408,8 +1456,8 @@ mod live_session_tests {
         )
         .unwrap();
 
-        // Wait past post-start guard (200 ms), then feed 4 loud 20 ms frames
-        tokio::time::sleep(Duration::from_millis(260)).await;
+        // Wait past post-start guard (320 ms), then feed 4 loud 20 ms frames
+        tokio::time::sleep(Duration::from_millis(380)).await;
         for _ in 0..4 {
             mic_tx.write_all(&loud_pcm(320)).await.unwrap();
             tokio::time::sleep(Duration::from_millis(25)).await;

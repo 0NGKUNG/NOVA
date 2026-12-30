@@ -1,4 +1,4 @@
-# NOVA `v0.19.1`
+# NOVA `v0.20.0`
 
 A modular Linux desktop companion and Dynamic Island built for **Arch Linux + Hyprland** with **Quickshell (QML/JS)**, a **pure Rust** headless backend (`nova-daemon` + `nova-hook`), and a hardened C system monitor (`nova-sysmon`).
 
@@ -15,7 +15,7 @@ A modular Linux desktop companion and Dynamic Island built for **Arch Linux + Hy
 
 ```text
 NOVA/
-├── Cargo.toml                  # Pure Rust workspace (v0.19.1)
+├── Cargo.toml                  # Pure Rust workspace (v0.20.0)
 ├── Makefile                    # Unified build, lint, test, link & smoke targets
 ├── install.sh                  # Portable, idempotent installer script
 ├── packaging/
@@ -25,7 +25,8 @@ NOVA/
 │   ├── nova-platform/          # Host capabilities, Wayland helpers & Hyprland adapter
 │   ├── nova-voice/             # Shared voice modes and audio I/O primitives
 │   ├── nova-daemon/            # Tokio + Axum headless daemon (port 47920)
-│   └── nova-hook/              # Fast fail-open hook relay for coding agents
+│   ├── nova-hook/              # Fast fail-open hook relay for coding agents
+│   └── nova-cli/               # Unified `nova` CLI (doctor, status, record, test, theme)
 ├── native/
 │   └── nova-sysmon/            # Hardened modular C system monitor (NDJSON)
 ├── docs/
@@ -101,7 +102,10 @@ make test-js         # Run pure-JS unit test suite (qml6 or node)
 make lint            # Python/Bash syntax, no .bak clutter, strict 0/0/0/0 health gates
 make test-daemon     # cargo test --workspace (unit + HTTP/NDJSON/calendar integration tests)
 make smoke           # Validate sysmon JSON, symlink target & live Quickshell IPC
-make install-bins    # Atomically install release nova-daemon & nova-hook
+make install-bins    # Atomically install release nova-daemon, nova-hook & nova CLI
+nova doctor          # 10-point live health, safety, PipeWire, VA-API & Wake Word audit
+nova status          # Live daemon, shell, audio, theme, wake-word & recorder summary
+nova record start    # Native VA-API H.264/HEVC MP4 + PipeWire AAC recording (`nova record stop`)
 
 # Rust formatting & strict lint (matches CI)
 cargo fmt --all -- --check

@@ -1,6 +1,6 @@
 # Maintainer: 0NGKUNG <https://github.com/0NGKUNG>
 pkgname=nova-shell
-pkgver=0.19.1
+pkgver=0.20.0
 pkgrel=1
 pkgdesc="Modular Hyprland Dynamic Island & desktop companion with Rust daemon and C system monitor"
 arch=('x86_64')
@@ -10,6 +10,8 @@ depends=(
     'quickshell'
     'hyprland'
     'libpipewire'
+    'libva'
+    'ffmpeg'
     'openssl'
     'python'
     'curl'
@@ -25,7 +27,6 @@ optdepends=(
     'pipewire: audio server and capture'
     'pipewire-pulse: PulseAudio compatibility for PipeWire routing'
     'wireplumber: PipeWire volume control'
-    'ffmpeg: audio compression and chunking for long voice recordings'
     'mpv: non-WAV audio playback fallback'
     'brightnessctl: laptop backlight control'
     'networkmanager: Wi-Fi management'
@@ -38,8 +39,6 @@ optdepends=(
     'python-gobject: GLib/D-Bus Python bindings'
     'grim: screenshot capture fallback'
     'slurp: screenshot region selection fallback'
-    'gpu-screen-recorder: hardware-accelerated screen recording'
-    'wf-recorder: Wayland screen recording fallback'
 )
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
@@ -57,6 +56,7 @@ package() {
     # Install Rust daemon, fail-open hook relay, CLI voice helper, and supervised lock launcher
     install -Dm755 target/release/nova-daemon "$pkgdir/usr/bin/nova-daemon"
     install -Dm755 target/release/nova-hook "$pkgdir/usr/bin/nova-hook"
+    install -Dm755 target/release/nova "$pkgdir/usr/bin/nova"
     install -Dm755 scripts/nova-voice "$pkgdir/usr/bin/nova-voice"
     install -Dm755 shell/scripts/nova-lock "$pkgdir/usr/bin/nova-lock"
 

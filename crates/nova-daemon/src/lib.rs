@@ -27,6 +27,7 @@ pub fn run_headless() {
         server::start_core_http_server(core.clone(), None).await;
         server::shutdown_viz();
         server::shutdown_wakeword();
+        server::shutdown_recorder();
         core.night_light.shutdown();
         core.clipboard.shutdown();
         chat::voice::shutdown_cleanup(&core);

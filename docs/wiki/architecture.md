@@ -5,10 +5,11 @@ NOVA separates presentation (Quickshell QML/JS), orchestration & persistence (Ru
 ## Repository Layout
 
 - `crates/nova-core/` — Shared models, filesystem/XDG helpers (`0600` secret writes, legacy migration), risk classification, wiki knowledge, and `monitor_store.rs`.
-- `crates/nova-platform/` — Host capability probing (`HostCapabilities`), binary resolution, and `CompositorAdapter` (`HyprlandAdapter` supporting both `hyprland.lua` and `hyprland.conf`).
+- `crates/nova-platform/` — Host capability probing (`HostCapabilities`), binary resolution, `CompositorAdapter` (`HyprlandAdapter` supporting both `hyprland.lua` and `hyprland.conf`), and native C99/Rust VA-API H.264/HEVC + MP4/AAC encoder (`vaapi.rs`, `native/nova_vaapi.c`).
 - `crates/nova-voice/` — Shared voice modes, native C99/Rust `libpipewire` PCM streaming & graph routing, real-time 24-band stereo `rustfft` visualizer, and in-process `ort` ONNX wake word (`hey_nova.onnx` + Silero VAD + linear verifier).
 - `crates/nova-daemon/` — Tokio + Axum headless daemon (`127.0.0.1:47920`), ACP agent orchestration, chat providers, Gemini Live voice, and HTTP/WebSocket API (incl. `GET /api/system/capabilities`).
 - `crates/nova-hook/` — Lightweight hook binary invoked by coding agents (fails open so agents never block).
+- `crates/nova-cli/` — Unified `nova` CLI (`doctor`, `status`, `capture`, `record`, `lock`, `overview`, `wallpaper`, `theme`, `wakeword`, `logs`, `reload`, `test`).
 - `native/nova-sysmon/` — Hardened C system telemetry helper (NDJSON over stdin/stdout).
 - `shell/` — Quickshell configuration (`shell.qml`, `config/`, `components/`, `services/`, `modules/{bar,island,capture,overview,settings}/`, `utils/`, `scripts/`, `assets/wakeword/`).
 - `docs/wiki/` — Structured self-knowledge wiki queried by `nova_knowledge` and `GET /api/knowledge`.

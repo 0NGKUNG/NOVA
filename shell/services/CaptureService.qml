@@ -2,15 +2,13 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import Quickshell.Hyprland
 import "../config"
 import "."
 
-// Notch-native Screen Capture & Screen Recording state machine and process controller.
-// Screenshots run natively via nova-daemon's pure-Rust Wayland screencopy endpoint
-// (POST /api/capture/screenshot). Recording spawns the detected host recorder
-// (gpu-screen-recorder / wf-recorder / wl-screenrec) only when requested.
+// Notch-native Screen Capture & Screen Recording state machine.
+// Both screenshots (zwlr_screencopy) and recordings (VA-API H.264/HEVC + PipeWire AAC MP4)
+// run natively inside nova-daemon (/api/capture/screenshot & /api/capture/record/*).
 Singleton {
     id: root
 
@@ -24,7 +22,7 @@ Singleton {
     property bool recordAudioOut: true
     property bool recordAudioMic: false
     readonly property string screenRecorder: PowerDisplayService.screenRecorder
-    readonly property bool hasRecorder: screenRecorder !== "none"
+    readonly property bool hasRecorder: true // Built-in NOVA native VA-API/SW recorder
     readonly property string annotator: PowerDisplayService.annotator
     readonly property bool hasAnnotator: true // Built-in NOVA native annotator
 
@@ -80,6 +78,77 @@ Singleton {
     property string _clientsBuf: ""
     property var _pendingShotPayload: null
     property bool _recordStopPending: false
+    property bool _recordUsedHw: true
+
+    Component.onCompleted: {
+        if (DaemonClient.tokenReady) root.refreshRecordingStatus();
+    }
+
+    Connections {
+        target: DaemonClient
+        function onConnectionReady() {
+            root.refreshRecordingStatus();
+        }
+        function onRecordingStateReceived(ev) {
+            root._handleRecordingEvent(ev);
+        }
+    }
+
+    function refreshRecordingStatus() {
+        if (!DaemonClient.tokenReady) return;
+        DaemonClient.apiRequest("GET", "/api/capture/record/status", null, res => {
+            if (!res || !res.ok) return;
+            if (res.recording) {
+                root.recordingPath = String(res.path || "");
+                root.recordingElapsedSec = Number(res.elapsedSecs || 0);
+                root._recordUsedHw = !!res.usedHw;
+                if (root.phase !== "recording") {
+                    root.phase = "recording";
+                    recordTickTimer.restart();
+                }
+            } else if (root.phase === "recording" && !root._recordStopPending) {
+                recordTickTimer.stop();
+                root.phase = "idle";
+            }
+        }, null);
+    }
+
+    function _showSavedRecording(ev) {
+        const path = String((ev && ev.path) || root.recordingPath || "");
+        const usedHw = (ev && ev.usedHw !== undefined) ? !!ev.usedHw : root._recordUsedHw;
+        const elapsed = root.recordingElapsedText;
+        root.previewSerial += 1;
+        root.previewKind = "video";
+        root.previewPath = path;
+        const parts = path.split("/");
+        root.previewFilename = parts.length > 0 ? parts[parts.length - 1] : "recording.mp4";
+        root.previewWidth = Number((ev && ev.width) || 0);
+        root.previewHeight = Number((ev && ev.height) || 0);
+        root.previewTitle = "Recording Saved";
+        root.previewMeta = elapsed + " · MP4" + (usedHw ? " (VA-API)" : "");
+        root.phase = "preview";
+        previewDismissTimer.restart();
+    }
+
+    function _handleRecordingEvent(ev) {
+        if (!ev || typeof ev !== "object") return;
+        const kind = String(ev.event || "");
+        if (kind === "started") {
+            root.recordingPath = String(ev.path || "");
+            root.recordingElapsedSec = Number(ev.elapsedSecs || 0);
+            root._recordUsedHw = !!ev.usedHw;
+            root._recordStopPending = false;
+            root.phase = "recording";
+            recordTickTimer.restart();
+        } else if (kind === "stopped") {
+            recordTickTimer.stop();
+            const wasStopping = root._recordStopPending || root.phase === "recording";
+            root._recordStopPending = false;
+            if (wasStopping) {
+                root._showSavedRecording(ev);
+            }
+        }
+    }
 
     Timer {
         id: noticeClearTimer
@@ -190,50 +259,6 @@ Singleton {
             out.sort((a, b) => (b.floating ? 1 : 0) - (a.floating ? 1 : 0));
             root.visibleWindows = out;
         }, null);
-    }
-
-    Timer {
-        id: recordStopTimeoutTimer
-        interval: 3000
-        repeat: false
-        onTriggered: {
-            if (recordProc.running) {
-                recordProc.signal(9);
-                recordTickTimer.stop();
-                root._recordStopPending = false;
-                root.phase = "idle";
-                root.showNotice("Recording force-stopped");
-            }
-        }
-    }
-
-    Process {
-        id: recordProc
-        running: false
-        onExited: code => {
-            recordStopTimeoutTimer.stop();
-            recordTickTimer.stop();
-            const path = root.recordingPath;
-            const elapsed = root.recordingElapsedText;
-            const wasStopping = root._recordStopPending;
-            root._recordStopPending = false;
-            if (wasStopping || code === 0 || code === 130) {
-                root.previewSerial += 1;
-                root.previewKind = "video";
-                root.previewPath = path;
-                const parts = String(path || "").split("/");
-                root.previewFilename = parts.length > 0 ? parts[parts.length - 1] : "recording.mp4";
-                root.previewWidth = 0;
-                root.previewHeight = 0;
-                root.previewTitle = "Recording Saved";
-                root.previewMeta = elapsed + " · MP4";
-                root.phase = "preview";
-                previewDismissTimer.restart();
-            } else {
-                root.phase = "idle";
-                root.showNotice("Recording failed");
-            }
-        }
     }
 
     function showNotice(msg) {
@@ -417,61 +442,63 @@ Singleton {
     }
 
     function _startRecording(rect) {
-        if (!root.hasRecorder) {
-            root.showNotice("Install gpu-screen-recorder");
-            return;
+        if (root.phase === "recording") return;
+        const payload = {
+            target: (rect && rect.w > 0 && rect.h > 0) ? "region" : "screen",
+            output: root.monName,
+            fps: 60,
+            codec: "h264",
+            quality: 22,
+            audioOut: !!root.recordAudioOut,
+            audioMic: !!root.recordAudioMic
+        };
+        if (rect && rect.w > 0 && rect.h > 0) {
+            payload.x = Math.round(rect.x);
+            payload.y = Math.round(rect.y);
+            payload.width = Math.round(rect.w);
+            payload.height = Math.round(rect.h);
         }
-        if (recordProc.running) return;
-        const outDir = Config.homeDir + "/Videos/capture";
-        const outPath = outDir + "/rec_" + root._timestamp() + ".mp4";
-        const recBin = root.screenRecorder;
-
-        let innerCmd = [];
-        if (recBin === "gpu-screen-recorder") {
-            innerCmd = [recBin, "-w", root.monName || "screen", "-f", "60", "-o", outPath];
-            if (rect && rect.w > 0 && rect.h > 0) {
-                innerCmd = [recBin, "-w", "region", "-region", rect.w + "x" + rect.h + "+" + rect.x + "+" + rect.y, "-f", "60", "-o", outPath];
-            }
-            if (root.recordAudioOut) innerCmd.push("-a", "default_output");
-            if (root.recordAudioMic) innerCmd.push("-a", "default_input");
-        } else if (recBin === "wf-recorder") {
-            innerCmd = [recBin, "-f", outPath];
-            if (rect && rect.w > 0 && rect.h > 0) {
-                innerCmd.push("-g", rect.x + "," + rect.y + " " + rect.w + "x" + rect.h);
-            } else if (root.monName) {
-                innerCmd.push("-o", root.monName);
-            }
-            if (root.recordAudioOut || root.recordAudioMic) innerCmd.push("-a");
-        } else {
-            innerCmd = [recBin, "-f", outPath];
-            if (rect && rect.w > 0 && rect.h > 0) {
-                innerCmd.push("-g", rect.x + "," + rect.y + " " + rect.w + "x" + rect.h);
-            } else if (root.monName) {
-                innerCmd.push("-o", root.monName);
-            }
-            if (root.recordAudioOut || root.recordAudioMic) innerCmd.push("--audio");
-        }
-
-        // Ensure ~/Videos/capture exists before exec'ing recorder cleanly so SIGINT reaches it
-        recordProc.command = ["sh", "-c", "mkdir -p \"$1\" && shift && exec \"$@\"", "nova-rec", outDir].concat(innerCmd);
-        root.recordingPath = outPath;
         root.recordingElapsedSec = 0;
         root._recordStopPending = false;
         root.phase = "recording";
         recordTickTimer.restart();
-        recordProc.running = true;
+        DaemonClient.apiRequest("POST", "/api/capture/record/start", payload, res => {
+            if (res && res.ok) {
+                root.recordingPath = String(res.path || "");
+                root._recordUsedHw = !!res.usedHw;
+            } else {
+                recordTickTimer.stop();
+                root.phase = "idle";
+                root.showNotice((res && res.error) ? String(res.error) : "Recording failed to start");
+            }
+        }, err => {
+            recordTickTimer.stop();
+            root.phase = "idle";
+            root.showNotice(String(err || "Recording failed to start"));
+        });
     }
 
     function stopRecording() {
-        if (!recordProc.running) {
-            recordStopTimeoutTimer.stop();
+        if (root.phase !== "recording" && !root._recordStopPending) {
             recordTickTimer.stop();
-            root.phase = "idle";
             return;
         }
         root._recordStopPending = true;
-        recordProc.signal(2); // SIGINT finalizes MP4 header cleanly
-        recordStopTimeoutTimer.restart();
+        DaemonClient.apiRequest("POST", "/api/capture/record/stop", {}, res => {
+            recordTickTimer.stop();
+            const wasStopping = root._recordStopPending || root.phase === "recording";
+            root._recordStopPending = false;
+            if (res && res.ok && res.path) {
+                if (wasStopping) root._showSavedRecording(res);
+            } else if (root.phase === "recording") {
+                root.phase = "idle";
+            }
+        }, err => {
+            recordTickTimer.stop();
+            root._recordStopPending = false;
+            root.phase = "idle";
+            root.showNotice(String(err || "Failed stopping recording"));
+        });
     }
 
     function dismissPreview() {
