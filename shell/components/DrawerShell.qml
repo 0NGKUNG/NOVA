@@ -3,7 +3,8 @@ import QtQuick.Layouts
 import "../config"
 
 // Base drawer chrome + centralized Escape / Alt+1..8 keyboard router.
-ColumnLayout {
+// Uses Item root so subclasses can override implicitHeight without ColumnLayout overwriting it.
+Item {
     id: shell
 
     property string title: ""
@@ -14,6 +15,8 @@ ColumnLayout {
     default property alias contentData: bodySlot.data
     property alias headerExtra: headerExtraSlot.data
 
+    implicitHeight: shellLayout.implicitHeight
+
     signal closeRequested()
     signal tabSwitchRequested(int index)
     signal keyPressed(var event)
@@ -22,7 +25,10 @@ ColumnLayout {
         if (shell.acceptsFocus) keyHost.forceActiveFocus();
     }
 
-    spacing: 6
+    ColumnLayout {
+        id: shellLayout
+        anchors.fill: parent
+        spacing: 6
 
     RowLayout {
         id: headerRow
@@ -92,5 +98,6 @@ ColumnLayout {
             font.family: Theme.fontUI
             font.pixelSize: 11
         }
+    }
     }
 }

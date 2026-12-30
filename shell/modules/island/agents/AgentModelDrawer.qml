@@ -37,7 +37,7 @@ DrawerShell {
 
     title: "Model"
     hintText: "↑↓ model · Tab slot · ↔ pick · 1-4 effort · ↵ · Esc"
-    implicitHeight: Math.min(296, 30 + modelDrawer.modelMenuEntries.length * 36)
+    implicitHeight: Math.min(296, Math.max(120, 34 + modelDrawer.modelMenuEntries.length * 40))
 
     function focusModal() {
         modelDrawer.focusDrawer();

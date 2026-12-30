@@ -1240,7 +1240,7 @@ dependencies = [
 
 [[package]]
 name = "nova"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1264,7 +1264,7 @@ dependencies = [
 
 [[package]]
 name = "nova-cli"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "nova-core",
  "serde",
@@ -1273,7 +1273,7 @@ dependencies = [
 
 [[package]]
 name = "nova-core"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "chrono",
  "serde",
@@ -1283,7 +1283,7 @@ dependencies = [
 
 [[package]]
 name = "nova-hook"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "nova-core",
  "serde",
@@ -1293,7 +1293,7 @@ dependencies = [
 
 [[package]]
 name = "nova-platform"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "cc",
  "chrono",
@@ -1316,7 +1316,7 @@ dependencies = [
 
 [[package]]
 name = "nova-voice"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "cc",
  "chrono",

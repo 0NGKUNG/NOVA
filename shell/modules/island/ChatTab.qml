@@ -556,6 +556,8 @@ Item {
             id: inlineDrawer
             visible: root.anyDrawerOpen
             Layout.fillWidth: true
+            Layout.preferredHeight: inlineDrawer.implicitHeight
+            Layout.maximumHeight: 260
             clip: true
             implicitHeight: {
                 if (root.historyOpen) return Math.max(48, historyDrawer.implicitHeight + 12);
@@ -577,6 +579,7 @@ Item {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
+                anchors.bottom: parent.bottom
                 anchors.topMargin: 6
                 anchors.bottomMargin: 6
                 anchors.leftMargin: 8
@@ -597,6 +600,7 @@ Item {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
+                anchors.bottom: parent.bottom
                 anchors.topMargin: 6
                 anchors.bottomMargin: 6
                 anchors.leftMargin: 8

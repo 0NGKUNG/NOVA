@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.20.0` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.20.1` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -301,3 +301,9 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.20.0` (`2026-12-30`
 - **Unified `nova` CLI (`crates/nova-cli/`, `Makefile`, `packaging/PKGBUILD`, `install.sh`)** — Added a lightweight pure-`std` Rust CLI (`859 KB`, zero new external dependencies) with `doctor` (10-point health & safety audit, `--json`), `status`, `capture`, `record`, `lock`, `overview`, `wallpaper`, `theme`, `wakeword`, `logs`, `reload`, and `test`, installed to `~/.local/share/nova/bin/nova` (symlinked `~/.local/bin/nova`) and `/usr/bin/nova`.
 - **Overview Performance & Live Voice Barge-In Fixes (`WorkspaceOverviewWindow.qml`, `OverviewLogic.js`, `nova_pw.c`, `transport.rs`, `live.rs`, `pool.rs`)** — Added staggered 1-shot + hover-only live `ScreencopyView` capture, tightened `constraintSize` (`448×280`), structural signature dedup, and Frame-0 sizing to Overview; set explicit `SPA_AUDIO_CHANNEL_MONO`/`FL`/`FR` positions in `nova_pw.c`, normalized barge-in onto exact 20 ms (`640`-byte) frames, synced `playback_queued_ms()`, raised defaults (`0.042` / `4`), and added barge-in RMS telemetry.
 - **Packaging & Stress Checks (`packaging/PKGBUILD`, `install.sh`, `tests/stress_features.py`, `docs/wiki/`)** — Added `libva`/`ffmpeg` to `PKGBUILD` `depends`, removed obsolete `gpu-screen-recorder`/`wf-recorder` optdepends, added live VA-API recording smoke/traversal and `nova doctor --json` / `status --json` checks to `stress_features.py`, and synced version to `0.20.0`.
+
+## `v0.20.1` — Agent/Chat Drawer Height Fix & Full UI Geometry Audit (`Dec 30, 2026`)
+
+- **Drawer Height Collapse Fix (`DrawerShell.qml`, `AgentSlashDrawer.qml`, `AgentFilePickerDrawer.qml`, `AgentModelDrawer.qml`)** — Converted `DrawerShell`, `AgentSlashDrawer`, and `AgentFilePickerDrawer` from `ColumnLayout` roots to `Item` roots wrapping an inner `ColumnLayout` so Qt 6 never overwrites subclass `implicitHeight` bindings; sized `AgentSlashDrawer` deterministically from item count (instead of Frame-0 `contentHeight == 0`); added a `120 px` minimum list height in `AgentModelDrawer`.
+- **Tab Layout Guards (`AgentsTab.qml`, `ChatTab.qml`)** — Added explicit `Layout.preferredHeight` and `Layout.maximumHeight` bounds on `AgentPopovers` and `ChatTab.inlineDrawer`, and anchored `historyDrawer`/`slashDrawer` to fill `inlineDrawer` cleanly.
+- **Full UI Geometry Telemetry & Assertions (`NovaIsland.qml`, `tests/stress_features.py`, `tests/stress_perf.py`)** — Exposed `actualWidth`, `actualHeight`, `slotWidth`, and `slotHeight` in `debugIslandState()`; added full live UI size logging and strict expansion/match assertions across all 7 Island tabs and 16 Agent drawer/slash states in `stress_features.py`, plus a `[2] UI Geometry (all 7 tabs)` table in `stress_perf.py`.

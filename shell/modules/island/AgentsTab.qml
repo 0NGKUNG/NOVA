@@ -835,6 +835,8 @@ Item {
         AgentPopovers {
             id: popovers
             Layout.fillWidth: true
+            Layout.preferredHeight: popovers.implicitHeight
+            Layout.maximumHeight: 312
             controller: root
             session: root.session
             isSessionLive: root.isSessionLive

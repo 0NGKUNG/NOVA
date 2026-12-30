@@ -4,7 +4,8 @@ import "../../../config"
 import "../../../services"
 
 // Flush inline "/" command & skill palette with AGY / Skill / Tab badges.
-ColumnLayout {
+// Uses Item root + deterministic item-count height so first open never collapses.
+Item {
     id: slashDrawer
 
     required property var controller
@@ -13,8 +14,10 @@ ColumnLayout {
     property var items: []
     property int selectedIndex: 0
 
-    implicitHeight: Math.min(slashDrawer.maxListHeight + 32, headerRow.implicitHeight + 6 + Math.max(30, slashList.contentHeight))
-    spacing: 4
+    readonly property var normalizedItems: AgentService.asList(slashDrawer.items)
+    readonly property int listPreferredHeight: Math.min(slashDrawer.maxListHeight, Math.max(30, slashDrawer.normalizedItems.length * 30))
+
+    implicitHeight: Math.min(slashDrawer.maxListHeight + 32, Math.max(16, headerRow.implicitHeight) + 8 + slashDrawer.listPreferredHeight)
 
     function badgeColor(badge) {
         const b = String(badge || "AGY");
@@ -35,6 +38,11 @@ ColumnLayout {
             slashList.positionViewAtIndex(slashDrawer.selectedIndex, ListView.Contain);
         }
     }
+
+    ColumnLayout {
+        id: slashCol
+        anchors.fill: parent
+        spacing: 4
 
     RowLayout {
         id: headerRow
@@ -76,11 +84,12 @@ ColumnLayout {
         id: slashList
         visible: slashList.count > 0
         Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(slashDrawer.maxListHeight, Math.max(30, slashList.count * 30))
+        Layout.fillHeight: true
+        Layout.preferredHeight: slashDrawer.listPreferredHeight
         clip: true
         spacing: 2
         boundsBehavior: Flickable.StopAtBounds
-        model: AgentService.asList(slashDrawer.items)
+        model: slashDrawer.normalizedItems
 
         delegate: Rectangle {
             required property var modelData
@@ -147,5 +156,6 @@ ColumnLayout {
                 }
             }
         }
+    }
     }
 }
