@@ -5,7 +5,8 @@ import "../../../services"
 import "AgentThemeUtils.js" as U
 
 // Flush inline "@" workspace file mention picker powered by /api/workspace/files.
-ColumnLayout {
+// Uses Item root so explicit implicitHeight is not overwritten by ColumnLayout.
+Item {
     id: fileDrawer
 
     required property var controller
@@ -17,8 +18,7 @@ ColumnLayout {
 
     Component.onDestruction: fileDrawer._alive = false
 
-    implicitHeight: Math.min(230, headerRow.implicitHeight + 6 + Math.max(28, fileList.count > 0 ? fileList.count * 28 : 28))
-    spacing: 4
+    implicitHeight: Math.min(230, Math.max(16, headerRow.implicitHeight) + 8 + Math.max(28, fileDrawer.files.length > 0 ? fileDrawer.files.length * 28 : 28))
 
     function refresh(q) {
         fileDrawer.loading = true;
@@ -47,6 +47,11 @@ ColumnLayout {
             fileList.positionViewAtIndex(fileDrawer.selectedIndex, ListView.Contain);
         }
     }
+
+    ColumnLayout {
+        id: fileCol
+        anchors.fill: parent
+        spacing: 4
 
     RowLayout {
         id: headerRow
@@ -88,6 +93,7 @@ ColumnLayout {
         id: fileList
         visible: fileList.count > 0
         Layout.fillWidth: true
+        Layout.fillHeight: true
         Layout.preferredHeight: Math.min(198, Math.max(28, fileList.count * 28))
         clip: true
         spacing: 2
@@ -146,5 +152,6 @@ ColumnLayout {
                 onClicked: fileDrawer.controller.insertFileMention(parent.fpath)
             }
         }
+    }
     }
 }

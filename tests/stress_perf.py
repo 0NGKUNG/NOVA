@@ -177,6 +177,10 @@ def measure_tab_cycle(cold_restart: bool) -> tuple[dict[str, dict], float]:
             "frames": perf.get("frameCount", 0),
             "jank16": perf.get("jank16", 0),
             "jank25": perf.get("jank25", 0),
+            "expandedWidth": int(st.get("expandedWidth", 0)),
+            "expandedHeight": int(st.get("expandedHeight", 0)),
+            "actualWidth": int(st.get("actualWidth", 0)),
+            "actualHeight": int(st.get("actualHeight", 0)),
         }
         qs_ipc("close")
         time.sleep(0.18)
@@ -367,7 +371,17 @@ def main() -> int:
             f" | {s['wallMs']:>5.1f}ms | {verdict}"
         )
 
-    print("\n  [2] Overlays, Daemon & 50-Cycle Soak (Actual vs Ideal)")
+    print("\n  [2] UI Geometry (all 7 tabs)")
+    print("  Tab     | Expected WxH | Actual WxH   | Match")
+    print("  --------+--------------+--------------+------")
+    for tab in TABS:
+        w = warm[tab]
+        ew, eh = w.get("expandedWidth", 0), w.get("expandedHeight", 0)
+        aw, ah = w.get("actualWidth", 0), w.get("actualHeight", 0)
+        ok = abs(ah - eh) <= 4 and abs(aw - ew) <= 4
+        print(f"  {tab:<7} | {ew:>4}x{eh:<7} | {aw:>4}x{ah:<7} | {'OK' if ok else 'MISMATCH'}")
+
+    print("\n  [3] Overlays, Daemon & 50-Cycle Soak (Actual vs Ideal)")
     print("  Metric                      | Got          | Ideal        | Status")
     print("  ----------------------------+--------------+--------------+---------")
     warm_st = "OK" if startup_warm_ms <= TARGETS["startupWarmMs"] else "SLOW"

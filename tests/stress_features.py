@@ -209,7 +209,76 @@ def check_7_agents_chat() -> None:
         assert rb.get("ok") is False, f"{act}: {rb}"
     rbm = ipc_action({"domain": "agent_chat", "action": "set_agent_model", "model": ""})
     assert rbm.get("ok") is False, rbm
-    print("  [7/14] Agents & Chat (non-destructive): OK")
+
+    # Full live UI geometry audit: all 7 island tabs + every Agent drawer / slash state
+    def _wait_settled_state(tab: str | None = None, timeout: float = 1.2) -> dict:
+        deadline = time.monotonic() + timeout
+        last: dict = {}
+        while time.monotonic() < deadline:
+            last = ipc_debug("debug_island_state")
+            tab_ok = (tab is None) or (last.get("displayedTab") == tab and last.get("activeLoaderStatus") == 1)
+            size_ok = abs(int(last.get("actualHeight", 0)) - int(last.get("expandedHeight", 0))) <= 4
+            if tab_ok and size_ok:
+                return last
+            time.sleep(0.03)
+        return last
+
+    try:
+        print("    [UI sizes — all 7 island tabs]")
+        for tab in ("search", "agents", "chat", "system", "apps", "focus", "clip"):
+            run_qs_ipc("open", tab)
+            time.sleep(0.28)
+            st = _wait_settled_state(tab)
+            ew, eh = int(st.get("expandedWidth", 0)), int(st.get("expandedHeight", 0))
+            aw, ah = int(st.get("actualWidth", 0)), int(st.get("actualHeight", 0))
+            print(f"      tab:{tab:<7} -> {ew}x{eh} (actual {aw}x{ah})")
+            assert ew >= 500 and eh >= 120, f"Tab {tab} collapsed: {st}"
+            assert abs(ah - eh) <= 4, f"Tab {tab} height mismatch: actual={ah} expanded={eh}"
+
+        run_qs_ipc("open", "agents")
+        time.sleep(0.28)
+        run_qs_ipc("debug_agent_panel", "new")
+        time.sleep(0.32)
+        base_st = _wait_settled_state("agents")
+        base_h = int(base_st.get("expandedHeight", 0))
+        print(f"    [UI sizes — Agent drawers & slash menu (baseline new={base_h}px)]")
+
+        drawer_reqs = [
+            ("new", 0),
+            ("slash:", 150),
+            ("slash:mo", 60),
+            ("slash:zzz_none", 40),
+            ("model", 140),
+            ("admin", 140),
+            ("usage", 140),
+            ("add_dir", 140),
+            ("agents", 140),
+            ("tasks", 140),
+            ("effort", 75),
+            ("project", 75),
+            ("resume", 75),
+            ("diff", 75),
+            ("rewind", 75),
+            ("rename", 50),
+        ]
+        for token, min_delta in drawer_reqs:
+            run_qs_ipc("debug_agent_panel", token)
+            time.sleep(0.36)
+            st = _wait_settled_state("agents")
+            ew, eh = int(st.get("expandedWidth", 0)), int(st.get("expandedHeight", 0))
+            ah = int(st.get("actualHeight", 0))
+            delta = eh - base_h
+            print(f"      agent:{token:<15} -> {ew}x{eh} (actualH={ah}, +{delta}px, min +{min_delta}px)")
+            assert eh >= base_h + min_delta, f"Agent drawer {token!r} did not expand: {eh} < {base_h + min_delta}"
+            assert abs(ah - eh) <= 4, f"Agent drawer {token!r} height mismatch: actual={ah} expanded={eh}"
+    finally:
+        try:
+            run_qs_ipc("debug_agent_panel", "restore_session")
+        except Exception:
+            pass
+        run_qs_ipc("close")
+        time.sleep(0.2)
+    print("  [7/14] Agents & Chat (non-destructive + UI size audit): OK")
 
 
 def check_8_settings_all_pages() -> None:
