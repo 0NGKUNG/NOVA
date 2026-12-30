@@ -1,15 +1,12 @@
 //! WebSocket live transport (header-authenticated) and PipeWire/in-memory AudioBridge.
 
-use crate::audio_io::{
-    resolve_echo_cancel_sink, resolve_live_mic_target, spawn_live_pcm_player_with_sink,
-    spawn_live_pcm_recorder_with_target,
-};
+use crate::audio_io::{resolve_echo_cancel_sink, resolve_live_mic_target};
+use crate::pipewire::{PwCaptureStream, PwPlaybackStream};
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::process::Child;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
@@ -90,19 +87,18 @@ impl WsLiveConnection {
     }
 }
 
-/// Abstracts live microphone input and speaker playback (PipeWire in production, duplex streams in tests).
+/// Abstracts live microphone input and speaker playback (native PipeWire in production, duplex streams in tests).
 pub struct AudioBridge {
     mic: Option<Box<dyn AsyncRead + Unpin + Send>>,
     speaker: Option<Box<dyn AsyncWrite + Unpin + Send>>,
-    recorder: Option<Child>,
-    player: Option<Child>,
+    capture: Option<PwCaptureStream>,
+    playback: Option<PwPlaybackStream>,
     echo_cancel_active: bool,
-    echo_cancel_sink: Option<String>,
     pipewire_backed: bool,
 }
 
 impl AudioBridge {
-    /// Resolves PipeWire targets once on Tokio's blocking pool and spawns `pw-record` / `pw-play`.
+    /// Resolves PipeWire targets once on Tokio's blocking pool and opens native PipeWire streams.
     pub async fn open_pipewire() -> Result<Self, String> {
         let (live_mic_target, echo_cancel_sink) =
             tokio::task::spawn_blocking(|| (resolve_live_mic_target(), resolve_echo_cancel_sink()))
@@ -110,31 +106,39 @@ impl AudioBridge {
                 .unwrap_or((None, None));
         let echo_cancel_active = live_mic_target.as_deref() == Some("nova_voice_clean");
 
-        let mut recorder = spawn_live_pcm_recorder_with_target(live_mic_target.as_deref())?;
-        let mic: Option<Box<dyn AsyncRead + Unpin + Send>> = recorder
-            .stdout
-            .take()
-            .map(|s| Box::new(s) as Box<dyn AsyncRead + Unpin + Send>);
+        let (capture, reader) = PwCaptureStream::open_async(
+            "nova-live-mic",
+            16000,
+            1,
+            live_mic_target.as_deref(),
+            false,
+            320,
+        )?;
+        let mic: Option<Box<dyn AsyncRead + Unpin + Send>> =
+            Some(Box::new(reader) as Box<dyn AsyncRead + Unpin + Send>);
 
-        let mut player = match spawn_live_pcm_player_with_sink(echo_cancel_sink.as_deref()) {
-            Ok(c) => c,
+        let playback = match PwPlaybackStream::open(
+            "nova-live-speaker",
+            24000,
+            1,
+            echo_cancel_sink.as_deref(),
+            1440,
+        ) {
+            Ok(p) => p,
             Err(e) => {
-                let _ = recorder.kill().await;
+                drop(capture);
                 return Err(e);
             }
         };
-        let speaker: Option<Box<dyn AsyncWrite + Unpin + Send>> = player
-            .stdin
-            .take()
-            .map(|s| Box::new(s) as Box<dyn AsyncWrite + Unpin + Send>);
+        let speaker: Option<Box<dyn AsyncWrite + Unpin + Send>> =
+            Some(Box::new(playback.async_writer()) as Box<dyn AsyncWrite + Unpin + Send>);
 
         Ok(Self {
             mic,
             speaker,
-            recorder: Some(recorder),
-            player: Some(player),
+            capture: Some(capture),
+            playback: Some(playback),
             echo_cancel_active,
-            echo_cancel_sink,
             pipewire_backed: true,
         })
     }
@@ -148,10 +152,9 @@ impl AudioBridge {
         Self {
             mic: Some(mic),
             speaker: Some(speaker),
-            recorder: None,
-            player: None,
+            capture: None,
+            playback: None,
             echo_cancel_active,
-            echo_cancel_sink: None,
             pipewire_backed: false,
         }
     }
@@ -177,32 +180,24 @@ impl AudioBridge {
         }
     }
 
-    /// Flushes queued speaker playback immediately on barge-in or server interruption.
+    /// Flushes queued speaker playback instantaneously in O(1) on barge-in or interruption.
     pub async fn flush_speaker_restart(&mut self) {
         if !self.pipewire_backed {
             return;
         }
-        self.speaker = None;
-        if let Some(mut old_p) = self.player.take() {
-            let _ = old_p.kill().await;
-        }
-        if let Ok(mut new_p) = spawn_live_pcm_player_with_sink(self.echo_cancel_sink.as_deref()) {
-            self.speaker = new_p
-                .stdin
-                .take()
-                .map(|s| Box::new(s) as Box<dyn AsyncWrite + Unpin + Send>);
-            self.player = Some(new_p);
+        if let Some(pb) = self.playback.as_ref() {
+            pb.flush();
         }
     }
 
     pub async fn shutdown(&mut self) {
         self.mic = None;
-        if let Some(mut rec) = self.recorder.take() {
-            let _ = rec.kill().await;
+        if let Some(mut cap) = self.capture.take() {
+            cap.stop();
         }
         self.speaker = None;
-        if let Some(mut play) = self.player.take() {
-            let _ = play.kill().await;
+        if let Some(pb) = self.playback.take() {
+            pb.close();
         }
     }
 }

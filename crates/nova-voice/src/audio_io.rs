@@ -1,3 +1,4 @@
+use crate::pipewire::{self, NativeAudioPlayer, PwCaptureReader, PwCaptureStream};
 use nova_core::fs_utils::{atomic_write_text, nova_data_dir};
 use serde::Serialize;
 use std::fs;
@@ -8,11 +9,46 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioToolsStatus {
+    pub native_pipewire: bool,
     pub pw_record: bool,
     pub pw_play: bool,
     pub ffmpeg: bool,
     pub ffprobe: bool,
     pub mpv: bool,
+}
+
+pub struct NativeRecorderHandle {
+    stream: PwCaptureStream,
+}
+
+impl NativeRecorderHandle {
+    pub fn stop(&mut self) {
+        self.stream.stop();
+    }
+}
+
+pub enum NativePlayerHandle {
+    Native(NativeAudioPlayer),
+    External(Child),
+}
+
+impl NativePlayerHandle {
+    pub fn is_finished(&mut self) -> bool {
+        match self {
+            Self::Native(p) => p.is_finished(),
+            Self::External(c) => matches!(c.try_wait(), Ok(Some(_))),
+        }
+    }
+
+    pub fn stop(&mut self) {
+        match self {
+            Self::Native(p) => p.stop(),
+            Self::External(c) => {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
+    }
 }
 
 fn command_exists(bin: &str) -> bool {
@@ -26,9 +62,11 @@ fn command_exists(bin: &str) -> bool {
 }
 
 pub fn detect_audio_tools() -> AudioToolsStatus {
+    let pw_ok = pipewire::list_audio_devices().is_ok();
     AudioToolsStatus {
-        pw_record: command_exists("pw-record"),
-        pw_play: command_exists("pw-play"),
+        native_pipewire: pw_ok,
+        pw_record: pw_ok || command_exists("pw-record"),
+        pw_play: pw_ok || command_exists("pw-play"),
         ffmpeg: command_exists("ffmpeg"),
         ffprobe: command_exists("ffprobe"),
         mpv: command_exists("mpv"),
@@ -41,34 +79,11 @@ pub fn parse_wpctl_is_muted(stdout: &str) -> bool {
 }
 
 pub fn is_default_mic_muted() -> Option<bool> {
-    if !command_exists("wpctl") {
-        return None;
-    }
-    let out = Command::new("wpctl")
-        .args(["get-volume", "@DEFAULT_AUDIO_SOURCE@"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(parse_wpctl_is_muted(&String::from_utf8_lossy(&out.stdout)))
+    pipewire::get_default_mic_muted()
 }
 
 pub fn set_default_mic_muted(muted: bool) -> bool {
-    if !command_exists("wpctl") {
-        return false;
-    }
-    Command::new("wpctl")
-        .args([
-            "set-mute",
-            "@DEFAULT_AUDIO_SOURCE@",
-            if muted { "1" } else { "0" },
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    pipewire::set_default_mic_muted(muted)
 }
 
 /// Unmutes the default microphone if it is currently muted. Returns `true` if NOVA unmuted it
@@ -127,17 +142,13 @@ pub fn mime_type_for_audio_path(path: &Path) -> &'static str {
 
 /// Picks the cleanest available PipeWire mic source (`rnnoise_source` > `nova_voice_clean` > default).
 pub fn resolve_clean_mic_target() -> Option<String> {
-    if !command_exists("pactl") {
-        return None;
+    let devs = pipewire::list_audio_devices().ok()?;
+    for preferred in ["rnnoise_source", "nova_voice_clean"] {
+        if let Some(found) = devs.sources.iter().find(|n| n.name == preferred) {
+            return Some(found.name.clone());
+        }
     }
-    let out = Command::new("pactl")
-        .args(["list", "sources", "short"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    pick_clean_mic_from_pactl(&String::from_utf8_lossy(&out.stdout))
+    None
 }
 
 pub fn pick_clean_mic_from_pactl(pactl_output: &str) -> Option<String> {
@@ -156,17 +167,13 @@ pub fn pick_clean_mic_from_pactl(pactl_output: &str) -> Option<String> {
 /// Picks the best mic source for full-duplex Live Voice (`nova_voice_clean` > `rnnoise_source` > default)
 /// so WebRTC echo cancellation stays active even when an RNNoise source is also loaded.
 pub fn resolve_live_mic_target() -> Option<String> {
-    if !command_exists("pactl") {
-        return None;
+    let devs = pipewire::list_audio_devices().ok()?;
+    for preferred in ["nova_voice_clean", "rnnoise_source"] {
+        if let Some(found) = devs.sources.iter().find(|n| n.name == preferred) {
+            return Some(found.name.clone());
+        }
     }
-    let out = Command::new("pactl")
-        .args(["list", "sources", "short"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    pick_echo_cancel_mic_from_pactl(&String::from_utf8_lossy(&out.stdout))
+    None
 }
 
 pub fn pick_echo_cancel_mic_from_pactl(pactl_output: &str) -> Option<String> {
@@ -184,17 +191,11 @@ pub fn pick_echo_cancel_mic_from_pactl(pactl_output: &str) -> Option<String> {
 
 /// Picks the echo-cancellation reference sink (`nova_voice_echo_ref`) if loaded in PipeWire.
 pub fn resolve_echo_cancel_sink() -> Option<String> {
-    if !command_exists("pactl") {
-        return None;
-    }
-    let out = Command::new("pactl")
-        .args(["list", "sinks", "short"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    pick_echo_cancel_sink_from_pactl(&String::from_utf8_lossy(&out.stdout))
+    let devs = pipewire::list_audio_devices().ok()?;
+    devs.sinks
+        .iter()
+        .find(|n| n.name == "nova_voice_echo_ref")
+        .map(|n| n.name.clone())
 }
 
 pub fn pick_echo_cancel_sink_from_pactl(pactl_output: &str) -> Option<String> {
@@ -229,6 +230,29 @@ pub fn spawn_wav_recorder(out_path: &Path) -> Result<Child, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("Failed starting pw-record: {e}"))
+}
+
+/// Opens a native PipeWire 16 kHz s16le mono PCM capture stream (zero `pw-record` subprocess).
+pub fn spawn_native_pcm_recorder() -> Result<(NativeRecorderHandle, PwCaptureReader), String> {
+    let target = resolve_clean_mic_target();
+    let (stream, reader) =
+        PwCaptureStream::open_sync("nova-voice-rec", 16000, 1, target.as_deref(), false, 320)?;
+    Ok((NativeRecorderHandle { stream }, reader))
+}
+
+/// Plays WAV files directly via native PipeWire; falls back to `mpv` only for compressed formats.
+pub fn spawn_native_audio_player(path: &Path) -> Result<NativePlayerHandle, String> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext == "wav" {
+        if let Ok(player) = NativeAudioPlayer::play_wav_file(path) {
+            return Ok(NativePlayerHandle::Native(player));
+        }
+    }
+    spawn_audio_player(path).map(NativePlayerHandle::External)
 }
 
 /// Sync raw 16 kHz s16le mono PCM recorder piped to stdout so NOVA can tee to WAV + drive live notch bars.

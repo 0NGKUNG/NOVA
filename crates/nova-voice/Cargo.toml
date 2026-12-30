@@ -13,3 +13,9 @@ chrono = { version = "0.4", features = ["serde"] }
 tokio = { version = "1", features = ["process", "io-util", "time", "sync"] }
 futures-util = "0.3"
 tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
+rustfft = "6"
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-native", "api-31"] }
+
+[build-dependencies]
+cc = "1"
+pkg-config = "0.3"

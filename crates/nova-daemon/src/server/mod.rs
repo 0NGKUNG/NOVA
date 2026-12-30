@@ -21,7 +21,8 @@ mod system;
 
 mod workspace;
 
-pub(crate) use system::invalidate_capabilities_cache;
+pub(crate) use system::{invalidate_capabilities_cache, shutdown_viz};
+pub(crate) use voice::shutdown_wakeword;
 
 use http::err_response;
 
@@ -282,6 +283,12 @@ pub(crate) fn build_http_router(core: AppCore) -> Router {
         )
         .route("/system/media/crop-art", post(system::api_media_crop_art))
         .route("/system/wallpaper", get(system::api_wallpaper_get))
+        .route("/system/audio/devices", get(system::api_audio_devices_get))
+        .route("/system/audio/default", post(system::api_audio_default_set))
+        .route(
+            "/system/viz",
+            get(system::api_viz_status).post(system::api_viz_set),
+        )
         .route("/system/wallpaper/set", post(system::api_wallpaper_set))
         .route(
             "/system/wallpaper/rescan",
@@ -349,6 +356,10 @@ pub(crate) fn build_http_router(core: AppCore) -> Router {
         .route("/chat/voice/toggle", post(voice::api_voice_record_toggle))
         .route("/chat/voice/cancel", post(voice::api_voice_cancel))
         .route("/chat/voice/process", post(voice::api_voice_process))
+        .route(
+            "/chat/wakeword",
+            get(voice::api_wakeword_status).post(voice::api_wakeword_set),
+        )
         .route("/notch/context", post(voice::api_notch_context))
         .route("/agent-usage/refresh", post(agy::api_refresh_agent_usage))
         .route("/agent/sessions", get(api_list_past_cli_sessions))

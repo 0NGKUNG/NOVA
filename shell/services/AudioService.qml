@@ -2,10 +2,9 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import Quickshell.Services.Pipewire
 
-// Pure audio state backed by native PipeWire + serialized pactl sink discovery.
+// Pure audio state backed by native PipeWire + nova-daemon graph/routing API (zero pactl/wpctl).
 Singleton {
     id: root
 
@@ -45,8 +44,14 @@ Singleton {
     }
 
     Component.onCompleted: {
-        refreshAudioSinks();
-        refreshAudioSources();
+        if (DaemonClient.tokenReady) refreshAudioDevices();
+    }
+
+    Connections {
+        target: DaemonClient
+        function onConnectionReady() {
+            root.refreshAudioDevices();
+        }
     }
 
     onVolumePercentChanged: {
@@ -96,10 +101,12 @@ Singleton {
         }
     }
 
-    // ---- Audio Output Switcher (serialized defaultSinkProc -> audioSinksProc) ----
+    // ---- Audio Output & Input Switchers (native PipeWire via nova-daemon) ----
     property var audioSinks: []
     property string defaultSinkName: ""
-    property string _audioSinksBuf: ""
+    property var audioSources: []
+    property string defaultSourceName: ""
+    property bool _devicesLoading: false
 
     function _shortSinkLabel(rawDesc, rawName) {
         const d = String(rawDesc || "");
@@ -138,115 +145,6 @@ Singleton {
         }
         return "Output";
     }
-
-    Process {
-        id: defaultSinkProc
-        command: ["pactl", "get-default-sink"]
-        running: false
-        stdout: SplitParser {
-            onRead: data => {
-                const s = String(data || "").trim();
-                if (s.length > 0) root.defaultSinkName = s;
-            }
-        }
-        onExited: {
-            if (!audioSinksProc.running) {
-                root._audioSinksBuf = "";
-                audioSinksProc.running = true;
-            }
-        }
-    }
-
-    Process {
-        id: audioSinksProc
-        command: ["pactl", "-f", "json", "list", "sinks"]
-        running: false
-        stdout: SplitParser {
-            onRead: data => {
-                root._audioSinksBuf += String(data || "");
-            }
-        }
-        onExited: {
-            try {
-                const raw = JSON.parse(root._audioSinksBuf || "[]");
-                const list = [];
-                for (let i = 0; i < raw.length; i++) {
-                    const s = raw[i];
-                    if (!s || !s.name) continue;
-                    const sName = String(s.name);
-                    const isDef = sName === root.defaultSinkName;
-                    // Skip disconnected outputs unless currently selected
-                    if (!isDef && Array.isArray(s.ports) && s.active_port) {
-                        let unavailable = false;
-                        for (let p = 0; p < s.ports.length; p++) {
-                            const port = s.ports[p];
-                            if (port && port.name === s.active_port && port.availability === "not available") {
-                                unavailable = true;
-                                break;
-                            }
-                        }
-                        if (unavailable) continue;
-                    }
-                    const desc = String(s.description || sName);
-                    list.push({
-                        name: sName,
-                        description: desc,
-                        label: root._shortSinkLabel(desc, sName),
-                        isDefault: isDef
-                    });
-                }
-                root.audioSinks = list;
-            } catch (e) {
-                // Keep previous list on parse hiccup
-            }
-            root._audioSinksBuf = "";
-        }
-    }
-
-    Process {
-        id: setDefaultSinkProc
-        running: false
-        onExited: {
-            audioSinkRefreshTimer.restart();
-        }
-    }
-
-    Timer {
-        id: audioSinkRefreshTimer
-        interval: 250
-        repeat: false
-        onTriggered: root.refreshAudioSinks()
-    }
-
-    onDefaultSinkChanged: {
-        root._suppressOsd = true;
-        sinkSwapSuppressTimer.restart();
-        audioSinkRefreshTimer.restart();
-    }
-
-    function refreshAudioSinks() {
-        if (!defaultSinkProc.running) {
-            defaultSinkProc.running = true;
-        } else if (!audioSinksProc.running) {
-            root._audioSinksBuf = "";
-            audioSinksProc.running = true;
-        }
-    }
-
-    function setDefaultAudioSink(sinkName) {
-        const clean = String(sinkName || "").trim();
-        if (!clean || setDefaultSinkProc.running) return;
-        root._suppressOsd = true;
-        sinkSwapSuppressTimer.restart();
-        root.defaultSinkName = clean;
-        setDefaultSinkProc.command = ["pactl", "set-default-sink", clean];
-        setDefaultSinkProc.running = true;
-    }
-
-    // ---- Audio Input / Microphone Switcher (serialized defaultSourceProc -> audioSourcesProc) ----
-    property var audioSources: []
-    property string defaultSourceName: ""
-    property string _audioSourcesBuf: ""
 
     readonly property bool echoCancelAvailable: {
         for (let i = 0; i < audioSources.length; i++) {
@@ -287,93 +185,104 @@ Singleton {
         return "󰍬";
     }
 
-    Process {
-        id: defaultSourceProc
-        command: ["pactl", "get-default-source"]
-        running: false
-        stdout: SplitParser {
-            onRead: data => {
-                const s = String(data || "").trim();
-                if (s.length > 0) root.defaultSourceName = s;
-            }
-        }
-        onExited: {
-            if (!audioSourcesProc.running) {
-                root._audioSourcesBuf = "";
-                audioSourcesProc.running = true;
-            }
-        }
-    }
-
-    Process {
-        id: audioSourcesProc
-        command: ["pactl", "-f", "json", "list", "sources"]
-        running: false
-        stdout: SplitParser {
-            onRead: data => {
-                root._audioSourcesBuf += String(data || "");
-            }
-        }
-        onExited: {
-            try {
-                const raw = JSON.parse(root._audioSourcesBuf || "[]");
-                const list = [];
-                for (let i = 0; i < raw.length; i++) {
-                    const s = raw[i];
-                    if (!s || !s.name) continue;
-                    const sName = String(s.name);
-                    if (sName.endsWith(".monitor") || (s.monitor_of !== undefined && s.monitor_of !== null)) continue;
-                    const desc = String(s.description || sName);
-                    const isEc = sName === "nova_voice_clean"
-                        || sName.toLowerCase().indexOf("echo") !== -1
-                        || desc.toLowerCase().indexOf("echo cancel") !== -1;
-                    list.push({
-                        name: sName,
-                        description: desc,
-                        label: root._shortSourceLabel(desc, sName),
-                        isDefault: sName === root.defaultSourceName,
-                        isEchoCancel: isEc
-                    });
-                }
-                root.audioSources = list;
-            } catch (e) {
-                // Keep previous list on parse hiccup
-            }
-            root._audioSourcesBuf = "";
-        }
-    }
-
-    Process {
-        id: setDefaultSourceProc
-        running: false
-        onExited: audioSourceRefreshTimer.restart()
-    }
-
     Timer {
-        id: audioSourceRefreshTimer
+        id: audioDeviceRefreshTimer
         interval: 250
         repeat: false
-        onTriggered: root.refreshAudioSources()
+        onTriggered: root.refreshAudioDevices()
+    }
+
+    onDefaultSinkChanged: {
+        root._suppressOsd = true;
+        sinkSwapSuppressTimer.restart();
+        audioDeviceRefreshTimer.restart();
     }
 
     onDefaultSourceChanged: {
-        audioSourceRefreshTimer.restart();
+        audioDeviceRefreshTimer.restart();
+    }
+
+    function refreshAudioDevices() {
+        if (!DaemonClient.tokenReady || root._devicesLoading) return;
+        root._devicesLoading = true;
+        DaemonClient.apiRequest("GET", "/api/system/audio/devices", null, res => {
+            root._devicesLoading = false;
+            if (!res || !res.ok) return;
+            const defSink = String(res.defaultSink || "");
+            const defSource = String(res.defaultSource || "");
+            root.defaultSinkName = defSink;
+            root.defaultSourceName = defSource;
+
+            const rawSinks = Array.isArray(res.sinks) ? res.sinks : [];
+            const sinkList = [];
+            for (let i = 0; i < rawSinks.length; i++) {
+                const s = rawSinks[i];
+                if (!s || !s.name) continue;
+                const sName = String(s.name);
+                const desc = String(s.description || sName);
+                sinkList.push({
+                    name: sName,
+                    description: desc,
+                    label: root._shortSinkLabel(desc, sName),
+                    isDefault: sName === defSink
+                });
+            }
+            root.audioSinks = sinkList;
+
+            const rawSources = Array.isArray(res.sources) ? res.sources : [];
+            const srcList = [];
+            for (let i = 0; i < rawSources.length; i++) {
+                const s = rawSources[i];
+                if (!s || !s.name) continue;
+                const sName = String(s.name);
+                if (sName.endsWith(".monitor")) continue;
+                const desc = String(s.description || sName);
+                const isEc = sName === "nova_voice_clean"
+                    || sName.toLowerCase().indexOf("echo") !== -1
+                    || desc.toLowerCase().indexOf("echo cancel") !== -1;
+                srcList.push({
+                    name: sName,
+                    description: desc,
+                    label: root._shortSourceLabel(desc, sName),
+                    isDefault: sName === defSource,
+                    isEchoCancel: isEc
+                });
+            }
+            root.audioSources = srcList;
+        }, _err => {
+            root._devicesLoading = false;
+        });
+    }
+
+    function refreshAudioSinks() {
+        root.refreshAudioDevices();
     }
 
     function refreshAudioSources() {
-        if (!defaultSourceProc.running) {
-            defaultSourceProc.running = true;
-        } else if (!audioSourcesProc.running) {
-            root._audioSourcesBuf = "";
-            audioSourcesProc.running = true;
-        }
+        root.refreshAudioDevices();
+    }
+
+    function setDefaultAudioSink(sinkName) {
+        const clean = String(sinkName || "").trim();
+        if (!clean || !DaemonClient.tokenReady) return;
+        root._suppressOsd = true;
+        sinkSwapSuppressTimer.restart();
+        root.defaultSinkName = clean;
+        DaemonClient.apiRequest("POST", "/api/system/audio/default", { kind: "sink", name: clean }, _res => {
+            audioDeviceRefreshTimer.restart();
+        }, _err => {
+            audioDeviceRefreshTimer.restart();
+        });
     }
 
     function setDefaultAudioSource(sourceName) {
         const clean = String(sourceName || "").trim();
-        if (!clean || setDefaultSourceProc.running) return;
+        if (!clean || !DaemonClient.tokenReady) return;
         root.defaultSourceName = clean;
-        setDefaultSourceProc.command = ["pactl", "set-default-source", clean];
-        setDefaultSourceProc.running = true;
+        DaemonClient.apiRequest("POST", "/api/system/audio/default", { kind: "source", name: clean }, _res => {
+            audioDeviceRefreshTimer.restart();
+        }, _err => {
+            audioDeviceRefreshTimer.restart();
+        });
     }
 }

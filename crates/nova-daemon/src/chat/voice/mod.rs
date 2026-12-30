@@ -16,7 +16,6 @@ use crate::state::AppCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::process::Child;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -49,9 +48,9 @@ struct VoiceRuntime {
     last_error: Option<String>,
     auto_speak: bool,
     mic_auto_unmuted: bool,
-    recorder_child: Option<Child>,
+    recorder_child: Option<NativeRecorderHandle>,
     recording_writer: Option<std::thread::JoinHandle<()>>,
-    player_child: Option<Child>,
+    player_child: Option<NativePlayerHandle>,
     live_handle: Option<LiveSessionHandle>,
     prev_live_abort: Option<tokio::task::AbortHandle>,
 }
@@ -98,8 +97,8 @@ fn emit_voice_state(core: &AppCore) {
 }
 
 fn reap_finished_player(rt: &mut VoiceRuntime) {
-    if let Some(child) = rt.player_child.as_mut() {
-        if let Ok(Some(_)) = child.try_wait() {
+    if let Some(player) = rt.player_child.as_mut() {
+        if player.is_finished() {
             rt.player_child = None;
             if rt.state == VoiceStateKind::Speaking {
                 rt.state = VoiceStateKind::Idle;
@@ -270,12 +269,12 @@ fn write_wav_header_placeholder(
 }
 
 fn spawn_pcm_wav_tee(
-    mut stdout: std::process::ChildStdout,
+    mut stdout: impl std::io::Read + Send + 'static,
     out_path: PathBuf,
     core: AppCore,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        use std::io::{Read, Seek, SeekFrom, Write};
+        use std::io::{Seek, SeekFrom, Write};
         if let Some(parent) = out_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -393,17 +392,14 @@ fn start_recording_inner(
         Some(flag) => flag,
         None => auto_unmute_mic_for_session(),
     };
-    let mut child = match spawn_sync_pcm_recorder() {
-        Ok(c) => c,
+    let (rec_handle, reader) = match spawn_native_pcm_recorder() {
+        Ok(pair) => pair,
         Err(e) => {
             restore_mic_if_auto_unmuted(auto_unmuted);
             return Err(e);
         }
     };
-    let writer = child
-        .stdout
-        .take()
-        .map(|stdout| spawn_pcm_wav_tee(stdout, path.clone(), core.clone()));
+    let writer = Some(spawn_pcm_wav_tee(reader, path.clone(), core.clone()));
 
     {
         let mut rt = crate::lock_unpoisoned(runtime());
@@ -419,7 +415,7 @@ fn start_recording_inner(
         rt.recording_dispatch_command = req.dispatch_command;
         rt.recording_diarize = req.diarize.unwrap_or(mode.diarization);
         rt.mic_auto_unmuted = auto_unmuted;
-        rt.recorder_child = Some(child);
+        rt.recorder_child = Some(rec_handle);
         rt.recording_writer = writer;
         rt.last_error = None;
     }
@@ -465,7 +461,7 @@ pub fn cancel_active(core: &AppCore) -> Value {
     }
     let cleanup = move || {
         if let Some(mut c) = rec_child {
-            stop_process_gracefully(&mut c);
+            c.stop();
             if let Some(w) = rec_writer {
                 let _ = w.join();
             }
@@ -474,8 +470,7 @@ pub fn cancel_active(core: &AppCore) -> Value {
             }
         }
         if let Some(mut p) = play_child {
-            let _ = p.kill();
-            let _ = p.wait();
+            p.stop();
         }
         restore_mic_if_auto_unmuted(mic_restore);
     };
@@ -551,7 +546,7 @@ pub async fn stop_and_process_recording(
     };
 
     tokio::task::spawn_blocking(move || {
-        stop_process_gracefully(&mut child);
+        child.stop();
         if let Some(w) = rec_writer {
             let _ = w.join();
         }
@@ -1079,10 +1074,9 @@ pub async fn speak_text(core: &AppCore, req: TtsRequest) -> Result<Value, String
         let out_path_for_play = out_path.clone();
         let child = tokio::task::spawn_blocking(move || {
             if let Some(mut old) = old_player {
-                let _ = old.kill();
-                let _ = old.wait();
+                old.stop();
             }
-            spawn_audio_player(&out_path_for_play)
+            spawn_native_audio_player(&out_path_for_play)
         })
         .await
         .map_err(|e| format!("Audio player task failed: {e}"))??;
@@ -1127,8 +1121,7 @@ pub fn stop_tts(core: &AppCore) -> bool {
     };
     if let Some(mut c) = old {
         let mut kill_fn = move || {
-            let _ = c.kill();
-            let _ = c.wait();
+            c.stop();
         };
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn_blocking(kill_fn);
@@ -1454,11 +1447,10 @@ pub fn shutdown_cleanup(core: &AppCore) {
         )
     };
     if let Some(mut rec) = rec_child {
-        stop_process_gracefully(&mut rec);
+        rec.stop();
     }
     if let Some(mut play) = play_child {
-        let _ = play.kill();
-        let _ = play.wait();
+        play.stop();
     }
     restore_mic_if_auto_unmuted(mic_restore);
 }
