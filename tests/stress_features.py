@@ -343,10 +343,67 @@ def check_12_daemon_full_api() -> None:
     for bad in (b"{", b"not-json", b"[]", b'{"target":123}'):
         code, _ = http_req("/api/system/hypr/dispatch", token=tok, method="POST", body=bad)
         assert 400 <= code < 500, f"fuzz unexpected HTTP {code} for {bad!r}"
-    code_viz, _ = http_req("/api/system/viz", token=tok, method="POST", body=b'{"active":false}')
-    assert code_viz == 200, f"POST /api/system/viz -> HTTP {code_viz}"
-    code_ww, body_ww = http_req("/api/chat/wakeword", token=tok, method="POST", body=b'{"enabled":false}')
-    assert code_ww == 200 and json.loads(body_ww).get("ok") is True, f"POST /api/chat/wakeword -> HTTP {code_ww}: {body_ww}"
+    # 2-cycle live FFT visualizer toggle check
+    try:
+        for cycle in (1, 2):
+            c_on, b_on = http_req("/api/system/viz", token=tok, method="POST", body=b'{"active":true}')
+            assert c_on == 200 and json.loads(b_on).get("active") is True, f"viz cycle {cycle} ON HTTP {c_on}: {b_on}"
+            time.sleep(0.1)
+            c_off, b_off = http_req("/api/system/viz", token=tok, method="POST", body=b'{"active":false}')
+            assert c_off == 200 and json.loads(b_off).get("active") is False, f"viz cycle {cycle} OFF HTTP {c_off}: {b_off}"
+    finally:
+        http_req("/api/system/viz", token=tok, method="POST", body=b'{"active":false}')
+
+    # 2-cycle live wake-word ON -> ready -> OFF + hot-restart check (restores original state)
+    code_ww_get, body_ww_get = http_req("/api/chat/wakeword", token=tok)
+    assert code_ww_get == 200, f"GET /api/chat/wakeword -> HTTP {code_ww_get}"
+    orig_ww_active = bool(json.loads(body_ww_get).get("active"))
+
+    def _wait_wakeword_ready(label: str) -> None:
+        last_st = {}
+        deadline = time.time() + 5.0
+        while time.time() < deadline:
+            _, b_st = http_req("/api/chat/wakeword", token=tok)
+            last_st = json.loads(b_st)
+            if last_st.get("lastError"):
+                raise AssertionError(f"wakeword {label} error: {last_st}")
+            if last_st.get("ready") is True:
+                return
+            time.sleep(0.15)
+        raise AssertionError(f"wakeword {label} did not become ready: {last_st}")
+
+    try:
+        for cycle in (1, 2):
+            c_on, b_on = http_req("/api/chat/wakeword", token=tok, method="POST", body=b'{"enabled":true}')
+            assert c_on == 200 and json.loads(b_on).get("ok") is True, f"wakeword cycle {cycle} ON HTTP {c_on}: {b_on}"
+            _wait_wakeword_ready(f"cycle {cycle}")
+            if cycle == 2:
+                c_rst, b_rst = http_req(
+                    "/api/chat/wakeword",
+                    token=tok,
+                    method="POST",
+                    body=b'{"enabled":true,"restart":true}',
+                )
+                assert c_rst == 200 and json.loads(b_rst).get("ok") is True, f"wakeword restart HTTP {c_rst}: {b_rst}"
+                _wait_wakeword_ready("hot-restart")
+            c_off, b_off = http_req("/api/chat/wakeword", token=tok, method="POST", body=b'{"enabled":false}')
+            st_off = json.loads(b_off)
+            assert c_off == 200 and st_off.get("active") is False, f"wakeword cycle {cycle} OFF failed: {st_off}"
+    finally:
+        restore_body = b'{"enabled":true}' if orig_ww_active else b'{"enabled":false}'
+        http_req("/api/chat/wakeword", token=tok, method="POST", body=restore_body)
+
+    # Idempotent default sink/source round-trip (re-applies current defaults without disrupting audio)
+    c_dev, b_dev = http_req("/api/system/audio/devices", token=tok)
+    assert c_dev == 200, f"GET /api/system/audio/devices -> HTTP {c_dev}"
+    devs = json.loads(b_dev)
+    for kind, key in (("sink", "defaultSink"), ("source", "defaultSource")):
+        name = str(devs.get(key) or "").strip()
+        if name:
+            payload = json.dumps({"kind": kind, "name": name}).encode("utf-8")
+            c_set, b_set = http_req("/api/system/audio/default", token=tok, method="POST", body=payload)
+            assert c_set == 200 and json.loads(b_set).get("ok") is True, f"audio default {kind} round-trip HTTP {c_set}: {b_set}"
+
     code_audio, _ = http_req("/api/system/audio/default", token=tok, method="POST", body=b'{"kind":"invalid","name":""}')
     assert code_audio == 400, f"expected 400 for invalid audio default, got {code_audio}"
     code_404, _ = http_req("/api/__nova_nonexistent__", token=tok)

@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.19.0` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.19.1` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -287,3 +287,9 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.19.0` (`2026-12-30`
 - **Native 24-Band Stereo Rust FFT Visualizer (`crates/nova-voice/src/fft_viz.rs`, `server/system.rs`, `DaemonClient.qml`, `MediaViz.qml`)** — Implemented zero-allocation-per-frame `StereoFftAnalyzer` (`48 kHz` stereo, 2048-pt `rustfft`, 30 FPS hop, right-skewed Hann window, center-out log bands with AGC, flux boost, and silence suppression) driven by `@DEFAULT_MONITOR@` capture; added `GET/POST /api/system/viz`, `viz_bars` SSE broadcast, and 2 s auto-stop with 0 subscribers; retired `shell/scripts/nova-viz.py` and `parec`.
 - **Native In-Process ONNX Wake Word (`crates/nova-voice/src/wakeword.rs`, `server/voice.rs`, `VoiceService.qml`, `SettingsDiagService.qml`, `DiagnosticsPage.qml`)** — Embedded statically linked `ort` (`2.0.0-rc.15`) running the exact openWakeWord streaming pipeline (`melspectrogram.onnx` → `embedding_model.onnx` → `hey_nova.onnx` + external `.onnx.data` + `silero_vad.onnx` + pure-Rust `LinearVerifier` JSON) directly on a 16 kHz mono `PwCaptureStream` (bit-exact `0.0000` delta vs Python on real `pos`/`neg` samples); added `GET/POST /api/chat/wakeword` and `wake_word` NDJSON events; migrated `VoiceService.qml` and `SettingsDiagService.qml` off `nova-wakeword.py` and `pactl info`, and deleted `shell/scripts/nova-wakeword.py`.
 - **Packaging & Stress Checks (`packaging/PKGBUILD`, `tests/stress_features.py`, `docs/wiki/`)** — Added `libpipewire` to `PKGBUILD` `depends`, removed obsolete `python-numpy` optdepend, added `/api/chat/wakeword` + `/api/system/audio/default` validation and retired-script checks to `tests/stress_features.py`, and synced all 6 version files and wiki docs to `0.19.0`.
+
+## `v0.19.1` — Wake Word ORT Singleton Fix & Multi-Cycle Audio Tests (`Dec 30, 2026`)
+
+- **ORT Singleton Reuse (`crates/nova-voice/src/wakeword.rs`)** — Replaced per-start `ort::init()...build()` with a process-wide `OnceLock<ort::Environment>` so toggling Wake Word OFF/ON, muting/unmuting, returning from Live Voice, or hot-restarting after settings edits no longer hits `"only one environment is allowed per process"`; added a 2-engine in-process regression test.
+- **Startup Hydration (`shell/services/VoiceService.qml`)** — Hydrated and synced wake-word state in `Component.onCompleted` when `DaemonClient.tokenReady` is already true.
+- **Multi-Cycle Audio Stress Checks (`tests/stress_features.py`)** — Upgraded `check_12_daemon_full_api()` to test 2 live cycles of `POST /api/chat/wakeword` (`ON → ready → OFF`) plus live hot-restart (`restart: true`), 2 live cycles of `POST /api/system/viz`, and idempotent `POST /api/system/audio/default` round-trips for current `defaultSink` and `defaultSource`.
