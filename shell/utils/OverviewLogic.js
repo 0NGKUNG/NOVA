@@ -366,3 +366,31 @@ function stepGridSelection(wsCount, curIdx, cols, dx, dy) {
     }
     return idx;
 }
+
+function modelSignature(model) {
+    if (!model || !Array.isArray(model.workspaces)) return "";
+    const parts = [];
+    for (let i = 0; i < model.workspaces.length; i++) {
+        const ws = model.workspaces[i];
+        if (!ws) continue;
+        const wins = Array.isArray(ws.windows) ? ws.windows : [];
+        if (wins.length === 0) continue;
+        const wparts = [];
+        for (let j = 0; j < wins.length; j++) {
+            const w = wins[j];
+            if (!w) continue;
+            const at = Array.isArray(w.at) ? w.at : [0, 0];
+            const sz = Array.isArray(w.size) ? w.size : [0, 0];
+            wparts.push(
+                String(w.address || "") + ":" +
+                Math.round(Number(at[0] || 0)) + "," +
+                Math.round(Number(at[1] || 0)) + ":" +
+                Math.round(Number(sz[0] || 0)) + "x" +
+                Math.round(Number(sz[1] || 0)) + ":" +
+                (w.floating ? "1" : "0")
+            );
+        }
+        parts.push(String(ws.id) + "[" + wparts.join(";") + "]");
+    }
+    return parts.join("|");
+}

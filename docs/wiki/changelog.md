@@ -1,6 +1,6 @@
 # NOVA History & Changelog
 
-Timeline of NOVA from the first commit (`2026-11-25`) to `v0.19.1` (`2026-12-30`).
+Timeline of NOVA from the first commit (`2026-11-25`) to `v0.20.0` (`2026-12-30`).
 
 ## `v0.0` — Windows Tauri App (`Nov 25 – Dec 10, 2026`)
 
@@ -293,3 +293,11 @@ Timeline of NOVA from the first commit (`2026-11-25`) to `v0.19.1` (`2026-12-30`
 - **ORT Singleton Reuse (`crates/nova-voice/src/wakeword.rs`)** — Replaced per-start `ort::init()...build()` with a process-wide `OnceLock<ort::Environment>` so toggling Wake Word OFF/ON, muting/unmuting, returning from Live Voice, or hot-restarting after settings edits no longer hits `"only one environment is allowed per process"`; added a 2-engine in-process regression test.
 - **Startup Hydration (`shell/services/VoiceService.qml`)** — Hydrated and synced wake-word state in `Component.onCompleted` when `DaemonClient.tokenReady` is already true.
 - **Multi-Cycle Audio Stress Checks (`tests/stress_features.py`)** — Upgraded `check_12_daemon_full_api()` to test 2 live cycles of `POST /api/chat/wakeword` (`ON → ready → OFF`) plus live hot-restart (`restart: true`), 2 live cycles of `POST /api/system/viz`, and idempotent `POST /api/system/audio/default` round-trips for current `defaultSink` and `defaultSource`.
+
+## `v0.20.0` — Native VA-API Screen Recorder, Unified `nova` CLI, Overview & Barge-In Polish (`Dec 30, 2026`)
+
+- **Native VA-API Video Encoder & Reusable Screencopy (`crates/nova-platform/native/nova_vaapi.{h,c}`, `vaapi.rs`, `wayland/capture.rs`)** — Added a C99/Rust `libavcodec`/`libavformat`/`libswscale` encoder (`h264_vaapi` + `hevc_vaapi`, stereo AAC audio, `+faststart` MP4, automatic `libx264` software fallback) and zero-copy reusable `ScreencopySession` (persistent `wl_shm` pool/buffer, cursor overlay, BGRA/RGBA fast path); validated with real `ffprobe` HW/SW unit tests.
+- **Daemon Recording Controller & UI Migration (`crates/nova-daemon/src/server/recorder.rs`, `capabilities.rs`, `DaemonClient.qml`, `PowerDisplayService.qml`, `CaptureService.qml`)** — Added `GET /api/capture/record/status` and `POST /api/capture/record/{start,stop}` with `recording_state` SSE events, PipeWire system+mic audio mixing, clean shutdown finalization, and traversal-safe output validation; removed `Process { id: recordProc }` and `import Quickshell.Io` from `CaptureService.qml` (retiring `gpu-screen-recorder`/`wf-recorder` subprocesses).
+- **Unified `nova` CLI (`crates/nova-cli/`, `Makefile`, `packaging/PKGBUILD`, `install.sh`)** — Added a lightweight pure-`std` Rust CLI (`859 KB`, zero new external dependencies) with `doctor` (10-point health & safety audit, `--json`), `status`, `capture`, `record`, `lock`, `overview`, `wallpaper`, `theme`, `wakeword`, `logs`, `reload`, and `test`, installed to `~/.local/share/nova/bin/nova` (symlinked `~/.local/bin/nova`) and `/usr/bin/nova`.
+- **Overview Performance & Live Voice Barge-In Fixes (`WorkspaceOverviewWindow.qml`, `OverviewLogic.js`, `nova_pw.c`, `transport.rs`, `live.rs`, `pool.rs`)** — Added staggered 1-shot + hover-only live `ScreencopyView` capture, tightened `constraintSize` (`448×280`), structural signature dedup, and Frame-0 sizing to Overview; set explicit `SPA_AUDIO_CHANNEL_MONO`/`FL`/`FR` positions in `nova_pw.c`, normalized barge-in onto exact 20 ms (`640`-byte) frames, synced `playback_queued_ms()`, raised defaults (`0.042` / `4`), and added barge-in RMS telemetry.
+- **Packaging & Stress Checks (`packaging/PKGBUILD`, `install.sh`, `tests/stress_features.py`, `docs/wiki/`)** — Added `libva`/`ffmpeg` to `PKGBUILD` `depends`, removed obsolete `gpu-screen-recorder`/`wf-recorder` optdepends, added live VA-API recording smoke/traversal and `nova doctor --json` / `status --json` checks to `stress_features.py`, and synced version to `0.20.0`.

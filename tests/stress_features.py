@@ -332,6 +332,7 @@ def check_12_daemon_full_api() -> None:
         "/api/chat/threads",
         "/api/chat/secrets/status",
         "/api/chat/memory",
+        "/api/capture/record/status",
         "/api/chat/wakeword",
     ]
     for route in get_routes:
@@ -406,6 +407,54 @@ def check_12_daemon_full_api() -> None:
 
     code_audio, _ = http_req("/api/system/audio/default", token=tok, method="POST", body=b'{"kind":"invalid","name":""}')
     assert code_audio == 400, f"expected 400 for invalid audio default, got {code_audio}"
+
+    # Live native VA-API recording smoke check + traversal rejection
+    c_bad_rec, _ = http_req(
+        "/api/capture/record/start",
+        token=tok,
+        method="POST",
+        body=b'{"target":"screen","outputPath":"/tmp/../etc/bad.mp4"}',
+    )
+    assert c_bad_rec == 400, f"expected 400 for traversal outputPath, got {c_bad_rec}"
+    rec_tmp = "/tmp/nova-stress-rec.mp4"
+    if os.path.exists(rec_tmp):
+        os.unlink(rec_tmp)
+    try:
+        start_body = json.dumps({
+            "target": "region",
+            "x": 0,
+            "y": 0,
+            "width": 320,
+            "height": 180,
+            "fps": 30,
+            "audioOut": True,
+            "outputPath": rec_tmp,
+        }).encode("utf-8")
+        c_rs, b_rs = http_req("/api/capture/record/start", token=tok, method="POST", body=start_body)
+        rs_json = json.loads(b_rs)
+        assert c_rs == 200 and rs_json.get("recording") is True, f"record start HTTP {c_rs}: {b_rs}"
+        time.sleep(0.6)
+        c_rp, b_rp = http_req("/api/capture/record/stop", token=tok, method="POST", body=b"{}")
+        rp_json = json.loads(b_rp)
+        assert c_rp == 200 and rp_json.get("recording") is False, f"record stop HTTP {c_rp}: {b_rp}"
+        assert int(rp_json.get("frames", 0)) > 0 and int(rp_json.get("bytes", 0)) > 2048, rp_json
+    finally:
+        http_req("/api/capture/record/stop", token=tok, method="POST", body=b"{}")
+        if os.path.exists(rec_tmp):
+            os.unlink(rec_tmp)
+
+    # Verify installed `nova` CLI
+    nova_bin = os.path.expanduser("~/.local/share/nova/bin/nova")
+    if not os.path.isfile(nova_bin):
+        nova_bin = "nova"
+    for cmd_args in ([nova_bin, "--version"], [nova_bin, "doctor", "--json"], [nova_bin, "status", "--json"]):
+        r_cli = subprocess.run(cmd_args, capture_output=True, text=True, timeout=10)
+        assert r_cli.returncode == 0, f"{cmd_args} failed rc={r_cli.returncode}: {r_cli.stderr}"
+        if "--json" in cmd_args:
+            parsed_cli = json.loads(r_cli.stdout)
+            if "doctor" in cmd_args:
+                assert parsed_cli.get("ok") is True, parsed_cli
+
     code_404, _ = http_req("/api/__nova_nonexistent__", token=tok)
     assert code_404 == 404, f"expected 404, got {code_404}"
 

@@ -835,6 +835,380 @@ pub fn capture_ppm(target: &CaptureTarget, scale: f32) -> Result<Vec<u8>, String
     encode_rgb_ppm(&img.rgb, scale)
 }
 
+struct ReusableShm {
+    _file: std::fs::File,
+    mmap: Mmap,
+    pool: wl_shm_pool::WlShmPool,
+    buffer: wl_buffer::WlBuffer,
+    width: u32,
+    height: u32,
+    stride: u32,
+    format: ShmPixelFormat,
+}
+
+impl Drop for ReusableShm {
+    fn drop(&mut self) {
+        self.buffer.destroy();
+        self.pool.destroy();
+    }
+}
+
+/// Persistent Wayland `zwlr_screencopy_manager_v1` capture session that reuses its
+/// `wl_shm` pool & buffer across frames for low-overhead continuous video recording.
+pub struct ScreencopySession {
+    _conn: Connection,
+    event_queue: wayland_client::EventQueue<CaptureState>,
+    state: CaptureState,
+    shm: wl_shm::WlShm,
+    manager: zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
+    xdg_outputs: Vec<zxdg_output_v1::ZxdgOutputV1>,
+    output: OutputInfo,
+    region: Option<LogicalRect>,
+    reusable: Option<ReusableShm>,
+    width: u32,
+    height: u32,
+}
+
+impl ScreencopySession {
+    pub fn open(target: CaptureTarget) -> Result<Self, String> {
+        let conn = connect_wayland()?;
+        let (globals, mut event_queue) = registry_queue_init::<CaptureState>(&conn)
+            .map_err(|e| format!("Failed initializing Wayland registry: {e}"))?;
+        let qh = event_queue.handle();
+
+        let shm: wl_shm::WlShm = globals
+            .bind(&qh, 1..=1, ())
+            .map_err(|e| format!("wl_shm unavailable: {e}"))?;
+        let manager: zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1 = globals
+            .bind(&qh, 1..=3, ())
+            .map_err(|e| format!("zwlr_screencopy_manager_v1 unavailable: {e}"))?;
+        let xdg_output_mgr: Option<zxdg_output_manager_v1::ZxdgOutputManagerV1> =
+            globals.bind(&qh, 1..=3, ()).ok();
+
+        let mut state = CaptureState {
+            outputs: Vec::new(),
+            xdg_to_output_idx: HashMap::new(),
+            frame: FrameState::default(),
+        };
+
+        let output_globals: Vec<_> = globals.contents().with_list(|list| {
+            list.iter()
+                .filter(|g| g.interface == "wl_output")
+                .cloned()
+                .collect()
+        });
+        if output_globals.is_empty() {
+            return Err("No Wayland outputs found.".to_string());
+        }
+
+        for (idx, g) in output_globals.into_iter().enumerate() {
+            let ver = g.version.min(4);
+            let out_proxy: wl_output::WlOutput = globals.registry().bind(g.name, ver, &qh, idx);
+            state.outputs.push(OutputInfo::new(out_proxy));
+        }
+
+        let mut xdg_outputs = Vec::new();
+        if let Some(ref mgr) = xdg_output_mgr {
+            for (idx, out) in state.outputs.iter().enumerate() {
+                let xo = mgr.get_xdg_output(&out.proxy, &qh, ());
+                state.xdg_to_output_idx.insert(xo.id().protocol_id(), idx);
+                xdg_outputs.push(xo);
+            }
+        }
+
+        event_queue
+            .roundtrip(&mut state)
+            .map_err(|e| format!("Wayland output discovery roundtrip failed: {e}"))?;
+        event_queue
+            .roundtrip(&mut state)
+            .map_err(|e| format!("Wayland xdg_output roundtrip failed: {e}"))?;
+
+        let (output, region) = match target {
+            CaptureTarget::Output(name) => {
+                let clean = name.trim();
+                let chosen = if clean.is_empty() {
+                    state.outputs.first()
+                } else {
+                    state.outputs.iter().find(|o| o.name == clean).or_else(|| {
+                        if state.outputs.len() == 1 {
+                            state.outputs.first()
+                        } else {
+                            None
+                        }
+                    })
+                }
+                .cloned()
+                .ok_or_else(|| format!("Wayland output '{clean}' not found."))?;
+                (chosen, None)
+            }
+            CaptureTarget::All => {
+                let chosen = state
+                    .outputs
+                    .first()
+                    .cloned()
+                    .ok_or_else(|| "No Wayland outputs found.".to_string())?;
+                (chosen, None)
+            }
+            CaptureTarget::Region(req) => {
+                let chosen = state
+                    .outputs
+                    .iter()
+                    .find(|o| o.logical_rect().intersects(&req))
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!(
+                            "No Wayland output intersects region {},{} {}x{}.",
+                            req.x, req.y, req.width, req.height
+                        )
+                    })?;
+                let out_r = chosen.logical_rect();
+                let x0 = req.x.max(out_r.x) - out_r.x;
+                let y0 = req.y.max(out_r.y) - out_r.y;
+                let x1 = req.right().min(out_r.right()) - out_r.x;
+                let y1 = req.bottom().min(out_r.bottom()) - out_r.y;
+                let w = (x1 - x0).max(2);
+                let h = (y1 - y0).max(2);
+                (
+                    chosen,
+                    Some(LogicalRect {
+                        x: x0,
+                        y: y0,
+                        width: w,
+                        height: h,
+                    }),
+                )
+            }
+        };
+
+        let mut sess = Self {
+            _conn: conn,
+            event_queue,
+            state,
+            shm,
+            manager,
+            xdg_outputs,
+            output,
+            region,
+            reusable: None,
+            width: 0,
+            height: 0,
+        };
+
+        // Negotiate actual physical dimensions from compositor once on open.
+        let offer = sess.negotiate_frame_and_destroy()?;
+        let (pw, ph) = match sess.output.transform {
+            wl_output::Transform::_90
+            | wl_output::Transform::_270
+            | wl_output::Transform::Flipped90
+            | wl_output::Transform::Flipped270 => (offer.height, offer.width),
+            _ => (offer.width, offer.height),
+        };
+        sess.width = pw;
+        sess.height = ph;
+        Ok(sess)
+    }
+
+    pub fn dimensions(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    fn request_frame(
+        &self,
+        qh: &QueueHandle<CaptureState>,
+    ) -> zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1 {
+        if let Some(r) = self.region {
+            self.manager.capture_output_region(
+                1,
+                &self.output.proxy,
+                r.x,
+                r.y,
+                r.width,
+                r.height,
+                qh,
+                (),
+            )
+        } else {
+            self.manager.capture_output(1, &self.output.proxy, qh, ())
+        }
+    }
+
+    fn negotiate_offer(
+        &mut self,
+        frame: &zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1,
+    ) -> Result<ShmBufferOffer, String> {
+        let has_buffer_done = self.manager.version() >= 3;
+        if has_buffer_done {
+            while !self.state.frame.buffer_done && !self.state.frame.failed {
+                self.event_queue
+                    .blocking_dispatch(&mut self.state)
+                    .map_err(|e| format!("Wayland screencopy dispatch failed: {e}"))?;
+            }
+        } else {
+            self.event_queue
+                .roundtrip(&mut self.state)
+                .map_err(|e| format!("Wayland screencopy roundtrip failed: {e}"))?;
+        }
+        if self.state.frame.failed {
+            frame.destroy();
+            return Err("Compositor failed screencopy frame negotiation.".to_string());
+        }
+        self.state
+            .frame
+            .offers
+            .iter()
+            .copied()
+            .min_by_key(|o| o.format.priority())
+            .ok_or_else(|| {
+                frame.destroy();
+                "Compositor offered no supported wl_shm pixel format.".to_string()
+            })
+    }
+
+    fn negotiate_frame_and_destroy(&mut self) -> Result<ShmBufferOffer, String> {
+        let qh = self.event_queue.handle();
+        self.state.frame = FrameState::default();
+        let frame = self.request_frame(&qh);
+        let offer = self.negotiate_offer(&frame)?;
+        frame.destroy();
+        let _ = self.event_queue.roundtrip(&mut self.state);
+        Ok(offer)
+    }
+
+    fn ensure_buffer(
+        &mut self,
+        offer: ShmBufferOffer,
+        qh: &QueueHandle<CaptureState>,
+    ) -> Result<(), String> {
+        let matches = self.reusable.as_ref().is_some_and(|r| {
+            r.width == offer.width
+                && r.height == offer.height
+                && r.stride == offer.stride
+                && r.format == offer.format
+        });
+        if matches {
+            return Ok(());
+        }
+        self.reusable = None;
+        let byte_size = (offer.stride as usize)
+            .checked_mul(offer.height as usize)
+            .filter(|&n| n > 0)
+            .ok_or_else(|| "Invalid SHM frame buffer size.".to_string())?;
+        let file = create_shm_file("nova-record", byte_size)?;
+        let pool = self.shm.create_pool(file.as_fd(), byte_size as i32, qh, ());
+        let buffer = pool.create_buffer(
+            0,
+            offer.width as i32,
+            offer.height as i32,
+            offer.stride as i32,
+            offer.format.to_wl(),
+            qh,
+            (),
+        );
+        let mmap = unsafe { Mmap::map(&file) }
+            .map_err(|e| format!("Failed mapping recording SHM buffer: {e}"))?;
+        self.reusable = Some(ReusableShm {
+            _file: file,
+            mmap,
+            pool,
+            buffer,
+            width: offer.width,
+            height: offer.height,
+            stride: offer.stride,
+            format: offer.format,
+        });
+        Ok(())
+    }
+
+    /// Captures the next frame into the reused SHM buffer and calls `on_frame` with zero-copy
+    /// BGRA/RGBA pixels when possible (falling back to RGB24 for rotated or 10-bit outputs).
+    pub fn capture_next_frame<F>(&mut self, mut on_frame: F) -> Result<(), String>
+    where
+        F: FnMut(&[u8], u32, u32, u32, crate::vaapi::FramePixelFormat, bool) -> Result<(), String>,
+    {
+        let qh = self.event_queue.handle();
+        self.state.frame = FrameState::default();
+        let frame = self.request_frame(&qh);
+        let offer = self.negotiate_offer(&frame)?;
+        self.ensure_buffer(offer, &qh)?;
+
+        if let Some(ref shm_buf) = self.reusable {
+            frame.copy(&shm_buf.buffer);
+        }
+
+        while !self.state.frame.ready && !self.state.frame.failed {
+            self.event_queue
+                .blocking_dispatch(&mut self.state)
+                .map_err(|e| format!("Wayland screencopy copy dispatch failed: {e}"))?;
+        }
+
+        let res = if self.state.frame.failed {
+            Err("Compositor reported screencopy capture failure.".to_string())
+        } else if let Some(ref shm_buf) = self.reusable {
+            let y_invert = self.state.frame.y_invert;
+            let fast_fmt = if self.output.transform == wl_output::Transform::Normal {
+                match offer.format {
+                    ShmPixelFormat::Xrgb8888 | ShmPixelFormat::Argb8888 => {
+                        Some(crate::vaapi::FramePixelFormat::Bgra)
+                    }
+                    ShmPixelFormat::Xbgr8888 | ShmPixelFormat::Abgr8888 => {
+                        Some(crate::vaapi::FramePixelFormat::Rgba)
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+
+            if let Some(pixfmt) = fast_fmt {
+                on_frame(
+                    &shm_buf.mmap,
+                    offer.width,
+                    offer.height,
+                    offer.stride,
+                    pixfmt,
+                    y_invert,
+                )
+            } else {
+                let rgb = convert_shm_to_rgb(
+                    &shm_buf.mmap,
+                    offer.width,
+                    offer.height,
+                    offer.stride,
+                    offer.format,
+                    y_invert,
+                )?;
+                let transformed = apply_output_transform(rgb, self.output.transform);
+                let w = transformed.width();
+                let h = transformed.height();
+                let raw = transformed.into_raw();
+                on_frame(
+                    &raw,
+                    w,
+                    h,
+                    w * 3,
+                    crate::vaapi::FramePixelFormat::Rgb24,
+                    false,
+                )
+            }
+        } else {
+            Err("Missing reusable SHM buffer.".to_string())
+        };
+
+        frame.destroy();
+        res
+    }
+}
+
+impl Drop for ScreencopySession {
+    fn drop(&mut self) {
+        self.reusable = None;
+        for xo in self.xdg_outputs.drain(..) {
+            xo.destroy();
+        }
+        self.manager.destroy();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

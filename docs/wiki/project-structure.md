@@ -47,6 +47,9 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
   - `transport.rs` — `DEFAULT_LIVE_WS_URL`, `LiveFrame`, `WsLiveConnection::connect_with_header_auth` (`x-goog-api-key`), `AudioBridge` (PipeWire + `from_streams` test seam).
   - `modes.rs` — Built-in & custom voice mode presets (`note-record`, `meeting`, `ptt`, `live`, `quiz`, `translate`).
 - **`crates/nova-hook/`** — Standalone fail-open CLI hook relay:
+  - `src/main.rs` — Fast relay forwarding agent hook events to `nova-daemon` (`127.0.0.1:47920`).
+- **`crates/nova-cli/`** — Unified `nova` CLI (`~/.local/bin/nova` / `/usr/bin/nova`):
+  - `src/{main,client,doctor,commands}.rs` — `doctor`, `status`, `capture`, `record`, `lock`, `overview`, `wallpaper`, `theme`, `wakeword`, `logs`, `reload`, `test`.
   - `main.rs` — Reuses `nova_core::models` hook structs; enforces 100 ms connect timeout and exits cleanly when daemon is offline.
 - **`crates/nova-daemon/`** — Headless Tokio + Axum backend (`127.0.0.1:47920`):
   - `lib.rs` — Runtime entry, `lock_unpoisoned<T>(&Mutex<T>)`, graceful shutdown hook invoking `chat::voice::shutdown_cleanup`.
@@ -141,7 +144,7 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
 
 | Live Config / Unit | Code Consumers | Watch Out For |
 |---|---|---|
-| `~/.config/nova/voice.json` | `pool.rs` (`VoiceRuntimeConfig`), `live.rs`, `nova-voice::wakeword` | Clamping & effective values (`bargeInRms: 0.028`, `bargeInFrames: 3`); changing override logic can silently break steering |
+| `~/.config/nova/voice.json` | `pool.rs` (`VoiceRuntimeConfig`), `live.rs`, `nova-voice::wakeword` | Clamping & effective values (`bargeInRms: 0.042`, `bargeInFrames: 4`); changing override logic can silently break steering |
 | `~/.config/pipewire/pipewire.conf.d/60-nova-voice-clean.conf` | `nova-voice/src/audio_io.rs` (`resolve_live_mic_target`), `live.rs` | `webrtc.gain_control = false` prevents speaker echo loop; `echo_cancel=true` required for barge-in |
 | `~/.config/nova/shell.json` | `Config.qml`, `ConfigLoader.js`, `shell.example.json` | Loopback guard on `daemonBaseUrl`, valid `accentPreset`, live FileView reload |
 | `~/.config/nova/gemini_pool.json` & `chat_secrets.json` | `nova-core/fs_utils.rs`, `chat/pool.rs`, `chat/storage.rs` | Must remain `0600` POSIX-atomic writes; never log raw keys |

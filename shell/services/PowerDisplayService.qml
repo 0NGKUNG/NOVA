@@ -35,7 +35,7 @@ Singleton {
     property string chargeLimitPath: ""
     property string detectedInternalMonitor: ""
     property string hyprConfigMode: "lua"
-    property string screenRecorder: "none"
+    property string screenRecorder: "nova-vaapi"
     property string annotator: "none"
     property bool hasVaapi: false
 

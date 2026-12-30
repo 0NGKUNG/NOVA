@@ -857,4 +857,51 @@ mod tests {
         pb.close();
         assert!(pb.is_closed());
     }
+
+    #[test]
+    fn live_pipewire_capture_targets_nova_voice_clean() {
+        if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
+            return;
+        }
+        let Ok(devs) = list_audio_devices() else {
+            return;
+        };
+        if !devs.sources.iter().any(|s| s.name == "nova_voice_clean") {
+            eprintln!("Skipping: nova_voice_clean not present");
+            return;
+        }
+        let (mut cap, mut reader) = PwCaptureStream::open_sync(
+            "nova-live-mic-test",
+            16_000,
+            1,
+            Some("nova_voice_clean"),
+            false,
+            320,
+        )
+        .expect("open nova_voice_clean capture");
+        std::thread::sleep(Duration::from_millis(250));
+        let mut buf = vec![0u8; 4096];
+        let n = reader.read(&mut buf).unwrap_or(0);
+        let links = std::process::Command::new("pw-link")
+            .arg("-l")
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            .unwrap_or_default();
+        let mut matched = Vec::new();
+        let mut cur_src = String::new();
+        for l in links.lines() {
+            if !l.starts_with("  |") {
+                cur_src = l.trim().to_string();
+            } else if l.contains("nova-live-mic-test") {
+                matched.push(format!("{cur_src} {l}"));
+            }
+        }
+        eprintln!("read_bytes={n} links={matched:?}");
+        cap.stop();
+        assert!(n > 0, "expected audio bytes from nova_voice_clean");
+        assert!(
+            matched.iter().any(|l| l.contains("nova_voice_clean")),
+            "expected nova-live-mic-test linked to nova_voice_clean, got: {matched:?}"
+        );
+    }
 }

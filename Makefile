@@ -93,10 +93,12 @@ dev-link:
 	@echo "Linked $(QS_LINK) -> $$(readlink -f "$(QS_LINK)")"
 
 install-bins: build-daemon
-	@mkdir -p "$(BIN_DIR)"
+	@mkdir -p "$(BIN_DIR)" "$(HOME)/.local/bin"
 	@cp -f target/release/nova-daemon "$(BIN_DIR)/nova-daemon.new" && mv -f "$(BIN_DIR)/nova-daemon.new" "$(BIN_DIR)/nova-daemon"
 	@cp -f target/release/nova-hook "$(BIN_DIR)/nova-hook.new" && mv -f "$(BIN_DIR)/nova-hook.new" "$(BIN_DIR)/nova-hook"
-	@echo "Installed nova-daemon and nova-hook to $(BIN_DIR)"
+	@cp -f target/release/nova "$(BIN_DIR)/nova.new" && mv -f "$(BIN_DIR)/nova.new" "$(BIN_DIR)/nova"
+	@ln -sfn "$(BIN_DIR)/nova" "$(HOME)/.local/bin/nova"
+	@echo "Installed nova-daemon, nova-hook, and nova CLI to $(BIN_DIR) (symlinked ~/.local/bin/nova)"
 
 impact:
 	@python3 scripts/nova-impact.py $(if $(BASE),--base $(BASE),)

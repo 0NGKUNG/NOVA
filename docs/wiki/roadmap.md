@@ -66,8 +66,8 @@ NOVA is evolving into a self-contained, production-grade desktop companion and A
 | **`v0.17.0`** | **Native Lock Screen** | Lazy `WlSessionLock` overlay in Quickshell with borderless glass clock, media controls, and PAM authentication; retire `hyprlock`. |
 | **`v0.18.0`** | **3-Tier Lock Safety, Fault Isolation & 11-Stage Stress Suite** | Supervised standalone `nova-lock` with warm standby & mirror-reverse cross-fade, `FaultGuard` + JSONL error logs, cold-expand GPU prewarm, and full 11-stage `make stress`. |
 | **`v0.19.0`** | **Native PipeWire Audio, FFT & ONNX Wake Word** | Native C99/Rust `libpipewire` PCM streaming/routing + real-time 24-band stereo `rustfft` visualizer + in-process `ort` running `hey_nova.onnx`; retired `pw-record`/`pw-play`/`wpctl`/`pactl`/`parec`, `nova-viz.py`, `nova-wakeword.py`, and the Python wake-word venv. |
-| **`v0.20.0`** | **Notch Drop Shelf & Presentation Mode** | Cross-workspace `Drag.Automatic` file staging shelf + 1-click Projector/DND/Mirror-Extend mode + Capture OCR/Pin-to-Screen. |
-| **`v0.21.0`** | **Native VA-API Recorder & `nova` CLI** | Direct screencopy → VA-API H.264/HEVC recorder + unified `nova` CLI (`doctor`, `overview`, `capture`, `lock`, `wallpaper`, `theme`); retire external screen recorders. |
+| **`v0.20.0`** | **Native VA-API Recorder & `nova` CLI** | Direct screencopy → `h264_vaapi`/`hevc_vaapi` + PipeWire AAC MP4 recorder (with `libx264` SW fallback) + unified `nova` CLI (`doctor`, `status`, `capture`, `record`, `lock`, `overview`, `wallpaper`, `theme`, `wakeword`, `logs`, `reload`, `test`); retired `gpu-screen-recorder`/`wf-recorder` subprocesses. |
+| **`v0.21.0`** | **Notch Drop Shelf & Presentation Mode** | Cross-workspace `Drag.Automatic` file staging shelf + 1-click Projector/DND/Mirror-Extend mode + Capture OCR/Pin-to-Screen. |
 | **`v1.0.0`** | **Production "Arch + Hyprland + NOVA"** | Minimal `PKGBUILD` (`quickshell`, `hyprland`, `pipewire`), multi-monitor & HiDPI hardening, cold-start & idle RAM/GPU benchmark suite, and complete user documentation. |
 
 ### Post-Native Polish Backlog (Deferred Until Stage C Complete)
