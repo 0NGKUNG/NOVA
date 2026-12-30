@@ -149,6 +149,12 @@ const mods = {
         "diskHeatLevel",
         "netHeatLevel",
         "gpuHeatLevel"
+    ]),
+    AnnotateDraw: loadPragmaModule("shell/modules/capture/AnnotateDraw.js", [
+        "toolIndex",
+        "toolLabel",
+        "drawSmoothStroke",
+        "drawShape"
     ])
 };
 

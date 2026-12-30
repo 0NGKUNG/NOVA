@@ -105,7 +105,7 @@ ColumnLayout {
                     { id: "contain", label: "Contain" },
                     { id: "fill", label: "Fill" }
                 ]
-                current: WallpaperService.fitMode
+                currentValue: WallpaperService.fitMode
                 onSelected: id => WallpaperService.setFitMode(id)
             }
         }

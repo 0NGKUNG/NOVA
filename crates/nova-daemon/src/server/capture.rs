@@ -59,6 +59,13 @@ fn is_safe_output_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
+pub fn parse_screenshot_request(val: Value) -> Result<ScreenshotRequest, String> {
+    if !val.is_object() {
+        return Err("Screenshot request body must be a JSON object.".to_string());
+    }
+    serde_json::from_value(val).map_err(|e| format!("Invalid screenshot request: {e}"))
+}
+
 pub fn build_capture_target(req: &ScreenshotRequest) -> Result<CaptureTarget, String> {
     match req.target.trim().to_ascii_lowercase().as_str() {
         "region" => {
@@ -205,8 +212,17 @@ pub fn validate_image_attachment_path(
 
 pub async fn api_capture_screenshot(
     State(state): State<AppCore>,
-    Json(req): Json<ScreenshotRequest>,
+    Json(raw): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
+    let req = match parse_screenshot_request(raw) {
+        Ok(r) => r,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": e })),
+            )
+        }
+    };
     let wl_target = match build_capture_target(&req) {
         Ok(t) => t,
         Err(e) => {
@@ -402,5 +418,30 @@ mod tests {
         let (_p, mime) = validate_image_attachment_path(&good.to_string_lossy(), &home).unwrap();
         assert_eq!(mime, "image/png");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_non_object_screenshot_requests() {
+        for bad in [json!([]), json!("screen"), json!(null), json!(123)] {
+            assert!(
+                parse_screenshot_request(bad.clone()).is_err(),
+                "expected error for {bad}"
+            );
+        }
+        let empty = parse_screenshot_request(json!({})).unwrap();
+        assert_eq!(empty.target, "screen");
+        assert!(empty.copy_to_clipboard);
+        let region = parse_screenshot_request(json!({
+            "target": "region",
+            "x": 1,
+            "y": 2,
+            "width": 30,
+            "height": 40,
+            "copyToClipboard": false
+        }))
+        .unwrap();
+        assert_eq!(region.target, "region");
+        assert_eq!(region.width, Some(30));
+        assert!(!region.copy_to_clipboard);
     }
 }

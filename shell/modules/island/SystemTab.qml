@@ -58,14 +58,28 @@ Item {
         }
     }
 
+    Timer {
+        id: deferredRefreshTimer
+        interval: 220
+        repeat: false
+        onTriggered: {
+            if (IslandState.open && IslandState.activeTab === "system") {
+                root.refreshNow(false);
+            }
+        }
+    }
+
     Connections {
         target: IslandState
         function onOpenSerialChanged() {
             if (IslandState.activeTab === "system") {
                 const hasCalCmd = IslandState.hasPendingCalendarCommand;
-                root.refreshNow(hasCalCmd);
                 if (hasCalCmd) {
+                    deferredRefreshTimer.stop();
+                    root.refreshNow(true);
                     Qt.callLater(() => calendarCard.drainExternalCommands());
+                } else {
+                    deferredRefreshTimer.restart();
                 }
                 Qt.callLater(() => calendarCard.ensureNavFocus());
                 mediaCard.snapLyricsToCurrent();
@@ -74,6 +88,7 @@ Item {
                 }
                 root._panelOpenedByCmd = false;
             } else {
+                deferredRefreshTimer.stop();
                 root._panelOpenedByCmd = false;
                 rightPanel.resetPanel();
             }
@@ -99,6 +114,7 @@ Item {
                     mediaCard.snapLyricsToCurrent();
                 }
             } else {
+                deferredRefreshTimer.stop();
                 root._panelOpenedByCmd = false;
                 IslandState.systemPanelTarget = "";
                 calendarCard.clearHoverFocus();

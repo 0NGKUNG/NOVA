@@ -21,7 +21,6 @@ Item {
     property real chromeProg: 0.0
     property bool _enterStarted: false
     property int _nextDotId: 1
-    property int _lastPwdLen: 0
 
     readonly property var activePlayer: MediaViz.activePlayer
     readonly property string trackArt: {
@@ -86,14 +85,13 @@ Item {
 
     Timer {
         id: enterFallbackTimer
-        interval: 120
+        interval: 140
         repeat: false
         onTriggered: root.startEnterWhenReady()
     }
 
     Component.onCompleted: {
-        root._lastPwdLen = LockService.passwordText.length;
-        root.syncDots(root._lastPwdLen);
+        root.syncDots(LockService.passwordText.length);
         if (WallpaperService.effectiveSolidBlack
             || WallpaperService.effectiveUrl.length === 0
             || bgBlurSource.status === Image.Ready) {
@@ -104,7 +102,7 @@ Item {
         Qt.callLater(() => pwdInput.forceActiveFocus());
     }
 
-    // Crisp zero-flash expo-out entrance (permanent dark base + alpha-blended cached blur & scrim)
+    // Exact mirror reverse of unlockExitAnim (backdrop 310ms, clock +40/210ms, auth +70/190ms, chrome +100/160ms)
     ParallelAnimation {
         id: enterAnim
 
@@ -113,52 +111,52 @@ Item {
             property: "backdropProg"
             from: 0.0
             to: 1.0
-            duration: 380
+            duration: 310
             easing.type: Easing.BezierSpline
-            easing.bezierCurve: [0.16, 1.0, 0.30, 1.0, 1.0, 1.0]
+            easing.bezierCurve: [0.25, 0.1, 0.25, 1.0, 1.0, 1.0]
         }
 
         SequentialAnimation {
-            PauseAnimation { duration: 30 }
+            PauseAnimation { duration: 40 }
             NumberAnimation {
                 target: root
                 property: "clockProg"
                 from: 0.0
                 to: 1.0
-                duration: 340
+                duration: 210
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: [0.16, 1.0, 0.30, 1.0, 1.0, 1.0]
+                easing.bezierCurve: [0.0, 0.0, 0.2, 1.0, 1.0, 1.0]
             }
         }
 
         SequentialAnimation {
-            PauseAnimation { duration: 75 }
+            PauseAnimation { duration: 70 }
             NumberAnimation {
                 target: root
                 property: "authProg"
                 from: 0.0
                 to: 1.0
-                duration: 330
+                duration: 190
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: [0.16, 1.0, 0.30, 1.0, 1.0, 1.0]
+                easing.bezierCurve: [0.0, 0.0, 0.2, 1.0, 1.0, 1.0]
             }
         }
 
         SequentialAnimation {
-            PauseAnimation { duration: 115 }
+            PauseAnimation { duration: 100 }
             NumberAnimation {
                 target: root
                 property: "chromeProg"
                 from: 0.0
                 to: 1.0
-                duration: 300
+                duration: 160
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: [0.16, 1.0, 0.30, 1.0, 1.0, 1.0]
+                easing.bezierCurve: [0.0, 0.0, 0.2, 1.0, 1.0, 1.0]
             }
         }
     }
 
-    // Brief green confirmation beat (60 ms), then smooth zero-flash dark exit (250 ms)
+    // Brief green confirmation beat (60 ms), then smooth cross-fade back into live desktop (310 ms)
     SequentialAnimation {
         id: unlockExitAnim
         PauseAnimation { duration: 60 }
@@ -167,7 +165,7 @@ Item {
                 target: root
                 property: "chromeProg"
                 to: 0.0
-                duration: 180
+                duration: 160
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: [0.4, 0.0, 0.2, 1.0, 1.0, 1.0]
             }
@@ -175,7 +173,7 @@ Item {
                 target: root
                 property: "authProg"
                 to: 0.0
-                duration: 210
+                duration: 190
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: [0.4, 0.0, 0.2, 1.0, 1.0, 1.0]
             }
@@ -183,7 +181,7 @@ Item {
                 target: root
                 property: "clockProg"
                 to: 0.0
-                duration: 220
+                duration: 210
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: [0.4, 0.0, 0.2, 1.0, 1.0, 1.0]
             }
@@ -191,9 +189,9 @@ Item {
                 target: root
                 property: "backdropProg"
                 to: 0.0
-                duration: 250
+                duration: 310
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: [0.4, 0.0, 0.2, 1.0, 1.0, 1.0]
+                easing.bezierCurve: [0.25, 0.1, 0.25, 1.0, 1.0, 1.0]
             }
         }
     }
@@ -210,12 +208,6 @@ Item {
         NumberAnimation { target: pwdTranslate; property: "x"; to:  -6; duration: 55; easing.type: Easing.InOutQuad }
         NumberAnimation { target: pwdTranslate; property: "x"; to:   6; duration: 50; easing.type: Easing.InOutQuad }
         NumberAnimation { target: pwdTranslate; property: "x"; to:   0; duration: 50; easing.type: Easing.OutQuad }
-    }
-
-    SequentialAnimation {
-        id: pillPulseAnim
-        NumberAnimation { target: pwdPill; property: "scale"; to: 1.015; duration: 45; easing.type: Easing.OutQuad }
-        NumberAnimation { target: pwdPill; property: "scale"; to: 1.0; duration: 65; easing.type: Easing.OutCubic }
     }
 
     Connections {
@@ -239,62 +231,61 @@ Item {
             Qt.callLater(() => pwdInput.forceActiveFocus());
         }
         function onPasswordTextChanged() {
-            const curLen = LockService.passwordText.length;
-            const prevLen = root._lastPwdLen;
-            root._lastPwdLen = curLen;
-            root.syncDots(curLen);
-            if (curLen > prevLen && !LockService.authenticating && !LockService.unlocking) {
-                pillPulseAnim.restart();
-            }
+            root.syncDots(LockService.passwordText.length);
             if (pwdInput.text !== LockService.passwordText) {
                 pwdInput.text = LockService.passwordText;
             }
         }
     }
 
-    // Permanent solid black base prevents any unscrimmed bright-wallpaper flash on frame 0 or exit.
-    Rectangle {
-        anchors.fill: parent
-        color: Theme.wallpaperBlack
-        opacity: 1.0
-    }
-
-    // Single opacity-driven backdrop stage: cached half-res blur + permanent dark scrim always bound together.
+    // Unified opacity-driven backdrop stage:
+    // - At backdropProg == 0: fully transparent (live desktop shows softly via session_lock_xray).
+    // - At backdropProg == 1: 100% opaque cover (solid dark base + cached blurred wallpaper + scrim).
     Item {
         id: bgStage
         anchors.fill: parent
-        visible: !WallpaperService.effectiveSolidBlack && WallpaperService.effectiveUrl.length > 0
+        visible: true
+        clip: true
         opacity: root.backdropProg
-        scale: LockService.unlocking
-            ? (0.985 + 0.015 * root.backdropProg)
-            : (1.03 - 0.03 * root.backdropProg)
-        transformOrigin: Item.Center
 
-        Image {
-            id: bgBlurSource
+        Rectangle {
             anchors.fill: parent
-            source: WallpaperService.effectiveUrl
-            sourceSize: Qt.size(Math.max(1, Math.round(root.width * 0.45)), Math.max(1, Math.round(root.height * 0.45)))
-            fillMode: root.wallFillMode
-            asynchronous: true
-            cache: true
-            visible: false
-            onStatusChanged: {
-                if (status === Image.Ready && !root._enterStarted) {
-                    root.startEnterWhenReady();
-                }
-            }
+            color: Theme.wallpaperBlack
         }
 
-        MultiEffect {
-            id: bgBlurLayer
+        Item {
+            id: bgImageWrap
             anchors.fill: parent
-            source: bgBlurSource
-            visible: bgBlurSource.status === Image.Ready
-            blurEnabled: true
-            blur: 0.85
-            blurMax: 36
-            autoPaddingEnabled: false
+            visible: !WallpaperService.effectiveSolidBlack && WallpaperService.effectiveUrl.length > 0
+            transformOrigin: Item.Center
+            scale: 1.02 - 0.02 * root.backdropProg
+
+            Image {
+                id: bgBlurSource
+                anchors.fill: parent
+                source: WallpaperService.effectiveUrl
+                sourceSize: Qt.size(480, 270)
+                fillMode: root.wallFillMode
+                asynchronous: true
+                cache: true
+                visible: false
+                onStatusChanged: {
+                    if (status === Image.Ready && !root._enterStarted) {
+                        root.startEnterWhenReady();
+                    }
+                }
+            }
+
+            MultiEffect {
+                id: bgBlurLayer
+                anchors.fill: parent
+                source: bgBlurSource
+                visible: bgBlurSource.status === Image.Ready
+                blurEnabled: true
+                blur: 0.85
+                blurMax: 36
+                autoPaddingEnabled: false
+            }
         }
 
         Rectangle {
@@ -403,8 +394,9 @@ Item {
 
     // Center authentication stack (pure monochrome frosted glass, zero borders)
     Column {
+        id: authColumn
         anchors.centerIn: parent
-        anchors.verticalCenterOffset: 28
+        anchors.verticalCenterOffset: 16
         spacing: 12
         opacity: root.authProg
         scale: (LockService.unlocking ? 0.96 : 0.97) + (LockService.unlocking ? 0.04 : 0.03) * root.authProg
@@ -715,19 +707,24 @@ Item {
                 }
             }
         }
+    }
 
-        // Subtle error/status line (reserved height prevents vertical jump)
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            height: 18
-            text: LockService.statusMessage
-            color: Theme.red
-            font.family: Theme.fontUI
-            font.pixelSize: 11
-            font.weight: Font.Medium
-            opacity: LockService.statusMessage.length > 0 ? 1.0 : 0.0
-            Behavior on opacity { NumberAnimation { duration: 140 } }
-        }
+    // Detached error/status line below pwdPill — never shifts or rearranges authColumn
+    Text {
+        anchors.top: authColumn.bottom
+        anchors.topMargin: 12
+        anchors.horizontalCenter: authColumn.horizontalCenter
+        width: Math.min(420, root.width - 80)
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.WordWrap
+        text: LockService.statusMessage
+        color: Theme.red
+        font.family: Theme.fontUI
+        font.pixelSize: 11
+        font.weight: Font.Medium
+        opacity: root.authProg * (LockService.statusMessage.length > 0 ? 1.0 : 0.0)
+        transform: Translate { y: (1.0 - root.authProg) * 16 }
+        Behavior on opacity { NumberAnimation { duration: 140 } }
     }
 
     // Lower-center compact media controls pill (only when an MPRIS player is active)

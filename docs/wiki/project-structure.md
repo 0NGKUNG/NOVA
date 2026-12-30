@@ -68,14 +68,16 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
 ### Quickshell UI (`shell/`)
 
 - **Entry & Config (`shell/`, `shell/config/`):**
-  - `shell.qml` — Root bootstrap, single-instance guard, `LazyLoader` hosts (`NovaIslandWindow`, `NovaSettingsWindow`, `CaptureOverlayWindow`, `CaptureAnnotateWindow`, `WorkspaceOverviewWindow`).
+  - `shell.qml` — Root bootstrap, single-instance guard, fail-closed `LazyLoader` hosts (`NovaIslandWindow`, `NovaSettingsWindow`, `CaptureOverlayWindow`, `CaptureAnnotateWindow`, `WorkspaceOverviewWindow`).
+  - `lock_entry.qml` — Isolated standalone Wayland session-lock entrypoint (supervised by `shell/scripts/nova-lock`).
+  - `lock_fallback.qml` — Zero-local-import ultra-minimal NOVA Safe-Mode fallback lock screen engaged instantly if `lock_entry.qml` crashes.
   - `Config.qml` + `ConfigLoader.js` — Portable hardware/theme overrides loaded from `~/.config/nova/shell.json` (sample: `shell.example.json`).
   - `Theme.qml` — **Only** file allowed to contain `#hex` colors; defines Catppuccin Mocha palette, tonal glass layers, spacing, and typography.
   - `Icons.qml` — Centralized Nerd Font / icon helpers.
 - **Shared Components (`shell/components/`):**
   - `ActionPillButton.qml`, `BadgePill.qml`, `DrawerShell.qml`, `FilterChip.qml`, `HoverActionIcon.qml`, `HyprlandFocusController.qml`, `IslandComposerFrame.qml`, `IslandSearchField.qml`, `SearchableDrawer.qml`, `StickyScrollController.qml` (registered in `qmldir`).
 - **Services (`shell/services/` — 27 singletons + coordinators/IPC helpers):**
-  - Core/daemon: `DaemonClient`, `MissionControlService`, `StateUtils` (`iconPathForClass` cache), `ShellCoordinator`, `IslandIpc` (coordinator + `IpcSnapshotBuilder`, `IpcSystemHandler`, `IpcCalendarHandler`, `IpcMonitorHandler`, `IpcUtilityHandler`), `IslandState`, `PromptController`, `SettingsDiagService`, `LockService` (`Quickshell.Services.Pam` auth).
+  - Core/daemon: `DaemonClient`, `MissionControlService`, `StateUtils` (`iconPathForClass` cache), `ShellCoordinator`, `IslandIpc` (coordinator + `IpcSnapshotBuilder`, `IpcSystemHandler`, `IpcCalendarHandler`, `IpcMonitorHandler`, `IpcUtilityHandler`), `IslandState`, `PromptController`, `SettingsDiagService`, `FaultGuard` (JSONL fault logger & module health), `LockService` (delegates to isolated `shell/scripts/nova-lock` when not standalone; `Quickshell.Services.Pam` auth).
   - Desktop/hardware: `HyprlandService`, `DesktopService`, `AudioService`, `NetworkService`, `BluetoothService`, `PowerDisplayService`, `NotifService`, `ClipboardService` (`copyText` + pin/delete queues), `TaskMonitor` (`sysmonProc` backoff + split `procDetailsProc`/`nvmeSmartProc`).
   - Features: `SearchService`, `AgentService`, `AgyAuthUsageService`, `ChatService`, `VoiceService`, `FocusService`, `CalendarService`, `HolidayService`, `CaptureService`, `LyricsService`, `MediaArtService`, `MediaViz`.
 - **UI Modules (`shell/modules/`):**
@@ -94,12 +96,20 @@ Coding Agents (CLI) ---> nova-hook (fail-open relay) ---> POST /api/hook (nova-d
 - **Pure-JS Utilities (`shell/utils/`):**
   - `CalendarLogic.js`, `Formatters.js` (single source of truth for CPU/RAM/rate/time/HTML/heatmap helpers), `MathEval.js`, `OverviewLogic.js`, `ThaiHolidays.js`.
 - **Scripts & Assets (`shell/scripts/`, `shell/assets/wakeword/`):**
-  - `nova-sysmon` (compiled binary), `_nova_common.py`, `fetch-lyrics.py`, `nova-a11y-marks.py`, `nova-sysmon-extra.py`, `nova-viz.py`, `nova-wakeword.py`, `sync-th-holidays.py`.
+  - `nova-lock` (isolated lock supervisor + instant Safe-Mode fallback + JSONL error logger), `nova-sysmon` (compiled binary), `_nova_common.py`, `fetch-lyrics.py`, `nova-a11y-marks.py`, `nova-sysmon-extra.py`, `nova-viz.py`, `nova-wakeword.py`, `sync-th-holidays.py`.
   - Bundled model: `hey_nova.onnx`, `hey_nova.onnx.data`.
 
 ### Tests, Tooling, Packaging & Docs
 
 - `tests/js/` — `suite.js` (289 assertions), `run_qml.qml` (Qt 6 V4), `run_node.js` (CI Node.js runner with `.import` loader).
+- `tests/qml/` — Headless Qt 6 QML tests (`test_island_expand`, `test_wallpaper_strip`, `test_clip_sizing`, `test_lock_service`, `test_lock_dots`, `test_fault_guard`).
+- `tests/nested/` — Isolated headless/nested Hyprland Lua config (`nested-hypr.lua`) & real lock/crash-fallback stress harness (`stress_lock.sh`).
+- `tests/log_audit.py` — Strict log anomaly, unexpected warning/error, JSONL fault, and coredump auditor.
+- `tests/stress_features.py` — Deep 13-feature functional stress suite (Search/Calc, Focus, Calendar CRUD, Monitor, Clipboard, System panels, Agents/Chat, all 7 Settings + 10 sub-pages, Wallpaper, Overview, Capture, Daemon API + auth/fuzz, helper scripts).
+- `tests/stress_perf.py` — Cold vs warm 7-tab expand latency, `FrameAnimation` jank, overlay/daemon latency, and 50-cycle RSS/FD/zombie/idle-CPU soak suite (`make test-perf`).
+- `tests/stress_security.py` — File-permission (`0600`), path traversal, IPC command injection, and secret/token log-leak audit (`make test-security`).
+- `tests/stress_resilience.py` — Config corruption recovery, clean-install idempotency, TH/EN & 200-window high-volume layout, concurrency race storm, daemon restart auto-reconnect, and keyboard/focus check (`make test-resilience`).
+- `tests/stress_all.sh` — Full 11-stage stress, performance, security, resilience & safety verification suite (`make stress`).
 - `scripts/` — `nova-voice`, `nova-voice-demo`, `nova-impact.py` (automated change-impact checker).
 - `systemd/nova-daemon.service` — Portable user unit (`PartOf=graphical-session.target`, `TimeoutStopSec=5`).
 - `packaging/PKGBUILD` — Arch Linux recipe synced directly from `systemd/nova-daemon.service`.

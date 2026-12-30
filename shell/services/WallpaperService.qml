@@ -32,6 +32,18 @@ Singleton {
     property bool pickerOpen: false
 
     Component.onCompleted: {
+        const envWall = String(Quickshell.env("NOVA_LOCK_WALLPAPER") || "").trim();
+        const envFit = String(Quickshell.env("NOVA_LOCK_FIT_MODE") || "").trim();
+        const envBlack = String(Quickshell.env("NOVA_LOCK_SOLID_BLACK") || "").trim();
+        if (envBlack === "1") {
+            root.solidBlack = true;
+        } else if (envWall.length > 0) {
+            root.solidBlack = false;
+            root.wallpaperPath = envWall;
+        }
+        if (envFit === "cover" || envFit === "contain" || envFit === "fill") {
+            root.fitMode = envFit;
+        }
         if (DaemonClient.tokenReady) root.refresh();
     }
 

@@ -24,6 +24,7 @@ function _toWsArray(workspaces) {
 function _normWindow(tl) {
     if (!tl) return null;
     const ipc = tl.lastIpcObject || {};
+    if (ipc.mapped === false) return null;
     const wsId = (tl.workspace && Number(tl.workspace.id) > 0)
         ? Number(tl.workspace.id)
         : ((ipc.workspace && Number(ipc.workspace.id) > 0) ? Number(ipc.workspace.id) : 0);

@@ -1,4 +1,4 @@
-# NOVA `v0.17.4`
+# NOVA `v0.18.0`
 
 A modular Linux desktop companion and Dynamic Island built for **Arch Linux + Hyprland** with **Quickshell (QML/JS)**, a **pure Rust** headless backend (`nova-daemon` + `nova-hook`), and a hardened C system monitor (`nova-sysmon`).
 
@@ -9,13 +9,13 @@ A modular Linux desktop companion and Dynamic Island built for **Arch Linux + Hy
 - **Modular Pure-Rust Backend:** Tokio + Axum loopback daemon (`127.0.0.1:47920`) with constant-time `X-Nova-Token` / `Bearer` auth, strict Origin checking, compact NDJSON event streaming, ACP agent orchestration, and a fail-open hook relay (`nova-hook`).
 - **Hardened C Telemetry Helper:** Modular `nova-sysmon` compiled with `-fstack-protector-strong`, `-D_FORTIFY_SOURCE=3`, `PIE`, Full `RELRO`/`BIND_NOW`, and non-executable stack (`NX`).
 - **Portable Hardware Config:** Optional live-reloaded `~/.config/nova/shell.json` override with strict bounds clamping, loopback-only daemon guard, and Catppuccin Mocha accent presets.
-- **Automated Quality Gates:** CI enforces `cargo fmt --check`, zero-warning `cargo clippy -- -D warnings`, Rust unit + integration tests, hardened binary checks, strict **0/0/0/0** QML/JS lint gates, `nova-sysmon` NDJSON protocol verification, and a dual-runtime JS test suite (`qml6` & `node`).
+- **Automated Quality Gates:** CI enforces `cargo fmt --check`, zero-warning `cargo clippy -- -D warnings`, Rust unit + integration tests, hardened binary checks, strict **0/0/0/0** QML/JS lint gates, `nova-sysmon` NDJSON protocol verification, dual-runtime JS/QML test suites (`qml6` & `node`), and a full 11-stage stress, performance, security, resilience & isolated 3-tier lock suite (`make stress`).
 
 ## Repository Layout
 
 ```text
 NOVA/
-├── Cargo.toml                  # Pure Rust workspace (v0.17.4)
+├── Cargo.toml                  # Pure Rust workspace (v0.18.0)
 ├── Makefile                    # Unified build, lint, test, link & smoke targets
 ├── install.sh                  # Portable, idempotent installer script
 ├── packaging/

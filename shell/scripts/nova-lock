@@ -1,0 +1,282 @@
+#!/usr/bin/env bash
+# Supervised isolated lock-screen launcher for NOVA (3-tier zero-trap safety).
+#   Tier 1: In-place 0 ms Safe-Mode UI inside LockScreenHost.qml (same WlSessionLock).
+#   Tier 2: Auto-enabled misc:allow_session_lock_restore + startup hang watchdog
+#           + bounded retries of zero-dependency shell/lock_fallback.qml.
+#   Tier 3: Pre-flight Qt/Quickshell ABI guard + last-resort native locker parachute.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "$SCRIPT_DIR/../lock_entry.qml" ]]; then
+    SHELL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+else
+    SHELL_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/nova"
+fi
+
+LOG_DIR="${NOVA_LOCK_LOG_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/nova/logs}"
+mkdir -p "$LOG_DIR"
+ERRORS_JSONL="$LOG_DIR/errors.jsonl"
+PRIMARY_LOG="$LOG_DIR/lock-last.log"
+FALLBACK_LOG="$LOG_DIR/lock-fallback-last.log"
+
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+WD="${WAYLAND_DISPLAY:-default}"
+LOCK_FILE="${RUNTIME_DIR}/nova-lock-${WD}.flock"
+STANDBY_LOCK_FILE="${RUNTIME_DIR}/nova-lock-standby-${WD}.flock"
+STANDBY_PID_FILE="${RUNTIME_DIR}/nova-lock-standby-${WD}.pid"
+STANDBY_LOG="$LOG_DIR/lock-standby.log"
+
+log_json() {
+    local severity="$1"
+    local component="$2"
+    local reason="$3"
+    local detail_file="${4:-}"
+    python3 - "$ERRORS_JSONL" "$severity" "$component" "$reason" "$detail_file" <<'PY' 2>/dev/null || true
+import datetime, json, os, sys
+path, severity, component, reason, detail_file = sys.argv[1:6]
+detail = ""
+if detail_file and os.path.isfile(detail_file):
+    try:
+        with open(detail_file, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+        detail = "\n".join(lines[-20:])
+    except Exception:
+        detail = ""
+os.makedirs(os.path.dirname(path), exist_ok=True)
+rec = {
+    "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    "component": component,
+    "severity": severity,
+    "reason": reason,
+    "detail": detail,
+}
+with open(path, "a", encoding="utf-8") as f:
+    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+PY
+}
+
+engage_last_resort_parachute() {
+    local reason="$1"
+    local is_preflight="${2:-0}"
+    log_json "critical" "nova-lock-parachute" "$reason" "$FALLBACK_LOG"
+
+    if [[ "${NOVA_LOCK_DISABLE_PARACHUTE:-0}" == "1" ]]; then
+        exit 1
+    fi
+
+    if [[ -n "${WAYLAND_DISPLAY:-}" && -S "${RUNTIME_DIR}/${WAYLAND_DISPLAY}" ]]; then
+        local bin
+        for bin in hyprlock swaylock gtklock; do
+            if command -v "$bin" >/dev/null 2>&1; then
+                log_json "warn" "nova-lock-parachute" "Engaging Tier-3 native locker parachute: $bin ($reason)"
+                exec "$bin" 9>&-
+            fi
+        done
+    fi
+
+    if [[ "$is_preflight" == "1" ]] && command -v notify-send >/dev/null 2>&1; then
+        notify-send -u critical "NOVA Lock Unavailable" "$reason (see $ERRORS_JSONL)" 9>&- 2>/dev/null || true
+    fi
+    exit 1
+}
+
+# Pre-flight checks (Tier 3: fail closed with structured log / native parachute before locking)
+if ! command -v qs >/dev/null 2>&1; then
+    engage_last_resort_parachute "Missing required command: qs" 1
+fi
+QS_VER_OUT="$(qs --version 2>&1 9>&- || true)"
+if [[ "${NOVA_LOCK_FORCE_ABI_MISMATCH:-0}" == "1" ]] || printf '%s\n' "$QS_VER_OUT" | grep -qE 'built against Qt|must be rebuilt'; then
+    engage_last_resort_parachute "Quickshell/Qt ABI mismatch detected" 1
+fi
+if [[ -z "${WAYLAND_DISPLAY:-}" || ! -S "${RUNTIME_DIR}/${WAYLAND_DISPLAY}" ]]; then
+    log_json "critical" "nova-lock" "Missing Wayland socket for WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-unset}"
+    exit 1
+fi
+if [[ ! -r /etc/pam.d/login ]]; then
+    log_json "critical" "nova-lock" "Missing readable PAM service config: /etc/pam.d/login"
+    exit 1
+fi
+PRIMARY_QML="$SHELL_DIR/lock_entry.qml"
+FALLBACK_QML="$SHELL_DIR/lock_fallback.qml"
+if [[ ! -f "$PRIMARY_QML" || ! -f "$FALLBACK_QML" ]]; then
+    engage_last_resort_parachute "Missing lock QML entry files in $SHELL_DIR" 1
+fi
+
+enable_hypr_lock_opts() {
+    # Tier 2 guarantee: dynamically enable session_lock_restore and session_lock_xray.
+    # Supports both Hyprland 0.57+ Lua (`hyprctl eval`) and classic hyprlang (`hyprctl keyword`).
+    if command -v hyprctl >/dev/null 2>&1; then
+        hyprctl eval 'hl.config({ misc = { allow_session_lock_restore = true, session_lock_xray = true } })' >/dev/null 2>&1 9>&- 8>&- \
+            || {
+                hyprctl keyword misc:allow_session_lock_restore true >/dev/null 2>&1 9>&- 8>&- || true
+                hyprctl keyword misc:session_lock_xray true >/dev/null 2>&1 9>&- 8>&- || true
+            }
+    fi
+}
+
+read_standby_pid() {
+    if [[ -s "$STANDBY_PID_FILE" ]]; then
+        local sp
+        sp="$(tr -d '[:space:]' < "$STANDBY_PID_FILE" 2>/dev/null || true)"
+        if [[ "$sp" =~ ^[0-9]+$ ]] && kill -0 "$sp" 2>/dev/null; then
+            printf '%s\n' "$sp"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+# Optional warm-standby mode (unlocked, 0 surfaces, pre-cached wallpaper for instant Frame-0 lock)
+if [[ "${1:-}" == "--standby" ]]; then
+    exec 8>"$STANDBY_LOCK_FILE"
+    if ! flock -n 8; then
+        exit 0
+    fi
+    enable_hypr_lock_opts
+    : >"$STANDBY_LOG"
+    QT_QPA_PLATFORM=wayland NOVA_LOCK_STANDALONE=1 NOVA_LOCK_STANDBY=1 qs -p "$PRIMARY_QML" --no-color >"$STANDBY_LOG" 2>&1 8>&- &
+    SB_PID=$!
+    echo "$SB_PID" >"$STANDBY_PID_FILE"
+    trap 'rm -f "$STANDBY_PID_FILE"' EXIT
+    wait "$SB_PID" || true
+    exit 0
+fi
+
+# Single-instance guard scoped to WAYLAND_DISPLAY so nested tests never collide with live desktop
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+    if SB_PID="$(read_standby_pid)"; then
+        qs ipc --pid "$SB_PID" call lock focus >/dev/null 2>&1 9>&- || true
+    else
+        qs -p "$PRIMARY_QML" ipc call lock focus >/dev/null 2>&1 9>&- || true
+    fi
+    exit 0
+fi
+
+enable_hypr_lock_opts
+
+STARTUP_TIMEOUT="${NOVA_LOCK_STARTUP_TIMEOUT:-6}"
+MAX_FB_TRIES="${NOVA_LOCK_FALLBACK_RETRIES:-3}"
+rc=0
+USED_STANDBY=0
+
+# 1a. Hot Standby Path (instant lock with pre-warmed QML engine & cached 480x270 wallpaper)
+if [[ "${NOVA_LOCK_NO_STANDBY:-0}" != "1" ]] \
+    && [[ "${NOVA_LOCK_FORCE_FAULT:-0}" != "1" ]] \
+    && [[ "${NOVA_LOCK_FORCE_HANG:-0}" != "1" ]] \
+    && [[ "${NOVA_LOCK_FORCE_UI_ERROR:-0}" != "1" ]] \
+    && SB_PID="$(read_standby_pid)"; then
+    PING_OUT="$(qs ipc --pid "$SB_PID" call lock ping 2>/dev/null 9>&- || true)"
+    if [[ "$PING_OUT" == "pong" ]]; then
+        USED_STANDBY=1
+        TRIG_RC=0
+        qs ipc --pid "$SB_PID" call lock trigger "${NOVA_LOCK_WALLPAPER:-}" "${NOVA_LOCK_FIT_MODE:-}" "${NOVA_LOCK_SOLID_BLACK:-}" >/dev/null 2>&1 9>&- || TRIG_RC=$?
+        if [[ "$TRIG_RC" -ne 0 ]]; then
+            USED_STANDBY=0
+        else
+            max_ticks=$(( STARTUP_TIMEOUT * 10 ))
+            ticks=0
+            SECURED=0
+            while kill -0 "$SB_PID" 2>/dev/null; do
+                RAW_ST="$(qs ipc --pid "$SB_PID" call lock debug_state 2>/dev/null 9>&- || true)"
+                if printf '%s' "$RAW_ST" | python3 -c 'import json,sys; d=json.loads(sys.stdin.read() or "{}"); raise SystemExit(0 if d.get("secure") is True else 1)' 2>/dev/null; then
+                    SECURED=1
+                    break
+                fi
+                if [[ "$ticks" -ge "$max_ticks" ]]; then
+                    kill -9 "$SB_PID" 2>/dev/null || true
+                    rc=124
+                    log_json "error" "nova-lock" "Standby lock startup watchdog timeout (${STARTUP_TIMEOUT}s); engaging NOVA Safe Mode fallback" "$STANDBY_LOG"
+                    break
+                fi
+                sleep 0.1
+                ticks=$(( ticks + 1 ))
+            done
+
+            if [[ "$SECURED" -eq 1 ]]; then
+                while kill -0 "$SB_PID" 2>/dev/null; do
+                    RAW_ST="$(qs ipc --pid "$SB_PID" call lock debug_state 2>/dev/null 9>&- || true)"
+                    if [[ -n "$RAW_ST" ]] && printf '%s' "$RAW_ST" | python3 -c 'import json,sys; d=json.loads(sys.stdin.read() or "{}"); raise SystemExit(0 if d.get("locked") is False else 1)' 2>/dev/null; then
+                        exit 0
+                    fi
+                    sleep 0.25
+                done
+                if [[ ! -S "${RUNTIME_DIR}/${WAYLAND_DISPLAY}" ]] || grep -q 'The Wayland connection broke' "$STANDBY_LOG" 2>/dev/null; then
+                    log_json "warn" "nova-lock" "Wayland compositor connection closed during standby lock; skipping fallback" "$STANDBY_LOG"
+                    exit 0
+                fi
+                rc=1
+                log_json "error" "nova-lock" "Standby lock process died mid-lock; engaging NOVA Safe Mode fallback" "$STANDBY_LOG"
+            elif [[ "$rc" -ne 124 ]]; then
+                if [[ ! -S "${RUNTIME_DIR}/${WAYLAND_DISPLAY}" ]] || grep -q 'The Wayland connection broke' "$STANDBY_LOG" 2>/dev/null; then
+                    log_json "warn" "nova-lock" "Wayland compositor connection closed before standby secured; skipping fallback" "$STANDBY_LOG"
+                    exit 0
+                fi
+                rc=1
+                log_json "error" "nova-lock" "Standby lock failed before securing session; engaging NOVA Safe Mode fallback" "$STANDBY_LOG"
+            fi
+        fi
+    fi
+fi
+
+# 1b. Cold Primary Path (used when standby is absent or test fault-injection flags are active)
+if [[ "$USED_STANDBY" -eq 0 ]]; then
+    : >"$PRIMARY_LOG"
+    QT_QPA_PLATFORM=wayland NOVA_LOCK_STANDALONE=1 qs -p "$PRIMARY_QML" --no-color >"$PRIMARY_LOG" 2>&1 9>&- &
+    PRIMARY_PID=$!
+
+    max_ticks=$(( STARTUP_TIMEOUT * 10 ))
+    ticks=0
+    while kill -0 "$PRIMARY_PID" 2>/dev/null; do
+        if grep -q '\[NOVA-LOCK\] READY' "$PRIMARY_LOG" 2>/dev/null; then
+            break
+        fi
+        if [[ "$ticks" -ge "$max_ticks" ]]; then
+            kill -9 "$PRIMARY_PID" 2>/dev/null || true
+            wait "$PRIMARY_PID" 2>/dev/null || true
+            rc=124
+            log_json "error" "nova-lock" "Primary lock startup watchdog timeout (${STARTUP_TIMEOUT}s); engaging NOVA Safe Mode fallback" "$PRIMARY_LOG"
+            break
+        fi
+        sleep 0.1
+        ticks=$(( ticks + 1 ))
+    done
+
+    if [[ "$rc" -ne 124 ]]; then
+        wait "$PRIMARY_PID" || rc=$?
+        if [[ "$rc" -eq 0 ]] && grep -q '\[NOVA-LOCK\] UNLOCKED_CLEANLY' "$PRIMARY_LOG" 2>/dev/null; then
+            exit 0
+        fi
+        if [[ ! -S "${RUNTIME_DIR}/${WAYLAND_DISPLAY}" ]] || grep -q 'The Wayland connection broke' "$PRIMARY_LOG" 2>/dev/null; then
+            log_json "warn" "nova-lock" "Wayland compositor connection closed (primary_rc=$rc); skipping fallback" "$PRIMARY_LOG"
+            exit 0
+        fi
+        log_json "error" "nova-lock" "Primary lock failed (rc=$rc); engaging NOVA Safe Mode fallback" "$PRIMARY_LOG"
+    fi
+fi
+
+# 2. Tier 2 bounded Safe-Mode fallback retry loop (survives transient crashes / SIGKILL)
+attempt=1
+while [[ "$attempt" -le "$MAX_FB_TRIES" ]]; do
+    if [[ ! -S "${RUNTIME_DIR}/${WAYLAND_DISPLAY}" ]]; then
+        log_json "warn" "nova-lock-fallback" "Wayland socket gone before fallback attempt $attempt; exiting cleanly"
+        exit 0
+    fi
+    fb_rc=0
+    : >"$FALLBACK_LOG"
+    QT_QPA_PLATFORM=wayland qs -p "$FALLBACK_QML" --no-color >"$FALLBACK_LOG" 2>&1 9>&- || fb_rc=$?
+    if [[ "$fb_rc" -eq 0 ]] && grep -q '\[NOVA-LOCK-FALLBACK\] UNLOCKED_CLEANLY' "$FALLBACK_LOG" 2>/dev/null; then
+        log_json "info" "nova-lock-fallback" "Safe Mode fallback unlocked cleanly after primary failure (primary_rc=$rc, attempts=$attempt)"
+        exit 0
+    fi
+    if [[ ! -S "${RUNTIME_DIR}/${WAYLAND_DISPLAY}" ]] || grep -q 'The Wayland connection broke' "$FALLBACK_LOG" 2>/dev/null; then
+        log_json "warn" "nova-lock-fallback" "Wayland compositor connection closed during fallback (attempt=$attempt, rc=$fb_rc)" "$FALLBACK_LOG"
+        exit 0
+    fi
+    log_json "error" "nova-lock-fallback" "Safe Mode fallback attempt $attempt/$MAX_FB_TRIES failed (rc=$fb_rc)" "$FALLBACK_LOG"
+    attempt=$(( attempt + 1 ))
+    sleep 0.25
+done
+
+# 3. Tier 3 last-resort native locker parachute if all NOVA fallback attempts failed
+engage_last_resort_parachute "Safe Mode fallback exhausted all $MAX_FB_TRIES attempts (primary_rc=$rc)" 0

@@ -1,6 +1,6 @@
 # Maintainer: 0NGKUNG <https://github.com/0NGKUNG>
 pkgname=nova-shell
-pkgver=0.17.4
+pkgver=0.18.0
 pkgrel=1
 pkgdesc="Modular Hyprland Dynamic Island & desktop companion with Rust daemon and C system monitor"
 arch=('x86_64')
@@ -54,16 +54,18 @@ build() {
 package() {
     cd "$srcdir/NOVA-$pkgver"
 
-    # Install Rust daemon, fail-open hook relay, and CLI voice helper
+    # Install Rust daemon, fail-open hook relay, CLI voice helper, and supervised lock launcher
     install -Dm755 target/release/nova-daemon "$pkgdir/usr/bin/nova-daemon"
     install -Dm755 target/release/nova-hook "$pkgdir/usr/bin/nova-hook"
     install -Dm755 scripts/nova-voice "$pkgdir/usr/bin/nova-voice"
+    install -Dm755 shell/scripts/nova-lock "$pkgdir/usr/bin/nova-lock"
 
-    # Install Quickshell UI assets & hardened nova-sysmon helper
+    # Install Quickshell UI assets & hardened helpers
     install -dm755 "$pkgdir/usr/share/nova/shell"
     cp -r --no-preserve=ownership shell/. "$pkgdir/usr/share/nova/shell/"
     find "$pkgdir/usr/share/nova/shell" -type d -name '__pycache__' -exec rm -rf {} +
     install -Dm755 shell/scripts/nova-sysmon "$pkgdir/usr/share/nova/shell/scripts/nova-sysmon"
+    install -Dm755 shell/scripts/nova-lock "$pkgdir/usr/share/nova/shell/scripts/nova-lock"
 
     # Install wiki knowledge docs used by nova_knowledge and /api/knowledge
     install -dm755 "$pkgdir/usr/share/nova/docs/wiki"

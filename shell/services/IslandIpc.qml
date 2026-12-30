@@ -9,6 +9,7 @@ QtObject {
     id: root
 
     property var islandLoader: null
+    property var shellRoot: null
 
     property IpcSnapshotBuilder snapshots: IpcSnapshotBuilder {}
     property IpcSystemHandler sysHandler: IpcSystemHandler { snapshots: root.snapshots }
@@ -31,13 +32,18 @@ QtObject {
         const domain = String(obj.domain || "").trim().toLowerCase();
         const action = String(obj.action || "").trim().toLowerCase();
         if (!domain || !action) return root.snapshots.err("Both 'domain' and 'action' are required.");
-        if (domain === "system") return root.sysHandler.dispatchSystem(action, obj);
-        if (domain === "focus") return root.sysHandler.dispatchFocus(action, obj);
-        if (domain === "calendar") return root.calHandler.dispatchCalendar(action, obj);
-        if (domain === "monitor") return root.monHandler.dispatchMonitor(action, obj);
-        if (domain === "clip") return root.utilHandler.dispatchClip(action, obj);
-        if (domain === "search") return root.utilHandler.dispatchSearch(action, obj);
-        if (domain === "agent_chat") return root.utilHandler.dispatchAgentChat(action, obj);
+        try {
+            if (domain === "system") return root.sysHandler.dispatchSystem(action, obj);
+            if (domain === "focus") return root.sysHandler.dispatchFocus(action, obj);
+            if (domain === "calendar") return root.calHandler.dispatchCalendar(action, obj);
+            if (domain === "monitor") return root.monHandler.dispatchMonitor(action, obj);
+            if (domain === "clip") return root.utilHandler.dispatchClip(action, obj);
+            if (domain === "search") return root.utilHandler.dispatchSearch(action, obj);
+            if (domain === "agent_chat") return root.utilHandler.dispatchAgentChat(action, obj);
+        } catch (e) {
+            FaultGuard.reportFault("ipc", "Unhandled exception in " + domain + "." + action + ": " + String(e), "rejected");
+            return root.snapshots.err("Internal error in '" + domain + "." + action + "': " + String(e));
+        }
         return root.snapshots.err("Unknown domain '" + domain + "'. Valid: system, focus, calendar, monitor, clip, search, agent_chat.");
     }
 
@@ -49,13 +55,23 @@ QtObject {
         }
 
         function toggle(mode: string): string {
-            IslandState.toggleMode(mode);
-            return IslandState.open ? "open" : "closed";
+            try {
+                IslandState.toggleMode(String(mode || ""));
+                return IslandState.open ? "open" : "closed";
+            } catch (e) {
+                FaultGuard.reportFault("ipc:toggle", String(e), "rejected");
+                return "error";
+            }
         }
 
         function open(mode: string): string {
-            IslandState.openMode(mode);
-            return "open";
+            try {
+                IslandState.openMode(String(mode || ""));
+                return "open";
+            } catch (e) {
+                FaultGuard.reportFault("ipc:open", String(e), "rejected");
+                return "error";
+            }
         }
 
         function close(): string {
@@ -114,7 +130,14 @@ QtObject {
         }
 
         function capture(mode: string): string {
-            const m = String(mode || "region").trim().toLowerCase();
+            const raw = String(mode || "region").trim();
+            if (raw.toLowerCase().startsWith("annotate:")) {
+                const targetPath = raw.slice(9).trim();
+                if (targetPath.length === 0) return "error:empty_path";
+                CaptureService.openAnnotator(targetPath, 320, 180);
+                return "annotating";
+            }
+            const m = raw.toLowerCase();
             if (m === "stop" || m === "cancel") {
                 if (CaptureService.phase === "recording") {
                     CaptureService.stopRecording();
@@ -152,6 +175,10 @@ QtObject {
         }
 
         function openSettings(page: string): string {
+            if (String(page || "").trim().toLowerCase() === "close") {
+                IslandState.closeSettings();
+                return "closed";
+            }
             IslandState.openSettings(page || "api");
             return "open:" + IslandState.settingsPage;
         }
@@ -212,6 +239,27 @@ QtObject {
 
         function debug_lock_state(): string {
             return JSON.stringify(LockService.debugState());
+        }
+
+        function debug_health(): string {
+            return JSON.stringify(FaultGuard.debugHealth());
+        }
+
+        function debug_test_fault(): string {
+            FaultGuard.reportFault("selftest:probe", "Synthetic fault-isolation selftest", "isolated_ok");
+            return JSON.stringify(FaultGuard.debugHealth());
+        }
+
+        function debug_clear_selftest(): string {
+            FaultGuard.clearSelftestFaults();
+            return JSON.stringify(FaultGuard.debugHealth());
+        }
+
+        function debug_fullscreen_sim(active: string): string {
+            if (!root.shellRoot) return "error:no_root";
+            const on = String(active || "").trim().toLowerCase() === "on";
+            root.shellRoot._testFullscreenOverride = on;
+            return on ? "fullscreen_on" : "fullscreen_off";
         }
 
         function debug_agent_panel(kind: string): string {

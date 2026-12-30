@@ -220,7 +220,7 @@ Item {
     onExpandedAppPidsChanged: root.syncUnifiedModel()
     onWindowTrayEpochChanged: if (root.visible && !root.paused && !root.listMoving) root.syncUnifiedModel()
     onVisibleChanged: {
-        if (visible && root.focusedMetric === "") {
+        if (visible && root.focusedMetric === "" && unifiedModel.count === 0) {
             root.syncUnifiedModel();
         }
     }
@@ -406,6 +406,20 @@ Item {
         }
     }
 
+    Timer {
+        id: deferredOpenSyncTimer
+        interval: 220
+        repeat: false
+        onTriggered: {
+            if (IslandState.open && IslandState.activeTab === "apps") {
+                Hyprland.refreshToplevels();
+                if (root.focusedMetric === "") {
+                    root.syncUnifiedModel();
+                }
+            }
+        }
+    }
+
     Connections {
         target: IslandState
         function onMonitorCommandSerialChanged() {
@@ -414,12 +428,18 @@ Item {
         function onOpenSerialChanged() {
             if (IslandState.activeTab === "apps") {
                 root.confirmKillKey = "";
-                Hyprland.refreshToplevels();
                 TaskMonitor.ensureRunning();
-                if (root.focusedMetric === "") {
-                    root.syncUnifiedModel();
+                if (unifiedModel.count === 0) {
+                    Hyprland.refreshToplevels();
+                    if (root.focusedMetric === "") {
+                        root.syncUnifiedModel();
+                    }
+                } else {
+                    deferredOpenSyncTimer.restart();
                 }
                 toplevelSyncTimer.restart();
+            } else {
+                deferredOpenSyncTimer.stop();
             }
         }
     }

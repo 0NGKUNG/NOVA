@@ -615,6 +615,108 @@ function runAll(mods) {
     assertEq(Fmt.netHeatLevel(2000000), 3, "Formatters netHeatLevel high");
     assertEq(Fmt.gpuHeatLevel(1), 1, "Formatters gpuHeatLevel low");
 
+    // ---- 10. AnnotateDraw ----
+    var AD = mods.AnnotateDraw;
+    assertEq(AD.toolIndex("arrow"), 0, "AnnotateDraw toolIndex arrow");
+    assertEq(AD.toolIndex("box"), 1, "AnnotateDraw toolIndex box");
+    assertEq(AD.toolIndex("pen"), 2, "AnnotateDraw toolIndex pen");
+    assertEq(AD.toolIndex("highlighter"), 3, "AnnotateDraw toolIndex highlighter");
+    assertEq(AD.toolIndex("blur"), 4, "AnnotateDraw toolIndex blur");
+    assertEq(AD.toolIndex("text"), 5, "AnnotateDraw toolIndex text");
+    assertEq(AD.toolIndex("unknown"), 0, "AnnotateDraw toolIndex fallback");
+    assertEq(AD.toolLabel("arrow"), "Arrow", "AnnotateDraw toolLabel arrow");
+    assertEq(AD.toolLabel("box"), "Box", "AnnotateDraw toolLabel box");
+    assertEq(AD.toolLabel("pen"), "Pen", "AnnotateDraw toolLabel pen");
+    assertEq(AD.toolLabel("highlighter"), "Highlighter", "AnnotateDraw toolLabel highlighter");
+    assertEq(AD.toolLabel("blur"), "Blur", "AnnotateDraw toolLabel blur");
+    assertEq(AD.toolLabel("text"), "Text", "AnnotateDraw toolLabel text");
+    assertEq(AD.toolLabel("unknown"), "Arrow", "AnnotateDraw toolLabel fallback");
+
+    function makeMockCtx() {
+        var calls = [];
+        var c = {
+            calls: calls,
+            saves: 0,
+            restores: 0,
+            lineWidth: 2,
+            globalAlpha: 1.0,
+            strokeStyle: "",
+            fillStyle: "",
+            lineCap: "",
+            lineJoin: "",
+            font: "",
+            textBaseline: "",
+            save: function() { c.saves++; calls.push("save"); },
+            restore: function() { c.restores++; calls.push("restore"); },
+            beginPath: function() { calls.push("beginPath"); },
+            closePath: function() { calls.push("closePath"); },
+            moveTo: function(x, y) { calls.push("moveTo"); },
+            lineTo: function(x, y) { calls.push("lineTo"); },
+            quadraticCurveTo: function() { calls.push("quadraticCurveTo"); },
+            arc: function() { calls.push("arc"); },
+            fill: function() { calls.push("fill"); },
+            stroke: function() { calls.push("stroke"); },
+            strokeRect: function() { calls.push("strokeRect"); },
+            fillRect: function() { calls.push("fillRect"); },
+            setLineDash: function() { calls.push("setLineDash"); },
+            strokeText: function(t) { calls.push("strokeText:" + t); },
+            fillText: function(t) { calls.push("fillText:" + t); }
+        };
+        return c;
+    }
+
+    var adColors = {
+        blurFallback: "rgba(0,0,0,0.6)",
+        draftStroke: "rgba(255,255,255,0.8)",
+        textStroke: "rgba(0,0,0,0.7)"
+    };
+    var c1 = makeMockCtx();
+    AD.drawSmoothStroke(c1, [{ x: 0.5, y: 0.5 }], 100, 100);
+    assert(c1.calls.indexOf("arc") !== -1 && c1.calls.indexOf("fill") !== -1, "AnnotateDraw 1pt stroke uses arc+fill");
+
+    var c2 = makeMockCtx();
+    AD.drawSmoothStroke(c2, [{ x: 0.1, y: 0.2 }, { x: 0.8, y: 0.9 }], 100, 100);
+    assert(c2.calls.indexOf("moveTo") !== -1 && c2.calls.indexOf("lineTo") !== -1 && c2.calls.indexOf("stroke") !== -1, "AnnotateDraw 2pt stroke uses lineTo+stroke");
+
+    var c4 = makeMockCtx();
+    AD.drawSmoothStroke(c4, [{ x: 0.1, y: 0.1 }, { x: 0.3, y: 0.4 }, { x: 0.6, y: 0.2 }, { x: 0.9, y: 0.8 }], 100, 100);
+    assert(c4.calls.indexOf("quadraticCurveTo") !== -1 && c4.calls.indexOf("stroke") !== -1, "AnnotateDraw 4pt stroke uses quadraticCurveTo+stroke");
+
+    var cn = makeMockCtx();
+    AD.drawShape(cn, null, 100, 100, false, null, 0, 0, adColors);
+    assertEq(cn.calls.length, 0, "AnnotateDraw null shape is no-op");
+
+    var cb = makeMockCtx();
+    AD.drawShape(cb, { kind: "box", x0: 0.8, y0: 0.7, x1: 0.2, y1: 0.1, color: "rgba(255,0,0,1)", size: 3 }, 200, 100, false, null, 0, 0, adColors);
+    assert(cb.calls.indexOf("strokeRect") !== -1 && cb.saves === cb.restores, "AnnotateDraw box draws & balances save/restore");
+
+    var ca = makeMockCtx();
+    AD.drawShape(ca, { kind: "arrow", x0: 0.1, y0: 0.1, x1: 0.9, y1: 0.5, color: "rgba(0,255,0,1)", size: 4 }, 200, 100, false, null, 0, 0, adColors);
+    assert(ca.calls.indexOf("stroke") !== -1 && ca.calls.indexOf("fill") !== -1 && ca.saves === ca.restores, "AnnotateDraw arrow draws shaft+head");
+
+    var cp = makeMockCtx();
+    AD.drawShape(cp, { kind: "pen", points: [{ x: 0.2, y: 0.2 }, { x: 0.5, y: 0.5 }], color: "rgba(0,0,255,1)", size: 3 }, 200, 100, false, null, 0, 0, adColors);
+    assert(cp.calls.indexOf("stroke") !== -1 && cp.saves === cp.restores, "AnnotateDraw pen draws & balances");
+
+    var ch = makeMockCtx();
+    AD.drawShape(ch, { kind: "highlighter", points: [{ x: 0.1, y: 0.2 }, { x: 0.4, y: 0.2 }], color: "rgba(255,255,0,1)", size: 4 }, 200, 100, false, null, 0, 0, adColors);
+    assertEq(ch.globalAlpha, 0.36, "AnnotateDraw highlighter sets globalAlpha 0.36");
+    assert(ch.saves === ch.restores, "AnnotateDraw highlighter balances save/restore");
+
+    var cbl = makeMockCtx();
+    var px = [12, 34, 56, 255, 78, 90, 12, 255, 34, 56, 78, 255, 90, 12, 34, 255];
+    AD.drawShape(cbl, { kind: "blur", x0: -0.2, y0: -0.1, x1: 1.2, y1: 1.1, size: 3 }, 64, 64, true, px, 2, 2, adColors);
+    assert(cbl.calls.indexOf("fillRect") !== -1 && cbl.calls.indexOf("setLineDash") !== -1 && cbl.saves === cbl.restores, "AnnotateDraw blur mosaic clamps + draft dash + balances");
+
+    var cbf = makeMockCtx();
+    AD.drawShape(cbf, { kind: "blur", x0: 0.1, y0: 0.1, x1: 0.5, y1: 0.5, size: 3 }, 100, 100, false, null, 0, 0, adColors);
+    assertEq(cbf.fillStyle, adColors.blurFallback, "AnnotateDraw blur falls back without sample pixels");
+    assert(cbf.saves === cbf.restores, "AnnotateDraw blur fallback balances");
+
+    var ct = makeMockCtx();
+    AD.drawShape(ct, { kind: "text", x: 0.2, y: 0.3, text: "Hello", color: "rgba(255,255,255,1)", size: 4 }, 200, 100, false, null, 0, 0, adColors);
+    assert(ct.calls.indexOf("strokeText:Hello") !== -1 && ct.calls.indexOf("fillText:Hello") !== -1 && ct.saves === ct.restores, "AnnotateDraw text draws stroke+fill & balances");
+
     return { passed: passed, failed: failed, failures: failures };
 }
 

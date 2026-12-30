@@ -660,6 +660,9 @@ PanelWindow {
 
                                         // Delay fallback icon 220ms so fast ScreencopyView frames never flash the icon
                                         property bool showFallback: false
+                                        readonly property bool canCapture: !!winTile.wData.waylandHandle
+                                            && winTile.wData.size[0] > 0 && winTile.wData.size[1] > 0
+                                            && !(winTile.wData.appClass === "org.quickshell" && winTile.wData.title === "NOVA Settings")
 
                                         Timer {
                                             id: fallbackGraceTimer
@@ -689,8 +692,8 @@ PanelWindow {
                                             ScreencopyView {
                                                 id: scView
                                                 anchors.fill: parent
-                                                captureSource: winTile.wData.waylandHandle
-                                                live: !win.closing
+                                                captureSource: (winTile.canCapture && (win.entered || scView.hasContent)) ? winTile.wData.waylandHandle : null
+                                                live: win.entered && !win.closing && winTile.canCapture
                                                 paintCursor: false
                                                 opacity: scView.hasContent ? 1.0 : 0.0
                                                 constraintSize: Qt.size(
@@ -699,6 +702,9 @@ PanelWindow {
                                                 )
                                                 onHasContentChanged: {
                                                     if (scView.hasContent) winTile.showFallback = false;
+                                                }
+                                                onStopped: {
+                                                    if (!scView.hasContent) winTile.showFallback = true;
                                                 }
                                                 Behavior on opacity { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
                                             }

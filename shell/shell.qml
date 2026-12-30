@@ -11,7 +11,6 @@ import "./modules/settings"
 import "./modules/capture"
 import "./modules/overview"
 import "./modules/wallpaper"
-import "./modules/lock"
 
 // NOVA Shell Entry Point: Thin bootstrap composing TopBar, IslandHost, and IPC
 ShellRoot {
@@ -65,12 +64,14 @@ ShellRoot {
         }
     }
 
-    readonly property bool islandWanted: Config.enableBuiltinIsland && (!DesktopService.fullscreenActive || IslandState.open || CaptureService.phase !== "idle" || WallpaperService.pickerOpen)
+    property bool _testFullscreenOverride: false
+    readonly property bool islandWanted: Config.enableBuiltinIsland && (!(DesktopService.fullscreenActive || root._testFullscreenOverride) || IslandState.open || CaptureService.phase !== "idle" || WallpaperService.pickerOpen)
     property bool islandMounted: true
 
     Component.onCompleted: {
         root.islandMounted = root.islandWanted;
         TaskMonitor.ensureRunning();
+        LockService.ensureStandby();
     }
 
     onIslandWantedChanged: {
@@ -120,6 +121,7 @@ ShellRoot {
     // 4. IPC handler & state snapshotter
     IslandIpc {
         islandLoader: islandLoader
+        shellRoot: root
     }
 
     // 5. Lazy Standalone Settings Window (0 MB RAM when closed)
@@ -181,36 +183,50 @@ ShellRoot {
         WorkspaceOverviewWindow {}
     }
 
-    // 9. Lazy Native WlSessionLock Screen (0 MB RAM when unlocked, PAM auth)
-    property bool lockMounted: LockService.locked
-
-    Connections {
-        target: LockService
-        function onLockedChanged() {
-            if (LockService.locked) {
-                lockUnloadTimer.stop();
-                root.lockMounted = true;
-            } else {
-                lockUnloadTimer.restart();
-            }
-        }
-    }
-
+    // 9. Fail-closed LazyLoader health watchdog (auto-closes & logs fault if an overlay fails to load)
     Timer {
-        id: lockUnloadTimer
+        id: overlayHealthTimer
         interval: 250
         repeat: false
         onTriggered: {
-            if (!LockService.locked) {
-                root.lockMounted = false;
+            if (settingsLoader.active && !settingsLoader.loading && settingsLoader.item === null) {
+                FaultGuard.reportFault("settings", "LazyLoader failed to instantiate NovaSettingsWindow", "auto_closed");
+                IslandState.closeSettings();
+            }
+            if (captureOverlayLoader.active && !captureOverlayLoader.loading && captureOverlayLoader.item === null) {
+                FaultGuard.reportFault("capture-overlay", "LazyLoader failed to instantiate CaptureOverlayWindow", "auto_closed");
+                CaptureService.cancel();
+            }
+            if (annotateLoader.active && !annotateLoader.loading && annotateLoader.item === null) {
+                FaultGuard.reportFault("annotate", "LazyLoader failed to instantiate CaptureAnnotateWindow", "auto_closed");
+                CaptureService.cancel();
+            }
+            if (overviewLoader.active && !overviewLoader.loading && overviewLoader.item === null) {
+                FaultGuard.reportFault("overview", "LazyLoader failed to instantiate WorkspaceOverviewWindow", "auto_closed");
+                IslandState.closeOverview();
             }
         }
     }
 
-    LazyLoader {
-        id: lockLoader
-        active: root.lockMounted
+    Connections {
+        target: IslandState
+        function onSettingsOpenChanged() {
+            if (IslandState.settingsOpen) overlayHealthTimer.restart();
+        }
+        function onOverviewOpenChanged() {
+            if (IslandState.overviewOpen) overlayHealthTimer.restart();
+        }
+    }
 
-        LockScreenHost {}
+    Connections {
+        target: CaptureService
+        function onPhaseChanged() {
+            if (CaptureService.phase === "picking" || CaptureService.phase === "capturing") {
+                overlayHealthTimer.restart();
+            }
+        }
+        function onAnnotatingChanged() {
+            if (CaptureService.annotating) overlayHealthTimer.restart();
+        }
     }
 }
