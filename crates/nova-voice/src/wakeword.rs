@@ -16,7 +16,7 @@ use std::collections::VecDeque;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -516,20 +516,30 @@ pub struct WakeWordEngine {
     frames_seen: usize,
 }
 
+fn shared_ort_env() -> Result<&'static Environment, String> {
+    static ORT_ENV: OnceLock<Result<Environment, String>> = OnceLock::new();
+    ORT_ENV
+        .get_or_init(|| {
+            ort::init()
+                .with_name("nova-wakeword")
+                .with_telemetry(false)
+                .build()
+                .map_err(|e| format!("Failed initializing ONNX Runtime: {e}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
 impl WakeWordEngine {
     pub fn new(config: &WakeWordConfig) -> Result<Self, String> {
         let cfg = config.clone().with_env_overrides();
         let paths = resolve_paths(&cfg)?;
 
-        let env = ort::init()
-            .with_name("nova-wakeword")
-            .with_telemetry(false)
-            .build()
-            .map_err(|e| format!("Failed initializing ONNX Runtime: {e}"))?;
+        let env = shared_ort_env()?;
 
-        let mut melspec = build_single_thread_session(&env, &paths.melspec_model)?;
-        let mut embedding = build_single_thread_session(&env, &paths.embedding_model)?;
-        let wakeword = build_single_thread_session(&env, &paths.wakeword_model)?;
+        let mut melspec = build_single_thread_session(env, &paths.melspec_model)?;
+        let mut embedding = build_single_thread_session(env, &paths.embedding_model)?;
+        let wakeword = build_single_thread_session(env, &paths.wakeword_model)?;
         let wakeword_input_name = wakeword
             .inputs()
             .first()
@@ -537,7 +547,7 @@ impl WakeWordEngine {
             .unwrap_or_else(|| "x".to_string());
 
         let vad = match paths.vad_model.as_deref() {
-            Some(p) => Some(SileroVad::load(&env, p)?),
+            Some(p) => Some(SileroVad::load(env, p)?),
             None => None,
         };
         let verifier = match paths.verifier_json.as_deref() {
@@ -989,6 +999,16 @@ mod tests {
         assert!(
             neg_score < 0.05,
             "expected neg_01.wav < 0.05, got {neg_score:.4}"
+        );
+
+        // Regression guard: re-initializing WakeWordEngine in the same process must reuse ORT env.
+        drop(engine);
+        let mut engine2 = WakeWordEngine::new(&cfg).expect("second WakeWordEngine::new");
+        let pos1_again = score_wav(&mut engine2, &pos_dir.join("pos_01.wav"));
+        eprintln!("pos_01.wav (2nd engine): {pos1_again:.4}");
+        assert!(
+            pos1_again >= 0.85,
+            "expected 2nd engine pos_01.wav >= 0.85, got {pos1_again:.4}"
         );
     }
 }

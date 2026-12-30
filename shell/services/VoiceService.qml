@@ -37,7 +37,11 @@ Singleton {
     }
 
     Component.onCompleted: {
-        if (DaemonClient.tokenReady) root.refreshVoiceStatus();
+        if (DaemonClient.tokenReady) {
+            root.refreshVoiceStatus();
+            root._hydrateWakeWordStatus();
+            root._syncWakeWord(false);
+        }
     }
 
     function setLiveThreadId(tid) {
