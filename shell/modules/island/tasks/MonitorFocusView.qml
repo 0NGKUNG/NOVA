@@ -202,7 +202,7 @@ RowLayout {
         }
         focusRoot.loadingRange = true;
         TaskMonitor.fetchHistoryRange(next, res => {
-            if (focusRoot.activeRange !== next) return;
+            if (typeof focusRoot === "undefined" || !focusRoot || focusRoot.activeRange !== next) return;
             focusRoot.loadingRange = false;
             if (res && res.ok && Array.isArray(res.samples)) {
                 focusRoot.remoteMaxPts = Number(res.maxPts || 90);
@@ -210,7 +210,7 @@ RowLayout {
             } else {
                 focusRoot.remoteSamples = [];
             }
-            mainChart.requestPaint();
+            if (typeof mainChart !== "undefined" && mainChart) mainChart.requestPaint();
             if (focusRoot._pendingPeakCmd) {
                 const pending = focusRoot._pendingPeakCmd;
                 focusRoot._pendingPeakCmd = null;

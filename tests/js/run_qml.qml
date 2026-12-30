@@ -9,6 +9,7 @@ import "../../shell/modules/island/agents/AgentKeyRouter.js" as AgentKeyRouter
 import "../../shell/modules/island/tasks/MonitorHistory.js" as MonitorHistory
 import "../../shell/utils/OverviewLogic.js" as OverviewLogic
 import "../../shell/utils/Formatters.js" as Formatters
+import "../../shell/modules/capture/AnnotateDraw.js" as AnnotateDraw
 import "suite.js" as Suite
 
 // Headless Qt 6 V4 JS unit test runner:
@@ -25,7 +26,8 @@ QtObject {
             AgentKeyRouter: AgentKeyRouter,
             MonitorHistory: MonitorHistory,
             OverviewLogic: OverviewLogic,
-            Formatters: Formatters
+            Formatters: Formatters,
+            AnnotateDraw: AnnotateDraw
         });
         for (var i = 0; i < res.failures.length; i++) {
             console.error(res.failures[i]);

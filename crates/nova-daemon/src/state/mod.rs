@@ -200,11 +200,20 @@ pub struct AppCore {
     snapshot_cache: Arc<Mutex<SnapshotCache>>,
 }
 
+fn tighten_secret_perms(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+}
+
 fn ensure_token_file(filename: &str) -> String {
     let path = nova_data_dir().join(filename);
     if let Ok(existing) = fs::read_to_string(&path) {
         let t = existing.trim();
         if t.len() >= 32 && t.chars().all(|c| c.is_ascii_hexdigit()) {
+            tighten_secret_perms(&path);
             return t.to_string();
         }
     }
@@ -214,6 +223,7 @@ fn ensure_token_file(filename: &str) -> String {
         uuid::Uuid::new_v4().simple()
     );
     let _ = fs::write(&path, &token);
+    tighten_secret_perms(&path);
     token
 }
 

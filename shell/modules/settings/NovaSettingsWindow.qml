@@ -22,7 +22,7 @@ FloatingWindow {
     property string searchQuery: ""
     property string activeSubTab: ""
     property bool sidebarCollapsed: false
-    property string appVersion: "NOVA v0.17.4"
+    property string appVersion: "NOVA v0.18.0"
 
     readonly property var activePage: Registry.findPage(IslandState.settingsPage)
     readonly property var currentSubMeta: Registry.findSubPage(IslandState.settingsPage, win.activeSubTab)
@@ -225,6 +225,25 @@ FloatingWindow {
                     }
 
                     onLoaded: pageFadeIn.restart()
+                    onStatusChanged: {
+                        if (status === Loader.Error) {
+                            FaultGuard.reportFault("settings:" + win.activePage.id, "Settings page failed to load: " + win.activePage.source, "isolated_page");
+                        } else if (status === Loader.Ready) {
+                            FaultGuard.markHealthy("settings:" + win.activePage.id);
+                        }
+                    }
+                }
+
+                Text {
+                    visible: pageLoader.status === Loader.Error
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    text: "This settings page failed to load (logged to errors.jsonl)."
+                    color: Theme.red
+                    font.family: Theme.fontUI
+                    font.pixelSize: 13
                 }
 
                 Binding {

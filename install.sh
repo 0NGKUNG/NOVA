@@ -129,6 +129,16 @@ if [[ -f "$VOICE_SRC" ]]; then
         mv -f "$BIN_DIR/nova-voice.new" "$BIN_DIR/nova-voice"
     fi
 fi
+LOCK_SRC="$REPO_DIR/shell/scripts/nova-lock"
+if [[ -f "$LOCK_SRC" ]]; then
+    run mkdir -p "$BIN_DIR"
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "[dry-run] install -m 0755 \"$LOCK_SRC\" \"$BIN_DIR/nova-lock\""
+    else
+        install -m 0755 "$LOCK_SRC" "$BIN_DIR/nova-lock.new"
+        mv -f "$BIN_DIR/nova-lock.new" "$BIN_DIR/nova-lock"
+    fi
+fi
 
 # 3b. Seed bundled Hey Nova v2 wake-word model (never overwrites user files or personal verifier)
 WAKEWORD_SRC="$REPO_DIR/shell/assets/wakeword"

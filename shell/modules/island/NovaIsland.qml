@@ -39,6 +39,50 @@ Rectangle {
     property int _expandEpoch: 0
     property int _prewarmIdx: 0
     readonly property var _prewarmOrder: ["search", "system", "apps", "chat", "agents", "focus", "clip"]
+    // 1-shot invisible GPU warm-paint pulse (uploads Canvas FBOs, shaders & glyph atlases once)
+    property string _gpuWarmTab: ""
+    property var _gpuWarmed: ({})
+    property var _gpuWarmQueue: []
+    readonly property bool _warmingGpu: !root.expanded && !root.keepContentAlive && root._readyForAnim && root._gpuWarmTab.length > 0
+    // Lightweight expand/frame-jank telemetry (zero overhead when idle)
+    property var _tabLoadStartMs: ({})
+    property var _tabLoadMs: ({})
+    property string _perfLastTab: ""
+    property double _perfExpandStartMs: 0
+    property real _perfLastExpandMs: 0
+    property real _perfMaxFrameMs: 0
+    property real _perfAvgFrameMs: 0
+    property int _perfFrameCount: 0
+    property int _perfJank16: 0
+    property int _perfJank25: 0
+    property real _perfFrameSumMs: 0
+    property bool _perfActive: false
+
+    function resetPerfProbe(tabId) {
+        root._perfLastTab = String(tabId || "");
+        root._perfExpandStartMs = Date.now();
+        root._perfMaxFrameMs = 0;
+        root._perfAvgFrameMs = 0;
+        root._perfFrameCount = 0;
+        root._perfJank16 = 0;
+        root._perfJank25 = 0;
+        root._perfFrameSumMs = 0;
+        root._perfActive = true;
+    }
+
+    FrameAnimation {
+        id: perfProbe
+        running: root._perfActive && root.expanded
+        onTriggered: {
+            const ms = frameTime * 1000.0;
+            root._perfFrameCount += 1;
+            root._perfFrameSumMs += ms;
+            if (ms > root._perfMaxFrameMs) root._perfMaxFrameMs = ms;
+            root._perfAvgFrameMs = root._perfFrameSumMs / root._perfFrameCount;
+            if (ms > 16.67) root._perfJank16 += 1;
+            if (ms > 25.0) root._perfJank25 += 1;
+        }
+    }
     readonly property var activeLoader: (tabSlots.count > activeTabIndex && activeTabIndex >= 0) ? tabSlots.itemAt(activeTabIndex) : null
     readonly property int activeTabIndex: tabIndexFor(IslandState.activeTab)
     readonly property var displayedLoader: {
@@ -49,32 +93,99 @@ Rectangle {
     // Staggered background pre-instantiation: warms all 7 tabs smoothly while closed so first expand has 0ms black wait
     Timer {
         id: prewarmTimer
-        interval: 150
+        interval: 60
         running: true
         repeat: false
         onTriggered: {
             if (root._prewarmIdx >= root._prewarmOrder.length) return;
             if (root.expanded) {
-                prewarmTimer.interval = 300;
+                prewarmTimer.interval = 150;
                 prewarmTimer.restart();
                 return;
             }
             if (root._prewarmIdx > 0) {
                 const prevLoader = root.loaderForTab(root._prewarmOrder[root._prewarmIdx - 1]);
                 if (prevLoader && prevLoader.active && prevLoader.status === Loader.Loading) {
-                    prewarmTimer.interval = 100;
+                    prewarmTimer.interval = 60;
                     prewarmTimer.restart();
                     return;
                 }
             }
             const tabId = root._prewarmOrder[root._prewarmIdx];
             const loader = root.loaderForTab(tabId);
-            if (loader && !loader.active) loader.active = true;
+            if (loader && !loader.active) root.activateTabLoader(loader);
             root._prewarmIdx += 1;
             if (root._prewarmIdx < root._prewarmOrder.length) {
-                prewarmTimer.interval = 180;
+                prewarmTimer.interval = 80;
                 prewarmTimer.restart();
             }
+        }
+    }
+
+    function activateTabLoader(loader) {
+        if (!loader || loader.active) return;
+        if (root._tabLoadStartMs[loader.slotTab] === undefined) {
+            const nextStarts = Object.assign({}, root._tabLoadStartMs);
+            nextStarts[loader.slotTab] = Date.now();
+            root._tabLoadStartMs = nextStarts;
+        }
+        loader.active = true;
+    }
+
+    function enqueueGpuWarm(tabId) {
+        const id = String(tabId || "");
+        if (!id || root._gpuWarmed[id] === true) return;
+        if (root._gpuWarmTab === id || root._gpuWarmQueue.indexOf(id) !== -1) return;
+        const nextQ = root._gpuWarmQueue.slice();
+        nextQ.push(id);
+        root._gpuWarmQueue = nextQ;
+        root.kickNextGpuWarm();
+    }
+
+    function kickNextGpuWarm() {
+        if (!root._readyForAnim || root.expanded || root.keepContentAlive) return;
+        if (root._gpuWarmTab.length > 0 || root._gpuWarmQueue.length === 0) return;
+        const nextQ = root._gpuWarmQueue.slice();
+        while (nextQ.length > 0) {
+            const cand = nextQ.shift();
+            if (!cand || root._gpuWarmed[cand] === true) continue;
+            const ld = root.loaderForTab(cand);
+            if (ld && ld.status === Loader.Ready) {
+                root._gpuWarmQueue = nextQ;
+                root._gpuWarmTab = cand;
+                gpuWarmTimer.restart();
+                return;
+            }
+        }
+        root._gpuWarmQueue = nextQ;
+    }
+
+    function pauseGpuWarm() {
+        gpuWarmTimer.stop();
+        if (root._gpuWarmTab.length > 0) {
+            const interrupted = root._gpuWarmTab;
+            root._gpuWarmTab = "";
+            if (root._gpuWarmed[interrupted] !== true && root._gpuWarmQueue.indexOf(interrupted) === -1) {
+                const nextQ = root._gpuWarmQueue.slice();
+                nextQ.unshift(interrupted);
+                root._gpuWarmQueue = nextQ;
+            }
+        }
+    }
+
+    Timer {
+        id: gpuWarmTimer
+        interval: 50
+        repeat: false
+        onTriggered: {
+            const doneTab = root._gpuWarmTab;
+            root._gpuWarmTab = "";
+            if (doneTab.length > 0) {
+                const nextWarmed = Object.assign({}, root._gpuWarmed);
+                nextWarmed[doneTab] = true;
+                root._gpuWarmed = nextWarmed;
+            }
+            root.kickNextGpuWarm();
         }
     }
 
@@ -94,17 +205,24 @@ Rectangle {
     Timer {
         id: tabSwitchSizingTimer
         interval: 260
-        onTriggered: root.isTabSwitching = false
+        onTriggered: {
+            root.isTabSwitching = false;
+            if (root._perfActive) {
+                root._perfLastExpandMs = Math.max(0, Date.now() - root._perfExpandStartMs);
+                root._perfActive = false;
+            }
+        }
     }
 
     function switchToActiveTab(newTab) {
         root.lastTabIndex = tabIndexFor(newTab);
         root.isTabSwitching = true;
+        root.resetPerfProbe(newTab);
         tabSwitchSizingTimer.restart();
 
         const targetLoader = root.loaderForTab(newTab);
         if (!targetLoader) return;
-        if (!targetLoader.active) targetLoader.active = true;
+        if (!targetLoader.active) root.activateTabLoader(targetLoader);
         if (targetLoader.status === Loader.Ready) {
             root.displayedTab = newTab;
             Qt.callLater(() => root.handleSlotLoaded(targetLoader));
@@ -157,8 +275,8 @@ Rectangle {
             displayedTab: String(root.displayedTab || ""),
             pendingExpandReveal: !!root.pendingExpandReveal,
             revealLeadElapsed: !!root.revealLeadElapsed,
-            expandedBodyOpacity: Number(expandedBody.opacity || 0),
-            expandedBodyVisible: !!expandedBody.visible,
+            expandedBodyOpacity: Number(expandedBody.revealOpacity || 0),
+            expandedBodyVisible: !!(root.expanded || expandedBody.revealOpacity > 0.01),
             activeLoaderNull: !cur,
             activeLoaderStatus: cur ? Number(cur.status) : -1,
             activeLoaderOpacity: cur ? Number(cur.opacity || 0) : -1,
@@ -170,7 +288,18 @@ Rectangle {
             targetHeight: Number(root.targetHeight || 0),
             tabSlotsCount: Number(tabSlots.count || 0),
             prewarmIdx: Number(root._prewarmIdx || 0),
-            wallpaper: wallpaperNotchStrip.debugStripMetrics()
+            wallpaper: wallpaperNotchStrip.debugStripMetrics(),
+            perf: {
+                lastTab: String(root._perfLastTab || ""),
+                lastExpandMs: Math.round(Number(root._perfLastExpandMs || 0) * 10) / 10,
+                maxFrameMs: Math.round(Number(root._perfMaxFrameMs || 0) * 10) / 10,
+                avgFrameMs: Math.round(Number(root._perfAvgFrameMs || 0) * 10) / 10,
+                frameCount: Number(root._perfFrameCount || 0),
+                jank16: Number(root._perfJank16 || 0),
+                jank25: Number(root._perfJank25 || 0),
+                tabLoadMs: root._tabLoadMs,
+                gpuWarmedCount: Object.keys(root._gpuWarmed).length
+            }
         };
     }
 
@@ -205,7 +334,7 @@ Rectangle {
         onTriggered: {
             if (!root.expanded || !root.pendingExpandReveal) return;
             const cur = root.loaderForTab(IslandState.activeTab);
-            if (cur && !cur.active) cur.active = true;
+            if (cur && !cur.active) root.activateTabLoader(cur);
             if (cur && cur.status !== Loader.Ready) {
                 console.warn("[NOVA] Expand reveal fallback — tab status:", IslandState.activeTab, cur.status);
             }
@@ -380,7 +509,7 @@ Rectangle {
     readonly property real targetRadius: expanded ? 16 : ((showingWallpaperPicker || showingCapturePicker || showingCapturePreview) ? 16 : ((showingApproval || showingQuestion) ? 15 : (showingToast ? 14 : (Config.enableTopBar ? 9 : 13))))
 
     Timer { id: openingAnimTimer; interval: Math.round(240 * root.animSlowMo); onTriggered: root._openingAnim = false }
-    Timer { id: collapseTimer; interval: Math.round(260 * root.animSlowMo); onTriggered: { root.keepContentAlive = false; root.isTabSwitching = false; } }
+    Timer { id: collapseTimer; interval: Math.round(260 * root.animSlowMo); onTriggered: { root.keepContentAlive = false; root.isTabSwitching = false; root.kickNextGpuWarm(); } }
 
     SequentialAnimation { id: widthSeq; PauseAnimation { id: widthPause; duration: 0 } NumberAnimation { id: widthAnim; target: root; property: "width"; easing.type: Easing.BezierSpline } }
     SequentialAnimation { id: heightSeq; PauseAnimation { id: heightPause; duration: 0 } NumberAnimation { id: heightAnim; target: root; property: "height"; easing.type: Easing.BezierSpline } }
@@ -474,6 +603,7 @@ Rectangle {
 
     onExpandedChanged: {
         if (expanded) {
+            root.pauseGpuWarm();
             collapseTimer.stop();
             root._openingAnim = true;
             openingAnimTimer.restart();
@@ -503,6 +633,8 @@ Rectangle {
             NotifService.dismissToast();
             expandedBody.startExpandContent();
             if (IslandState.navZone !== "content") root.focusNavHost();
+        } else {
+            root.kickNextGpuWarm();
         }
     }
 
@@ -519,7 +651,7 @@ Rectangle {
             if (root.pendingExpandReveal) {
                 root.displayedTab = IslandState.activeTab;
                 const tl = root.loaderForTab(IslandState.activeTab);
-                if (tl && !tl.active) tl.active = true;
+                if (tl && !tl.active) root.activateTabLoader(tl);
                 root.tryStartExpandReveal();
             } else {
                 root.switchToActiveTab(IslandState.activeTab);
@@ -679,27 +811,45 @@ Rectangle {
         anchors.horizontalCenter: parent.horizontalCenter
         width: root.expandedWidth
         height: root.expandedHeight
-        opacity: 0.0
-        visible: root.expanded || opacity > 0.01
+        property real revealOpacity: 0.0
+        opacity: root._warmingGpu ? 0.002 : expandedBody.revealOpacity
+        visible: root.expanded || expandedBody.revealOpacity > 0.01 || root._warmingGpu
 
-        NumberAnimation { id: expandedEnterAnim; target: expandedBody; property: "opacity"; from: 0.0; to: 1.0; duration: Math.round(195 * root.animSlowMo); easing.type: Easing.BezierSpline; easing.bezierCurve: [0.38, 0.0, 0.22, 1.0, 1.0, 1.0] }
-        NumberAnimation { id: expandedExitAnim; target: expandedBody; property: "opacity"; to: 0.0; duration: Math.round(80 * root.animSlowMo); easing.type: Easing.OutCubic }
+        NumberAnimation {
+            id: expandedEnterAnim
+            target: expandedBody
+            property: "revealOpacity"
+            from: 0.0
+            to: 1.0
+            duration: Math.round(195 * root.animSlowMo)
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: [0.38, 0.0, 0.22, 1.0, 1.0, 1.0]
+            onStopped: {
+                if (root._perfActive && root.expanded) {
+                    root._perfLastExpandMs = Math.max(0, Date.now() - root._perfExpandStartMs);
+                    root._perfActive = false;
+                }
+            }
+        }
+        NumberAnimation { id: expandedExitAnim; target: expandedBody; property: "revealOpacity"; to: 0.0; duration: Math.round(80 * root.animSlowMo); easing.type: Easing.OutCubic }
 
         function startExpandContent() {
+            root.pauseGpuWarm();
             root._expandEpoch += 1;
             revealLeadTimer.stop();
             expandedExitAnim.stop(); expandedEnterAnim.stop();
             tabSwitchSizingTimer.stop();
-            expandedBody.opacity = 0.0;
+            expandedBody.revealOpacity = 0.0;
             root.isTabSwitching = false;
             const targetTab = IslandState.activeTab;
+            root.resetPerfProbe(targetTab);
             root.lastTabIndex = root.tabIndexFor(targetTab);
             root.displayedTab = targetTab;
             root.pendingExpandReveal = true;
             root.revealLeadElapsed = false;
 
             const targetLoader = root.loaderForTab(targetTab);
-            if (targetLoader && !targetLoader.active) targetLoader.active = true;
+            if (targetLoader && !targetLoader.active) root.activateTabLoader(targetLoader);
             revealLeadTimer.restart();
             revealSafetyTimer.restart();
             root.tryStartExpandReveal();
@@ -722,6 +872,7 @@ Rectangle {
                     expandedEnterAnim.stop(); tabSwitchSizingTimer.stop();
                     root.pendingExpandReveal = false;
                     root.isTabSwitching = false;
+                    root._perfActive = false;
                     expandedExitAnim.start();
                 }
             }
@@ -752,22 +903,23 @@ Rectangle {
                     required property var modelData
                     readonly property string slotTab: modelData.id
                     readonly property bool isDisplayed: root.displayedTab === slotTab && status === Loader.Ready
+                    readonly property bool isGpuWarming: root._warmingGpu && root._gpuWarmTab === slotTab && status === Loader.Ready
 
                     anchors.top: parent.top
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: Math.min(root.maxWidth, (item && item.preferredWidth) ? item.preferredWidth : root.fallbackWidthForTab(slotTab))
                     height: item ? item.preferredHeight : root.fallbackHeightForTab(slotTab)
                     source: modelData.src
-                    asynchronous: !(root.expanded && slotTab === IslandState.activeTab)
+                    asynchronous: true
                     active: false
                     z: isDisplayed ? 2 : 1
-                    opacity: isDisplayed ? 1.0 : 0.0
-                    visible: active && opacity > 0.01
+                    opacity: (isDisplayed || isGpuWarming) ? 1.0 : 0.0
+                    visible: active && (opacity > 0.01 || isGpuWarming)
                     enabled: isDisplayed && root.expanded
 
                     Behavior on opacity {
                         NumberAnimation {
-                            duration: (root.expanded && expandedBody.opacity > 0.05) ? 130 : 0
+                            duration: (root.expanded && expandedBody.revealOpacity > 0.05) ? 130 : 0
                             easing.type: Easing.OutCubic
                         }
                     }
@@ -775,6 +927,11 @@ Rectangle {
                     onStatusChanged: {
                         if (status === Loader.Error) {
                             console.warn("[NOVA] Tab failed to load:", slotTab, modelData.src);
+                            FaultGuard.reportFault("island:" + slotTab, "Tab failed to load: " + modelData.src, "deactivated_tab");
+                            tabSlotLoader.active = false;
+                            if (IslandState.activeTab === slotTab && root.expanded) {
+                                IslandState.close();
+                            }
                         } else if (status === Loader.Ready && slotTab === IslandState.activeTab) {
                             if (root.pendingExpandReveal) {
                                 root.tryStartExpandReveal();
@@ -785,9 +942,23 @@ Rectangle {
                         }
                     }
 
+                    onActiveChanged: {
+                        if (active && root._tabLoadStartMs[slotTab] === undefined) {
+                            const nextStarts = Object.assign({}, root._tabLoadStartMs);
+                            nextStarts[slotTab] = Date.now();
+                            root._tabLoadStartMs = nextStarts;
+                        }
+                    }
+
                     onLoaded: {
+                        if (root._tabLoadStartMs[slotTab] !== undefined && root._tabLoadMs[slotTab] === undefined) {
+                            const nextLoads = Object.assign({}, root._tabLoadMs);
+                            nextLoads[slotTab] = Math.max(0, Date.now() - root._tabLoadStartMs[slotTab]);
+                            root._tabLoadMs = nextLoads;
+                        }
                         root.recordTabSize(slotTab, item);
                         root.handleSlotLoaded(tabSlotLoader);
+                        if (!root.expanded) root.enqueueGpuWarm(slotTab);
                     }
                 }
             }

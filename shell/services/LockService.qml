@@ -13,13 +13,16 @@ Singleton {
     property bool locked: false
     property bool unlocking: false
     property bool secure: false
+    property bool inPlaceFallback: false
     property bool authenticating: false
     property string passwordText: ""
     property string _pendingPassword: ""
     property string statusMessage: ""
+    property string _pamNotice: ""
     property bool errorFlash: false
     property int failedAttempts: 0
     readonly property string currentUser: String(Quickshell.env("USER") || "").trim()
+    readonly property bool standaloneMode: Quickshell.env("NOVA_LOCK_STANDALONE") === "1"
 
     signal focusPasswordRequested()
 
@@ -29,17 +32,42 @@ Singleton {
         errorFlashTimer.restart();
     }
 
+    function ensureStandby() {
+        if (root.standaloneMode) return;
+        const launcher = String(Qt.resolvedUrl("../scripts/nova-lock")).replace(/^file:\/\//, "");
+        try {
+            Quickshell.execDetached([launcher, "--standby"]);
+        } catch (e) {
+            FaultGuard.reportFault("lock", "Failed to start lock standby: " + String(e), "cold_fallback");
+        }
+    }
+
     function lock() {
+        if (!root.standaloneMode) {
+            IslandState.close();
+            IslandState.closeSettings();
+            IslandState.closeOverview();
+            WallpaperService.closePicker();
+            if (CaptureService.phase === "picking" || CaptureService.phase === "preview") {
+                CaptureService.cancel();
+            }
+            const launcher = String(Qt.resolvedUrl("../scripts/nova-lock")).replace(/^file:\/\//, "");
+            try {
+                Quickshell.execDetached([
+                    "env",
+                    "NOVA_LOCK_WALLPAPER=" + String(WallpaperService.effectivePath || ""),
+                    "NOVA_LOCK_FIT_MODE=" + String(WallpaperService.fitMode || "cover"),
+                    "NOVA_LOCK_SOLID_BLACK=" + (WallpaperService.effectiveSolidBlack ? "1" : "0"),
+                    launcher
+                ]);
+            } catch (e) {
+                FaultGuard.reportFault("lock", "Failed to launch isolated nova-lock: " + String(e), "aborted_lock");
+            }
+            return;
+        }
         if (root.locked) {
             root.focusPasswordRequested();
             return;
-        }
-        IslandState.close();
-        IslandState.closeSettings();
-        IslandState.closeOverview();
-        WallpaperService.closePicker();
-        if (CaptureService.phase === "picking" || CaptureService.phase === "preview") {
-            CaptureService.cancel();
         }
         pamTimeoutTimer.stop();
         unlockAnimTimer.stop();
@@ -47,11 +75,40 @@ Singleton {
         root.passwordText = "";
         root._pendingPassword = "";
         root.statusMessage = "";
+        root._pamNotice = "";
         root.errorFlash = false;
         root.authenticating = false;
         root.unlocking = false;
+        root.inPlaceFallback = false;
         root.locked = true;
         Qt.callLater(() => root.focusPasswordRequested());
+    }
+
+    function testSimulateAuthFail() {
+        if (Quickshell.env("NOVA_LOCK_TEST_MODE") !== "1") return false;
+        if (!root.locked || root.authenticating || root.unlocking) return false;
+        root.passwordText = "";
+        root._pendingPassword = "";
+        root.failedAttempts += 1;
+        root.statusMessage = "Incorrect password";
+        root.triggerErrorFlash();
+        root.focusPasswordRequested();
+        return true;
+    }
+
+    function testTriggerUnlock() {
+        if (Quickshell.env("NOVA_LOCK_TEST_MODE") !== "1") return false;
+        if (!root.locked || root.unlocking) return false;
+        pamTimeoutTimer.stop();
+        root._pendingPassword = "";
+        root.passwordText = "";
+        root.statusMessage = "";
+        root.authenticating = false;
+        root.failedAttempts = 0;
+        root.errorFlash = false;
+        root.unlocking = true;
+        unlockAnimTimer.restart();
+        return true;
     }
 
     function submitPassword() {
@@ -71,6 +128,7 @@ Singleton {
         root._pendingPassword = root.passwordText;
         root.passwordText = "";
         root.statusMessage = "";
+        root._pamNotice = "";
         root.errorFlash = false;
         root.authenticating = true;
         pamTimeoutTimer.restart();
@@ -104,13 +162,15 @@ Singleton {
             authenticating: !!root.authenticating,
             failedAttempts: Number(root.failedAttempts || 0),
             currentUser: root.currentUser,
-            hasStatusMessage: root.statusMessage.length > 0
+            hasStatusMessage: root.statusMessage.length > 0,
+            isolatedProcess: !root.standaloneMode,
+            inPlaceFallback: !!root.inPlaceFallback
         };
     }
 
     Timer {
         id: unlockAnimTimer
-        interval: 330
+        interval: 390
         repeat: false
         onTriggered: {
             root.locked = false;
@@ -151,6 +211,12 @@ Singleton {
                 const pwd = root._pendingPassword;
                 root._pendingPassword = "";
                 pam.respond(pwd);
+            } else {
+                const msg = String(pam.message || "").trim();
+                if (msg.length > 0) {
+                    root._pamNotice = root._pamNotice.length > 0 ? (root._pamNotice + " " + msg) : msg;
+                    root.statusMessage = root._pamNotice;
+                }
             }
         }
 
@@ -161,6 +227,7 @@ Singleton {
             if (result === PamResult.Success) {
                 root.passwordText = "";
                 root.statusMessage = "";
+                root._pamNotice = "";
                 root.failedAttempts = 0;
                 root.errorFlash = false;
                 root.unlocking = true;
@@ -168,13 +235,13 @@ Singleton {
             } else if (result === PamResult.MaxTries) {
                 root.passwordText = "";
                 root.failedAttempts += 1;
-                root.statusMessage = "Too many attempts — try again";
+                root.statusMessage = root._pamNotice.length > 0 ? root._pamNotice : "Too many attempts — try again";
                 root.triggerErrorFlash();
                 root.focusPasswordRequested();
             } else {
                 root.passwordText = "";
                 root.failedAttempts += 1;
-                root.statusMessage = "Incorrect password";
+                root.statusMessage = root._pamNotice.length > 0 ? root._pamNotice : "Incorrect password";
                 root.triggerErrorFlash();
                 root.focusPasswordRequested();
             }
